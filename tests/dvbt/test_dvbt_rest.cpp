@@ -6,6 +6,7 @@
 #include "dect2/common/stable_random.h"
 #include "dect2/dvbt/dvbt_gen.h"
 #include "dect2/dvbt/dvbt_rx.h"
+#include "dect2/dsp/fftutil.h"
 #include "dect2/t2/t2.h"
 #include "../common/cpu_time.h"
 #include <algorithm>
@@ -29,6 +30,20 @@ static std::vector<cf32> makeSignal(int mode, int guard, double secs) {
     dvbt::Generator gen(p, [&](uint8_t* k) { k[0] = 0x47; k[1] = 1; k[2] = 0; k[3] = 0x10; memcpy(k + 4, &gSent, 4); for (int i = 8; i < 188; i++) k[i] = (uint8_t)(gSent * 31 + (uint32_t)i * 7); gSent++; });
     std::vector<cf32> x, sym;
     while (x.size() < (size_t)(secs * kRate)) { gen.nextSymbol(sym); x.insert(x.end(), sym.begin(), sym.end()); }
+    return x;
+}
+
+// another service: OFDM with the prefix of 2K 1/32, no pilots and no TPS
+static std::vector<cf32> makeForeign(double secs) {
+    std::mt19937 r(5); Fft f(2048);
+    std::vector<cf32> x, b(2048);
+    while (x.size() < (size_t)(secs * kRate)) {
+        std::fill(b.begin(), b.end(), cf32(0, 0));
+        for (int k = 0; k < 1705; k++) { const float re = (r() & 1) ? 1.f : -1.f, im = (r() & 1) ? 1.f : -1.f; b[(size_t)((k - 852 + 2048) % 2048)] = cf32(re, im) * 0.0171f; }
+        f.forward(b.data());
+        x.insert(x.end(), b.end() - 64, b.end()); x.insert(x.end(), b.begin(), b.end());
+    }
+    x.resize((size_t)(secs * kRate));
     return x;
 }
 
@@ -143,6 +158,18 @@ int main() {
         CHECK(f.good == 0 && f.rx.detectLevel() == 0, "%zu packets, level %d of the channel before", f.good, f.rx.detectLevel());
         f.feed(&sig, 0, 16384); f.rx.flush();
         CHECK(f.good + 400 >= ref.good, "on the next channel: %zu good", f.good);
+    }
+    // ---- another service of the same mode and guard, tried and left alone, then DVB-T in its place: not more than half a second later than at once
+    {
+        const std::vector<cf32> sig = makeSignal(dvbt::k2K, dvbt::kGi32, 0.7);
+        for (double until : {4.33, 5.71}) {
+            const std::vector<cf32> other = makeForeign(until);
+            Feeder f; f.feed(&other, 0, 16384);
+            CHECK(f.good == 0, "%zu packets of a service that has none", f.good);
+            f.feed(&sig, 0, 16384); f.rx.flush();
+            printf("2K 1/32 after %.2f s of another service: first packet at %.3f s\n", until, f.firstAt - until);
+            CHECK(f.firstAt > 0 && f.firstAt - until < 0.54, "after another service: %zu good, the first at %.3f s", f.good, f.firstAt - until);
+        }
     }
     printf(fails ? "DVB-T rest tests FAILED\n" : "DVB-T rest tests passed\n");
     return fails ? 1 : 0;

@@ -177,13 +177,14 @@ struct DvbtReceiver::Impl {
 
     // ---- rest on noise. Without a signal the input is only kept, and at fixed places of it (every restEvery samples, whatever the blocks it
     // comes in) the last lookLen samples are searched for a cyclic prefix (dvbt_look.h). When they hold one, everything kept goes through the
-    // receiver, so the start of a signal is not lost. The times below are in native-rate samples: a narrow channel is slower in everything.
+    // receiver, so the start of a signal is not lost. The times below are in native-rate samples, a narrow channel is slower in everything, but
+    // for those a listener waits: kLookEvery and kPause are real seconds.
     static constexpr double kSec = 64e6 / 7;         // a second of an 8 MHz channel
     static constexpr int64_t kStartAwake = (int64_t)(0.25 * kSec);   // awake without any sign of a signal: after configure(),
     static constexpr int64_t kLookAwake = (int64_t)(0.25 * kSec);    // after a look that found something
     static constexpr int64_t kLostAwake = (int64_t)(5 * kSec);       // and after a signal that was received (a fade)
     static constexpr int64_t kFirstTry = (int64_t)(2 * kSec), kNextTry = (int64_t)(1 * kSec);   // awake with a prefix but no TPS: not DVB-T, or far too weak
-    static constexpr int64_t kLongestPause = (int64_t)(2 * kSec);
+    static constexpr double kLookEvery = 0.2, kPause = 0.4;   // the longest time between two looks (unless one look is longer), and what is left alone after a try
     static constexpr size_t kMostKept = 3u << 20;    // input samples; a rate that needs more for one look does not rest
     PrefixLook looker;
     bool canRest = false, resting = false, keptGap = false;
@@ -191,34 +192,48 @@ struct DvbtReceiver::Impl {
     std::vector<cf32> kept, lookBuf;
     int64_t quiet = 0, awakeFor = kStartAwake;       // native samples without a sign of a signal, and how many of them are waited for
     int64_t tried = 0, tryFor = kFirstTry;           // native samples awake without TPS since the last look that found nothing
-    int64_t pauseLen = 0, pauseLeft = 0;             // the same answer again is left alone for a while
+    int64_t pauseLeft = 0;                           // the same answer again is left alone for a while
+    uint64_t taken = 0;                              // input samples so far: the end of what is kept
+    PrefixLook::Answer before;                       // of the last look in this pause
+    double beforeAt = 0; bool beforeSet = false;     // and where in the input its prefix was
     int nothing = 0, otherMode = -1, otherGi = -1;
     PrefixLook::Answer answer;                       // of the look that woke the receiver last
     void restConfigure() {
         const double r = inRate / fn;
         lookLen = (size_t)std::ceil((double)PrefixLook::kSamples * r) + 64;
-        restEvery = std::min(std::max((size_t)(0.08 * kSec * r), lookLen), kMostKept);
+        restEvery = std::min(std::max((size_t)(std::min(0.08 * kSec, kLookEvery * fn) * r), lookLen), kMostKept);
         canRest = rateOk && lookLen <= kMostKept / 2;
         restReset();
     }
     void restReset() {
         resting = keptGap = false; std::vector<cf32>().swap(kept); quiet = tried = 0; awakeFor = kStartAwake; tryFor = kFirstTry;
-        pauseLen = pauseLeft = 0; nothing = 0; otherMode = otherGi = -1; answer = PrefixLook::Answer();
+        pauseLeft = 0; taken = 0; beforeSet = false; nothing = 0; otherMode = otherGi = -1; answer = PrefixLook::Answer();
     }
     void startRest() { resting = true; keptGap = false; kept.clear(); restNeed = lookLen; quiet = 0; awakeFor = kLookAwake; }
     // after n native samples went through the receiver
     void restCheck(int64_t n) {
         if (!canRest) return;
-        if (tpsOk) { quiet = tried = 0; awakeFor = kLostAwake; tryFor = kLostAwake + kFirstTry; pauseLen = 0; nothing = 0; return; }
+        if (tpsOk) { quiet = tried = 0; awakeFor = kLostAwake; tryFor = kLostAwake + kFirstTry; nothing = 0; return; }
         tried += n;
         quiet = state == 0 && agreeCount == 0 ? quiet + n : 0;
-        if (tried >= tryFor) {
+        if (tried >= tryFor && fn > kSec / 4) {   // in a narrow channel a try takes so long that a pause of kPause saves nothing
             // a prefix, or something like it, that brings no TPS: another service, or a signal far below what decodes
             if (state != 0) { state = 0; agreeCount = 0; detect = 1; keptGap = true; }
-            pauseLen = std::min(kLongestPause, pauseLen ? 2 * pauseLen : kNextTry / 2);
-            pauseLeft = pauseLen; tried = 0; tryFor = kNextTry; otherMode = otherGi = -1;
+            pauseLeft = (int64_t)(kPause * fn); beforeSet = false; tried = 0; tryFor = kNextTry; otherMode = otherGi = -1;
             startRest(); keptGap = true;
         } else if (quiet >= awakeFor) startRest();
+    }
+    // Is this another signal of the same kind than at the last look of the pause? The symbols of one transmitter follow each other without a gap
+    // and its carrier stays: a prefix that is not a whole number of symbols further on, or that turned otherwise, is not the same signal
+    bool moved(const PrefixLook::Answer& a, size_t len) {
+        const double where = (double)(taken - len) * fn / inRate + a.place;
+        bool m = false;
+        if (beforeSet && a.mode == before.mode && a.gi == before.gi) {
+            const int g = dvbt::guardSamples(a.mode, a.gi);
+            m = std::fabs(std::remainder(where - beforeAt, (double)(fftN(a.mode) + g))) > g / 2 + 16 || std::fabs(std::remainder(a.turn - before.turn, 1.0)) > 0.1;
+        }
+        before = a; beforeAt = where; beforeSet = true;
+        return m;
     }
     bool lookKept(size_t len) {
         DECT2_STAGE("dvbt.look");
@@ -227,14 +242,14 @@ struct DvbtReceiver::Impl {
         const std::vector<cf32>* v = &lookBuf;
         if (decimate) { stage.clear(); resampler.reset(); resampler.process(lookBuf.data(), len, stage); resampler.reset(); v = &stage; }
         const PrefixLook::Answer a = looker.look(v->data(), v->size());
-        if (!a.yes) { if (++nothing >= 4) { tried = 0; tryFor = kFirstTry; pauseLen = pauseLeft = 0; } return false; }
+        if (!a.yes) { if (++nothing >= 4) { tried = 0; tryFor = kFirstTry; pauseLeft = 0; } return false; }
         nothing = 0;
         if (pauseLeft > 0) {
             // what brought nothing last time is left alone, unless it has grown or is something else (seen twice)
             const bool other = a.mode != answer.mode || a.gi != answer.gi, again = other && a.mode == otherMode && a.gi == otherGi;
             otherMode = other ? a.mode : -1; otherGi = other ? a.gi : -1;
-            if (!again && a.strength < 1.3 * answer.strength) return false;
-            pauseLen = pauseLeft = 0; tried = 0; tryFor = kFirstTry;
+            if (!again && !moved(a, len) && a.strength < 1.3 * answer.strength) return false;
+            pauseLeft = 0; tried = 0; tryFor = kFirstTry;
         }
         answer = a;
         return true;
@@ -252,10 +267,10 @@ struct DvbtReceiver::Impl {
     // the input from here on, DC taken out: kept and looked at while resting
     void take(cf32* x, size_t n) {
         while (n > 0) {
-            if (!resting) { const size_t used = work(x, n, true); x += used; n -= used; continue; }
+            if (!resting) { const size_t used = work(x, n, true); x += used; n -= used; taken += used; continue; }
             const size_t k = std::min(n, restNeed);
             locate(x, k);
-            kept.insert(kept.end(), x, x + k);
+            kept.insert(kept.end(), x, x + k); taken += k;
             x += k; n -= k; restNeed -= k; pauseLeft = std::max<int64_t>(0, pauseLeft - (int64_t)((double)k * fn / inRate));
             if (restNeed > 0) return;
             restNeed = restEvery;

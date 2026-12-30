@@ -21,7 +21,8 @@ namespace dect2::dvbt {
 class PrefixLook {
 public:
     static constexpr size_t kSamples = 7 * (8192 + 2048);   // native-rate samples of one look: six symbols of the longest mode and its lag
-    struct Answer { bool yes = false; int mode = -1, gi = -1; double strength = 0; };   // strength: the share of the power that repeats
+    struct Answer { bool yes = false; int mode = -1, gi = -1; double strength = 0, place = 0, turn = 0; };
+    // strength: the share of the power that repeats; place: the sample of the stretch at which a prefix begins; turn: the phase of the repeat, in cycles
 
     Answer look(const std::complex<float>* x, size_t n) {
         Answer best;
@@ -55,7 +56,8 @@ public:
                     const float* qr = pr + from + r * (size_t)P; const float* qi = pi + from + r * (size_t)P;
                     for (int i = 0; i < P; i++) { fr[i] += qr[i]; fi[i] += qi[i]; }
                 }
-                double sr = 0, si = 0, mr = 0, mi = 0, top = 0, topAll = 0;
+                double sr = 0, si = 0, mr = 0, mi = 0, top = 0, topAll = 0, tu = 0, tv = 0;
+                int at = 0;
                 for (int i = 0; i < P; i++) { mr += fr[i]; mi += fi[i]; }
                 mr *= (double)G / P; mi *= (double)G / P;
                 for (int i = 0; i < G; i++) { sr += fr[i]; si += fi[i]; }
@@ -63,7 +65,8 @@ public:
                 for (int i = 0; i < P; i++) {
                     const double u = sr - mr, v = si - mi, q = u * u + v * v;
                     const double w = sr * sr + si * si;
-                    top = std::max(top, q); topAll = std::max(topAll, w);
+                    if (q > top) { top = q; at = i; tu = u; tv = v; }
+                    topAll = std::max(topAll, w);
                     if (i % 8 == 0) { mag_.push_back((float)q); all_.push_back((float)w); }
                     const int j = i + G < P ? i + G : i + G - P;
                     sr += fr[j] - fr[i]; si += fi[j] - fi[i];
@@ -79,7 +82,7 @@ public:
                 // over: against what noise reaches once in some hundred thousand looks. The second condition is for what is not noise: the
                 // sums of a modulated carrier or of an analogue picture wander everywhere, a prefix stands out at one place of the symbol
                 const double over = std::min(top / (kOverNoise * noise), std::max(top / (kOverMiddle * middle), topAll / (kOverMiddle * middleAll)));
-                if (over > bestOver) { bestOver = over; best.yes = true; best.mode = m; best.gi = g; best.strength = std::sqrt(top) / (count * power); }
+                if (over > bestOver) { bestOver = over; best.yes = true; best.mode = m; best.gi = g; best.strength = std::sqrt(top) / (count * power); best.place = (double)(from + (size_t)at); best.turn = std::atan2(tv, tu) / (2 * M_PI); }
             }
         }
         return best;
