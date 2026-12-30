@@ -38,7 +38,7 @@
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
-#if (defined(__linux__) || defined(__APPLE__)) && !defined(__EMSCRIPTEN__)
+#if (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)) && !defined(__EMSCRIPTEN__)
 #include <sys/utsname.h>
 #endif
 #if defined(_WIN32)
@@ -104,8 +104,9 @@ std::string osName() {
         fclose(f);
     }
     struct utsname u;
-    const std::string kernel = uname(&u) == 0 ? std::string(" (kernel ") + u.release + ")" : "";
-    return (pretty.empty() ? "Linux" : pretty) + kernel;
+    const bool known = uname(&u) == 0;
+    const std::string kernel = known ? std::string(" (kernel ") + u.release + ")" : "";
+    return (!pretty.empty() ? pretty : known ? u.sysname : "Linux") + kernel;
 #endif
 }
 
