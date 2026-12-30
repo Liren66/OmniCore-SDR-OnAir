@@ -3,6 +3,8 @@
 
 // Analog TV: the vector loops of the picture decoder against plain reference code, on random and on extreme input.
 #include "../../core/src/atv/atv_chroma_avg.h"
+#include "../../core/src/atv/atv_fm.h"
+#include "../../core/src/atv/atv_fm_kernels.h"
 #include <cstdio>
 #include <random>
 using namespace dect2;
@@ -90,9 +92,72 @@ static void average() {
     }
 }
 
+// ---- the loops of the FM demodulator against double precision
+static void fmLoops() {
+    double wD = 0, wF = 0, wH = 0;
+    for (size_t n : {1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 511, 512, 513, 1023, 1024, 1025, 3000}) {
+        std::vector<cf32> x(n);
+        for (size_t k = 0; k < n; k++) { const float a = std::pow(10.f, uni(-12.f, 12.f)); x[k] = std::polar(k % 5 ? 1.f : a, uni(-3.f, 3.f)); }
+        std::vector<float> d(n + 8);
+        float pr = 0.3f, pi = -0.4f;
+        fmvec::discriminate(x.data(), n, pr, pi, d.data());
+        std::complex<double> p(0.3f, -0.4f);
+        for (size_t k = 0; k < n; k++) { const std::complex<double> c(x[k].real(), x[k].imag()); wD = std::max(wD, std::fabs(std::remainder(d[k] - std::arg(c * std::conj(p)), 2 * 3.14159265358979))); p = c; }
+        CHECK(pr == x[n - 1].real() && pi == x[n - 1].imag(), "the discriminator keeps the last sample");
+        for (int D : {1, 2, 3, 6, 7, 16, 17}) for (int nT : {8, 64, 176, 256, 264}) {
+            std::vector<float> in(n * (size_t)D + (size_t)nT), h((size_t)nT), o(n + 1, 77.f);
+            for (float& v : in) v = uni(-1.f, 1.f);
+            for (float& v : h) v = uni(-1.f, 1.f) / (float)nT;
+            fmvec::decimFir(in.data(), h.data(), nT, D, o.data(), n);
+            for (size_t m = 0; m < n; m++) { double s = 0; for (int t = 0; t < nT; t++) s += (double)in[m * (size_t)D + (size_t)t] * h[(size_t)t]; wF = std::max(wF, std::fabs(s - o[m])); }
+            CHECK(o[n] == 77.f, "the low-pass writes no more than asked");
+        }
+        std::vector<float> c(n + 30), q(n + 1, 77.f), h(8);
+        for (float& v : c) v = uni(-1.f, 1.f);
+        for (float& v : h) v = uni(-1.f, 1.f);
+        fmvec::hilbert(c.data() + 15, h.data(), q.data(), n);
+        for (size_t m = 0; m < n; m++) { double s = 0; for (size_t j = 0; j < 8; j++) s += (double)h[j] * ((double)c[m + 14 - 2 * j] - c[m + 16 + 2 * j]); wH = std::max(wH, std::fabs(s - q[m])); }
+        CHECK(q[n] == 77.f, "the Hilbert filter writes no more than asked");
+    }
+    std::printf("off by at most: discriminator %.1e rad, low-pass %.1e, Hilbert filter %.1e\n", wD, wF, wH);
+    CHECK(wD < 1e-6 && wF < 1e-6 && wH < 3e-6, "the loops follow the formulas");
+    // zero, infinite and not a number: silence, and only where they are
+    std::vector<cf32> x(64, cf32(1, 0));
+    x[10] = 0; x[20] = cf32(INFINITY, 1); x[30] = cf32(NAN, 0); x[40] = cf32(3e38f, 3e38f);
+    std::vector<float> d(72);
+    float pr = 0, pi = 0;
+    fmvec::discriminate(x.data(), 64, pr, pi, d.data());
+    bool ok = true;
+    for (int k = 0; k < 64; k++) ok = ok && std::isfinite(d[(size_t)k]) && ((k >= 40 && k < 42) || d[(size_t)k] == 0.f);
+    CHECK(ok, "samples without an angle give 0");
+}
+
+// ---- the demodulator gives the same video whatever the size of the blocks
+static void fmBlocks() {
+    for (double fs : {10e6, 20e6, 61.44e6, 200e6}) {
+        std::vector<cf32> x(70000);
+        float ph = 0;
+        for (cf32& v : x) { ph = std::remainder(ph + uni(-0.6f, 0.9f), 6.2831853f); v = std::polar(1.f, ph); }
+        std::vector<float> v0, q0;
+        for (size_t blk : {x.size(), (size_t)777, (size_t)5}) {
+            AtvFmDemod f;
+            f.configure(fs);
+            std::vector<float> v, q;
+            for (size_t k = 0; k < x.size(); k += blk) { const size_t m = f.process(x.data() + k, std::min(blk, x.size() - k)); v.insert(v.end(), f.v(), f.v() + m); q.insert(q.end(), f.q(), f.q() + m); }
+            if (v0.empty()) { v0 = v; q0 = q; }
+            CHECK(v.size() == v0.size() && v.size() >= x.size() / (size_t)f.decimation() - 1, "the number of video samples");
+            double w = 0;
+            for (size_t k = 0; k < std::min(v.size(), v0.size()); k++) w = std::max({w, (double)std::fabs(v[k] - v0[k]), (double)std::fabs(q[k] - q0[k])});
+            CHECK(w < 1e-5, "the same video in blocks of any size");
+        }
+    }
+}
+
 int main() {
     median();
     average();
+    fmLoops();
+    fmBlocks();
     std::printf(fails ? "atv_kernels FAILED\n" : "atv_kernels ok\n");
     return fails ? 1 : 0;
 }
