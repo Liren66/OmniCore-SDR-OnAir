@@ -365,31 +365,33 @@ struct BleReceiver::Impl {
         double lev[8];                                  // the model's level for (a(j-1), a(j), a(j+1))
         for (int q = 0; q < 8; q++) lev[q] = cf[0] + cf[1] * ((q >> 1 & 1) ? 1 : -1) + cf[2] * (((q >> 2) & 1 ? 1 : -1) + ((q & 1) ? 1 : -1));
         int run = -1;                                     // the next step
-        auto extend = [&](int to) { for (int& j = run; j < to - 1; j++) {
-            const double v = at(best + (int64_t)(j + 1) * kSps);
-            for (double& m : nm) m = 1e300;
-            uint8_t* d = &dec[(size_t)(j + 1) * 4];
-            for (int st = 0; st < 4; st++) {
-                if (met[st] >= 1e299) continue;
-                for (int b = 0; b < 2; b++) {
-                    const double e = v - lev[st << 1 | b];
-                    const double m = met[st] + e * e;
-                    const int ns = (st << 1 | b) & 3;
-                    if (m < nm[ns]) { nm[ns] = m; d[ns] = (uint8_t)st; }
+        auto extend = [&](int to) {
+            for (int& j = run; j < to - 1; j++) {
+                const double v = at(best + (int64_t)(j + 1) * kSps);
+                for (double& m : nm) m = 1e300;
+                uint8_t* d = &dec[(size_t)(j + 1) * 4];
+                for (int st = 0; st < 4; st++) {
+                    if (met[st] >= 1e299) continue;
+                    for (int b = 0; b < 2; b++) {
+                        const double e = v - lev[st << 1 | b];
+                        const double m = met[st] + e * e;
+                        const int ns = (st << 1 | b) & 3;
+                        if (m < nm[ns]) { nm[ns] = m; d[ns] = (uint8_t)st; }
+                    }
                 }
+                for (int k = 0; k < 4; k++) met[k] = nm[k];
             }
-            for (int k = 0; k < 4; k++) met[k] = nm[k];
-        } };
+        };
         // The first bytes of the PDU from the best path over the steps run so far
         uint8_t raw[kMaxBytes];
         auto trace = [&](int bytes) {
-        int st = 0;
-        for (int k = 1; k < 4; k++) if (met[k] < met[st]) st = k;
-        std::memset(raw, 0, sizeof raw);
-        for (int j = run; j >= 0; j--) {                  // the state after step j - 1 holds a(j) in its low bit
-            if (j < 8 * bytes) raw[j >> 3] |= (uint8_t)((st & 1) << (j & 7));
-            st = dec[(size_t)j * 4 + (size_t)st];
-        }
+            int st = 0;
+            for (int k = 1; k < 4; k++) if (met[k] < met[st]) st = k;
+            std::memset(raw, 0, sizeof raw);
+            for (int j = run; j >= 0; j--) {                  // the state after step j - 1 holds a(j) in its low bit
+                if (j < 8 * bytes) raw[j >> 3] |= (uint8_t)((st & 1) << (j & 7));
+                st = dec[(size_t)j * 4 + (size_t)st];
+            }
         };
         const int hint = hintChannel();
         uint8_t head[2] = {};

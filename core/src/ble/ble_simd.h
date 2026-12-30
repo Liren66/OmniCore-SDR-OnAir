@@ -106,7 +106,7 @@ DECT2_SIMD_BODY void discriminateBody(const float* __restrict yr, const float* _
 }
 DECT2_AVX2_DISPATCH(inline void, discriminate, (const float* __restrict yr, const float* __restrict yi, float kf, int32_t* __restrict fz, int n), (yr, yi, kf, fz, n))
 
-// The sum of the last four, and what the slicer's sum of mean of them gains with each (s has its past before it)
+// The sum of the last four (three samples of the past before fz)
 DECT2_SIMD_BODY void boxBody(const int32_t* __restrict fz, int32_t* __restrict s, int n) {
     for (int j = 0; j < n; j++) s[j] = fz[j] + fz[j - 1] + fz[j - 2] + fz[j - 3];
 }

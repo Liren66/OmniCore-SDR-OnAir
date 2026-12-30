@@ -8,8 +8,11 @@
 #include "dect2/ble/ble_rx.h"
 #include "dect2/ble/ble_tel.h"
 #include "dect2/dsp/gen_util.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 using namespace dect2;
 using namespace dect2::ble;
@@ -136,6 +139,47 @@ int main() {
         r.telemetry(t, 0);
         printf("  noise: %llu access address hits, %llu good, %llu bad\n", (unsigned long long)t.aaHits, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
         CHECK(t.devices.empty() && t.blocksOk == 0 && t.log.empty(), "noise gave %zu devices", t.devices.size());
+    }
+    // The same second of the full schedule at 4 and 20 Msps, as it is, in blocks of any length, over steady carriers, and with broken samples in it
+    for (double rate : {4e6, 20e6}) {
+        BleGenConfig c;
+        c.rate = rate; c.snrDb = 14; c.seed = 5; c.dialOffsetHz = rate > 10e6 ? -6e6 : -1e6;
+        c.pkts = bleTestSchedule(0);
+        BleGenerator g(c);
+        std::vector<cf32> x((size_t)rate);
+        g.generate(x.data(), x.size());
+        auto packets = [&](const std::vector<cf32>& in, std::vector<size_t> blocks) {
+            BleReceiver r;
+            r.configure(rate);
+            r.setSignalOffset(c.dialOffsetHz);
+            std::string all;   // every packet in order: type, channel, payload
+            size_t n = 0;
+            r.setPacketCallback([&](const Adv& a, int ch, float) { n++; all += std::to_string(a.type) + "/" + std::to_string(ch) + "/" + std::string(a.data.begin(), a.data.end()) + ";"; });
+            for (size_t i = 0, k = 0; i < in.size(); k++) { const size_t b = std::min(blocks[k % blocks.size()], in.size() - i); r.feed(in.data() + i, b); i += b; }
+            return std::pair<size_t, std::string>(n, all);
+        };
+        const auto ref = packets(x, {16384});
+        printf("  %.0f Msps, 14 dB: %zu packets\n", rate / 1e6, ref.first);
+        CHECK(ref.first > 200, "%.0f Msps: %zu packets", rate / 1e6, ref.first);
+        for (const std::vector<size_t>& b : {std::vector<size_t>{1}, {509}, {4096}, {65536}, {1, 509, 4096, 65536}})
+            CHECK(packets(x, b) == ref, "%.0f Msps: other packets in blocks of %zu", rate / 1e6, b[0]);
+        // a carrier in the channel 20 dB below the packets, one of their own strength 1.9 MHz beside the channel, and the radio's DC
+        const double hz[3] = {c.dialOffsetHz + 100e3, c.dialOffsetHz + 1.9e6, 0}, amp[3] = {0.03, 0.3, 0.3};
+        for (int k = 0; k < 3; k++) {
+            if (k == 2 && rate < 10e6) continue;   // there the DC is 1 MHz beside the channel, inside the filter's slope
+            std::vector<cf32> y = x;
+            for (size_t i = 0; i < y.size(); i++) { const double p = std::remainder(2 * 3.14159265358979 * hz[k] / rate * (double)i, 2 * 3.14159265358979); y[i] += cf32((float)(amp[k] * std::cos(p)), (float)(amp[k] * std::sin(p))); }
+            const size_t n = packets(y, {16384}).first;
+            printf("  %.0f Msps, steady carrier %d: %zu packets\n", rate / 1e6, k, n);
+            CHECK(n * 100 >= ref.first * 90, "%.0f Msps, steady carrier %d: %zu of %zu packets", rate / 1e6, k, n, ref.first);
+        }
+        // one broken sample every 50 ms: at most the packet it falls in is lost
+        for (float bad : {NAN, INFINITY, -INFINITY, 1e38f, 3.4e38f, 1e20f}) {
+            std::vector<cf32> y = x;
+            for (size_t i = 1000; i < y.size(); i += y.size() / 20) y[i] = cf32(bad, bad);
+            const size_t n = packets(y, {16384}).first;
+            CHECK(n + 20 >= ref.first, "%.0f Msps, samples of %g: %zu of %zu packets", rate / 1e6, (double)bad, n, ref.first);
+        }
     }
     printf(fails ? "ble rx: %d FAILED\n" : "ble rx: all passed\n", fails);
     return fails ? 1 : 0;
