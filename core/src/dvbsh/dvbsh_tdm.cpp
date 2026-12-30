@@ -747,6 +747,12 @@ TdmReceiver::TdmReceiver() : d_(std::make_unique<Impl>()) {}
 TdmReceiver::~TdmReceiver() = default;
 void TdmReceiver::configure(double fs, double bw) { d_->configure(fs, bw); }
 void TdmReceiver::setSymbolRate(double r) { d_->fixedRate = r; if (d_->fs > 0) d_->setupFront(); }
+void TdmReceiver::listen(int row, double seconds) {
+    if (d_->fs <= 0 || row < 0 || row >= (int)d_->cands.size()) return;
+    d_->cand = row; d_->setupFront();
+    d_->candSymbols = -seconds * d_->cands[(size_t)row].first;
+}
+const std::vector<std::pair<double, double>>& TdmReceiver::symbolRates() const { return d_->cands; }
 void TdmReceiver::setGoldCode(int n) { d_->goldN = n; if (d_->fs > 0) d_->configure(d_->fs, d_->bw); }
 void TdmReceiver::setPacketCallback(std::function<void(const uint8_t*, size_t)> cb) { d_->cb = std::move(cb); }
 void TdmReceiver::reset() { if (d_->fs > 0) d_->configure(d_->fs, d_->bw); }
