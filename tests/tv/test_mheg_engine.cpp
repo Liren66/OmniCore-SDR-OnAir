@@ -690,6 +690,19 @@ int main() {
         CHECK(locks(1000, 5), "a few LockScreens of 1000 objects are fine");
         CHECK(!locks(1000, 200), "200 LockScreens of 1000 objects stop the application");
     }
+    {   // a long text copied by every action counts against the bytes of a step (a colour given as a 64 KB text)
+        auto reads = [](int n) {
+            const auto colour = cons(2, 231, {cons(2, 236, {integer(1)})});
+            std::vector<MhegNode> acts((size_t)n, cons(2, 195, {integer(2), colour}));
+            std::map<std::string, std::vector<uint8_t>> m;
+            m["a"] = mhegEncode(cons(2, 0, {ext("a", 0), cons(2, 8, {cons(2, 17, {ext("a", 1), cons(2, 67, {octets(std::string(64u << 10, 'x'))})}),
+                                                                    cons(2, 25, {ext("a", 2), ints2(76, 10, 10), ints2(77, 0, 0)})}), cons(2, 5, std::move(acts))}));
+            MhegEngine e(fetchFrom(m));
+            return e.start("a", 0) && e.running();
+        };
+        CHECK(reads(100), "100 reads of a long text are fine");
+        CHECK(!reads(2000), "2000 reads of a long text stop the application");
+    }
     {   // a file that is too large, or missing, is asked for once until the carousel changes
         std::map<std::string, std::vector<uint8_t>> m;
         std::map<std::string, int> asked;

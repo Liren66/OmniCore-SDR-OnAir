@@ -411,6 +411,12 @@ bool getInt(const MhegNode& n, Group* ctx, int64_t& out) {
         }
         return false;
     }
+    // a long text read by thousands of actions is work, also when nothing comes of it: it counts against the bytes of the step
+    bool copyStr(const std::string& from, std::string& out) {
+        if (from.size() > 1024 && !takeStepBytes(from.size())) return false;
+        out = from;
+        return true;
+    }
     bool getStr(const MhegNode& n, Group* ctx, std::string& out) {
         const MhegNode& u = unwrapParam(n);
         if (u.cls == 0 && u.tag == 4) { out.assign(u.value.begin(), u.value.end()); return true; }
@@ -418,7 +424,7 @@ bool getInt(const MhegNode& n, Group* ctx, int64_t& out) {
         if (u.cls == 2 && u.tag == 236) {
             Res r = resolveVar(u, ctx);
             if (!r.o) return false;
-            if (r.o->v.k == Val::Str) { out = r.o->v.s; return true; }
+            if (r.o->v.k == Val::Str) return copyStr(r.o->v.s, out);
             if (r.o->v.k == Val::Int) { out = std::to_string(r.o->v.i); return true; }
         }
         return false;
@@ -456,7 +462,7 @@ bool getInt(const MhegNode& n, Group* ctx, int64_t& out) {
     bool getStrStrict(const MhegNode& n, Group* ctx, std::string& out) {
         const MhegNode& u = unwrapParam(n);
         if (u.cls == 0 && u.tag == 4) { out.assign(u.value.begin(), u.value.end()); return true; }
-        if (u.cls == 2 && u.tag == 236) { Res r = resolveVar(u, ctx); if (r.o && r.o->v.k == Val::Str) { out = r.o->v.s; return true; } }
+        if (u.cls == 2 && u.tag == 236) { Res r = resolveVar(u, ctx); if (r.o && r.o->v.k == Val::Str) return copyStr(r.o->v.s, out); }
         return false;
     }
     std::string targetGroupId(const MhegNode& n, Group* ctx) {
