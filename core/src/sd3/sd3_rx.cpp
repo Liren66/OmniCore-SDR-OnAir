@@ -244,6 +244,17 @@ struct Sd3Receiver::Impl {
     uint64_t sdScans = 0;
     double lastGood = 0, lastAcq = 0, tStart = 0, statStart = 0;
     int64_t nIn = 0, nextPub = 0;
+    // Rest on noise (sd3_demod.h), in samples of signal: the last good frame and the last wake. After kGiveUp seconds without a
+    // frame a wake ends, but only when the carrier line is gone too: near the threshold a signal gives no frames for seconds. A line with no
+    // frames is not ours, and left alone for a while, when it is stronger than that of a signal received without trouble (GOES SD at 0 dB: 350,
+    // at -5 dB, where no frame comes any more: 34; CDAS at 10 dB: 530, at 7 dB: 92, all at the usual sample rate) or weaker than any we receive.
+    static constexpr double kGiveUp = 1, kOurs = 10000;   // Hz around the last signal
+    double goodOff = 0;
+    // It is decided at every kPiece-th sample of the input, so the caller's blocks make no difference
+    static constexpr int64_t kPiece = 1 << 14;
+    int64_t lastGoodIn = -1, wokeIn = 0, fedIn = 0;   // fedIn: samples since the last reset
+    int64_t pieceAt() const { return nIn - nIn % kPiece; }
+    std::atomic<uint64_t> worked{0};
     float levelAcc = 0;
     uint64_t levelN = 0;
 
@@ -341,6 +352,9 @@ struct Sd3Receiver::Impl {
                 dvb->setLogCallback([this](const std::string& s) { say(s); });
             }
         } else if (rate > 0) {
+            dem.canRest = P == kSd3Cdas || P == kSd3GoesSd;
+            dem.onWake = [this]() { wokeIn = pieceAt(); for (auto& d : def) d.reset(); defUse = -1; nrzPrev = 0; };
+            if (dem.canRest) { lastGoodIn = -1; lastGood = 0; fedIn = 0; }   // the state shown does not outlive a reset
             dem.configure(rate, link.sym, toMod(link.mod), link.rrc);
             dem.setOffset(offset);
             if (lucky7) {
@@ -409,7 +423,7 @@ struct Sd3Receiver::Impl {
         while (tel.frames.size() > 64) tel.frames.pop_front();
     }
 
-    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; }
+    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = pieceAt(); }
 
     void onFrame(const uint8_t* f) {
         // GVAR: the 64 bit search is only the fallback for a signal in which the long synchronisation code is not found
@@ -706,17 +720,56 @@ struct Sd3Receiver::Impl {
         }
     }
 
+    // A line without frames that is not of a signal of this link. A strong one is a plain carrier or another signal, unless the symbols behind it are
+    // clean and change like data: then the framing is only not there yet (an interruption, a test pattern), and it is waited for.
+    bool notOurs(double peak) const {
+        const bool bpsk = link.mod == kSd3Bpsk;
+        const double k = info.sampleRate / dem.decRate, k2 = k * k;   // a wider band holds more noise: the line is weaker
+        if (peak < (bpsk ? 20 * k2 : 40 * k2 * k2)) return true;
+        const bool clean = dem.turns > 0.3f && dem.snrDb > (bpsk ? 1.2f : 8.f);
+        return peak > (bpsk ? 500 : 700) * k2 && !clean;
+    }
+
     void process(const cf32* x, size_t n) {
         if (rate <= 0) return;
         if (s2) { if (dvb) dvb->feed(x, n); }
         else dem.feed(x, n, [this](float I, float Q) { handleSym(I, Q); });
         if (gvar) gvarProcess();
-        if (sensor) {
-            tel.blocksOk = sdDec.frames();
-            if (sdDec.locked()) markGood();
-        }
         nIn += (int64_t)n;
-        for (size_t i = 0; i < n; i += std::max<size_t>(1, n / 64)) levelAcc += x[i].real() * x[i].real() + x[i].imag() * x[i].imag(), levelN++;
+        worked.store(dem.worked, std::memory_order_relaxed);
+        for (size_t i = 0; i < n; i += std::max<size_t>(1, n / 64)) {
+            const float p = std::norm(x[i]);
+            if (!sd3::nonFinite(p)) levelAcc += p;
+            levelN++;
+        }
+    }
+
+    // CDAS and GOES SD
+    void processResting(const cf32* x, size_t n) {
+        while (n > 0) {
+            const size_t k = (size_t)std::min<int64_t>((int64_t)n, kPiece - nIn % kPiece);
+            process(x, k);
+            fedIn += (int64_t)k; x += k; n -= k;
+            if (nIn % kPiece == 0) pieceDone();
+        }
+        if (sensor) tel.blocksOk = sdDec.frames();
+    }
+
+    void pieceDone() {
+        if (dem.resting) return;
+        if (sensor && sdDec.locked()) markGood();
+        const double since = (double)(nIn - std::max(lastGoodIn, wokeIn)) / rate;
+        if (lastGoodIn >= 0 && nIn - lastGoodIn <= kPiece) goodOff = dem.currentCfo();
+        dem.watch = since > kGiveUp / 2;
+        const bool ours = lastGoodIn >= 0 && std::fabs(dem.currentCfo() - goodOff) < kOurs;
+        if (since > kGiveUp && dem.gone >= 2) dem.giveUp(false);
+        else if (since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);
+    }
+
+    void flushKept() {
+        dem.flush(fedIn == (int64_t)dem.kept(), [this](float I, float Q) { handleSym(I, Q); });
+        if (sensor && !dem.resting) { tel.blocksOk = sdDec.frames(); if (sdDec.locked()) markGood(); }
+        worked.store(dem.worked, std::memory_order_relaxed);
     }
 
     void publish(bool force) {
@@ -737,10 +790,10 @@ struct Sd3Receiver::Impl {
             tel.snrDb = dem.snrDb;
             tel.carrierLock = dem.carrierLock;
             tel.constellation = dem.cons;
-            tel.state = (now - lastGood < 3) ? 3 : (tel.asmHits > 0 ? 2 : ((dem.acquired && dem.carrierLock > 0.15f) ? 1 : 0));
+            tel.state = (now - lastGood < 3) ? 3 : (dem.resting ? 0 : tel.asmHits > 0 ? 2 : ((dem.acquired && dem.carrierLock > 0.15f) ? 1 : 0));
             const bool lost = searchLock && now - lastGood > 6;
             if (lost) { searchLock = false; soft.clear(); def[0].reset(); }
-            if (!searchLock && tel.state < 2 && now - lastAcq > 3 && now - statStart > 3) { dem.reacquire(); lastAcq = now; }
+            if (!dem.canRest && !searchLock && tel.state < 2 && now - lastAcq > 3 && now - statStart > 3) { dem.reacquire(); lastAcq = now; }
         } else {
             int ds = 0;
             if (dvb) {
@@ -811,7 +864,7 @@ void Sd3Receiver::feed(const cf32* x, size_t n) {
         I.tel.frames.clear();
     }
     if (I.clearReq.exchange(false)) { { std::lock_guard<std::mutex> lk(I.s2Mu); I.initImages(); } if (I.gvar) I.gvarSoftPlanesReset(); if (I.sensor) I.sdDec.resetPicture(); }
-    I.process(x, n);
+    if (I.dem.canRest) I.processResting(x, n); else I.process(x, n);
     I.publish(false);
 }
 
@@ -823,6 +876,7 @@ bool Sd3Receiver::telemetry(Sd3Telemetry& out, uint64_t lastSeq) {
 }
 
 void Sd3Receiver::clearResults() { p_->clearReq.store(true); }
+uint64_t Sd3Receiver::demodulated() const { return p_->worked.load(); }
 void Sd3Receiver::setLink(int index) { p_->linkReq.store(index); }
 int Sd3Receiver::link() const { return p_->linkReq.load(); }
 void Sd3Receiver::setSaveDir(const std::string& dir) { std::lock_guard<std::mutex> lk(p_->dirMu); p_->saveDir = dir; }
@@ -832,6 +886,7 @@ void Sd3Receiver::setBlocking(bool b) { p_->blocking.store(b); if (p_->dvb) p_->
 
 void Sd3Receiver::flush() {
     if (p_->dvb) p_->dvb->flush();
+    if (p_->dem.canRest && p_->rate > 0) p_->flushKept();
     p_->publish(true);
 }
 
