@@ -69,6 +69,7 @@ struct Look {
     int gi = 1, m = 0;            // the guard interval and where a symbol starts (samples at 64/7 Msample/s after the window's start)
     float level = 0;              // correlation, 1 = no noise
     cf32 dir{1, 0};               // its phase: the carrier offset's fraction of a carrier
+    cf32 early{1, 0}, late{1, 0}; // the same over the first and over the last half of the symbols: how the carrier drifts (when found)
 };
 
 // Everything a reception leaves behind. A reset, another frequency or another rate assigns a new one, so nothing of the old one stays.
@@ -108,7 +109,9 @@ struct Reception {
     Look firstLook;               // a look that found one and waits for a second to agree
     bool havePending = false;
     int guardHold = 0;            // symbols from before the look that found the signal: they may be noise
-    cf32 guardMean{1, 0};         // mean phasor of the guard interval's correlation
+    double holdHz = 0;            // the carrier's drift per symbol, followed back over these and forward again to the look's middle ...
+    int holdDrift = 0;            // ... which is this many symbols ahead
+    cf32 guardMean{1, 0};         // mean phasor of the guard interval's correlation, less the phase of the carrier offset being taken out
     std::vector<cf32> guardProf;  // while the preamble is awaited: the correlation around the expected guard interval, summed over some symbols
     float guardProfE = 0; int guardProfN = 0;
     double clockAtL1 = 0;         // the clock error when the last preamble decoded
@@ -419,12 +422,32 @@ struct Dvbc2Receiver::Impl : Reception {
                 r.dir = h > 0 ? cf32((float)(topR / h), (float)(topI / h)) : cf32(1, 0);
             }
         }
+        if (r.found) { r.early = lookPhase(r, 0); r.late = lookPhase(r, kLookSymbols / 2); }
         return r;
     }
-    bool sameSignal(const Look& a, const Look& b) const {
+    // the phase at the peak over half the symbols of the look just made, from symbol `first` on
+    cf32 lookPhase(const Look& l, int first) const {
+        const int G = guardSamples(l.gi), Ns = symbolSamples(l.gi);
+        double pr = 0, pi = 0, mr = 0, mi = 0;
+        for (int j = first; j < first + kLookSymbols / 2; j++) {
+            const size_t at = (size_t)(j * Ns);
+            for (size_t n = at; n < at + (size_t)Ns; n++) { mr += cr[n]; mi += ci[n]; }
+            for (size_t n = at + (size_t)l.m; n < at + (size_t)(l.m + G); n++) { pr += cr[n]; pi += ci[n]; }
+        }
+        pr -= mr * G / Ns; pi -= mi * G / Ns;
+        const double h = std::hypot(pr, pi);
+        return h > 0 ? cf32((float)(pr / h), (float)(pi / h)) : cf32(1, 0);
+    }
+    // Two looks at one signal: the same timing, and the phase that the carrier's drift makes of the earlier one's. The drift is taken from the
+    // later look alone, the signal may have begun within the earlier one. turn: the phase per symbol, measured over both.
+    bool sameSignal(const Look& a, const Look& b, double& turn) const {
         if (!a.found || !b.found || a.gi != b.gi) return false;
-        const double d = ((double)b.at - (double)a.at) / ratio() + b.m - a.m;
-        return std::fabs(std::remainder(d, symbolSamples(a.gi))) <= guardSamples(a.gi) / 2 && (a.dir * std::conj(b.dir)).real() > 0.8f;
+        const double d = ((double)b.at - (double)a.at) / ratio() + b.m - a.m, half = kLookSymbols / 2, apart = d / symbolSamples(a.gi);
+        if (std::fabs(std::remainder(d, symbolSamples(a.gi))) > guardSamples(a.gi) / 2) return false;
+        const double t = std::arg(b.late * std::conj(b.early)) / half;
+        const double off = std::remainder(std::arg(b.early * std::conj(a.late)) - t * (apart - half), 2 * math::kPi);
+        turn = t + off / apart;
+        return std::cos(off) > 0.8;
     }
     // false: not enough input for the next look
     bool search() {
@@ -433,10 +456,11 @@ struct Dvbc2Receiver::Impl : Reception {
         if (end < lookAt + W) return false;
         const Look l = look(lookAt);
         consumed = (uint64_t)((double)l.at / ratio()); now = (double)consumed / kSampleRate;
-        if (havePending && sameSignal(firstLook, l)) { lockOn(l); return true; }
+        double turn = 0;
+        if (havePending && sameSignal(firstLook, l, turn)) { lockOn(l, turn); return true; }
         const bool second = std::exchange(havePending, false);
         if (l.found) {
-            if (!second && l.at >= rawPos + W && sameSignal(look(l.at - W), l)) { lockOn(l); return true; }
+            if (!second && l.at >= rawPos + W && sameSignal(look(l.at - W), l, turn)) { lockOn(l, turn); return true; }
             firstLook = l; havePending = true;
             lookAt = l.at + W;
             return true;
@@ -445,7 +469,7 @@ struct Dvbc2Receiver::Impl : Reception {
         lookAt = l.at + (uint64_t)(kLookEvery * (kFft + 64) * ratio());
         return true;
     }
-    void lockOn(const Look& l) {
+    void lockOn(const Look& l, double turn) {
         gi = l.gi; gs = guardSamples(gi); ns = symbolSamples(gi); dxv = dx(gi);
         // the look's timing carried back to the start of the kept input
         const double s = (double)(l.at - rawPos) / (ratio() * (1 + (useClock ? clockInt * 1e-6 : 0))) + l.m;
@@ -459,17 +483,20 @@ struct Dvbc2Receiver::Impl : Reception {
         bufPos = 0; consumed = (uint64_t)((double)rawPos / ratio());
         advance((size_t)std::lround(first));
         const double eps = -std::atan2(l.dir.imag(), l.dir.real()) / (2 * math::kPi);   // carriers
-        cfoHz = eps * kCarrierSpacingHz;
+        // that is the offset in the middle of the look; the first preamble may be the first symbol kept
+        holdDrift = guardHold + kLookSymbols / 2;
+        holdHz = -turn / (2 * math::kPi) * kCarrierSpacingHz;
+        cfoHz = eps * kCarrierSpacingHz - holdDrift * holdHz;
         ncoPhase = 0; slopeAcc = 0;
         dataEst = false;
-        guardMean = l.dir;
+        guardMean = cf32(1, 0);
         guardProfN = 0;
         preambleMiss = 0;
         havePending = false;
         state = Timing;
         prevPreambleLike = false;
         char b[160];
-        snprintf(b, sizeof b, "DVB-C2: symbol timing found, guard interval 1/%d, correlation %.2f, carrier offset %+.0f Hz", gi == 1 ? 64 : 128, l.level, cfoHz);
+        snprintf(b, sizeof b, "DVB-C2: symbol timing found, guard interval 1/%d, correlation %.2f, carrier offset %+.0f Hz", gi == 1 ? 64 : 128, l.level, eps * kCarrierSpacingHz);
         log(b);
         stage = "looking for the preamble";
     }
@@ -502,7 +529,8 @@ struct Dvbc2Receiver::Impl : Reception {
     cf32 watchGuard(size_t p, cf32* carrier = nullptr) {
         const cf32 ref = p >= (size_t)ns / 2 ? lagProduct(p - (size_t)ns / 2, gs) : cf32(0, 0), c = lagProduct(p, gs) - ref;
         const float h = std::abs(c);
-        guardMean += ((h > 0 ? c / h : cf32(0, 0)) - guardMean) * kGuardKeep;
+        const double w = 2 * math::kPi * cfoHz / kCarrierSpacingHz;   // (a drifting carrier turns the phasor, up to a revolution in 80 symbols)
+        guardMean += ((h > 0 ? c / h * cf32((float)std::cos(w), (float)std::sin(w)) : cf32(0, 0)) - guardMean) * kGuardKeep;
         if (carrier) *carrier = ref;
         return c;
     }
@@ -539,7 +567,9 @@ struct Dvbc2Receiver::Impl : Reception {
         }
         return h > kGuardSymbol * e;
     }
-    void skipSymbol() { advance((size_t)ns); pendingSecs += symbolSeconds(gi); preambleMiss++; }
+    void skipSymbol() { advance((size_t)ns); pendingSecs += symbolSeconds(gi); preambleMiss++; followDrift(); }
+    // from the start of the kept input to the look that found the signal the carrier is where the looks put it
+    void followDrift() { if (holdDrift > 0) { holdDrift--; cfoHz += holdHz; } }
 
     // ---------------------------------------------------------------- one OFDM symbol -> window bins (bin 0 = lowest frequency)
     size_t symStart = 0;          // where the last symbol was taken from (for re-centring the window at a preamble)
@@ -1143,6 +1173,7 @@ struct Dvbc2Receiver::Impl : Reception {
                     }
                 }
                 prevPreambleLike = pre;
+                followDrift();
                 if (++preambleMiss > 3 * (kDataSymbols + 8)) { log("DVB-C2: no preamble found in three frames: searching again"); state = Search; preambleMiss = 0; haveKBase = false; }
                 continue;
             }

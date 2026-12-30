@@ -146,6 +146,26 @@ static void testStart() {
     }
 }
 
+// ---------------------------------------------------------------- a carrier that drifts, on the air at once and after noise
+static void testDrift(const Signal& s) {
+    const size_t length = (size_t)(0.25 * kRate);
+    for (double drift : {35e3, 60e3, -60e3}) for (size_t start : {(size_t)0, (size_t)(0.12 * kRate)}) {
+        std::vector<cf32> x = white(start, 9, 0.03f);
+        for (size_t i = 0; i < length; i++) {
+            const double t = (double)i / kRate, a = kPi2 * std::fmod(0.5 * drift * t * t, 1.0);
+            x.push_back(s.x[i] * cf32((float)std::cos(a), (float)std::sin(a)));
+        }
+        Rx r;
+        r.feed(x);
+        const Dvbc2Telemetry t = r.now();
+        const std::vector<uint32_t> n = r.numbers(1);
+        const double first = n.empty() ? 1e9 : 1e3 * n.front() / s.packetRate, last = n.empty() ? 0 : 1e3 * n.back() / s.packetRate;
+        printf("drift of %.0f kHz/s, start after %.0f ms: %zu packets, %.1f .. %.1f ms, %.0f Hz\n", drift / 1e3, 1e3 * (double)start / kRate, n.size(), first, last, t.cfoHz);
+        CHECK(t.state == 4 && t.syncLosses == 0, "drift %.0f start %zu: state %d, %llu losses", drift, start, t.state, (unsigned long long)t.syncLosses);
+        CHECK(first < 1 && last > 230 && n.size() == n.back() - n.front() + 1, "drift %.0f start %zu: %zu packets, %.1f .. %.1f ms", drift, start, n.size(), first, last);
+    }
+}
+
 // ---------------------------------------------------------------- a fade of 50 ms
 static void testFade(const Signal& s) {
     const size_t at = (size_t)(0.06 * kRate), len = (size_t)(0.05 * kRate);
@@ -308,6 +328,7 @@ int main() {
     const Signal s = makeSignal(1, 0.4);
     testNoise();
     testStart();
+    testDrift(s);
     testFade(s);
     testRestart(s);
     testBlocks(s);
