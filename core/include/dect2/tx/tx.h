@@ -298,7 +298,9 @@ public:
 
     // Opens the radio and starts sending. False with err in plain words (the driver's own text for a refusal) and nothing sent.
     bool start(std::unique_ptr<TxSink> sink, const TxRequest& r, const TxRateLimits& lim, std::string& err);
-    void stop();                       // stops sending and closes the radio; no sample goes out after it returns. Safe to call twice.
+    // Stops sending and closes the radio; no sample goes out after it returns. Safe to call twice. offAir is called as soon as the radio is closed (an
+    // external PTT is released there), before anything that may still take a while, such as the DPD observation receiver.
+    void stop(const std::function<void()>& offAir = {});
     bool running() const { return running_; }   // sending now (false once a one-pass transmission has ended or the radio failed)
     // Unmodulated carrier at DC, independent of the payload. While on, generate() is CW of amplitude 1.0. Not persisted. Stop still applies.
     void setCarrierTune(bool on);
@@ -312,6 +314,7 @@ public:
     void dpdSetBypass(bool on);
     void dpdTrainNow();
     void dpdReset();
+    void dpdDriveChanged();                            // retune() calls it when the gain moves
     bool dpdMonitor(dpd::Monitor& out) const;                          // the last measured window (tx_dpd.h), false when there is none
     bool dpdRecent(std::vector<cf32>& x, std::vector<cf32>& v, size_t n) const;   // the newest n samples before and after the predistorter
     struct Stats { uint64_t samples = 0; uint64_t underruns = 0; double seconds = 0; double rateHz = 0; bool failed = false; bool finished = false; bool carrierTune = false; float audioPeak = 0;

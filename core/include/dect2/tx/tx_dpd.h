@@ -68,7 +68,7 @@ struct Config {
     bool bypass = false;                // send the signal unchanged (the coefficients and the training stay as they are)
     double burstIntervalSec = 20;       // Burst: seconds between captures (thermal drift tracking without a busy CPU)
     double pauseSec = 0.5;              // Continuous: rest between captures
-    double captureSec = 0.06;           // length of one observation capture; 0.04 to 0.1 s is plenty
+    double captureSec = 0.06;           // length of one observation capture; 0.04 to 0.1 s is plenty. Shortened by start() at rates where it would not fit the buffers
     double historySec = 0;              // reference history kept to find the delay; 0 = the transmit queue's length plus 0.6 s
     double lambda = 0.9;                // memory of earlier captures in the normal equations (0: each capture alone); the forgetting factor of Rls
     double lmsStep = 0.5;               // normalised step of Lms (0 to 2)
@@ -80,7 +80,7 @@ struct Config {
     double minCorrelation = 0.85;       // a capture whose aligned correlation is lower is discarded
     double maxExpansionDb = 6;          // a coefficient set that raises the gain of any amplitude up to the signal peak by more than this is discarded
     double rollbackDb = 1.5;            // measured error worse than the best seen by this much: back to the best set
-    size_t maxHistoryBytes = 128u << 20;   // memory for the reference history (shortens it at very high transmit rates)
+    size_t maxHistoryBytes = 128u << 20;   // memory for the reference history: at very high transmit rates it (and the capture) is shortened to this, but never below what spans the transmit queue
     size_t maxTrainSamples = 262144;    // samples of one capture used for the fit (at the transmit rate)
 };
 
@@ -124,8 +124,11 @@ public:
     Predistorter();
     void configure(const Model& m);                        // identity coefficients, state cleared. Not for use while process() runs.
     const Model& model() const { return model_; }
-    void setCoefficients(const std::vector<std::complex<float>>& w);   // size model().terms(), index = orderIndex * memory + delay
+    // size model().terms(), index = orderIndex * memory + delay. trainedPeak: the largest amplitude the coefficients were fitted on. Above it nothing is
+    // extrapolated: the gain stays what it is at that amplitude, and the output never exceeds full scale.
+    void setCoefficients(const std::vector<std::complex<float>>& w, float trainedPeak = 1.f);
     std::vector<std::complex<float>> coefficients() const;
+    float trainedPeak() const;
     bool isIdentity() const;
     void setBypass(bool on);                               // a 512-sample cross-fade, so that switching does not click
     bool bypass() const { return bypassWanted_.load(); }
@@ -135,7 +138,8 @@ private:
     using cf = std::complex<float>;
     Model model_;
     mutable std::mutex mu_;
-    std::shared_ptr<const std::vector<cf>> w_;
+    struct Set { std::vector<cf> w; float peak = 1.f; };
+    std::shared_ptr<const Set> set_;
     std::vector<cf> dl_;                                   // delay lines of the basis values, [order][memory] circular
     size_t pos_ = 0;
     std::atomic<bool> bypassWanted_{false};
@@ -191,6 +195,7 @@ struct PassResult {
     double shoulderDb = 0, shoulderCleanDb = 0;
     bool shoulderValid = false;
     size_t trainSamples = 0;
+    float trainPeak = 0;                      // the largest amplitude of the fit's input: beyond it w says nothing
 };
 
 // Keeps the state of Rls / Lms / the accumulated normal equations between passes
@@ -272,7 +277,10 @@ public:
     void freeze(bool on) { setAdapt(on ? Adapt::Frozen : lastActive_.load()); }
     void trainNow();                                       // one capture now, whatever the adaptation setting
     void resetCoefficients();                              // back to the identity
-    void loadCoefficients(const std::vector<std::complex<float>>& w);
+    void loadCoefficients(const std::vector<std::complex<float>>& w, float trainedPeak = 1.f);
+    // The drive of the amplifier changed (gain, amplifier stage): what was measured before says nothing about it. The running pass is thrown away, its
+    // statistics, the best error and the "without DPD" measurement are forgotten, and a new training starts; the coefficients stay until it has a result.
+    void driveChanged();
     std::vector<std::complex<float>> coefficients() const { return pd_.coefficients(); }
     Stats stats() const;
     const Config& config() const { return cfg_; }
@@ -283,6 +291,8 @@ public:
 private:
     void loop();
     void doPass();
+    void wake();
+    void takeRestart();                                    // training thread: forgets the statistics when restart_ is set
     void note(const std::string& s);
     void setState(const char* s);
 
@@ -302,6 +312,8 @@ private:
 
     std::thread th_;
     std::atomic<bool> running_{false}, stop_{false}, trainReq_{false}, forcedPass_{false};
+    // Set under stMu_ by whoever changes the coefficients or the drive; the training thread owns id_ and best_ and drops them itself (takeRestart).
+    std::atomic<bool> restart_{false}, settle_{false};
     std::atomic<Adapt> adapt_{Adapt::Burst}, lastActive_{Adapt::Burst};
     std::mutex cvMu_;
     std::condition_variable cv_;
@@ -310,7 +322,8 @@ private:
     Stats st_;
     Monitor mon_;
     std::chrono::steady_clock::time_point monAt_{};
-    std::vector<std::complex<float>> best_;
+    std::vector<std::complex<float>> best_;                // (this and the next three: the training thread's, once it runs)
+    float bestPeak_ = 1.f;
     double bestErr_ = 1e9;
     bool firstDone_ = false;
 };

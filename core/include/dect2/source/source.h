@@ -269,6 +269,7 @@ public:
     virtual bool sendsPackets() const { return false; }
     virtual void setPacketSink(std::function<void(const uint8_t*, size_t, double)>) {}
     virtual bool tvChip(TvChipStatus&) const { return false; }
+    virtual uint64_t driverOverflows() const { return 0; }   // times the driver said it lost samples: a gap in the stream that the ring does not see
 };
 
 // ---- transmit ---------------------------------------------------------------------------------------------------------------------------

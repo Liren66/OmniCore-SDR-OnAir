@@ -45,7 +45,7 @@ public:
     }
     double sampleRate() const override { return src_ ? src_->sampleRate() : 0; }
     std::string name() const override { return s_.device.name.empty() ? "observation radio" : s_.device.name; }
-    uint64_t overflows() const override { return 0; }   // the ring counts what it dropped; the engine rejects such a capture
+    uint64_t overflows() const override { return src_ ? src_->driverOverflows() : 0; }   // (what the ring dropped, the ring counts)
 private:
     ObsSetup s_; TxTune tx_;
     std::unique_ptr<IqSource> src_;

@@ -1783,15 +1783,15 @@ bool TxSession::retune(const TxTune& t, std::string& err) {
         char b[160];
         snprintf(b, sizeof b, "retuned: %s, gain %.1f dB", mhzText(t.centerHz).c_str(), t.gainDb);
         lk.unlock();
-        const bool gainMoved = std::fabs(t.gainDb - req_.tune.gainDb) > 0.05 || t.ampOn != req_.tune.ampOn;
+        const bool gainMoved = std::fabs(t.gainDb - req_.tune.gainDb) > 0.05 || t.ampOn != req_.tune.ampOn || t.radio != req_.tune.radio;   // (radio: gain stages and amplifier switches of the driver)
         req_.tune = t;
         note(b);
-        if (gainMoved && dpdRunning()) { dpdTrainNow(); note("DPD: the drive level changed, training again"); }
+        if (gainMoved && dpdRunning()) { dpdDriveChanged(); note("DPD: the drive level changed, training again"); }
     }
     return rtOk_;
 }
 
-void TxSession::stop() {
+void TxSession::stop(const std::function<void()>& offAir) {
     std::lock_guard<std::mutex> ctl(ctl_);
     if (!started_) { sink_.reset(); return; }
     {
@@ -1803,12 +1803,18 @@ void TxSession::stop() {
     rtCv_.notify_all();
     if (gen_t_.joinable()) gen_t_.join();
     if (send_t_.joinable()) send_t_.join();
-    {   // the generator has ended, so nothing calls the predistorter any more
-        std::lock_guard<std::mutex> lk(dpdMu_);
-        if (dpd_) { dpd_->stop(); dpdLast_ = dpd_->stats(); dpd_.reset(); }
-    }
     const bool wasRunning = running_.exchange(false);
     closeSink();     // no sample goes out after this
+    if (offAir) offAir();
+    // Only now the DPD observation: its receiver may take long to stop, and nothing may be on the air while it does. The generator has ended, so nothing
+    // calls the predistorter any more; sink_ still exists (the observation may be its receive side).
+    std::unique_ptr<dpd::Engine> eng;
+    { std::lock_guard<std::mutex> lk(dpdMu_); eng = std::move(dpd_); }
+    if (eng) {
+        eng->stop();
+        std::lock_guard<std::mutex> lk(dpdMu_);
+        dpdLast_ = eng->stats();
+    }
     if (wasRunning && !failed_) {
         char b[160];
         snprintf(b, sizeof b, "transmission stopped: %.1f s sent, %llu gap(s) of silence", rate_ > 0 ? (double)sent_ / rate_ : 0.0, (unsigned long long)under_.load());
@@ -1839,6 +1845,7 @@ void TxSession::dpdSetBypass(bool on) { std::lock_guard<std::mutex> lk(dpdMu_); 
 void TxSession::dpdTrainNow() { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->trainNow(); }
 bool TxSession::dpdMonitor(dpd::Monitor& out) const { std::lock_guard<std::mutex> lk(dpdMu_); return dpd_ && dpd_->monitor(out); }
 bool TxSession::dpdRecent(std::vector<cf32>& x, std::vector<cf32>& v, size_t n) const { std::lock_guard<std::mutex> lk(dpdMu_); return dpd_ && dpd_->copyRecent(x, v, n); }
+void TxSession::dpdDriveChanged() { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->driveChanged(); }
 void TxSession::dpdReset() { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->resetCoefficients(); }
 
 void TxSession::tapWrite(const cf32* x, size_t n) {

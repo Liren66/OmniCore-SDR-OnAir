@@ -250,8 +250,9 @@ bool cholSolve(std::vector<cd> A, const std::vector<cd>& b, std::vector<cd>& x, 
 }
 
 // the odd-order basis of one sample: s * |s|^(k-1)
-inline void basisOf(cf s, const std::vector<int>& orders, cf* out) {
-    const float a2 = s.real() * s.real() + s.imag() * s.imag();
+// maxA2: the envelope power the nonlinear terms are held at (Predistorter: the trained peak), so that beyond it the gain is constant
+inline void basisOf(cf s, const std::vector<int>& orders, cf* out, float maxA2 = INFINITY) {
+    const float a2 = std::min(maxA2, s.real() * s.real() + s.imag() * s.imag());
     float p = 1.f;
     int j = 0;
     for (size_t ki = 0; ki < orders.size(); ki++) {
@@ -518,25 +519,30 @@ Predistorter::Predistorter() { configure(Model{}); }
 void Predistorter::configure(const Model& m) {
     std::lock_guard<std::mutex> lk(mu_);
     model_ = m;
-    w_ = std::make_shared<const std::vector<cf>>(identityCoeffs(m));
+    set_ = std::make_shared<const Set>(Set{identityCoeffs(m), 1.f});
     dl_.assign(m.terms(), cf(0.f, 0.f));
     mix_ = bypassWanted_.load() ? 0.f : 1.f;
 }
 
-void Predistorter::setCoefficients(const std::vector<cf>& w) {
+void Predistorter::setCoefficients(const std::vector<cf>& w, float trainedPeak) {
     std::lock_guard<std::mutex> lk(mu_);
     if (w.size() != model_.terms()) return;
-    w_ = std::make_shared<const std::vector<cf>>(w);
+    set_ = std::make_shared<const Set>(Set{w, std::max(0.f, std::min(1.f, trainedPeak))});
+}
+
+float Predistorter::trainedPeak() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return set_->peak;
 }
 
 std::vector<cf> Predistorter::coefficients() const {
     std::lock_guard<std::mutex> lk(mu_);
-    return *w_;
+    return set_->w;
 }
 
 bool Predistorter::isIdentity() const {
     std::lock_guard<std::mutex> lk(mu_);
-    const auto& w = *w_;
+    const auto& w = set_->w;
     for (size_t i = 0; i < w.size(); i++) if (w[i] != (i == 0 ? cf(1.f, 0.f) : cf(0.f, 0.f))) return false;
     return true;
 }
@@ -549,29 +555,31 @@ void Predistorter::reset() {
 }
 
 void Predistorter::process(const cf* in, cf* out, size_t n) {
-    std::shared_ptr<const std::vector<cf>> w;
+    std::shared_ptr<const Set> set;
     {
         std::lock_guard<std::mutex> lk(mu_);
-        w = w_;
+        set = set_;
     }
+    const float maxA2 = set->peak * set->peak;
     const size_t K = model_.orders.size(), M = (size_t)model_.memory;
     const float target = bypassWanted_.load() ? 0.f : 1.f;
     constexpr float kStep = 1.f / 512.f;
     cf bk[8];
     for (size_t i = 0; i < n; i++) {
         const cf s = in[i];
-        basisOf(s, model_.orders, bk);
+        basisOf(s, model_.orders, bk, maxA2);
         float accr = 0, acci = 0;
         for (size_t ki = 0; ki < K; ki++) {
             cf* line = &dl_[ki * M];
             for (size_t m = M - 1; m > 0; m--) line[m] = line[m - 1];
             line[0] = bk[ki];
-            const cf* wk = &(*w)[ki * M];
+            const cf* wk = &set->w[ki * M];
             for (size_t m = 0; m < M; m++) {
                 accr += wk[m].real() * line[m].real() - wk[m].imag() * line[m].imag();
                 acci += wk[m].real() * line[m].imag() + wk[m].imag() * line[m].real();
             }
         }
+        if (const float p = accr * accr + acci * acci; p > 1.f) { const float g = 1.f / std::sqrt(p); accr *= g; acci *= g; }   // never above full scale
         if (mix_ < target) mix_ = std::min(target, mix_ + kStep);
         else if (mix_ > target) mix_ = std::max(target, mix_ - kStep);
         if (mix_ >= 1.f) out[i] = cf(accr, acci);
@@ -785,6 +793,9 @@ PassResult runPass(const PassInput& in, const Config& cfg, Identifier& id) {
         yg[j] = itY.at(yn.data(), ((double)n - a) / b);
         tg[j] = in.v[n];
     }
+    float pk = 0;
+    for (const cf& s : yg) pk = std::max(pk, std::norm(s));
+    r.trainPeak = std::sqrt(pk);
     double lpCut = 0;
     int decim = 1;
     if (Frx < Ftx * 0.999) { lpCut = 0.9 * Frx / Ftx; decim = std::max(1, (int)std::floor(1.0 / (1.15 * lpCut))); }
@@ -841,15 +852,16 @@ bool Engine::start(const Config& cfg, double txRateHz, double queueSec, std::uni
     pd_.setBypass(cfg_.bypass);
     id_ = std::make_unique<Identifier>(cfg_.model, cfg_);
     best_ = identityCoeffs(cfg_.model);
+    bestPeak_ = 1.f;
     bestErr_ = 1e9;
     firstDone_ = false;
-    double histSec = cfg_.historySec > 0 ? cfg_.historySec : queueSec + 0.6;
-    histSec += cfg_.captureSec;
-    size_t cap = (size_t)(histSec * txRate_);
+    // No sample rate is refused: a faster one gets a shorter capture and history. The history always spans the transmit queue, some radio latency and the
+    // capture (a shorter one could never contain the samples that are being observed), even when that takes more than maxHistoryBytes.
+    constexpr size_t kMaxCapture = 1u << 20;   // samples; half of the observation ring
     const size_t maxCap = cfg_.maxHistoryBytes / (2 * sizeof(cf));
-    if (cap > maxCap) cap = maxCap;
-    const size_t need = (size_t)((cfg_.captureSec + 0.25) * txRate_);
-    if (cap < need) { err = "DPD: the reference history would be shorter than the capture (raise the history memory or lower the transmit rate)"; return false; }
+    size_t cap = (size_t)(((cfg_.historySec > 0 ? cfg_.historySec : queueSec + 0.6) + cfg_.captureSec) * txRate_);
+    if (cap > maxCap) { cap = maxCap; cfg_.captureSec = std::min(cfg_.captureSec, (double)kMaxCapture / txRate_); }
+    cap = std::max(cap, (size_t)((std::max(0.25, queueSec + 0.15) + cfg_.captureSec) * txRate_));
     {
         std::lock_guard<std::mutex> lk(histMu_);
         histCap_ = cap;
@@ -862,7 +874,7 @@ bool Engine::start(const Config& cfg, double txRateHz, double queueSec, std::uni
     if (!obs_->start(*ring_, err)) { err = "DPD observation: " + err; obs_.reset(); ring_.reset(); return false; }
     obsRate_ = obs_->sampleRate();
     if (!(obsRate_ > 0)) { err = "DPD observation: the receiver reports no sample rate"; obs_->stop(); obs_.reset(); ring_.reset(); return false; }
-    if ((size_t)(cfg_.captureSec * obsRate_) > (1u << 20)) { err = "DPD: the capture is longer than the observation buffer"; obs_->stop(); obs_.reset(); ring_.reset(); return false; }
+    cfg_.captureSec = std::min(cfg_.captureSec, (double)kMaxCapture / obsRate_);
     {
         std::lock_guard<std::mutex> lk(stMu_);
         st_ = Stats();
@@ -882,6 +894,8 @@ bool Engine::start(const Config& cfg, double txRateHz, double queueSec, std::uni
     lastActive_ = cfg_.adapt == Adapt::Frozen ? Adapt::Burst : cfg_.adapt;
     stop_ = false;
     trainReq_ = false;
+    restart_ = false;
+    settle_ = false;
     running_ = true;
     th_ = namedThread("onair-dpd", [this] { loop(); });
     return true;
@@ -890,15 +904,38 @@ bool Engine::start(const Config& cfg, double txRateHz, double queueSec, std::uni
 void Engine::stop() {
     if (!running_.exchange(false) && !th_.joinable()) return;
     stop_ = true;
-    cv_.notify_all();
+    wake();
     if (th_.joinable()) th_.join();
     feedObs_ = nullptr;
-    if (obs_) obs_->stop();
-    obs_.reset();
-    ring_.reset();
-    std::lock_guard<std::mutex> lk(stMu_);
-    st_.running = false;
-    st_.state = "stopped";
+    // A driver can hang in its stop (a radio that was unplugged): the receiver and the ring it writes into are let go of on a thread of their own, which
+    // is waited for one second and then left to finish by itself.
+    struct Leaving { std::mutex mu; std::condition_variable cv; bool done = false; std::unique_ptr<Observer> obs; std::unique_ptr<IqRing> ring; };
+    auto l = std::make_shared<Leaving>();
+    {
+        std::lock_guard<std::mutex> lk(stMu_);
+        if (obs_) st_.obsOverflows = obs_->overflows();
+        l->obs = std::move(obs_);
+        l->ring = std::move(ring_);
+        st_.running = false;
+        st_.state = "stopped";
+    }
+    if (!l->obs) return;
+    namedThread("onair-dpdstop", [l] {
+        l->obs->stop();
+        l->obs.reset();
+        l->ring.reset();
+        std::lock_guard<std::mutex> lk(l->mu);
+        l->done = true;
+        l->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> lk(l->mu);
+    if (!l->cv.wait_for(lk, std::chrono::seconds(1), [&] { return l->done; })) note("the observation receiver did not stop in time and is left to finish by itself");
+}
+
+// The training thread looks at the flags with cvMu_ held, so a flag set before this is never missed
+void Engine::wake() {
+    { std::lock_guard<std::mutex> lk(cvMu_); }
+    cv_.notify_all();
 }
 
 void Engine::process(const cf* x, cf* v, size_t n) {
@@ -923,22 +960,37 @@ void Engine::setAdapt(Adapt a) {
     adapt_ = a;
     if (a != Adapt::Frozen) lastActive_ = a;
     { std::lock_guard<std::mutex> lk(stMu_); st_.adapt = a; }
-    cv_.notify_all();
+    wake();
 }
 void Engine::setBypass(bool on) { pd_.setBypass(on); std::lock_guard<std::mutex> lk(stMu_); st_.bypass = on; }
-void Engine::trainNow() { trainReq_ = true; cv_.notify_all(); }
-void Engine::resetCoefficients() {
-    pd_.setCoefficients(identityCoeffs(cfg_.model));
-    if (id_) { id_->reset(); }
-    best_ = identityCoeffs(cfg_.model);
-    bestErr_ = 1e9;
-}
-void Engine::loadCoefficients(const std::vector<cf>& w) {
+void Engine::trainNow() { trainReq_ = true; wake(); }
+void Engine::resetCoefficients() { loadCoefficients(identityCoeffs(cfg_.model)); }
+void Engine::loadCoefficients(const std::vector<cf>& w, float trainedPeak) {
     if (w.size() != cfg_.model.terms()) return;
-    pd_.setCoefficients(w);
-    if (id_) id_->setCurrent(w);
-    best_ = w;
+    std::lock_guard<std::mutex> lk(stMu_);   // with the flag: a pass that is ending either sees both or was before both
+    pd_.setCoefficients(w, trainedPeak);
+    restart_ = true;
+}
+void Engine::driveChanged() {
+    {
+        std::lock_guard<std::mutex> lk(stMu_);
+        restart_ = true;
+        settle_ = true;
+        st_.bestErrDb = 0;
+        st_.baseValid = false;
+        mon_.baseValid = false;
+        mon_.yBase.clear();
+    }
+    trainNow();
+}
+void Engine::takeRestart() {
+    std::lock_guard<std::mutex> lk(stMu_);
+    if (!restart_.exchange(false)) return;
+    best_ = pd_.coefficients();
+    bestPeak_ = pd_.trainedPeak();
     bestErr_ = 1e9;
+    id_->reset();
+    id_->setCurrent(best_);
 }
 
 Stats Engine::stats() const {
@@ -946,7 +998,7 @@ Stats Engine::stats() const {
     Stats s = st_;
     s.bypass = pd_.bypass();
     s.active = running_.load() && !s.bypass && !pd_.isIdentity();
-    s.obsOverflows = obs_ ? obs_->overflows() : 0;
+    if (obs_) s.obsOverflows = obs_->overflows();
     return s;
 }
 
@@ -966,6 +1018,13 @@ void Engine::loop() {
         }
         trainReq_ = false;
         forcedPass_ = forced;
+        if (settle_.exchange(false)) {   // the drive just changed: samples from before it are still on their way through the receiver
+            std::unique_lock<std::mutex> lk(cvMu_);
+            cv_.wait_for(lk, std::chrono::milliseconds(300), [&] { return stop_.load() || settle_.load(); });
+            if (settle_) continue;       // it changed again (and asked for training again)
+            if (stop_) break;
+        }
+        takeRestart();
         uint64_t have;
         { std::lock_guard<std::mutex> lk(histMu_); have = written_; }
         if (have < (uint64_t)((cfg_.captureSec + 0.3) * txRate_)) { next = clk::now() + std::chrono::milliseconds(300); continue; }
@@ -982,23 +1041,23 @@ void Engine::doPass() {
     { std::lock_guard<std::mutex> lk(stMu_); st_.passes++; }
     // 1. observation
     ring_->clear();
-    const uint64_t d0 = ring_->dropped();
+    const uint64_t d0 = ring_->dropped(), o0 = obs_->overflows();
     const size_t need = (size_t)(cfg_.captureSec * obsRate_);
     std::vector<cf> y(need);
     size_t got = 0;
     const auto deadline = clk::now() + std::chrono::milliseconds((int64_t)((cfg_.captureSec + 2.0) * 1000.0));
-    while (got < need && !stop_ && clk::now() < deadline) {
+    while (got < need && !stop_ && !restart_ && clk::now() < deadline) {
         ring_->waitData(1, std::chrono::microseconds(20000));
         got += ring_->read(y.data() + got, need - got);
     }
-    if (stop_) return;
+    if (stop_ || restart_) return;   // (restart: the coefficients or the drive changed; what was captured no longer counts)
     if (got < need) {
         std::lock_guard<std::mutex> lk(stMu_);
         st_.rejected++;
         st_.lastNote = "the observation receiver delivered no samples (is it running and connected?)";
         return;
     }
-    if (ring_->dropped() != d0) {
+    if (ring_->dropped() != d0 || obs_->overflows() != o0) {   // lost between the ring and here, or in the radio's driver
         std::lock_guard<std::mutex> lk(stMu_);
         st_.rejected++; st_.droppedCaptures++;
         st_.lastNote = "the capture had a gap (the observation samples were not taken fast enough); skipped";
@@ -1048,9 +1107,11 @@ void Engine::doPass() {
     in.refStart = endIdx - hx.size();
     setState("fitting");
     const std::vector<cf> active = pd_.coefficients();
+    const float activePeak = pd_.trainedPeak();
     const bool wasIdentity = pd_.isIdentity() || pd_.bypass();
     PassResult res = runPass(in, cfg_, *id_);
     std::lock_guard<std::mutex> lk(stMu_);
+    if (restart_) { st_.lastNote = "the drive level or the coefficients changed during the training: it starts again"; return; }
     if (!res.al.ok) {
         st_.rejected++;
         st_.lastNote = res.why;
@@ -1080,9 +1141,9 @@ void Engine::doPass() {
     // the error measured now belongs to the coefficients that were active during the capture
     const bool bypassed = pd_.bypass();
     if (!bypassed) {
-        if (bestErr_ >= 1e8 || al.errDb < bestErr_) { best_ = active; bestErr_ = al.errDb; }
+        if (bestErr_ >= 1e8 || al.errDb < bestErr_) { best_ = active; bestPeak_ = activePeak; bestErr_ = al.errDb; }
         else if (al.errDb > bestErr_ + cfg_.rollbackDb && !wasIdentity) {
-            pd_.setCoefficients(best_);
+            pd_.setCoefficients(best_, bestPeak_);
             id_->setCurrent(best_);
             id_->reset();
             id_->setCurrent(best_);
@@ -1106,18 +1167,8 @@ void Engine::doPass() {
     std::vector<cf> wn = res.w;
     const double beta = std::max(0.0, std::min(1.0, cfg_.blend));
     if (beta < 1.0) for (size_t i = 0; i < wn.size(); i++) wn[i] = (float)(1.0 - beta) * active[i] + (float)beta * wn[i];
-    // amplitudes the signal really uses: its 99.9th percentile (a rare peak must not decide), and never beyond the soft limiter's 0.9
-    double peak = 0;
-    {
-        std::vector<float> am;
-        am.reserve(hx.size() / 4 + 1);
-        for (size_t i = 0; i < hx.size(); i += 4) am.push_back(std::abs(hx[i]));
-        if (!am.empty()) {
-            const size_t k = std::min(am.size() - 1, (size_t)((double)am.size() * 0.999));
-            std::nth_element(am.begin(), am.begin() + (long)k, am.end());
-            peak = std::min(0.9, (double)am[k]);
-        }
-    }
+    // over every amplitude the fit has seen, up to the largest one: the predistorter holds its gain beyond that (Predistorter::setCoefficients)
+    const double peak = std::min(1.0, (double)res.trainPeak);
     const size_t M = (size_t)cfg_.model.memory;
     double worst = 0;
     for (int s = 1; s <= 64; s++) {
@@ -1137,7 +1188,7 @@ void Engine::doPass() {
         st_.lastNote = b;
         return;
     }
-    pd_.setCoefficients(wn);
+    pd_.setCoefficients(wn, (float)peak);
     id_->setCurrent(wn);
     st_.accepted++;
     char b[200];

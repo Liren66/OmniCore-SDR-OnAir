@@ -637,6 +637,7 @@ public:
     double sampleRate() const override { return rate_; }
     bool realtimeHardware() const override { return true; }
     std::string statusNote() const override { return soapylogic::streamStatus(overflows_, 0, 0); }
+    uint64_t driverOverflows() const override { return overflows_.load(); }
 
 private:
     void close() {
@@ -912,6 +913,14 @@ public:
             const auto ranges = dev_->getSampleRateRange(SOAPY_SDR_RX, (size_t)ch_);
             dev_->setSampleRate(SOAPY_SDR_RX, (size_t)ch_, ranges.empty() ? want : rateAtLeast(ranges, want));
             obsRate_ = dev_->getSampleRate(SOAPY_SDR_RX, (size_t)ch_);
+            // one clock for both sides on some radios: the receive rate must not have moved the transmitter
+            if (const double now = dev_->getSampleRate(SOAPY_SDR_TX, (size_t)ch_); std::fabs(now - rate_) > 1e-6 * rate_) {
+                try { dev_->setSampleRate(SOAPY_SDR_TX, (size_t)ch_, rate_); } catch (...) {}
+                char b[240];
+                snprintf(b, sizeof b, "this radio has one sample clock for transmit and receive: observing at %.3f Msps moved the transmit rate from %.3f to %.3f Msps. Set the observation rate to the transmit rate, or use a second radio", obsRate_ / 1e6, rate_ / 1e6, now / 1e6);
+                err = b;
+                return false;
+            }
             dev_->setFrequency(SOAPY_SDR_RX, (size_t)ch_, txRadioHz(tx) + offsetHz);
             try { dev_->setGainMode(SOAPY_SDR_RX, (size_t)ch_, false); } catch (...) {}
             try { dev_->setGain(SOAPY_SDR_RX, (size_t)ch_, gainDb); } catch (...) {}
@@ -924,34 +933,50 @@ public:
             return false;
         }
         actualRate = obsRate_;
-        obsStop_ = false;
-        obsOverflow_ = 0;
-        obsThread_ = std::thread([this, &ring] {
+        auto run = std::make_shared<ObsRun>();
+        run->ring = &ring;
+        obsRun_ = run;
+        std::thread([run, dev = dev_, st = obsStream_] {   // detached: closeObservation() waits for `done`, but not for ever
             std::vector<cf32> buf(16384);
-            while (!obsStop_) {
+            while (!run->stop) {
                 void* b[1] = {buf.data()};
                 int flags = 0;
                 long long ts = 0;
                 int ret = 0;
-                try { ret = dev_->readStream(obsStream_, b, buf.size(), flags, ts, 100000); } catch (...) { break; }
-                if (ret > 0) ring.write(buf.data(), (size_t)ret);
-                else if (ret == SOAPY_SDR_OVERFLOW) obsOverflow_++;
+                try { ret = dev->readStream(st, b, buf.size(), flags, ts, 100000); } catch (...) { break; }
+                if (ret > 0) {
+                    std::lock_guard<std::mutex> lk(run->mu);
+                    if (!run->ring) break;
+                    run->ring->write(buf.data(), (size_t)ret);
+                } else if (ret == SOAPY_SDR_OVERFLOW) run->overflows++;
                 else if (ret == SOAPY_SDR_TIMEOUT) continue;
                 else if (ret < 0) break;
             }
-        });
+            std::lock_guard<std::mutex> lk(run->mu);
+            run->done = true;
+            run->cv.notify_all();
+        }).detach();
         return true;
     }
     void closeObservation() override {
-        obsStop_ = true;
-        if (obsThread_.joinable()) obsThread_.join();
-        if (dev_ && obsStream_) {
-            try { dev_->deactivateStream(obsStream_); } catch (...) {}
-            try { dev_->closeStream(obsStream_); } catch (...) {}
+        if (obsRun_) {
+            std::unique_lock<std::mutex> lk(obsRun_->mu);
+            obsRun_->stop = true;
+            const bool done = obsRun_->cv.wait_for(lk, std::chrono::seconds(1), [&] { return obsRun_->done; });
+            obsRun_->ring = nullptr;   // the ring's owner may go now
+            if (!done) {               // the driver hangs in a read: its thread still uses the device, which is therefore left open for it
+                obsStream_ = nullptr;
+                deviceStuck_ = true;
+            }
         }
-        obsStream_ = nullptr;
+        obsRun_.reset();
+        releaseStream(dev_, obsStream_);
     }
-    uint64_t observationOverflows() const override { return obsOverflow_.load(); }
+    uint64_t observationOverflows() const override { return obsRun_ ? obsRun_->overflows.load() : 0; }
+    bool fullDuplex() const override {
+        if (!dev_) return false;
+        try { return dev_->getFullDuplex(SOAPY_SDR_TX, (size_t)ch_); } catch (...) { return false; }
+    }
 
     void close() override { shut(); }
     double sampleRate() const override { return rate_; }
@@ -1038,7 +1063,6 @@ private:
         // a driver may keep its state after it is let go of: what this transmission changed goes back once the stream has ended, so no amplifier stays
         // on and a setting the user resets is really at its default. Antenna power is always switched off, as on receive.
         releaseStream(dev_, stream_);
-        closeObservation();
         if (dev_) {
             for (const auto& [key, was] : txWas_) {
                 const std::string back = key == biasKey_ ? "false" : was;
@@ -1046,6 +1070,9 @@ private:
             }
             if (!txAntennaWas_.empty()) try { dev_->setAntenna(SOAPY_SDR_TX, (size_t)ch_, txAntennaWas_); } catch (...) {}
         }
+        closeObservation();   // after everything that ends the transmission: a driver may hang here
+        if (deviceStuck_) dev_ = nullptr;
+        deviceStuck_ = false;
         releaseDevice(dev_, stream_);
         txWas_.clear();
         txListed_.clear();
@@ -1074,9 +1101,16 @@ private:
     std::string txAntenna_;                      // the transmit antenna this open handle set ("" = driver default)
     std::string txAntennaWas_;                   // the one the radio had before
     SoapySDR::Stream* obsStream_ = nullptr;   // DPD feedback (openObservation)
-    std::thread obsThread_;
-    std::atomic<bool> obsStop_{false};
-    std::atomic<uint64_t> obsOverflow_{0};
+    struct ObsRun {                           // what its reading thread shares with this object, which may be gone before a hanging driver returns
+        std::mutex mu;
+        std::condition_variable cv;
+        std::atomic<bool> stop{false};
+        std::atomic<uint64_t> overflows{0};
+        bool done = false;
+        IqRing* ring = nullptr;
+    };
+    std::shared_ptr<ObsRun> obsRun_;
+    bool deviceStuck_ = false;
     double obsRate_ = 0;
 };
 
