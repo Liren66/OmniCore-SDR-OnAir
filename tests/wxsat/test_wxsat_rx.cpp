@@ -225,6 +225,22 @@ static void sameCases() {
             before = x.blocksOk;
         }
     }
+    // a reset in the middle of a rest on noise, and with samples still in the decimation filter
+    for (const Sig& k : {Sig{kWxElektroRdas, 45e6, 0.05, 9, 12e3}, Sig{kWxNoaaDsb, 1.024e6, 1.5, 14, 900}}) {
+        const std::vector<cf32> v = signalOf(k.profile, k.rate, k.secs, k.snr, k.cfo, 3);
+        std::mt19937 nr(8);
+        std::normal_distribution<float> nd(0.f, 0.3f);
+        std::vector<cf32> noise(301 * 1024);   // three of these: not a whole number of outputs of the DSB decimation
+        for (auto& x : noise) x = cf32(nd(nr), nd(nr));
+        WxsatReceiver one(k.profile), fresh(k.profile);
+        one.configure(k.rate); fresh.configure(k.rate);
+        for (int i = 0; i < 3; i++) one.feed(noise.data(), noise.size());
+        one.reset();
+        one.feed(v.data(), v.size()); fresh.feed(v.data(), v.size());
+        const WxsatTelemetry x = telOf(one), y = telOf(fresh);
+        CHECK(y.blocksOk > 5 && x.blocksOk == y.blocksOk && x.cfoHz == y.cfoHz && x.snrDb == y.snrDb && x.constellation == y.constellation, "%s after noise and a reset: %llu frames, a new receiver %llu; cfo %.3f, %.3f",
+              wxProfile(k.profile).name, (unsigned long long)x.blocksOk, (unsigned long long)y.blocksOk, x.cfoHz, y.cfoHz);
+    }
     {   // the channel number of an RDAS frame: the generator sends one frame of channel 2, then two of channel 4; at 4 dB one frame in 40
         // would go to the wrong picture if the two copies in the header were not weighed by the size of their symbols
         const std::vector<cf32> v = signalOf(kWxElektroRdas, 45e6, 0.25, 4, 90e3, 12);
