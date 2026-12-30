@@ -72,11 +72,11 @@ class UsbRadioController(
     fun radio(key: String): UsbRadio? = _radios.value.firstOrNull { it.key == key }
 
     /** The Android device and connection kept open for a radio that needs to drive its own USB protocol. */
-    fun hardware(key: String): Pair<android.hardware.usb.UsbDevice, android.hardware.usb.UsbDeviceConnection>? {
-        val opened = open[key] ?: return null
-        val device = opened.androidDevice ?: return null
-        val connection = opened.androidConnection ?: return null
-        return device to connection
+    suspend fun hardware(key: String): Pair<android.hardware.usb.UsbDevice, android.hardware.usb.UsbDeviceConnection>? = mu.withLock {
+        val opened = open[key] ?: return@withLock null
+        val device = opened.androidDevice ?: return@withLock null
+        val connection = opened.androidConnection ?: return@withLock null
+        device to connection
     }
 
     /** Looks at what is plugged in now (app start, or after a missed broadcast): new radios are handled as attached, gone ones as detached. */

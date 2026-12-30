@@ -49,6 +49,20 @@ class PlutoLogicTest {
         assertNull(parseRange("-3 71"))
     }
 
+    @Test fun aRefusedFrequencyGoesBackToTheOneReceived() {
+        // 100 MHz asked for, the radio stayed at 433.92 MHz
+        assertEquals(433.92, PlutoNotice.NotTuned(100_000_000, 325_000_000, 3_800_000_000, 433_920_000).shownAfterRefusal(100.0), 0.0)
+        // a converter 9750 MHz down and a mode that tunes the radio 250 kHz above the dial: 10000 MHz asked for, 10489.55 MHz received
+        assertEquals(10489.55, PlutoNotice.NotTuned(250_250_000, 325_000_000, 3_800_000_000, 739_800_000).shownAfterRefusal(10000.0), 0.0)
+    }
+
+    @Test fun onlyTheLastStatusLineHasACause() {
+        assertEquals("READBUF: timed out (-110)", plutoStopCause("PlutoSDR stopped: READBUF: timed out (-110)"))
+        assertEquals("the Pluto's USB service is not answering", plutoStopCause(PLUTO_STOPPED + "the Pluto's USB service is not answering."))
+        assertNull(plutoStopCause("PlutoSDR · AD9363A · 433.920 MHz"))
+        assertNull(plutoStopCause("PlutoSDR · initialising"))
+    }
+
     /** What the check says over [seconds] of blocks that arrive every 20 ms. */
     private fun told(check: RateCheck, seconds: Int, fromMs: Long = 0, perSecond: (Long) -> Int): List<Int> =
         (0..seconds * 50L).map { check.add(perSecond(fromMs + it * 20) / 50, fromMs + it * 20) }.filter { it > 0 }

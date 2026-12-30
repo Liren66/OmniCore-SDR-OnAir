@@ -24,7 +24,7 @@ the Pluto over TCP/IP, for example SDR++ for Android or `iio_info` on a computer
 - The phone is the USB host; connect the cable to the Pluto's USB data port.
 - If the phone has an OTG switch in its settings, turn it on.
 - An ADALM-Pluto or PlutoSDR Nano running firmware with the stock IIO USB interface (v0.30 or newer; v0.39 was tested).
-  The app reads the tuning range, sample-rate range and gain range from the board at start-up.
+  The app reads the tuning range, sample-rate range and gain range from the board when reception starts.
 
 ### Steps
 
@@ -35,13 +35,13 @@ the Pluto over TCP/IP, for example SDR++ for Android or `iio_info` on a computer
 4. Open the Mode tab, choose a mode (for example FM broadcast), then press Start.
 
 The app drives the USB IIO interface directly and pushes the IQ stream into the core's `pluto-push` source, so the
-same decoders run as with any other source. The path is **receive only**: there is no transmit support.
+same decoders run as with any other source. The board's 12-bit samples are passed on as 16-bit I/Q without loss. The path is **receive only**: there is no transmit support.
 
 ### AD9363 -> AD9364 mode (70 MHz - 6 GHz)
 
-The tuning range is not hard-coded in the app: at start-up it reads `out_altvoltage0_frequency_available` from the board
-and limits the tuning dial to the range the board reports. A Pluto in its stock AD9363 mode reports the narrower AD9363
-range (325 MHz - 3.8 GHz). A PlutoSDR Nano (AD9363) can be switched to AD9364 mode; the board then reports 70 MHz - 6 GHz
+When reception starts, the app reads `out_altvoltage0_frequency_available` from the board and tunes only within the range
+the board reports. Until then the radio list shows the range of the stock AD9363, 325 MHz - 3.8 GHz, which is also what
+a Pluto in its stock mode reports. A PlutoSDR Nano (AD9363) can be switched to AD9364 mode; the board then reports 70 MHz - 6 GHz
 and the app tunes the full range with no other change.
 
 The switch is made on the Pluto (serial console or SSH), not in OnAir:
@@ -71,12 +71,25 @@ Notes:
 ### Limits
 
 - Receive only.
-- Up to 6 Msps continuously; short bursts above that rate are possible but not guaranteed. The board's own limits are
-  read at start-up.
-- Tuning range: the range the board reports at start-up. Stock AD9363 firmware is narrower than AD9364 mode (see above).
+- Up to 6 Msps: at 16 bits for I and for Q, that is about what the board's USB 2 link carries. A mode that fits into less
+  runs at a lower rate.
+- Tuning range: the range the board reports. It is 325 MHz - 3.8 GHz in the stock AD9363 mode, so FM broadcast, air band
+  and DAB need the AD9364 mode (see above) or a converter.
 - One Pluto at a time (the app runs one receiver session).
 - The board is powered from the phone's USB port. If the Pluto resets or disconnects when a session starts, the OTG
   port cannot supply enough current: use a powered USB hub or an OTG Y-cable with external power.
+
+### What the messages mean
+
+- **The PlutoSDR cannot tune to the frequency you chose: this board covers ... MHz.** The frequency is outside the range
+  the board reported. During reception the app goes back to the frequency it was receiving. If it was the first
+  frequency, reception does not start: choose one inside the range and press Start. With a converter set, the range is
+  that of the board, not of the frequency shown.
+- **Only ... of ... million samples per second arrive from the PlutoSDR over USB.** Samples are lost on the way, so
+  decoders see gaps. Choose a lower sample rate, or try another cable or adapter.
+- **The PlutoSDR stopped: ...** Reception ended because the board or the USB connection failed; the text after the colon
+  is the driver's reason. Check the cable and the power, then press Start.
+- **The PlutoSDR sent no signal.** The board was opened but no samples came. The log has the details.
 
 ### Troubleshooting
 
@@ -85,7 +98,7 @@ Notes:
 - **Permission denied.** Unplug and reconnect, then accept the Android dialog. "Always open" is remembered per device
   and is forgotten when the app is reinstalled.
 - **The board disconnects during start or after a few seconds.** Power: use a powered hub or a Y-cable.
-- **The app only tunes 325 MHz - 3.8 GHz (or less).** The board is reporting its stock AD9363 range. Enable AD9364 mode
+- **The app only tunes 325 MHz - 3.8 GHz.** The board is reporting its stock AD9363 range. Enable AD9364 mode
   on the Pluto if the board supports it (see above).
 - **No signal or no audio.** Check the antenna on RX, the selected mode and frequency, and the gain/AGC setting. Start
   with hardware AGC or a moderate manual gain.
@@ -99,8 +112,6 @@ Phone: Redmi K70E (`2311DRK48C`), Android 17 (API 37), HyperOS `V816`, not roote
 | ADALM-Pluto Rev.B (Z7010-AD9364) | `v0.39-dirty`, stock IIO over USB | 70 MHz - 6 GHz (AD9364) | USB enumeration and permission, IIO start-up, 2.0 and 2.4 Msps continuous streaming, retuning from 162 MHz to 99.002706 MHz, FM demodulator lock (SNR about 24-26 dB), clean FM audio at 99.0 MHz, stop and restart, manual gain and AGC |
 | PlutoSDR Nano (AD9363) | AD9364 mode enabled (`attr_name=compatible`, `attr_val=ad9364`) | 70 MHz - 6 GHz (read from the board) | USB OTG start-up, the 70 MHz - 6 GHz range reported by the board and shown by the app, reception |
 
-- The tuning range is read from the board (`out_altvoltage0_frequency_available`) and logged at start-up, so the
-  AD9364 mode needs no app-side range table.
 - Not verified: the ECM path below on this phone, Pluto boards other than the Rev.B and the Nano, sample rates above
   the tested range, transmit (not supported).
 
@@ -179,4 +190,5 @@ Notes:
 - SDR++ PlutoSDR source:
   <https://github.com/AlexandreRouma/SDRPlusPlus/blob/master/source_modules/plutosdr_source/src/main.cpp>
 - PlutoSDR USB-IIO driver: Mayhem Mobile, <https://github.com/RocketGod-git/mayhem-mobile> (GPL-3.0);
-  bench-tested copy in SDR Pro, <https://github.com/chang2005/SDRPro> (GPL-3.0).
+  bench-tested copy in SDR Pro, <https://github.com/chang2005/SDRPro> (GPL-3.0). OnAir's files are `PlutoSdr.kt` and
+  `PlutoLogic.kt` in `usb/pluto`.

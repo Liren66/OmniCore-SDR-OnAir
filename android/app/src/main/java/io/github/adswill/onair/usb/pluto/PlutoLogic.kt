@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
-// The parts of PlutoSdr.kt that need no Android class, so that plain unit tests run them. IqOut is adapted from the same
-// source as that file: SDR Pro (https://github.com/chang2005/SDRPro, GPL-3.0) by Chang Yuhao, an extract of Mayhem Mobile
-// (https://github.com/RocketGod-git/mayhem-mobile, GPL-3.0) by RocketGod.
+// The parts of PlutoSdr.kt that need no Android class, so that plain unit tests run them. IqOut and the range parsing are
+// adapted from the same source as that file: SDR Pro's bench-tested implementation (https://github.com/chang2005/SDRPro,
+// GPL-3.0), an extract of Mayhem Mobile's PlutoSdr.kt (https://github.com/RocketGod-git/mayhem-mobile, GPL-3.0,
+// commit f456455 / v0.9.105) by RocketGod (RocketGod-git), ported to OnAir by Chang Yuhao.
 
 package io.github.adswill.onair.usb.pluto
 
@@ -23,6 +24,20 @@ sealed interface PlutoNotice {
     /** USB brings only [gotHz] samples a second of the [wantHz] asked for: reception has gaps. Told once for a rate. */
     data class TooSlow(val wantHz: Int, val gotHz: Int) : PlutoNotice
 }
+
+/**
+ * The frequency to show again, MHz, when [shownMhz] made the receiver ask for the refused one. Both of the notice's frequencies
+ * contain the converter's shift and the mode's tuning offset, so their difference is what the shown one moves by.
+ */
+internal fun PlutoNotice.NotTuned.shownAfterRefusal(shownMhz: Double): Double =
+    (shownMhz * 1e6 + (radioHz - wantHz)).roundToLong() / 1e6
+
+/** How the driver's last status line begins when it ended by itself; the cause follows. */
+internal const val PLUTO_STOPPED = "PlutoSDR stopped: "
+
+/** The cause in such a status line; null for every other line. */
+internal fun plutoStopCause(status: String): String? =
+    if (status.startsWith(PLUTO_STOPPED)) status.removePrefix(PLUTO_STOPPED).trim().trimEnd('.') else null
 
 private val RANGE3 = Regex("""^\[\s*(-?[\d.]+)\s+[-\d.]+\s+(-?[\d.]+)\s*]$""")
 

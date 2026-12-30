@@ -86,8 +86,8 @@ class DeviceFilterTest {
         val model = UsbCatalog.identify(id.vid, id.pid, "Analog Devices", "ADALM-Pluto")!!
         assertEquals(UsbCatalog.Family.PLUTO, model.family)
         assertEquals("PlutoSDR (USB OTG)", model.name)
-        assertEquals(70e6, model.minFreqHz, 0.0)
-        assertEquals(6e9, model.maxFreqHz, 0.0)
+        assertEquals(325e6, model.minFreqHz, 0.0)   // the AD9363 as delivered, until the board says otherwise
+        assertEquals(3.8e9, model.maxFreqHz, 0.0)
         assertEquals(6e6, model.maxRateHz, 0.0)
         assertTrue(model.notes.contains("IIO"))
         assertTrue(id in DeviceFilter.parse(filterXml()).ids)

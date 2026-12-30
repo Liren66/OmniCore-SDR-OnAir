@@ -31,7 +31,10 @@ import io.github.adswill.onair.settings.Converter
 import io.github.adswill.onair.settings.Settings
 import io.github.adswill.onair.settings.SettingsStore
 import io.github.adswill.onair.usb.RadioNative
+import io.github.adswill.onair.usb.pluto.PlutoNotice
 import io.github.adswill.onair.usb.pluto.PlutoSdr
+import io.github.adswill.onair.usb.pluto.plutoStopCause
+import io.github.adswill.onair.usb.pluto.shownAfterRefusal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +49,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import kotlin.math.roundToLong
 
 /** Where the receiver is in its life. Only the repository changes it. */
 enum class Phase { IDLE, STARTING, RUNNING, STOPPING }
@@ -275,6 +279,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
     fun stop() {
         if (_state.value.phase == Phase.IDLE) return
         _state.update { it.copy(phase = Phase.STOPPING) }
+        PlutoSdr.abort()   // a start that still waits for the board holds the lock
         scope.launch { ops.withLock { doStop(); _state.update { it.copy(phase = Phase.IDLE) } } }
     }
 
@@ -291,6 +296,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
         }
         if (problem.isNotEmpty()) {
             AppLog.w("engine", "not started: $problem")
+            radios.activeUsbKey = ""   // still set when the engine ended the last session by itself
             _state.update { it.copy(phase = Phase.IDLE, error = problem) }
             return
         }
@@ -302,9 +308,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
         if (pluto != null) {
             val hardware = radios.usbHardware(pluto)
             if (hardware == null) {
-                val why = ctx.getString(R.string.pluto_usb_lost)
-                AppLog.w("pluto", why)
-                _state.update { it.copy(phase = Phase.IDLE, error = why) }
+                plutoNotStarted(ctx.getString(R.string.pluto_usb_lost))
                 return
             }
 
@@ -315,27 +319,35 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
 
             RadioNative.nativePlutoConfigure(rate, center, s.gainDb, s.agc)
 
-            val status: (String) -> Unit = { message -> AppLog.i("pluto", message) }
-            if (!PlutoSdr.start(hardware.second, hardware.first, status)) {
+            val session = PlutoSession()
+            plutoSession = session
+            val status: (String) -> Unit = { message ->
+                AppLog.i("pluto", message)
+                plutoStopCause(message)?.let { cause -> scope.launch { plutoFailed(session, cause) } }
+            }
+            val notice: (PlutoNotice) -> Unit = { n ->
+                if (n is PlutoNotice.NotTuned && n.radioHz == 0L) session.refused = plutoNoticeText(n)   // read below, once the driver has stopped
+                else scope.launch { plutoNoticed(session, n) }
+            }
+            if (!PlutoSdr.start(hardware.second, hardware.first, status, notice)) {
                 PlutoSdr.abort()
-                withContext(Dispatchers.IO) { PlutoSdr.awaitStopped(3000) }
-                if (!PlutoSdr.start(hardware.second, hardware.first, status)) {
-                    val why = ctx.getString(R.string.pluto_stopping)
-                    AppLog.w("pluto", why)
-                    _state.update { it.copy(phase = Phase.IDLE, error = why) }
+                withContext(Dispatchers.IO) { PlutoSdr.awaitStopped(PLUTO_STOP_MS) }
+                if (!PlutoSdr.start(hardware.second, hardware.first, status, notice)) {
+                    plutoNotStarted(ctx.getString(R.string.pluto_stopping))
                     return
                 }
             }
+            if (_state.value.phase != Phase.STARTING) PlutoSdr.abort()   // stop() was faster than the start above, which forgets its request
 
             val ready = withContext(Dispatchers.IO) { PlutoSdr.awaitStreaming(8000) }
-            if (!ready) {
-                PlutoSdr.abort()
-                withContext(Dispatchers.IO) { PlutoSdr.awaitStopped(3000) }
-                val why = ctx.getString(R.string.pluto_not_streaming)
-                AppLog.w("pluto", why)
-                _state.update { it.copy(phase = Phase.IDLE, error = why) }
+            if (!ready || _state.value.phase != Phase.STARTING) {
+                stopPluto()
+                plutoNotStarted(session.refused.ifEmpty { ctx.getString(R.string.pluto_not_streaming) })
                 return
             }
+            // the board has reported its own ranges by now
+            radios.plutoOpened()
+            refreshCaps(s)
         }
         val cfg = StartConfig(
             s.source, host, port, st.file?.path ?: "", s.fileFormat, s.fileRateHz, Converter.radioHz(st.freqMhz * 1e6, shift), s.requestedRate, s.requestedGain, s.agc, s.biasTee,
@@ -362,10 +374,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
             if (err.isNotEmpty()) CrashLog.recordNative(ctx, "start", err)
             radios.activeUsbKey = ""
             radios.stopSoundCard()
-            if (pluto != null) {
-                PlutoSdr.abort()
-                withContext(Dispatchers.IO) { PlutoSdr.awaitStopped(3000) }
-            }
+            if (pluto != null) stopPluto()
             _state.update { it.copy(phase = Phase.IDLE, error = why) }
         }
     }
@@ -373,12 +382,61 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
     private suspend fun doStop() {
         if (_rec.value.active) finishRecording("")   // the file is closed and its metadata completed before the radio goes
         engine.polling = false
-        PlutoSdr.abort()
-        withContext(Dispatchers.IO) { PlutoSdr.awaitStopped(3000) }
+        stopPluto()
         try { engine.call("stop") { it.stop() } } catch (_: Throwable) {}
         radios.activeUsbKey = ""
         radios.stopSoundCard()
         AppLog.i("engine", "stopped")
+    }
+
+    // ---- PlutoSDR: its driver runs in the app (usb/pluto/PlutoSdr.kt) and calls back on its own threads --------------------------
+    /** One run of the driver: what it says counts only while it is [plutoSession]. */
+    private class PlutoSession {
+        /** Why the board did not take the first frequency, for the user; the driver has then stopped. "" = it did. */
+        @Volatile var refused = ""
+    }
+    /** The run that belongs to the receive session; changed under [ops]. */
+    @Volatile private var plutoSession: PlutoSession? = null
+
+    private suspend fun stopPluto() {
+        plutoSession = null
+        PlutoSdr.abort()
+        withContext(Dispatchers.IO) { PlutoSdr.awaitStopped(PLUTO_STOP_MS) }
+    }
+
+    /** A start that ended before the engine ran. After a stop pressed meanwhile it is no error: that operation is next. */
+    private fun plutoNotStarted(why: String) {
+        plutoSession = null
+        radios.activeUsbKey = ""
+        if (_state.value.phase == Phase.STARTING) AppLog.w("pluto", why)
+        _state.update { if (it.phase == Phase.STARTING) it.copy(phase = Phase.IDLE, error = why) else it }
+    }
+
+    private fun plutoNoticeText(n: PlutoNotice): String = when (n) {
+        is PlutoNotice.NotTuned -> ctx.getString(R.string.pluto_not_tuned, "%.0f".format(n.minHz / 1e6), "%.0f".format(n.maxHz / 1e6))
+        is PlutoNotice.TooSlow -> ctx.getString(R.string.pluto_too_slow, "%.2f".format(n.gotHz / 1e6), "%.2f".format(n.wantHz / 1e6))
+    }
+
+    /** The driver goes on receiving but the user has to know something. */
+    private suspend fun plutoNoticed(session: PlutoSession, n: PlutoNotice) = ops.withLock {
+        if (plutoSession !== session || _state.value.phase != Phase.RUNNING) return@withLock
+        if (n is PlutoNotice.NotTuned) {
+            // on the receiver thread, after the tuning steps queued before: is the refused frequency still the wanted one?
+            val wanted = try {
+                engine.call("plutoControl") { if (pendingTune.get() == null) RadioNative.nativePlutoControl().substringBefore('\t').toDoubleOrNull() else null }
+            } catch (_: Throwable) { null }
+            if (wanted?.roundToLong() != n.wantHz) return@withLock   // tuned on meanwhile
+            tune(n.shownAfterRefusal(_state.value.freqMhz))
+        }
+        _state.update { it.copy(error = plutoNoticeText(n)) }
+    }
+
+    /** The driver gave up during reception: end the session, and say why. One that fails during its start is told by doStart. */
+    private suspend fun plutoFailed(session: PlutoSession, cause: String) = ops.withLock {
+        val phase = _state.value.phase
+        if (plutoSession !== session || phase == Phase.STARTING || phase == Phase.STOPPING) return@withLock   // over, or the user's next operation is queued
+        doStop()
+        _state.update { if (it.phase == phase) it.copy(phase = Phase.IDLE, error = ctx.getString(R.string.pluto_stopped, cause)) else it }
     }
 
     /** The radio in use went away (USB unplugged): stop, and say why. Returns once the engine let go of it. */
@@ -701,4 +759,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
         }
     }
 
+    private companion object {
+        const val PLUTO_STOP_MS = 1000L   // the driver ends within 650 ms of a request
+    }
 }

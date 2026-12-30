@@ -536,8 +536,8 @@ object PlutoSdr {
                 }
             }.onFailure { error ->
                 if (!stopping.requested) {
-                    log("PlutoSDR stopped: ${error.message ?: error.javaClass.simpleName}")
-                    onStatus("PlutoSDR stopped: ${error.message ?: error.javaClass.simpleName}")
+                    log("$PLUTO_STOPPED${error.message ?: error.javaClass.simpleName}")
+                    onStatus("$PLUTO_STOPPED${error.message ?: error.javaClass.simpleName}")
                 }
             }
         } finally {

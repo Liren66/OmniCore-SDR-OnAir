@@ -458,8 +458,11 @@
     <string name="usb_msg_not_switched">PortaPack 未切换。请改在其自身屏幕上点按 HackRF。</string>
     <string name="usb_note_portapack">正在运行自身界面的 HackRF：请切换到 HackRF 模式</string>
     <string name="usb_note_mirics_rsp1a">OnAir SDR 自带驱动，未经硬件测试：请反馈是否可用（issue #1049）</string>
-    <string name="usb_note_pluto">通过 USB 使用 IIO。打开后读取主板的 AD9363 调谐和增益范围</string>
-    <string name="pluto_usb_lost">Android 未保持 PlutoSDR 的 USB 连接</string>
-    <string name="pluto_stopping">PlutoSDR 接收器仍在停止中；请稍后再次按“开始”</string>
-    <string name="pluto_not_streaming">PlutoSDR 未能开始传输。请检查 OTG 线缆和供电，并关闭其他正在使用 Pluto 的应用</string>
+    <string name="usb_note_pluto">调谐范围和增益在打开后从设备读取（USB IIO）</string>
+    <string name="pluto_usb_lost">Android 关闭了与 PlutoSDR 的 USB 连接。请拔下后重新插入，然后按“开始”。</string>
+    <string name="pluto_stopping">PlutoSDR 仍在停止中。请稍后再次按“开始”。</string>
+    <string name="pluto_not_streaming">PlutoSDR 没有送出信号。请检查 OTG 线缆和供电，并关闭其他正在使用它的应用。</string>
+    <string name="pluto_not_tuned">PlutoSDR 无法调谐到所选频率：此设备的范围是 %1$s 至 %2$s MHz。</string>
+    <string name="pluto_too_slow">PlutoSDR 通过 USB 每秒只传来 %1$s 百万个采样（应为 %2$s 百万个），因此接收会有中断。请选择较低的采样率，或更换线缆或转接头。</string>
+    <string name="pluto_stopped">PlutoSDR 已停止：%1$s。请检查线缆和供电，然后再次按“开始”。</string>
 </resources>

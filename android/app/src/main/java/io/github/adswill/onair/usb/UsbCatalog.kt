@@ -126,8 +126,8 @@ object UsbCatalog {
             Family.AIRSPYHF -> Model(if (pl.contains("discovery")) "Airspy HF+ Discovery" else "Airspy HF+", f, 9e3, 260e6, 768e3, false, 300,
                 "HF 9 kHz - 31 MHz and VHF 60 - 260 MHz")
             Family.PLUTO -> Model(
-                "PlutoSDR (USB OTG)", f, 70e6, 6e9, 6e6, false, 450,
-                "Uses IIO over USB. Reads the board's AD9363 tuning and gain range once opened",
+                "PlutoSDR (USB OTG)", f, 325e6, 3.8e9, 6e6, false, 450,   // the AD9363 as delivered; an AD9364 reports 70 MHz to 6 GHz
+                "Tuning range and gain are read from the board once opened (USB IIO)",
             )
             Family.MIRICS -> when (pid) {
                 0x2500 -> Model("SDRplay RSP1 / MSi2500 (untested)", f, 10e3, 2000e6, 8.064e6, false, 200,
