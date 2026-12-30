@@ -32,12 +32,24 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
 using namespace dect2;
+
+// Some generators read the wall clock (FM and DAB send the time, FT8 and JS8 wait for their time slot), so the same seed gave another signal a
+// minute later. In this program it is always 2 s past noon, 1 January 2026 UTC. The timeouts use the steady clock, which still runs.
+#ifndef _WIN32
+constexpr long long kPinnedUnix = 1767268802;
+std::chrono::system_clock::time_point std::chrono::system_clock::now() noexcept { return time_point(std::chrono::seconds(kPinnedUnix)); }
+#ifndef __THROW
+#define __THROW   // glibc declares time() noexcept, others do not
+#endif
+extern "C" time_t time(time_t* t) __THROW { if (t) *t = (time_t)kPinnedUnix; return (time_t)kPinnedUnix; }
+#endif
 
 namespace {
 
@@ -130,10 +142,10 @@ bool render(Mode& m, double seconds, std::vector<cf32>& out, std::string& why) {
 }
 
 // What the clean signal is, measured without the identifier
+constexpr double kMinWidthHz = 100;   // a bare carrier has no width of its own: its SNR is given in 100 Hz
 struct Truth { double lo = 0, hi = 0, width = 0, onPower = 0, duty = 1; };   // 99 % band, the width occupied inside it (gaps between channels left out)
-Truth measure(const std::vector<cf32>& x, double fs) {
+Truth measureAt(const std::vector<cf32>& x, double fs, int N) {
     Truth t;
-    const int N = 8192;
     if (x.size() < (size_t)N) return t;
     Fft fft(N);
     std::vector<cf32> b(N);
@@ -154,7 +166,7 @@ Truth measure(const std::vector<cf32>& x, double fs) {
     int used = 0;
     for (int i = lo; i <= hi; i++) used += p[i] > peak * 1e-4;
     const double bin = fs / N;
-    t.lo = (lo - N / 2) * bin; t.hi = (hi + 1 - N / 2) * bin; t.width = std::max(used, 1) * bin;
+    t.lo = (lo - N / 2) * bin; t.hi = (hi + 1 - N / 2) * bin; t.width = std::max(used * bin, kMinWidthHz);
     const size_t blk = std::clamp((size_t)(fs * std::max(1e-4, 20 / t.width)), (size_t)16, x.size() / 20);
     std::vector<double> e;
     for (size_t at = 0; at + blk <= x.size(); at += blk) { double q = 0; for (size_t i = 0; i < blk; i++) q += std::norm(x[at + i]); e.push_back(q / blk); }
@@ -162,6 +174,14 @@ Truth measure(const std::vector<cf32>& x, double fs) {
     size_t on = 0;
     for (double q : e) if (q > 0.1 * top) { t.onPower += q; on++; }
     t.onPower /= on; t.duty = (double)on / e.size();
+    return t;
+}
+
+// with bins fine enough for its width (at least 64 over it, while 8 stretches still average)
+Truth measure(const std::vector<cf32>& x, double fs) {
+    int N = 8192;
+    Truth t = measureAt(x, fs, N);
+    while (t.width < 64 * fs / N && x.size() >= (size_t)N * 16) t = measureAt(x, fs, N *= 2);
     return t;
 }
 
