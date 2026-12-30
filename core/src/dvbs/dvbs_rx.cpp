@@ -1182,7 +1182,8 @@ struct DvbsReceiver::Impl {
             t.inverted = s2.inverted();
             t.merDb = (float)s.merDb; t.snrDb = (float)s.merDb;
             t.lockCarrier = s2.carrierLocked();
-            t.cfoHz = front.config().centerHz + s.carrierRadPerSym / (2 * 3.14159265358979) * front.symbolRateNow();
+            // an inverted spectrum is received as its conjugate, whose carrier is off the other way
+            t.cfoHz = front.config().centerHz + (t.inverted ? -1 : 1) * s.carrierRadPerSym / (2 * 3.14159265358979) * front.symbolRateNow();
             t.lockFrame = s2.tracking() && s.consecutiveHeaderBad == 0 && s.framesSeen > 0;
             t.lockFec = s.consecutiveBad < 3 && s.fecOk > 0;
             t.blocksOk = s.fecOk; t.blocksBad = s.fecBad;
@@ -1230,7 +1231,7 @@ struct DvbsReceiver::Impl {
         t.tsLock = tsLockFlag.load() && t.lockFec;
         t.dataValid = t.tsLock;
         if (t.lockFrame && t.lockFec && (mode == kS1 || mode == kS2))
-            follow(mode == kS2 && t.inverted ? 2 * front.config().centerHz - t.cfoHz : t.cfoHz, front.symbolRateNow());
+            follow(t.cfoHz, front.symbolRateNow());
         else { sliding = false; std::lock_guard<std::mutex> lk(carMu); received = false; }
         t.secsSinceLock = t.tsLock ? nowSec - (double)lockSinceInput / fs : 0;
         t.netBitrate = netBitrate;
