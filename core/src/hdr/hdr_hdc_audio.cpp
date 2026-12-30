@@ -27,6 +27,7 @@ struct Stream {
     std::vector<uint8_t> front;         // first half of a packet that goes on in the next PDU
     unsigned frontSeq = 0, pos = 0;
     bool aligned = false;
+    bool placed = false;                // a header has set or confirmed the position since the clock last moved
     bool live = false;                  // has had a packet and has not stopped
     int silent = 0;
 };
@@ -92,6 +93,7 @@ struct HdcAudio::Impl {
         const bool haveLib = hdcAvailable();
         for (int n = 0; n < kPrograms; n++) {
             Stream& s = streams[n];
+            s.placed = false;
             if (!s.aligned) continue;
             std::vector<uint8_t> packet;
             packet.swap(s.slot[s.pos]);
@@ -134,6 +136,10 @@ void HdcAudio::align(int program, int stream, unsigned offset) {
     if (program < 0 || program >= kPrograms || stream != 0) return;    // only the core stream is played
     std::lock_guard<std::mutex> lk(p_->mu);
     Stream& s = p_->streams[program];
+    // AM (MA1): eight PDUs arrive at once, for 1.5 s of sound. The first says where playing goes on; each later one would push the position past
+    // packets that have not been played, and old ones from the ring followed at the end (#1063)
+    if (s.placed) return;
+    s.placed = true;
     offset %= kSlots;
     const unsigned apart = (offset - s.pos) % kSlots;
     if (!s.aligned || !s.live || std::min(apart, kSlots - apart) > kJitter) s.pos = offset;

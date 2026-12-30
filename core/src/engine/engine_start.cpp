@@ -108,12 +108,15 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     }
     offHz_ = 0; offRate_ = 0; offsetDc_ = false;
     std::string offNote;
+    // HD Radio AM: the carrier, which the receiver locks to, would sit on the radio's own DC spike and be taken out with it (by the driver too: an
+    // SDRplay left 9 dB less of it and nothing locked, #1063). So the radio is always tuned beside the station, and the spike is never removed
+    const bool amCarrier = stdMode_.load() == 23 && hdrIsAmBand(tune.centerHz / 1e6);
     if (tvChip_) {}   // no samples, nothing to offset
-    else if (autoOffset_ && dev.isRadio() && offsetAllowed() && mtvOn_.load() && multiChannelSupported(stdMode_.load()) && wholeSpanFits(stdMode_.load(), tune.sampleRate, tune.bandwidthMhz, 0)) {
+    else if (autoOffset_ && dev.isRadio() && offsetAllowed(tune.centerHz) && mtvOn_.load() && multiChannelSupported(stdMode_.load()) && wholeSpanFits(stdMode_.load(), tune.sampleRate, tune.bandwidthMhz, 0)) {
         // a wide capture for multi-channel TV: the DC spike is inside the span whatever the offset (it would sit in a neighbouring channel), and
         // shifting 60 Msps back by the offset costs a double-precision mixer pass over every sample: the spike is removed instead
         offsetDc_ = true;
-    } else if (autoOffset_ && dev.isRadio() && !dev.tunesAtDial() && dev.kind != DeviceInfo::Group && dev.board != "kiwisdr" && offsetAllowed()) {   // not a 12 kHz window
+    } else if ((autoOffset_ || amCarrier) && dev.isRadio() && !dev.tunesAtDial() && dev.kind != DeviceInfo::Group && dev.board != "kiwisdr" && offsetAllowed(tune.centerHz)) {   // not a 12 kHz window
         // a HackRF has no listed maximum (20 Msps); the HackRF Pro tunes exactly only at up to 10 Msps and at 20, so it gets 20 above 10
         double maxRate = dev.maxRateHz > 0 ? dev.maxRateHz : dev.kind == DeviceInfo::HackRF ? 20e6 : 0;
         // a link slower than the converter (a PlutoSDR on its USB cable): no faster than it carries, or than the mode already runs above it
@@ -123,7 +126,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         // the only frequency test here: a radio cannot be tuned below 0 Hz, so a channel closer to 0 than the offset keeps the DC removal instead
         if (p.ok && tune.centerHz - p.offsetHz < 0) { p.ok = false; p.why = "the channel is too close to 0 Hz"; }
         if (p.ok) { offHz_ = p.offsetHz; offRate_ = p.rateHz; }
-        else { offsetDc_ = true; offNote = "offset tuning not possible (" + p.why + "): removing the DC spike instead"; }
+        else { offsetDc_ = !amCarrier; offNote = "offset tuning not possible (" + p.why + (amCarrier ? "): the carrier sits on the DC spike" : "): removing the DC spike instead"); }
     }
     // the spectrum analyser on a HackRF: the radio's own sweep (DECT2_SPECAN_STEPPED=1 steps it like any other radio)
     specanSweep_ = stdMode_.load() == 44 && dev.kind == DeviceInfo::HackRF && !getenv("DECT2_SPECAN_STEPPED");
@@ -143,8 +146,8 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     }
     if (offHz_ > 0 && src_->sampleRate() / 2 < offHz_ + tune.bandwidthMhz * 0.5e6) {
         // the radio did not take the rate the offset needs: back on the channel, with the DC removal
-        offNote = "offset tuning not possible (the radio runs at " + std::to_string(src_->sampleRate() / 1e6).substr(0, 5) + " Msps): removing the DC spike instead";
-        offHz_ = 0; offRate_ = 0; offsetDc_ = true;
+        offNote = "offset tuning not possible (the radio runs at " + std::to_string(src_->sampleRate() / 1e6).substr(0, 5) + " Msps)" + (amCarrier ? ": the carrier sits on the DC spike" : ": removing the DC spike instead");
+        offHz_ = 0; offRate_ = 0; offsetDc_ = !amCarrier;
         std::string e2;
         if (!src_->retune(hwTune(tune), e2)) {
             log("retune failed: " + e2);

@@ -948,7 +948,7 @@ private:
     double gmRate_ = 0;
     uint64_t gmOverSeen_ = 0;   // IqSource::adcOverloadSamples as it was last read (engine thread)
     double srcRate_ = 0;   // the radio's rate (rate_ is what the receivers get: the same, or the mode's rate with offset tuning)
-    bool offsetAllowed() const;
+    bool offsetAllowed(double centerHz) const;
     // the steps of start() (engine_start.cpp), called in this order
     void configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tune);
     void placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tune);

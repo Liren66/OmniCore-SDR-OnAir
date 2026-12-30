@@ -500,6 +500,8 @@ static std::set<int>& wideFamilies() {
     return s;
 }
 bool modeSupportsWideChannels(int family) { return family == 27 || family == 35; }   // VDL2, HFDL: the receiver decodes every channel in the capture (setWholeSpan)
+// Whole span at the frequency of now: the HD Radio receivers of the span are for FM stations, an AM station is decoded by the single one (#1063)
+bool wideHere(const App& a) { return modeSupportsWide(a.family) && !(a.family == 22 && dect2::hdrIsAmBand(a.freqMhz)); }
 bool modeSupportsWide(int family) { return modeSupportsWideHf(family) || modeSupportsWideChannels(family) || wideFamilies().count(family) > 0; }
 
 bool wideFamOn(const App& a, int f) {
@@ -518,7 +520,7 @@ void setWideFam(App& a, int f, bool on) {
 
 bool wideActive(const App& a) {
     if (a.engine.remote()) return false;   // an OnAir server decodes the tuned channel only: no carriers, no Frequency column of "-"
-    return (a.wideDecode || a.wideFollow) && modeSupportsWide(a.family) && a.engine.running() &&
+    return (a.wideDecode || a.wideFollow) && wideHere(a) && a.engine.running() &&
            Engine::wideSupported(a.family + 1) && a.rx.standard == a.family + 1;
 }
 
@@ -530,7 +532,7 @@ void wideSync(App& a) {
         a.wideSel = 0; lastSel = -1;
         if (a.wideFollow) { a.wideFollow = false; a.engine.setWideFollow(false, {}); }   // the follower belongs to the mode that was left
     }
-    const bool on = (a.wideDecode || a.wideFollow) && modeSupportsWide(a.family) && Engine::wideSupported(a.family + 1);
+    const bool on = (a.wideDecode || a.wideFollow) && wideHere(a) && Engine::wideSupported(a.family + 1);
     if (a.wideTuningDirty) { a.engine.setWideTuning(a.wideTuning); a.wideTuningDirty = false; }
     if (on != lastOn) { a.engine.setWideVoice(on); lastOn = on; a.wideSel = 0; lastSel = -1; }
     if (!on) return;

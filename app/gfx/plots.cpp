@@ -582,7 +582,7 @@ void channelWidthButton(App& a, ImVec2 plotMin, ImVec2 plotSize, const char* yLa
 // "Whole span" switch left of the BW button, for the modes that declare support (modeSupportsWide): decode every signal in the span
 void wideSwitch(App& a, ImVec2 plotMin, ImVec2 plotSize) {
     gWideBtnW = 0;
-    if (!modeSupportsWide(a.family) || a.engine.remote()) return;   // (the switch is not sent to an OnAir server: not offered there)
+    if (!wideHere(a) || a.engine.remote()) return;   // (the switch is not sent to an OnAir server: not offered there)
     const char* lb = a.wideDecode ? tr("Whole span: on###widebtn") : tr("Whole span###widebtn");
     const ImVec2 sz = ImGui::CalcTextSize(lb, nullptr, true);
     const float w = sz.x + 2 * ImGui::GetStyle().FramePadding.x, m = 4 * gUi;

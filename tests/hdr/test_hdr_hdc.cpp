@@ -242,6 +242,24 @@ int main(int argc, char** argv) {
         CHECK(dec.pciOk() == (uint64_t)frames, "latency %d: %llu transfer frames", latency, (unsigned long long)dec.pciOk());
     }
 
+    {   // AM (MA1): a frame of 32 packets comes as a burst of 8 PDUs, all before the clock moves (#1063): every packet once, in order
+        HdcAudio a; Sink s; s.attach(a); a.setSilent(true); a.setProgram(0);
+        a.advanceTo(0);
+        const int frames = 5;
+        for (int k = 0; k < frames; k++) {
+            for (int p = 0; p < 8; p++) {
+                a.align(0, 0, (unsigned)(k * 32 + p * 4) % 64);
+                pushRun(a, 0, (unsigned)(k * 32 + p * 4) % 64, 4, 10 + k * 32 + p * 4);
+            }
+            a.advanceTo((k + 1) * 32 * kStep + 0.001);
+        }
+        int wrong = 0;
+        for (int n = 1; n < frames * 32 - 1; n++) if (!nearBy(s.mid(0, n, 0), (10 + n) * 100)) wrong++;
+        const HdcAudio::Stats st = a.stats();
+        CHECK(wrong == 0, "AM bursts: %d of %d packets out of order", wrong, frames * 32 - 2);
+        CHECK(st.lost == 0 && st.decoded == (uint64_t)(frames * 32), "AM bursts: decoded %llu lost %llu", (unsigned long long)st.decoded, (unsigned long long)st.lost);
+    }
+
     // ---------------------------------------------------------------- 5 threads
     {
         HdcAudio a; a.setSilent(true);

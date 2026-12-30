@@ -1228,6 +1228,7 @@ float& specWaterfallSplit();                   // plots.cpp: spectrum share of t
 void resetSpectrum(App& a);                    // plots.cpp: default dB ranges, waterfall auto, 50/50 split (#142)
 // Whole-span decoding (modeui.cpp). A mode opts in with registerWideMode(family); the switch is drawn by the spectrum (plots.cpp) for those only.
 bool modeSupportsWide(int family);
+bool wideHere(const App& a);                            // modeui.cpp: and at the tuned frequency (HD Radio: FM only)
 bool wideFamOn(const App& a, int family);                 // the whole-span switch of a mode family (kept per family)
 void setWideFam(App& a, int family, bool on);
 void applyWideDefaults(App& a);                          // Whole span on for every mode that offers it (a fresh profile, and once for an older one)
