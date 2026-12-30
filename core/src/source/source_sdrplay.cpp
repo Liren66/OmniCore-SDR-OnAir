@@ -415,6 +415,7 @@ struct SdrplaySession {
     std::chrono::steady_clock::time_point switchFailed{};   // when the last switch to both tuners failed
     SdrplaySource* member[2] = {};     // the sources that hold the radio, by SdrplaySource::idx_: the RSPduo's tuner 1 and tuner 2
     struct Applied { TuneSettings s; double rate = 0; } applied[2];   // what each member runs with (the other one must not take its cfg_ to ask)
+    struct Unsent { unsigned int why = 0, why1 = 0; } unsent[2];   // update flags of what the parameters hold and the radio has not taken yet, per member; Init takes everything
     struct Slot { std::mutex m; SdrplaySource* src = nullptr; bool overloaded = false; } slot[2];   // where the callbacks deliver, and the tuner's last overload report; m is held only while they do
     std::atomic<unsigned> ackOwed{0};  // overload reports still to be acknowledged, a bit per TunerSelectT value
 };
@@ -456,7 +457,6 @@ protected:
         if (!run_) capped_ = false;   // (the stream thread opening the radio again keeps the rate the receiver runs at)
         removed_ = false;
         bias_ = false;
-        pendingWhy_ = 0;
         overloads_ = 0;
         overloaded_ = false;
         conv_.assign(8192, cf32(0, 0));   // the stream callback converts into this; no allocation there
@@ -519,6 +519,7 @@ protected:
         ses.removed = false;
         ses.uninitStuck = false;
         ses.ackOwed = 0;
+        for (auto& u : ses.unsent) u = {};
         ses.dual = dual;
         ses.single = idx_;
         if (ses.dev.tuner != sp::Tuner_A && ses.dev.tuner != sp::Tuner_B && !dual) ses.dev.tuner = sp::Tuner_A;
@@ -654,8 +655,6 @@ protected:
         }
         ses.switching = false;
         ses.switchFailed = {};
-        pendingWhy_ = 0;
-        other.pendingWhy_ = 0;
         const double gap = gapFrom == Clock::time_point{} ? 0 : std::chrono::duration<double>(Clock::now() - gapFrom).count();
         if (gap > 0 && other.ring_) other.ring_->noteLost((uint64_t)std::llround(gap * was.rate));
         fprintf(stderr, "SDRplay: both tuners of the RSPduo in use (up to 2 Msps each); tuner %d was interrupted for %.0f ms\n", 2 - idx_, gap * 1e3);
@@ -708,7 +707,11 @@ protected:
             if (got->e == sp::Success) sdrplayApi().Uninit(dev.dev);
             sdrplayApi().ReleaseDevice(&dev);
         });
-        if (back && got->e == sp::Success) { ses.streaming = true; return true; }
+        if (back && got->e == sp::Success) {
+            ses.streaming = true;
+            for (auto& u : ses.unsent) u = {};
+            return true;
+        }
         if (!back) ses.uninitStuck = true;   // the late call gives the radio back itself
         err = "SDRplay: the radio did not start: " + (back ? got->why : std::string("the SDRplay API service does not answer"));
         fprintf(stderr, "%s\n", err.c_str());
@@ -773,20 +776,26 @@ protected:
         if (!live) writeStreamPlan(s, rate_);
         unsigned int why = sp::Update_None, why1 = sp::Update_Ext1_None;
         writeSettings(s, rate_, err, live, why, why1);
-        if (!live) { pendingWhy_ |= why; return true; }   // (Init takes them all; a running radio gets them in streamLoop)
-        const sp::ErrT e = why == sp::Update_None && why1 == sp::Update_Ext1_None ? sp::Success : update(why, why1);
+        if (!live) { ses.unsent[idx_].why |= why; ses.unsent[idx_].why1 |= why1; return true; }   // (Init takes them all; a running radio gets them in streamLoop)
+        const sp::ErrT e = update(why, why1);
         if (e != sp::Success) { DIAG_ERROR(436898, "The SDRplay radio did not take the new settings (%s), so they are not applied.", sdrplayApi().err(e).c_str()); err = "SDRplay: the radio did not take the new settings: " + sdrplayApi().err(e); return false; }
         ses.applied[idx_] = {s, rate_};
         return true;
     }
-    // one update for everything that changed; the API refuses a new one while the last is still being applied
+    // one update for everything that changed, with what the radio refused before (the parameters still hold it); the API refuses a new one while
+    // the last is still being applied
     sp::ErrT update(unsigned int why, unsigned int why1) {
+        auto& unsent = ses_->unsent[idx_];
+        why = unsent.why |= why;
+        why1 = unsent.why1 |= why1;
         sp::ErrT e = sp::Success;
+        if (why == sp::Update_None && why1 == sp::Update_Ext1_None) return e;
         for (int tries = 0; tries < 5; tries++) {
             e = updateOnce(dev_.tuner, why, why1);
             if (e != sp::RfUpdateError && e != sp::GainUpdateError && e != sp::FsUpdateError) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
+        if (e == sp::Success) unsent = {};
         return e;
     }
     // The session's lock held: whether the API can take a call, and the radio's parameters can be written. event() may be in an acknowledgement, which
@@ -833,7 +842,7 @@ protected:
         }
         {
             const unsigned char on = dec > 1 ? 1 : 0;
-            if (ch.ctrlParams.decimation.enable != on || ch.ctrlParams.decimation.decimationFactor != dec) pendingWhy_ |= sp::Update_Ctrl_Decimation;
+            if (ch.ctrlParams.decimation.enable != on || ch.ctrlParams.decimation.decimationFactor != dec) ses_->unsent[idx_].why |= sp::Update_Ctrl_Decimation;
             if (params_->devParams) params_->devParams->fsFreq.fsHz = fs;
             ch.ctrlParams.decimation.enable = dec > 1 ? 1 : 0;
             ch.ctrlParams.decimation.decimationFactor = (unsigned char)dec;
@@ -847,7 +856,7 @@ protected:
             // the antenna socket of the radios with more than one (the RSPduo picks its tuner in openDevice). The Hi-Z entries (port 2):
             // the RSP2's and the RSPduo tuner 1's high-impedance HF input (AMPORT_1), as SoapySDRPlay3 selects it
             if (dev_.hwVer == sp::kRspDuo) {
-                if (ch.rspDuoTunerParams.tuner1AmPortSel != amPort) pendingWhy_ |= sp::Update_RspDuo_AmPortSelect;
+                if (ch.rspDuoTunerParams.tuner1AmPortSel != amPort) ses_->unsent[idx_].why |= sp::Update_RspDuo_AmPortSelect;
                 ch.rspDuoTunerParams.tuner1AmPortSel = amPort;
             } else if (dev_.hwVer == sp::kRsp2) {
                 ch.rsp2TunerParams.antennaSel = port_ == 1 ? sp::Rsp2_ANTENNA_B : sp::Rsp2_ANTENNA_A;
@@ -974,15 +983,14 @@ protected:
         }
         bool ok = true;
         if (!ses.streaming) ok = init(initErr_);
-        else if (pendingWhy_) {
-            const sp::ErrT e = update(pendingWhy_, sp::Update_Ext1_None);
+        else {
+            const sp::ErrT e = update(sp::Update_None, sp::Update_Ext1_None);   // what configure() wrote
             ok = e == sp::Success;
             if (!ok) {
                 initErr_ = "SDRplay: the radio did not take this tuner's settings: " + sdrplayApi().err(e);
                 DIAG_ERROR(872351, "The SDRplay RSPduo did not take the settings of its second receiver (%s), so that one does not start.", sdrplayApi().err(e).c_str());
             }
         }
-        pendingWhy_ = 0;
         if (!ok) { std::lock_guard<std::mutex> sl(ses.slot[idx_].m); ses.slot[idx_].src = nullptr; }
         initState_ = ok ? 1 : -1;
         return ok;
@@ -1193,7 +1201,6 @@ private:
     std::shared_ptr<SdrplaySession> ses_;   // the radio; set once
     bool capped_ = false;             // held to kDuoMaxRate because the other tuner was in use when it started
     double ppmAsked_ = 0;             // the correction this source's settings last asked for
-    unsigned int pendingWhy_ = 0;     // update flags of what was written while this source's stream was stopped
     double resampleFrom_ = 0;         // both tuners in use: the API's rate, when the receiver's own differs (0: it does not)
     bool scan_ = false;   // opened by a scanner (TuneSettings::scanMode)
     sp::Bw_MHzT lowIfBw_ = sp::BW_Undefined;   // the filter class a low IF mode forces (BW_Undefined: zero IF)
