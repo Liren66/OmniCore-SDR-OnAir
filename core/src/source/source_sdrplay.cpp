@@ -13,6 +13,7 @@
 #include "dect2/source/offset_tune.h"
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <map>
 #include <memory>
 #include <thread>
@@ -320,7 +321,7 @@ static std::vector<RadioSetting> sdrplaySettings(unsigned char hw) {
         RadioSetting f;
         f.type = RadioSetting::Choice; f.key = "lowif"; f.label = "Tuner IF mode"; f.restart = true;
         f.values = {"zero", "450", "1620", "2048"}; f.names = {"Zero IF (default)", "Low IF 450 kHz (2 MS/s base, filters up to 600 kHz)", "Low IF 1620 kHz (6 MS/s base, 1.536 MHz filter)", "Low IF 2048 kHz (8 MS/s base, 5-8 MHz filters)"}; f.def = "zero";
-        f.help = "Low IF has no DC spike at the centre of the spectrum. The sample rate and the analogue filter follow the mode (shown in the log); the rate is 2, 6 or 8 MS/s divided by a power of two. The RSPduo is used on one tuner.";
+        f.help = "Low IF has no DC spike at the centre of the spectrum. The sample rate and the analogue filter follow the mode (shown in the log); the rate is 2, 6 or 8 MS/s divided by a power of two. On the RSPduo both tuners can run together, each at up to 2 Msps; OnAir SDR then chooses the IF mode itself.";
         v.push_back(f);
     }
     {   // the two gain stages by hand; -1 follows the gain slider (the default)
@@ -357,11 +358,51 @@ static std::vector<InUse> gInUse;
 
 class SdrplaySource;
 
+// The library's calls wait for the service, and a stuck service never lets them return (#319, #1101). So every call made with a session's lock
+// held runs on a thread of its own and is waited for only this long: the lock is always free again after a moment, and stop() returns.
+constexpr std::chrono::milliseconds kCallLimit{4000}, kInitLimit{8000};   // (Init: start() itself gives up after 5 s)
+struct SdrplayCalls {   // the calls for one selection of a radio, or those for the list of radios; kept by the threads that make them
+    std::mutex m;
+    std::condition_variable cv;
+    int late = 0;                      // calls given up on that have not returned yet
+    enum { NoAck, Acking, AckLate } ack = NoAck;   // event() is in the acknowledgement of an overload (AckLate: an update gave up waiting for it)
+    bool stuckLocked() const { return late > 0 || ack == AckLate; }
+    bool stuck() { std::lock_guard<std::mutex> lk(m); return stuckLocked(); }
+};
+// False: f did not return within the limit. whenLate then runs after it, if it ever returns; both own everything they touch.
+static bool sdrplayCall(const std::shared_ptr<SdrplayCalls>& c, std::chrono::milliseconds limit, std::function<void()> f, std::function<void()> whenLate = {}) {
+    struct One { bool done = false, givenUp = false; };
+    auto one = std::make_shared<One>();
+    std::thread([c, one, f, whenLate] {
+        f();
+        std::unique_lock<std::mutex> lk(c->m);
+        one->done = true;
+        if (one->givenUp) {
+            lk.unlock();
+            if (whenLate) whenLate();
+            lk.lock();
+            c->late--;
+        }
+        c->cv.notify_all();
+    }).detach();
+    std::unique_lock<std::mutex> lk(c->m);
+    if (c->cv.wait_for(lk, limit, [&] { return one->done; })) return true;
+    one->givenUp = true;
+    c->late++;
+    return false;
+}
+// Those that find and select a radio: they take the lock that all programs with the API share, so one that is stuck holds up every radio
+static const std::shared_ptr<SdrplayCalls>& sdrplayListCalls() {
+    static auto* c = new std::shared_ptr<SdrplayCalls>(std::make_shared<SdrplayCalls>());
+    return *c;
+}
+
 // One radio, shared by the sources that use it: one source, or two on an RSPduo with a receiver on each tuner (#1080). There is one per serial
 // number and it lives until the program ends, because it is what the API's callbacks get and a stuck API may still call back late.
 // Lock order: a source's cfg_ or devMu_, then mu, then Slot::m. Never a source's cfg_ with mu held.
 struct SdrplaySession {
-    std::recursive_mutex mu;           // every API call for the radio, and everything below that is not atomic
+    std::recursive_mutex mu;           // every API call for the radio but event()'s, and everything below that is not atomic; never held for long (kCallLimit)
+    std::shared_ptr<SdrplayCalls> calls = std::make_shared<SdrplayCalls>();   // a new one with each selection
     sp::DeviceT dev{};                 // as selected; its handle counts while selected is true
     sp::DeviceParamsT* params = nullptr;
     bool selected = false;
@@ -374,7 +415,7 @@ struct SdrplaySession {
     std::chrono::steady_clock::time_point switchFailed{};   // when the last switch to both tuners failed
     SdrplaySource* member[2] = {};     // the sources that hold the radio, by SdrplaySource::idx_: the RSPduo's tuner 1 and tuner 2
     struct Applied { TuneSettings s; double rate = 0; } applied[2];   // what each member runs with (the other one must not take its cfg_ to ask)
-    struct Slot { std::mutex m; SdrplaySource* src = nullptr; } slot[2];   // where the callbacks deliver; m is held only while they do
+    struct Slot { std::mutex m; SdrplaySource* src = nullptr; bool overloaded = false; } slot[2];   // where the callbacks deliver, and the tuner's last overload report; m is held only while they do
     std::atomic<unsigned> ackOwed{0};  // overload reports still to be acknowledged, a bit per TunerSelectT value
 };
 static std::shared_ptr<SdrplaySession> sdrplaySession(const std::string& serial) {
@@ -409,6 +450,7 @@ protected:
     bool openDevice(const TuneSettings& s, std::string& err) override {
         SdrplayApi& api = sdrplayApi();
         if (!api.ensureOpen()) { DIAG_ERROR(955729, "The SDRplay API service is not running, so the SDRplay radio cannot be opened."); err = "SDRplay: the SDRplay API service is not running (start it, or reinstall the SDRplay API from sdrplay.com)"; return false; }
+        if (sdrplayListCalls()->stuck()) return noAnswer(err);
         SdrplaySession& ses = *ses_;
         Lock lk(ses.mu);
         if (!run_) capped_ = false;   // (the stream thread opening the radio again keeps the rate the receiver runs at)
@@ -418,9 +460,8 @@ protected:
         overloads_ = 0;
         overloaded_ = false;
         conv_.assign(8192, cf32(0, 0));   // the stream callback converts into this; no allocation there
-        sp::DeviceT devs[sp::kMaxDevices];
-        sp::ErrT e = sp::Success;
-        int found = -1;
+        auto got = std::make_shared<Selected>();
+        bool dual = false;
         Clock::time_point gapFrom{};
         // A radio that was just released (the receiver stopping before a scan) comes back in the service's list only after a moment
         // (up to a few seconds on Windows): look again for up to 4 s before calling it gone. The stream thread opening it again after an
@@ -433,51 +474,47 @@ protected:
             }
             const bool switching = ses.switching && ses.member[idx_] == this;
             if (!ses.selected && (!ses.switching || switching)) {
-                memset(devs, 0, sizeof devs);
-                unsigned int n = 0;
-                api.LockDeviceApi();   // nobody else may pick a radio between the list and the selection
-                e = api.GetDevices(devs, &n, sp::kMaxDevices);
-                for (unsigned int i = 0; e == sp::Success && i < n && i < (unsigned)sp::kMaxDevices; i++)
-                    if (trimmed(devs[i].SerNo, sizeof devs[i].SerNo) == serial_ && (!api.hasValidFlag() || devs[i].valid)) found = (int)i;
-                if (found >= 0) break;
-                api.UnlockDeviceApi();
+                dual = ses.switching && ses.member[1 - idx_];   // (the other receiver may have stopped meanwhile)
+                if (!sdrplayCall(sdrplayListCalls(), kCallLimit, [got, serial = serial_, port = port_, dual] { select(*got, serial, port, dual); },
+                                 [got] { if (got->ok) sdrplayApi().ReleaseDevice(&got->dev); })) {
+                    abandonSwitch();
+                    return noAnswer(err);
+                }
+                if (got->found) break;
             }
             if (tries >= 40 || (switching ? openCancelled() : run_.load())) break;
             lk.unlock();   // the source that has the radio needs the lock to let go of it
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             lk.lock();
         }
-        if (found < 0) {
+        if (!got->found) {
              DIAG_ERROR(367548, "The SDRplay radio %s is not available (in use by another program, or unplugged), so it is not opened.", serial_.c_str());
              err = "SDRplay: the radio " + serial_ + " is not available (in use by another program, or unplugged)";
             openFailure_ = OpenFailure::Final;   // the 4 s above already waited for it: start() trying again would only make the user wait longer
             abandonSwitch();
             return false;
         }
-        const bool dual = ses.switching && ses.member[1 - idx_];   // (the other receiver may have stopped meanwhile)
-        ses.dev = devs[found];
-        if (ses.dev.hwVer == sp::kRspDuo) {
-            // one tuner in use: that tuner on its own, like a single-tuner RSP
-            if (!(ses.dev.rspDuoMode & (dual ? sp::RspDuoMode_Dual_Tuner : sp::RspDuoMode_Single_Tuner))) {
-                api.UnlockDeviceApi();
-                 DIAG_ERROR(228663, "The SDRplay RSPduo is in use by another program and only its second tuner is free, so it is not opened.");
-                 err = "SDRplay: the RSPduo is in use by another program (only its second tuner is free, which OnAir SDR does not use)";
-                abandonSwitch();
-                return false;
+        if (!got->modeFree) {
+            if (dual) {
+                DIAG_ERROR(228664, "The SDRplay RSPduo does not offer both tuners at once now, so its second receiver is not opened.");
+                err = "SDRplay: the RSPduo does not offer both of its tuners at once now, so only one receiver can use it";
+                openFailure_ = OpenFailure::Final;   // every try interrupts the other receiver
+            } else {
+                DIAG_ERROR(228663, "The SDRplay RSPduo is in use by another program and only its second tuner is free, so it is not opened.");
+                err = "SDRplay: the RSPduo is in use by another program (only its second tuner is free, which OnAir SDR does not use)";
             }
-            ses.dev.tuner = dual ? sp::Tuner_Both : port_ == 1 ? sp::Tuner_B : sp::Tuner_A;   // the socket the user picked: "Tuner 1", "Tuner 2" or "Tuner 1 Hi-Z"
-            ses.dev.rspDuoMode = dual ? sp::RspDuoMode_Dual_Tuner : sp::RspDuoMode_Single_Tuner;
-            ses.dev.rspDuoSampleFreq = dual ? kDuoAdcHz : 0;
+            abandonSwitch();
+            return false;
         }
-        e = api.SelectDevice(&ses.dev);
-        api.UnlockDeviceApi();
-        if (e != sp::Success) {
-            DIAG_ERROR(756867, "Opening the SDRplay radio failed (%s), so the radio stays closed.", api.err(e).c_str());
-            err = "SDRplay: cannot open the radio (in use by another program?): " + api.err(e);
+        if (!got->ok) {
+            DIAG_ERROR(756867, "Opening the SDRplay radio failed (%s), so the radio stays closed.", api.err(got->e).c_str());
+            err = "SDRplay: cannot open the radio (in use by another program?): " + api.err(got->e);
             if (dual) openFailure_ = OpenFailure::Final;   // every try interrupts the other receiver
             abandonSwitch();
             return false;
         }
+        ses.dev = got->dev;
+        ses.calls = std::make_shared<SdrplayCalls>();
         ses.selected = true;
         ses.removed = false;
         ses.uninitStuck = false;
@@ -485,11 +522,44 @@ protected:
         ses.dual = dual;
         ses.single = idx_;
         if (ses.dev.tuner != sp::Tuner_A && ses.dev.tuner != sp::Tuner_B && !dual) ses.dev.tuner = sp::Tuner_A;
-        ses.params = nullptr;
-        e = api.GetDeviceParams(ses.dev.dev, &ses.params);
-        if (e != sp::Success) ses.params = nullptr;
-        if (!dual) { ses.switching = false; return enter(s, err, e); }
-        return enterBoth(s, err, e, gapFrom);
+        ses.params = got->params;
+        if (!dual) { ses.switching = false; return enter(s, err, got->e); }
+        return enterBoth(s, err, got->e, gapFrom);
+    }
+    // Finds the radio in the service's list, selects it (for both tuners or for the one the user picked) and reads where its settings are
+    struct Selected {
+        bool found = false, modeFree = true, ok = false;   // ok: it is selected
+        sp::ErrT e = sp::Success;                          // of the last call
+        sp::DeviceT dev{};
+        sp::DeviceParamsT* params = nullptr;
+    };
+    static void select(Selected& r, const std::string& serial, int port, bool dual) {
+        SdrplayApi& api = sdrplayApi();
+        sp::DeviceT devs[sp::kMaxDevices];
+        memset(devs, 0, sizeof devs);
+        unsigned int n = 0;
+        api.LockDeviceApi();   // nobody else may pick a radio between the list and the selection
+        r.e = api.GetDevices(devs, &n, sp::kMaxDevices);
+        for (unsigned int i = 0; r.e == sp::Success && i < n && i < (unsigned)sp::kMaxDevices; i++)
+            if (trimmed(devs[i].SerNo, sizeof devs[i].SerNo) == serial && (!api.hasValidFlag() || devs[i].valid)) { r.found = true; r.dev = devs[i]; }
+        if (r.found && r.dev.hwVer == sp::kRspDuo) {
+            // one tuner in use: that tuner on its own, like a single-tuner RSP
+            r.modeFree = r.dev.rspDuoMode & (dual ? sp::RspDuoMode_Dual_Tuner : sp::RspDuoMode_Single_Tuner);
+            r.dev.tuner = dual ? sp::Tuner_Both : port == 1 ? sp::Tuner_B : sp::Tuner_A;   // the socket the user picked: "Tuner 1", "Tuner 2" or "Tuner 1 Hi-Z"
+            r.dev.rspDuoMode = dual ? sp::RspDuoMode_Dual_Tuner : sp::RspDuoMode_Single_Tuner;
+            r.dev.rspDuoSampleFreq = dual ? kDuoAdcHz : 0;
+        }
+        if (r.found && r.modeFree) { r.e = api.SelectDevice(&r.dev); r.ok = r.e == sp::Success; }
+        api.UnlockDeviceApi();
+        if (!r.ok) return;
+        r.e = api.GetDeviceParams(r.dev.dev, &r.params);
+        if (r.e != sp::Success) r.params = nullptr;
+    }
+    bool noAnswer(std::string& err) {
+        DIAG_ERROR(367549, "The SDRplay API service does not answer, so the SDRplay radio is not opened (restart the service).");
+        err = "SDRplay: the SDRplay API service does not answer: restart it, or unplug the radio and plug it in again";
+        openFailure_ = OpenFailure::Final;
+        return false;
     }
 
     // The radio is selected (its lock held): takes this source's place in it and writes its settings.
@@ -525,6 +595,7 @@ protected:
     // Whether the other tuner's receiver, which this one would join, leaves room for it. A refusal changes nothing.
     bool mayJoin(const TuneSettings& s, std::string& err) {
         SdrplaySession& ses = *ses_;
+        if (ses.calls->stuck()) return noAnswer(err);
         const double other = ses.applied[1 - idx_].rate;
         if (!ses.dual && other > kDuoMaxRate + 1) {
             char b[260];
@@ -615,17 +686,31 @@ protected:
     // sdrplay_api_Init for the tuners selected; the callbacks get the session
     bool init(std::string& err) {
         SdrplaySession& ses = *ses_;
-        sp::CallbackFnsT cb;
-        cb.StreamACbFn = &SdrplaySource::streamA;
-        cb.StreamBCbFn = &SdrplaySource::streamB;
-        cb.EventCbFn = &SdrplaySource::event;
-        const sp::ErrT e = sdrplayApi().Init(ses.dev.dev, &cb, &ses);
-        if (e == sp::Success) { ses.streaming = true; return true; }
-        err = "SDRplay: the radio did not start: " + sdrplayApi().err(e);
-        if (sdrplayApi().GetLastError) {
-            const auto* detail = sdrplayApi().GetLastError(&ses.dev);
-            if (detail && detail->message[0]) err += ": " + trimmed(detail->message, sizeof detail->message);
+        for (auto& slot : ses.slot) {   // the API reports an overload anew from here on
+            std::lock_guard<std::mutex> sl(slot.m);
+            slot.overloaded = false;
+            if (slot.src) slot.src->overloaded_ = false;
         }
+        struct Started { sp::ErrT e = sp::Success; std::string why; };
+        auto got = std::make_shared<Started>();
+        const bool back = sdrplayCall(ses.calls, kInitLimit, [got, dev = ses.dev, to = &ses]() mutable {
+            sp::CallbackFnsT cb;
+            cb.StreamACbFn = &SdrplaySource::streamA;
+            cb.StreamBCbFn = &SdrplaySource::streamB;
+            cb.EventCbFn = &SdrplaySource::event;
+            got->e = sdrplayApi().Init(dev.dev, &cb, to);
+            if (got->e == sp::Success) return;
+            got->why = sdrplayApi().err(got->e);
+            if (!sdrplayApi().GetLastError) return;
+            const auto* detail = sdrplayApi().GetLastError(&dev);
+            if (detail && detail->message[0]) got->why += ": " + trimmed(detail->message, sizeof detail->message);
+        }, [got, dev = ses.dev]() mutable {
+            if (got->e == sp::Success) sdrplayApi().Uninit(dev.dev);
+            sdrplayApi().ReleaseDevice(&dev);
+        });
+        if (back && got->e == sp::Success) { ses.streaming = true; return true; }
+        if (!back) ses.uninitStuck = true;   // the late call gives the radio back itself
+        err = "SDRplay: the radio did not start: " + (back ? got->why : std::string("the SDRplay API service does not answer"));
         fprintf(stderr, "%s\n", err.c_str());
         fflush(stderr);
         return false;
@@ -661,6 +746,7 @@ protected:
             return openDevice(s, err);
         }
         if (!ch_ && !ses.switching && !removed_) return false;
+        if (!deviceOpen()) live = false;   // a change made while the radio was being opened again: its stream has not started, so all of it can be set
         if (!live) {
             initState_ = 0;
             hdrPlan_ = wantsHdrPlan(s);   // HDR works only on the low IF 1620 kHz plan (sdrplay_api_min.h), whatever "lowif" says
@@ -671,26 +757,52 @@ protected:
             requested_ = s.sampleRate;
             checkRate(s.sampleRate, err);
         }
-        ses.applied[idx_] = {s, rate_};
+        if (!live || !ch_) ses.applied[idx_] = {s, rate_};
         if (!ch_) return true;   // the radio is on its way to both tuners, or about to be opened again: it gets these settings then
+        if (!answers() && live) {
+            DIAG_ERROR(436899, "The SDRplay API service does not answer, so the new settings are not applied (restart the service).");
+            err = "SDRplay: the radio did not take the new settings: the SDRplay API service does not answer";
+            return false;
+        }
         if (!live) writeStreamPlan(s, rate_);
         unsigned int why = sp::Update_None, why1 = sp::Update_Ext1_None;
         writeSettings(s, rate_, err, live, why, why1);
         if (!live) { pendingWhy_ |= why; return true; }   // (Init takes them all; a running radio gets them in streamLoop)
-        if (why == sp::Update_None && why1 == sp::Update_Ext1_None) return true;
-        const sp::ErrT e = update(why, why1);
+        const sp::ErrT e = why == sp::Update_None && why1 == sp::Update_Ext1_None ? sp::Success : update(why, why1);
         if (e != sp::Success) { DIAG_ERROR(436898, "The SDRplay radio did not take the new settings (%s), so they are not applied.", sdrplayApi().err(e).c_str()); err = "SDRplay: the radio did not take the new settings: " + sdrplayApi().err(e); return false; }
+        ses.applied[idx_] = {s, rate_};
         return true;
     }
     // one update for everything that changed; the API refuses a new one while the last is still being applied
     sp::ErrT update(unsigned int why, unsigned int why1) {
         sp::ErrT e = sp::Success;
         for (int tries = 0; tries < 5; tries++) {
-            e = sdrplayApi().Update(dev_.dev, dev_.tuner, (sp::ReasonForUpdateT)why, (sp::ReasonForUpdateExtension1T)why1);
+            e = updateOnce(dev_.tuner, why, why1);
             if (e != sp::RfUpdateError && e != sp::GainUpdateError && e != sp::FsUpdateError) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
         return e;
+    }
+    // The session's lock held: whether the API can take a call, and the radio's parameters can be written. event() may be in an acknowledgement, which
+    // reads them: that is waited for. False: a call is stuck.
+    bool answers() {
+        SdrplayCalls& calls = *ses_->calls;
+        std::unique_lock<std::mutex> lk(calls.m);
+        if (calls.stuckLocked()) return false;
+        if (calls.cv.wait_for(lk, kCallLimit, [&] { return calls.ack == SdrplayCalls::NoAck; })) return true;
+        calls.ack = SdrplayCalls::AckLate;
+        return false;
+    }
+    // The session's lock held. ServiceNotResponding: it did not return in time, or an earlier call has not returned yet.
+    sp::ErrT updateOnce(sp::TunerSelectT tuner, unsigned int why, unsigned int why1) {
+        const auto calls = ses_->calls;
+        const auto until = Clock::now() + kCallLimit;
+        if (!answers()) return sp::ServiceNotResponding;
+        auto e = std::make_shared<sp::ErrT>(sp::Success);
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now());
+        if (sdrplayCall(calls, left, [e, dev = ses_->dev.dev, tuner, why, why1] { *e = sdrplayApi().Update(dev, tuner, (sp::ReasonForUpdateT)why, (sp::ReasonForUpdateExtension1T)why1); })) return *e;
+        DIAG(204379, "The SDRplay API did not take a change of the settings within 4 seconds, so OnAir goes on without it (unplug the radio or restart the SDRplay API service).");
+        return sp::ServiceNotResponding;
     }
     // The part of the channel that is set while this source's stream is stopped: rates, IF, filters and the antenna input. rate is what the
     // receiver gets. Called for the other source too, when the radio changes to both tuners: only what the session's lock guards is touched.
@@ -723,7 +835,6 @@ protected:
             ch.tunerParams.ifType = plan.ifType;
             ch.tunerParams.loMode = sp::LO_Auto;
             ch.tunerParams.gain.minGr = sp::NORMAL_MIN_GR;
-            ch.ctrlParams.agc.enable = sp::AGC_DISABLE;   // the app runs its own gain control (unless "agc" asks for the radio's)
             ch.ctrlParams.dcOffset.DCenable = 1;
             ch.ctrlParams.dcOffset.IQenable = 1;
             const auto amPort = port_ == 2 ? sp::RspDuo_AMPORT_1 : sp::RspDuo_AMPORT_2;   // 50 ohm unless the Hi-Z entry
@@ -780,7 +891,7 @@ protected:
             ch.tunerParams.gain.gRdB = gr;
             why |= sp::Update_Tuner_Gr;
         }
-        {   // the radio's own AGC: off by default; the set point and the speed follow the settings (the API moves gRdB itself while it is on)
+        {   // the radio's own AGC: off by default (the app runs its own gain control; the API's default is on); the set point and the speed follow the settings (the API moves gRdB itself while it is on)
             const std::string mode = radioOption(s, "agc", "off");
             const sp::AgcControlT agc = mode == "slow" ? sp::AGC_5HZ : mode == "medium" ? sp::AGC_50HZ : mode == "fast" ? sp::AGC_100HZ : sp::AGC_DISABLE;
             const int sp_dB = (int)std::lround(std::min(-20.0, std::max(-72.0, radioNumber(s, "agc_setpoint", -60))));
@@ -828,10 +939,10 @@ protected:
         Lock lk(ses.mu);
         { std::lock_guard<std::mutex> sl(ses.slot[idx_].m); ses.slot[idx_].src = nullptr; }
         if (!ses.streaming || !ch_) return;   // (on its way to both tuners, or that failed)
-        if (bias_) {   // antenna power off while the radio can still take an update (not after Uninit)
+        if (bias_ && answers()) {   // antenna power off while the radio can still take an update (not after Uninit)
             unsigned int why = sp::Update_None, why1 = sp::Update_Ext1_None;
             if (setBias(false, why, why1)) {
-                sdrplayApi().Update(dev_.dev, dev_.tuner, (sp::ReasonForUpdateT)why, (sp::ReasonForUpdateExtension1T)why1);
+                updateOnce(dev_.tuner, why, why1);
                 bias_ = false;
             }
         }
@@ -850,7 +961,11 @@ protected:
             lk.lock();
         }
         if (removed_ || ses.removed || !ch_) { initState_ = 1; return false; }
-        { std::lock_guard<std::mutex> sl(ses.slot[idx_].m); ses.slot[idx_].src = this; }
+        {
+            std::lock_guard<std::mutex> sl(ses.slot[idx_].m);
+            ses.slot[idx_].src = this;
+            if (ses.streaming && ses.slot[idx_].overloaded) noteOverload(true);   // reported before this source was there to hear it
+        }
         bool ok = true;
         if (!ses.streaming) ok = init(initErr_);
         else if (pendingWhy_) {
@@ -871,28 +986,25 @@ protected:
         SdrplaySession& ses = *ses_;
         if (!ses.ackOwed) return;
         Lock lk(ses.mu, std::try_to_lock);
-        if (!lk.owns_lock() || !ses.streaming) return;
+        if (!lk.owns_lock() || !ses.streaming || ses.calls->stuck()) return;
         const unsigned owed = ses.ackOwed.exchange(0);
         for (int t = sp::Tuner_A; t <= sp::Tuner_Both; t++)
-            if (owed & (1u << t)) sdrplayApi().Update(ses.dev.dev, (sp::TunerSelectT)t, sp::Update_Ctrl_OverloadMsgAck, sp::Update_Ext1_None);
+            if (owed & (1u << t)) updateOnce((sp::TunerSelectT)t, sp::Update_Ctrl_OverloadMsgAck, sp::Update_Ext1_None);
     }
 
 private:
     // sdrplay_api_Uninit() waits for the service; after the radio's USB stream stalled it never came back and Stop Receiver froze the whole
-    // window (#319). It runs on a helper thread now and is given a few seconds; if it does not return, the radio is left selected (releasing
+    // window (#319). It is given a few seconds (sdrplayCall); if it does not return, the radio is left selected (releasing
     // it would block the same way) and OnAir goes on. Needs the radio's driver state: not testable without the hardware.
     void uninitBounded() {
-        struct St { std::mutex m; std::condition_variable cv; bool done = false; };
-        auto st = std::make_shared<St>();
-        void* dev = ses_->dev.dev;
         ses_->streaming = false;
-        std::thread([st, dev] {
-            sdrplayApi().Uninit(dev);
-            { std::lock_guard<std::mutex> lk(st->m); st->done = true; }
-            st->cv.notify_all();
-        }).detach();
-        std::unique_lock<std::mutex> lk(st->m);
-        if (!st->cv.wait_for(lk, std::chrono::seconds(4), [&] { return st->done; })) {
+        if (!sdrplayCall(ses_->calls, kCallLimit, [calls = ses_->calls, dev = ses_->dev.dev] {
+                {   // an acknowledgement under way in event() is let through first
+                    std::unique_lock<std::mutex> lk(calls->m);
+                    calls->cv.wait_for(lk, std::chrono::seconds(1), [&] { return calls->ack == SdrplayCalls::NoAck; });
+                }
+                sdrplayApi().Uninit(dev);
+            }, [dev = ses_->dev]() mutable { sdrplayApi().ReleaseDevice(&dev); })) {   // (the service came back: the radio can be used again)
             ses_->uninitStuck = true;
              DIAG(204377, "The SDRplay API did not stop the stream within 4 seconds, so the radio is given up (unplug it or restart the SDRplay API service).");
              fprintf(stderr, "SDRplay: the API did not stop the stream within 4 s (the radio or the SDRplay service is stuck); giving up on it. Unplug the radio or restart the SDRplay API service.\n");
@@ -902,16 +1014,7 @@ private:
     // sdrplay_api_ReleaseDevice() waits for the service's lock and never came back once the radio had left the bus: the server's lock was held
     // by the thread that stopped the receiver, so its whole API stopped answering (#1101). Bounded like Uninit.
     void releaseBounded() {
-        struct St { std::mutex m; std::condition_variable cv; bool done = false; sp::DeviceT dev; };
-        auto st = std::make_shared<St>();
-        st->dev = ses_->dev;
-        std::thread([st] {
-            sdrplayApi().ReleaseDevice(&st->dev);
-            { std::lock_guard<std::mutex> lk(st->m); st->done = true; }
-            st->cv.notify_all();
-        }).detach();
-        std::unique_lock<std::mutex> lk(st->m);
-        if (!st->cv.wait_for(lk, std::chrono::seconds(4), [&] { return st->done; })) {
+        if (!sdrplayCall(ses_->calls, kCallLimit, [dev = ses_->dev]() mutable { sdrplayApi().ReleaseDevice(&dev); })) {
             DIAG(204378, "The SDRplay API did not release the radio within 4 seconds, so OnAir goes on without it (unplug it or restart the SDRplay API service).");
             fprintf(stderr, "SDRplay: the API did not release the radio within 4 s (the radio or the SDRplay service is stuck). Unplug the radio or restart the SDRplay API service.\n");
             fflush(stderr);
@@ -1052,13 +1155,21 @@ private:
             for (int i = 0; p && i < 2; i++) {
                 if (ses->dual ? tuner == (i ? sp::Tuner_A : sp::Tuner_B) : i != ses->single) continue;
                 std::lock_guard<std::mutex> lk(ses->slot[i].m);
-                if (ses->slot[i].src) ses->slot[i].src->noteOverload(p->powerOverloadParams.powerOverloadChangeType == sp::Overload_Detected);
+                ses->slot[i].overloaded = p->powerOverloadParams.powerOverloadChangeType == sp::Overload_Detected;
+                if (ses->slot[i].src) ses->slot[i].src->noteOverload(ses->slot[i].overloaded);
             }
             // The API reports the next overload change only after this acknowledgement. Whoever has the lock may be waiting in Uninit for this
-            // very callback to return: then a stream loop sends it.
-            Lock lk(ses->mu, std::try_to_lock);
-            if (lk.owns_lock() && ses->streaming) sdrplayApi().Update(ses->dev.dev, tuner, sp::Update_Ctrl_OverloadMsgAck, sp::Update_Ext1_None);
-            else ses->ackOwed |= 1u << ((unsigned)tuner & 3);
+            // very callback to return: then a stream loop sends it. The call is made without the lock, because it may never return.
+            std::shared_ptr<SdrplayCalls> calls;
+            void* dev = nullptr;
+            if (Lock lk(ses->mu, std::try_to_lock); lk.owns_lock() && ses->streaming) {
+                std::lock_guard<std::mutex> cl(ses->calls->m);
+                if (!ses->calls->stuckLocked() && ses->calls->ack == SdrplayCalls::NoAck) { calls = ses->calls; dev = ses->dev.dev; calls->ack = SdrplayCalls::Acking; }
+            }
+            if (!calls) { ses->ackOwed |= 1u << ((unsigned)tuner & 3); return; }
+            sdrplayApi().Update(dev, tuner, sp::Update_Ctrl_OverloadMsgAck, sp::Update_Ext1_None);
+            { std::lock_guard<std::mutex> cl(calls->m); calls->ack = SdrplayCalls::NoAck; }
+            calls->cv.notify_all();
         } else if (id == sp::DeviceRemoved || id == sp::DeviceFailure) {
             ses->removed = true;
         }
