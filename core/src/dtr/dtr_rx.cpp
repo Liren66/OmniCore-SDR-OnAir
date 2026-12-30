@@ -4,6 +4,8 @@
 // Motorola DTR hop follower (see dtr_rx.h). Sine-window FFT frames with 50% overlap (the window squared sums to one, so the energy of a burst adds up linearly
 // over frames); every FFT bin belongs to the nearest grid channel; a channel's power is the mean of its bins. Floor: follows down fast, up slowly, only while
 // the channel is quiet. A burst starts 10 dB over the floor and ends below 6 dB for two frames. Burst length = energy / plateau power (corrects the edge frames).
+// A level that stays up for 2 s is no hop: it becomes the channel's floor, and the floor from before is kept below it. Two frames down at the kept one (the end of
+// a burst by the same rule) and it counts again, so traffic right behind a long level is found. A raised floor is the mean of the level while that level fades.
 // Cost: the FFT is the one channelizer of all 500 channels; the test of the quiet channels and their floors is one vector loop over the channel powers, and only
 // a channel with a burst on it is looked at by itself (its spectrum moments, its frame powers).
 #include "dect2/dtr/dtr_rx.h"
@@ -22,8 +24,9 @@ constexpr float kSpill = 4.0f;                        // a neighbour channel thi
 constexpr float kFloorDown = 0.3f, kFloorUp = 0.002f, kTiny = 1e-20f;
 constexpr float kMaxSample = 1e8f;                    // samples beyond this (and values that are not a number) are broken and count as zero
 constexpr int kNoiseEvery = 16;                       // frames between two readings of the floors for the noise level shown
+constexpr float kDip = 0.125f;                        // a level that falls this far below its mean is a fading one (noise does not)
 constexpr int kHang = 2, kKeep = 300, kMapKeep = 600, kMinBursts = 6, kMinChannels = 3;
-constexpr double kMaxBurstSec = 2.0, kActiveSec = 3.0;
+constexpr double kMaxBurstSec = 2.0, kCalmSec = 2.0, kActiveSec = 3.0;
 
 struct Burst { double t0 = 0, dur = 0, db = 0, offHz = 0, rmsHz = 0; int ch = 0; };
 
@@ -44,21 +47,37 @@ DECT2_SIMD_BODY void windowBody(const float* __restrict w, const float* __restri
 }
 DECT2_AVX2_DISPATCH(void, window, (const float* __restrict w, const float* __restrict a, float* __restrict o, size_t n), (w, a, o, n))
 
-// One frame of the waiting channels: up[m] = a burst starts here; otherwise the floor follows. p[-1] and p[n] exist. Returns whether any starts.
-DECT2_SIMD_BODY int watchBody(const float* __restrict p, float* __restrict fl, const int* __restrict hold, int* __restrict up, int n) {
-    int any = 0;
+// What the watch of the channels keeps of them, one value per channel
+struct Watch {
+    std::vector<float> floor, base, level;     // the floor; the one from before it was raised (0: it was not); the mean of the level that raised it
+    std::vector<int> hold, up, low, calm;      // Hold; a burst starts here; frames in a row down at the base; frames since the raised level last dipped
+};
+enum Seen : int { kStart = 1, kDown = 2 };     // a burst starts on some channel; the level of some raised channel is gone
+
+// One frame of the channels: up[m] = a burst starts here; otherwise the floor of a waiting channel follows. p[-1] and p[n] exist. Returns what was seen.
+DECT2_SIMD_BODY int watchBody(const float* __restrict p, float* __restrict fl, const float* __restrict base, float* __restrict level, const int* __restrict hold,
+                              int* __restrict up, int* __restrict low, int* __restrict calm, int calmLen, int n) {
+    int any = 0, down = 0;
     for (int m = 0; m < n; m++) {
-        const float P = p[m], f = fl[m], lim = kSpill * P;
+        const float P = p[m], f = fl[m], v = level[m], b = base[m], lim = kSpill * P;
         const int wait = hold[m] == kIdle;
         const int u = wait & (int)(P >= kOn * f) & (int)(p[m - 1] <= lim) & (int)(p[m + 1] <= lim);
+        const int l = (low[m] + 1) & -(int)(P < kOff * b);         // masks: with branches here the loop is not vectorised
+        const int c = std::min(calm[m] + 1, calmLen) & -(int)(P >= kDip * v);
+        const int follow = wait & (u ^ 1);
+        const float mean = v + kFloorUp * (P - v);
         float g = f + (P < f ? kFloorDown : kFloorUp) * (P - f);
+        const int fades = (int)(b > 0.f) & (int)(c < calmLen);
+        g = fades ? mean : g;
         g = g < kTiny ? kTiny : g;
-        fl[m] = (wait & (u ^ 1)) ? g : f;
-        up[m] = u; any |= u;
+        fl[m] = follow ? g : f; level[m] = follow ? mean : v;
+        up[m] = u; low[m] = l; calm[m] = c;
+        any |= u; down |= (int)(l >= kHang);
     }
-    return any;
+    return any * kStart | down * kDown;
 }
-DECT2_AVX2_DISPATCH(int, watch, (const float* __restrict p, float* __restrict fl, const int* __restrict hold, int* __restrict up, int n), (p, fl, hold, up, n))
+DECT2_AVX2_DISPATCH(int, watch, (const float* __restrict p, float* __restrict fl, const float* __restrict base, float* __restrict level, const int* __restrict hold,
+                                 int* __restrict up, int* __restrict low, int* __restrict calm, int calmLen, int n), (p, fl, base, level, hold, up, low, calm, calmLen, n))
 
 } // namespace
 
@@ -72,6 +91,7 @@ struct DtrReceiver::Impl {
         std::vector<float> pw;         // frame powers over the floor during the burst
         double sumP = 0, sumPf = 0, sumPf2 = 0;
         int lastOn = 0;
+        std::vector<float> under;      // the floors from before it was raised, the last one is Watch::base
     };
     double fs = 0, dial = 915e6, offset = 0, hopSec = 0;
     size_t N = 0, H = 0;               // frame length, half of it (the step)
@@ -87,8 +107,8 @@ struct DtrReceiver::Impl {
     uint64_t samples = 0, frames = 0;
     std::vector<float> binOff;         // bin (in order of frequency) -> frequency from its channel's nominal centre
     std::vector<Chan> ch;
-    std::vector<float> chPw = std::vector<float>(kDtrChannels + 2, 0.f), floors = std::vector<float>(kDtrChannels, 0.f);   // chPw[m + 1]: power of channel m
-    std::vector<int> hold = std::vector<int>(kDtrChannels, kUnused), up = std::vector<int>(kDtrChannels, 0);
+    std::vector<float> chPw = std::vector<float>(kDtrChannels + 2, 0.f);   // chPw[m + 1]: power of channel m
+    Watch w;
     bool haveFloor = false;
     int nOn = 0;                       // channels with a burst on them
     std::deque<Burst> hs[kDtrHopsets];
@@ -107,7 +127,12 @@ struct DtrReceiver::Impl {
     double covLo = 0, covHi = 0;
     std::function<void(const std::string&)> log;
 
-    Impl() { for (double& d : lastEndT) d = -1e9; }
+    Impl() {
+        for (double& d : lastEndT) d = -1e9;
+        for (auto* v : {&w.floor, &w.base, &w.level}) v->assign(kDtrChannels, 0.f);
+        for (auto* v : {&w.up, &w.low, &w.calm}) v->assign(kDtrChannels, 0);
+        w.hold.assign(kDtrChannels, kUnused);
+    }
 
     void configure(double rate) {
         fs = rate; isReady = false;
@@ -152,14 +177,16 @@ struct DtrReceiver::Impl {
             ch[m].hi = (int)k + 1; binOff[k] = (float)(f - dtrChannelHz(m));
         }
         std::fill(chPw.begin(), chPw.end(), 0.f);
-        for (int m = 0; m < kDtrChannels; m++) hold[m] = ch[m].hi - ch[m].lo >= 2 ? kIdle : kUnused;
+        for (int m = 0; m < kDtrChannels; m++) w.hold[m] = ch[m].hi - ch[m].lo >= 2 ? kIdle : kUnused;
     }
     // Forgets the input and what the channels do now; the results stay
     void restart() {
         fill = 0; hops = 0; cur = 0; haveFloor = false; nOn = 0;
         noiseAcc = 0; noiseN = 0; sinceNoise = 0;
-        for (Chan& c : ch) { c.hang = 0; c.pw.clear(); }
-        for (int& h : hold) if (h == kBurst) h = kIdle;
+        for (Chan& c : ch) { Chan k; k.lo = c.lo; k.hi = c.hi; c = std::move(k); }      // only its bins stay
+        for (auto* v : {&w.base, &w.level}) std::fill(v->begin(), v->end(), 0.f);
+        for (auto* v : {&w.low, &w.calm}) std::fill(v->begin(), v->end(), 0);
+        for (int& h : w.hold) if (h == kBurst) h = kIdle;
     }
     void resetState() {
         samples = 0; frames = 0;
@@ -202,12 +229,12 @@ struct DtrReceiver::Impl {
     }
 
     void frame() {
-        const int o = cur, w = cur ^ 1;                        // the older and the newer half
+        const int o = cur, y = cur ^ 1;                        // the older and the newer half
         const bool hole = hopHole[0] || hopHole[1];
         frames++;
         if (hole && !nOn) return;                              // no burst to end, and the floors must not follow a dropout
-        window(win.data(), hopRe[o].data(), fr.data(), H); window(win.data() + H, hopRe[w].data(), fr.data() + H, H);
-        window(win.data(), hopIm[o].data(), fi.data(), H); window(win.data() + H, hopIm[w].data(), fi.data() + H, H);
+        window(win.data(), hopRe[o].data(), fr.data(), H); window(win.data() + H, hopRe[y].data(), fr.data() + H, H);
+        window(win.data(), hopIm[o].data(), fi.data(), H); window(win.data() + H, hopIm[y].data(), fi.data() + H, H);
         fft.run(fr.data(), fi.data(), pw.data());
         for (int m = 0; m < kDtrChannels; m++) {
             const Chan& c = ch[m];
@@ -215,45 +242,66 @@ struct DtrReceiver::Impl {
             float s = 0; for (int k = c.lo; k < c.hi; k++) s += pw[at[k]];
             chPw[m + 1] = s / (float)(c.hi - c.lo);
         }
-        int any = 0;
-        if (hole) std::fill(up.begin(), up.end(), 0);
+        int seen = 0;
+        if (hole) std::fill(w.up.begin(), w.up.end(), 0);
         else {
-            if (!haveFloor) { haveFloor = true; for (int m = 0; m < kDtrChannels; m++) floors[m] = std::max(chPw[m + 1], kTiny); }
-            any = watch(chPw.data() + 1, floors.data(), hold.data(), up.data(), kDtrChannels);
+            if (!haveFloor) { haveFloor = true; for (int m = 0; m < kDtrChannels; m++) w.floor[m] = std::max(chPw[m + 1], kTiny); }
+            seen = watch(chPw.data() + 1, w.floor.data(), w.base.data(), w.level.data(), w.hold.data(), w.up.data(), w.low.data(), w.calm.data(),
+                         (int)(kCalmSec / hopSec), kDtrChannels);
             if (sinceNoise == 0)
-                for (int m = 0; m < kDtrChannels; m++) if (hold[m] == kIdle && !up[m]) { noiseAcc += 10 * std::log10((double)floors[m]); noiseN++; }
+                for (int m = 0; m < kDtrChannels; m++) if (w.hold[m] == kIdle && !w.up[m]) { noiseAcc += 10 * std::log10((double)w.floor[m]); noiseN++; }
             sinceNoise = (sinceNoise + 1) % kNoiseEvery;
         }
-        if (!any && !nOn) return;
+        if (!seen && !nOn) return;
         const double tEnd = (double)samples / fs;
         const double owned0 = tEnd - 0.5 * (double)N / fs - 0.5 * hopSec;     // the interval this frame stands for
         for (int m = 0; m < kDtrChannels; m++) {
-            if (hold[m] == kBurst) burstFrame(m);
-            else if (up[m]) {
+            if (w.hold[m] == kBurst) burstFrame(m);
+            else if (w.up[m]) {
                 Chan& c = ch[m];
-                hold[m] = kBurst; nOn++;
+                w.hold[m] = kBurst; nOn++;
                 if (c.cutAt == 0 || (double)(frames - c.cutAt) * hopSec > 0.1) c.busy = 0;
                 c.hang = 0; c.t0 = owned0; c.lastOn = 0; c.sumP = c.sumPf = c.sumPf2 = 0;
-                c.pw.assign(1, chPw[m + 1] - floors[m]);
+                c.pw.assign(1, chPw[m + 1] - w.floor[m]);
                 addMoments(c);
             }
         }
+        if (seen & kDown)
+            for (int m = 0; m < kDtrChannels; m++) if (w.low[m] >= kHang && w.hold[m] == kIdle) lowerFloor(m);
+    }
+    // The level stayed up too long for a hop: from now on it is this channel's floor. Its median: neither a burst over it nor the bottom of a fade
+    void raiseFloor(int m) {
+        Chan& c = ch[m];
+        std::vector<float> v;
+        const size_t step = c.pw.size() / 256 + 1;
+        for (size_t i = 0; i < c.pw.size(); i += step) v.push_back(c.pw[i]);
+        std::nth_element(v.begin(), v.begin() + (ptrdiff_t)(v.size() / 2), v.end());
+        c.under.push_back(w.floor[m]);
+        w.base[m] = w.floor[m];
+        w.floor[m] = w.level[m] = w.floor[m] + v[v.size() / 2];
+        w.low[m] = w.calm[m] = 0;
+        std::vector<float>().swap(c.pw);
+        c.cutAt = 0;
+    }
+    // That level is gone: back to the floor from before it (a level can have come up on top of another one)
+    void lowerFloor(int m) {
+        Chan& c = ch[m];
+        while (!c.under.empty() && chPw[m + 1] < kOff * c.under.back()) { w.floor[m] = w.level[m] = c.under.back(); c.under.pop_back(); }
+        w.base[m] = c.under.empty() ? 0.f : c.under.back();
+        w.low[m] = w.calm[m] = 0;
     }
     void addMoments(Chan& c) {
         for (int k = c.lo; k < c.hi; k++) { const double p = pw[at[k]], f = binOff[k]; c.sumP += p; c.sumPf += p * f; c.sumPf2 += p * f * f; }
     }
     void burstFrame(int m) {
         Chan& c = ch[m];
-        const float P = chPw[m + 1], f = floors[m];
+        const float P = chPw[m + 1], f = w.floor[m];
         // spill from a much stronger neighbour channel (an off-grid transmitter leaks into the next 50 kHz) is not a burst of this channel
         const bool spill = chPw[m] > kSpill * P || chPw[m + 2] > kSpill * P;
         c.pw.push_back(std::max(P - f, 0.f));
         if ((double)++c.busy * hopSec > kMaxBurstSec) {     // a steady carrier (or more gain), not a hop: from now on it is this channel's floor
-            std::vector<float> last(c.pw.end() - std::min<ptrdiff_t>(64, (ptrdiff_t)c.pw.size()), c.pw.end());
-            std::nth_element(last.begin(), last.begin() + (ptrdiff_t)(last.size() / 2), last.end());
-            floors[m] = f + last[last.size() / 2];
-            std::vector<float>().swap(c.pw);
-            hold[m] = kIdle; nOn--; bad++;
+            raiseFloor(m);
+            w.hold[m] = kIdle; nOn--; bad++;
             return;
         }
         if (P >= kOff * f && !spill) { c.hang = 0; c.lastOn = (int)c.pw.size() - 1; addMoments(c); }
@@ -262,7 +310,7 @@ struct DtrReceiver::Impl {
 
     void endBurst(int m, double floor) {
         Chan& c = ch[m];
-        hold[m] = kIdle; nOn--;
+        w.hold[m] = kIdle; nOn--;
         const int nf = c.lastOn + 1;
         std::vector<float> p(c.pw.begin(), c.pw.begin() + nf);
         c.pw.clear();
