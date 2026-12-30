@@ -2,12 +2,12 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Wi-SUN FAN monitor (see wisun_rx.h).
-#include "dect2/dsp/fast_phase.h"
+#include "wisun_simd.h"
+#include "../dtr/dtr_fft.h"
+#include "dect2/common/window.h"
 #include "dect2/wirecap/wire.h"
-#include "dect2/common/thread_name.h"
 #include "dect2/wisun/wisun_rx.h"
 #include "dect2/voicekeys/voice_keys.h"
-#include "dect2/dsp/dsp_compat.h"
 #include "dect2/results/results_io.h"
 #include "dect2/wisun/wisun_proto.h"
 #include "dect2/wisun/wisun_tel.h"
@@ -22,10 +22,7 @@
 #include <cstring>
 #include <ctime>
 #include <map>
-#include <condition_variable>
-#include <deque>
 #include <mutex>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 #include "dect2/common/bits.h"
@@ -35,12 +32,16 @@ namespace dect2 {
 
 namespace {
 using dect2::math::kPi;
-constexpr int kTapsPerBranch = 16;        // polyphase prototype length: 16 M
-constexpr size_t kQueueMax = 8000000;     // bin samples waiting for the decoder at most (64 MB); more bursts are dropped
-constexpr int kLook = 96;                 // bin samples kept from before a burst's rise
-constexpr int kHang = 160;                // quiet bin samples that end a burst
-constexpr double kMaxBurstSec = 0.35;     // longer bursts are cut (a 2047-octet frame at 50 kbit/s takes 0.33 s)
-constexpr float kFloorMin = 1e-9f;       // -90 dBFS: no radio is this quiet; a noiseless input (tests) does not make every sidelobe a burst
+constexpr double kPass = 150e3, kMinBase = 625e3;   // a channel's signal lies within kPass of its centre (offset included); its own rate: kMinBase at least
+constexpr double kStepSec = 100e-6;       // the detector looks at the channels' powers once in this time
+constexpr int kLooks = 4;                 // spectra per step
+constexpr int kBack = 2;                  // a burst is read from this many steps before the one it was seen in
+constexpr double kWaitBits = 90;          // only a burst that lasts this many bits is read (the shortest frame has 120)
+constexpr int kGone = 4;                  // quiet steps that end a burst
+constexpr float kRise = 4.5f, kFall = 2.5f;   // over the floor (which lies near half of the noise's mean): a burst; still a burst
+constexpr int kReadMax = 32;               // channels read at the same time at most (all 400 kHz channels of the ANZ band): a wide signal of another system does not stop the receiver
+constexpr int64_t kLasting = 5000;        // steps (0.5 s): longer than any frame
+constexpr float kFloorMin = 1e-9f;        // -90 dBFS: no radio is this quiet; a noiseless input (tests) does not make every sidelobe a burst
 constexpr int kPhases = 8;                // sample phases the start-of-frame search tries
 constexpr int kSearchBits = 512;          // how far into a burst the start of frame is looked for (bits)
 
@@ -78,38 +79,69 @@ struct WisunReceiver::Impl {
     std::string region = "ANZ";
     int64_t nIn = 0;
 
-    // ---- the polyphase filter bank: M bins of rate / M, each at 2 rate / M (a new output every D = M / 2 inputs)
-    int M = 0, D = 0, N = 0, log2M = 0;
-    double binHz = 0, outRate = 0;
-    std::vector<float> proto;             // N taps, unity gain
-    std::vector<float> xr, xi;            // input history (split), from xPos on
-    size_t xPos = 0;
-    std::vector<float> ur, ui;
-    int64_t frame = 0;                    // output index (bin samples)
+    // ---- the detector and the channels. Once a step (kStepSec) a few short spectra give every channel's power, and that is all a channel at rest costs. Where a
+    // burst has lasted long enough to be a frame, the channel is taken out of the input kept in xr, xi at its own rate from before the burst's start, its bit
+    // rates look for the start of a frame, and the frame is read up to its length. Everything counts in samples of the input: the caller's blocks do not matter.
+    std::vector<float> xr, xi;            // the input (split) from sample xBase on, xHave of it
+    int64_t xBase = 0;
+    size_t xHave = 0, xKeep = 0;          // samples that stay for a burst's start
+    int H = 0, nFft = 0;                  // samples per step, points of a spectrum
+    int64_t stepNo = 0;
+    dtr::PowerFft fft;
+    std::vector<float> win, wr, wi, pw, spec, sorted;
+    int D1 = 1, N1 = 0, taps = 0;         // the channel filter: decimation, length, length with the padding
+    double outRate = 0;                   // a channel's rate
+    std::vector<float> proto;
+    int reading = 0;                      // channels in Search or Frame
 
-    struct Bin {
-        bool used = false;
-        double fHz = 0;                   // the bin's centre from the radio's centre
-        bool active = false;
-        int quiet = 0;
-        int64_t start = 0;                // bin sample index of buf[0]
-        int64_t zeroUpTo = -1;            // the look-back history counts as zero up to this bin sample (a burst's end clears it)
-        std::vector<cf> buf;
-        std::vector<int> chans;           // indices into chans
+    // One bit rate's chain: a channel through a low-pass of the signal's own width, about 5 samples per bit or less, the phase change per sample, smoothed
+    struct Rate {
+        int br = 0;
+        double h = 0.5;                   // modulation index (50 kbit/s: 1)
+        int decim = 1;
+        int box = 1;                      // samples the smoothing takes
+        double sps = 0;
+        std::vector<float> lp;            // padded with zeros to a multiple of 8
+        int lpLen = 0;
     };
-    std::vector<Bin> bins;
-    // The per-sample part of the burst detector runs over all bins as plain arrays (the compiler vectorises it); only a bin that is in a burst or
-    // has just crossed the threshold goes through binSample(). The look-back history of the last kLook bin samples is one ring for all bins.
-    std::vector<float> hPavg, hFloor, hSign, ringR, ringI;
-    std::vector<uint8_t> hAct, hFlag;
+    std::vector<Rate> rateDefs;
+    struct Demod {
+        const Rate* r = nullptr;
+        size_t from = 0;                  // the channel sample its first output belongs to
+        std::vector<float> f, g;          // phase change per output, smoothed; kPadF values ahead
+        std::vector<double> cum{0.0};     // sums of g
+        float yr = 0, yi = 0;
+        double shiftHz = 0;               // carrier offset already mixed out ahead of the filter
+        // the search for the start of the frame: position (bit x kPhases + phase), the last 64 bits of each phase
+        int q = 0; uint64_t reg[kPhases] = {};
+        int qFound = -1; double bestT = 0, bestScore = 0; bool coded = false;
+        bool over = false;
+        size_t n() const { return g.size(); }
+    };
+    enum State : uint8_t { Idle, Wait, Search, Read, Busy };   // Busy: a signal that is no frame, until it ends or something stronger comes
 
     struct Chan {
         double mhz = 0;
-        double offHz = 0;                 // from its bin's centre
-        int bin = -1;
+        double offHz = 0;                 // from the radio's centre
         int grid = 0;                     // index into the band plan's channel list (allMhz)
+        double apart = 1e9;               // to the nearest other channel, Hz
         std::vector<wisun::PhyRate> rates;   // the FSK modes to try, fastest first (the ones this receiver demodulates)
+        std::vector<const Rate*> defs;
+        std::vector<std::pair<int, float>> meas;   // spectrum positions and weights that make its power
+        std::vector<float> hc, hs;        // the channel filter turned to its centre (made at its first burst)
+        int wait = 1;                     // steps a burst has to last
+        // running
+        State st = Idle;
+        float floor = 0, last = 0, level = 0;
+        int64_t trig = 0, notBefore = 0;
+        int up = 0, quiet = 0;
+        int64_t start = 0;                // input sample of the first output's filter
+        std::vector<float> zr, zi;        // the channel since then, kPadZ zeros ahead
+        std::vector<Demod> dem;           // Search: one per rate; Read: the one that found a frame
+        double tSfd = 0;
+        size_t need = 0;                  // Read: channel samples to have before going on
     };
+    static constexpr size_t kPadZ = 512, kPadF = 16;
     std::vector<Chan> chans;
     std::vector<double> allMhz;           // every channel centre of the band plan, every spacing, in order
     static constexpr int kMaxBitRate = 150000;   // 200 and 300 kbit/s (600 kHz channels) need more than a bin
@@ -126,89 +158,28 @@ struct WisunReceiver::Impl {
     double busySec = 0, busyFrom = 0;     // processing time since the last report, and the signal time it covers
     // the last frames decoded (a burst seen by two bins, or tried on two channels, is kept once)
     struct Recent { double sec; uint32_t crc; };
-    std::vector<Recent> recent;           // the decoder thread's
+    std::vector<Recent> recent;           
 
-    // ---- the decoder thread: bursts in, frames out; the tables stay on the feed thread
-    struct Job {
-        std::vector<cf> buf;
-        int64_t start = 0;
-        std::vector<int> chans;
-    };
     struct Out {
         std::vector<uint8_t> psdu;
         bool fcs2 = false;
-        int chan = 0, br = 0;
+        int br = 0;
         float rssi = 0, snr = 0;
         double sec = 0, cfo = 0;
     };
-    std::mutex qm;
-    std::condition_variable qcv;
-    std::deque<Job> jobs;
-    size_t queued = 0;                    // bin samples in jobs
-    bool busy = false, quit = false;
-    std::atomic<bool> offline{false};
-    std::vector<Out> outs;
-    uint64_t wBad = 0, wFec = 0, wCorrected = 0, wDropped = 0;   // under qm
-    std::vector<uint16_t> wModeSwitch;    // mode switch PHRs seen (under qm)
-    std::thread worker;
 
-    void startWorker() {
-        quit = false;
-        worker = dect2::namedThread("onair-wisun", [this] {
-            for (;;) {
-                Job j;
-                {
-                    std::unique_lock<std::mutex> lk(qm);
-                    qcv.wait(lk, [this] { return quit || !jobs.empty(); });
-                    if (quit) return;
-                    j = std::move(jobs.front());
-                    jobs.pop_front();
-                    queued -= j.buf.size();
-                    busy = true;
-                }
-                decode(j);
-                std::lock_guard<std::mutex> lk(qm);
-                busy = false;
-                qcv.notify_all();
-            }
-        });
+    void modeSwitch(uint16_t v) {
+        tel.modeSwitches++;
+        // the PHY operating mode the frame switches to: bits 3 - 10 after the MS bit (as sent)
+        const int mode = (v >> 5) & 0xFF;
+        bool found = false;
+        for (auto& m : tel.switchModes) if (m.first == mode) { m.second++; found = true; }
+        if (!found && tel.switchModes.size() < 16) tel.switchModes.push_back({mode, 1});
     }
-    void stopWorker() {
-        if (!worker.joinable()) return;
-        { std::lock_guard<std::mutex> lk(qm); quit = true; jobs.clear(); queued = 0; }
-        qcv.notify_all();
-        worker.join();
-    }
-    ~Impl() { stopWorker(); }
-
-    // feed thread: the decoded frames into the tables
-    void takeFrames() {
-        std::vector<Out> got;
-        {
-            std::lock_guard<std::mutex> lk(qm);
-            got.swap(outs);
-            tel.blocksBad += wBad; tel.fecFrames += wFec; tel.corrected += wCorrected; tel.dropped += wDropped;
-            wBad = wFec = wCorrected = wDropped = 0;
-            for (uint16_t v : wModeSwitch) {
-                tel.modeSwitches++;
-                // the PHY operating mode the frame switches to: bits 3 - 10 after the MS bit (as sent)
-                const int mode = (v >> 5) & 0xFF;
-                bool found = false;
-                for (auto& m : tel.switchModes) if (m.first == mode) { m.second++; found = true; }
-                if (!found && tel.switchModes.size() < 16) tel.switchModes.push_back({mode, 1});
-            }
-            wModeSwitch.clear();
-        }
-        for (const Out& o : got) {
-            snrAvg = tel.blocksOk == 0 ? o.snr : 0.8 * snrAvg + 0.2 * o.snr;
-            tel.cfoHz = o.cfo;
-            accept(o.psdu, o.fcs2, chans[(size_t)o.chan], o.br, o.rssi, o.snr, o.sec);
-        }
-    }
-    // Waits until the decoder thread has nothing left (tools and tests: never on the feed path)
-    void waitIdle() {
-        std::unique_lock<std::mutex> lk(qm);
-        qcv.wait(lk, [this] { return jobs.empty() && !busy; });
+    void take(const Out& o, const Chan& ch) {
+        snrAvg = tel.blocksOk == 0 ? o.snr : 0.8 * snrAvg + 0.2 * o.snr;
+        tel.cfoHz = o.cfo;
+        accept(o.psdu, o.fcs2, ch, o.br, o.rssi, o.snr, o.sec);
     }
 
     double sigSec() const { return rate > 0 ? nIn / rate : 0; }
@@ -217,19 +188,36 @@ struct WisunReceiver::Impl {
 
     // regionAsked: the band plan's id as set (a copy taken under mu), "" by the frequency
     void setup(const std::string& regionAsked) {
-        bins.clear(); chans.clear();
-        xr.clear(); xi.clear(); xPos = 0; frame = 0;
+        chans.clear();
+        xBase = 0; xHave = 0; stepNo = 0; reading = 0;
         if (rate <= 0) return;
-        // bins of about 300 kHz (250 - 400 kHz): every 200 kHz channel lies within 150 kHz of a bin's centre, its 150 kbit/s spectrum inside
-        // the bin's pass band
-        M = 4; log2M = 2;
-        while (rate / (M * 2) >= 250e3 && M < 1024) { M *= 2; log2M++; }
-        D = M / 2;
-        N = kTapsPerBranch * M;
-        binHz = rate / M;
-        outRate = 2 * binHz;
-        proto = lowpass(N, 1.0 / M);   // cut-off at one bin spacing: the pass band reaches the neighbouring bins' centres
-        ur.assign((size_t)M, 0.f); ui.assign((size_t)M, 0.f);
+        // the detector: spectra of 50 - 100 kHz per point (64 points at least), kLooks of them spread over a step
+        nFft = 64;
+        while (rate / nFft > 100e3) nFft *= 2;
+        H = (int)std::lround(rate * kStepSec / kLooks) * kLooks;
+        fft.init(nFft);
+        win.resize((size_t)nFft); wr = wi = win; pw = spec = win; sorted = win;
+        double w2 = 0;
+        for (int i = 0; i < nFft; i++) { const double w = 0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / nFft); win[(size_t)i] = (float)w; w2 += w * w; }
+        for (float& w : win) w = (float)(w / std::sqrt(w2 * nFft * kLooks));   // the points' powers add up to the input's
+        // the channel filter: flat over kPass, 70 dB down where the channel's own rate folds onto it (Kaiser)
+        D1 = std::max(1, (int)(rate / kMinBase));
+        outRate = rate / D1;
+        const double pass = std::min(kPass, 0.4 * outRate);        // an input of less than 375 kHz has no room for more
+        N1 = (int)std::ceil(62 / (14.36 * (outRate - 2 * pass) / rate)) | 1;
+        taps = (N1 + 15) & ~15;
+        proto.assign((size_t)taps, 0.f);
+        {
+            const double beta = 6.76, fc = 0.5 / D1, c0 = (N1 - 1) / 2.0;
+            std::vector<double> h((size_t)N1);
+            double sum = 0;
+            for (int i = 0; i < N1; i++) {
+                const double m = i - c0, x = m / (c0 + 1);
+                h[(size_t)i] = (m == 0 ? 2 * fc : std::sin(2 * kPi * fc * m) / (kPi * m)) * window::besselI0(beta * std::sqrt(1 - x * x));
+                sum += h[(size_t)i];
+            }
+            for (int i = 0; i < N1; i++) proto[(size_t)i] = (float)(h[(size_t)i] / sum);
+        }
         // the band plan (the one asked for, else the one for this frequency) and all its channel centres
         const double c = centreAbs;
         const wisun::BandPlan* bp = !regionAsked.empty() ? wisun::bandPlan(regionAsked) : nullptr;
@@ -241,29 +229,16 @@ struct WisunReceiver::Impl {
             for (int k = 0; k < p.channels; k++) if (wisun::channelUsable(p, k)) allMhz.push_back(wisun::channelMhz(p, k));
         std::sort(allMhz.begin(), allMhz.end());
         allMhz.erase(std::unique(allMhz.begin(), allMhz.end(), [](double x, double y) { return std::fabs(x - y) < 1e-6; }), allMhz.end());
-        bins.assign((size_t)M, Bin());
-        hPavg.assign((size_t)M, 0.f); hFloor.assign((size_t)M, 0.f); hSign.assign((size_t)M, 1.f);
-        for (int k = 1; k < M; k += 2) hSign[(size_t)k] = -1.f;
-        ringR.assign((size_t)kLook * (size_t)M, 0.f); ringI.assign((size_t)kLook * (size_t)M, 0.f);
-        hAct.assign((size_t)M, 0); hFlag.assign((size_t)M, 0);
-        for (int k = 0; k < M; k++) {
-            Bin& b = bins[(size_t)k];
-            b.fHz = (k < M / 2 ? k : k - M) * binHz;
-            b.used = std::fabs(b.fHz) <= 0.5 * rate - binHz * 0.75;
-        }
-        // the channels inside the coverage, each with its nearest bin
+        // the channels inside the coverage, 
         const double edge = 0.45 * rate;
         double lo = 1e30, hi = 0;
         for (int g = 0; g < (int)allMhz.size(); g++) {
             const double mhz = allMhz[(size_t)g];
             const double off = mhz * 1e6 - c;
             if (c <= 0 || std::fabs(off) > edge) continue;
-            int k = (int)std::lround(off / binHz);
-            k = ((k % M) + M) % M;
-            if (!bins[(size_t)k].used) continue;
+            if (std::fabs(off) + 100e3 > 0.5 * rate) continue;
             Chan ch;
-            ch.mhz = mhz; ch.grid = g; ch.bin = k;
-            ch.offHz = off - std::lround(off / binHz) * binHz;
+            ch.mhz = mhz; ch.grid = g; ch.offHz = off;
             double half = 0.1;
             for (const auto& p : plans) {
                 const int n = wisun::channelOf(p, mhz);
@@ -278,7 +253,6 @@ struct WisunReceiver::Impl {
             }
             std::sort(ch.rates.begin(), ch.rates.end(), [](const wisun::PhyRate& x, const wisun::PhyRate& y) { return x.bitRate > y.bitRate; });
             if (ch.rates.empty()) continue;
-            bins[(size_t)k].chans.push_back((int)chans.size());
             chans.push_back(ch);
             lo = std::min(lo, mhz - half); hi = std::max(hi, mhz + half);
         }
@@ -287,7 +261,10 @@ struct WisunReceiver::Impl {
         tel.bandName = bp->name;
         tel.bandLoMhz = bp->loMhz; tel.bandHiMhz = bp->hiMhz;
         tel.loMhz = chans.empty() ? 0 : lo; tel.hiMhz = chans.empty() ? 0 : hi;
-        tel.bins = M; tel.binKhz = binHz / 1e3;
+        // told as before: the input in parts about as wide as what a channel is taken out with (250 - 500 kHz). The detector's own spectrum is finer
+        int parts = 4;
+        while (rate / (parts * 2) >= 250e3 && parts < 1024) parts *= 2;
+        tel.bins = parts; tel.binKhz = rate / parts / 1e3;
         tel.channelsCovered = (int)chans.size();
         if (tel.chanMhz != allMhz) { tel.chanMhz = allMhz; tel.perChannel.assign(allMhz.size(), 0); }
     }
@@ -325,11 +302,8 @@ struct WisunReceiver::Impl {
             const double c = centerHz.load(), d = dialHz.load();
             centreAbs = c > 0 ? c : (d > 0 ? d - offset : wisunTuning().defMhz * 1e6);
         }
-        stopWorker();
-        { std::lock_guard<std::mutex> lk(qm); outs.clear(); wBad = wFec = wCorrected = wDropped = 0; }
         recent.clear();
         setup(regionAsked);
-        if (rate > 0) startWorker();
         nIn = 0;
         power = 0; nPower = 0; nextReport = 0.25 * rate; lastGood = -100;
         tel.inputRate = rate;
@@ -354,115 +328,141 @@ struct WisunReceiver::Impl {
         nextPps = rate > 0 ? (double)nIn + rate : 1; ppsAcc = 0;
     }
 
-    // ---------------------------------------------------------------- channelizer
+    // ---------------------------------------------------------------- the detector and the channels
 
     void input(const cf32* x, size_t n) {
-        const size_t have = xr.size();
-        xr.resize(have + n); xi.resize(have + n);
-        for (size_t i = 0; i < n; i++) {
-            float re = x[i].real(), im = x[i].imag();
-            if (!std::isfinite(re) || !std::isfinite(im)) re = im = 0;
-            power += (double)re * re + (double)im * im;
-            xr[have + i] = re; xi[have + i] = im;
-        }
-        while (xPos + (size_t)N <= xr.size()) {
-            pfbFrame(xr.data() + xPos, xi.data() + xPos);
-            xPos += (size_t)D;
-        }
-        if (xPos > 65536) {
-            xr.erase(xr.begin(), xr.begin() + (ptrdiff_t)xPos);
-            xi.erase(xi.begin(), xi.begin() + (ptrdiff_t)xPos);
-            xPos = 0;
-        }
-    }
-
-    void pfbFrame(const float* ar, const float* ai) {
-        float* u = ur.data();
-        float* v = ui.data();
-        const float* h = proto.data();
-        for (int r = 0; r < M; r++) { u[r] = h[r] * ar[r]; v[r] = h[r] * ai[r]; }
-        for (int q = 1; q < kTapsPerBranch; q++) {
-            const float* hh = h + q * M;
-            const float* a = ar + q * M;
-            const float* b = ai + q * M;
-            for (int r = 0; r < M; r++) { u[r] += hh[r] * a[r]; v[r] += hh[r] * b[r]; }
-        }
-        fftSplit(u, v, log2M, false);
-        const bool odd = frame & 1;   // the hop of M / 2 inputs turns odd bins by pi every output
-        const size_t slot = (size_t)(frame % kLook) * (size_t)M;
-        float* rr = ringR.data() + slot;
-        float* ri = ringI.data() + slot;
-        const float* sg = hSign.data();
-        float* pa = hPavg.data();
-        float* fl = hFloor.data();
-        uint8_t* act = hAct.data();
-        uint8_t* flag = hFlag.data();
-        const bool primedNow = frame > 64, learn = frame > 65;
-        for (int k = 0; k < M; k++) {
-            const float sgn = odd ? sg[k] : 1.f;
-            const float yr = u[k] * sgn, yi = v[k] * sgn;
-            rr[k] = yr; ri[k] = yi;
-            const float p = yr * yr + yi * yi;
-            pa[k] += (p - pa[k]) * (1.f / 16);
-            const float f0 = learn ? fl[k] + (pa[k] - fl[k]) * (pa[k] < fl[k] ? (1.f / 512) : (1.f / 65536)) : pa[k];
-            fl[k] = act[k] ? fl[k] : f0;
-            flag[k] = (uint8_t)(act[k] | (primedNow && pa[k] > std::max(fl[k], kFloorMin) * 5.f));
-        }
-        for (int k = 0; k < M; k++) {
-            if (!flag[k]) continue;
-            Bin& b = bins[(size_t)k];
-            if (b.used) binSample(b, k, cf(rr[k], ri[k]));
-        }
-        frame++;
-    }
-
-    void binSample(Bin& b, int k, cf y) {
-        if (!b.active) {   // the threshold was crossed on this sample: the burst starts kLook samples back
-            b.active = true; b.quiet = 0; hAct[(size_t)k] = 1;
-            b.buf.clear();
-            for (int i = 0; i < kLook; i++) {
-                const int64_t idx = frame - (kLook - 1) + i;
-                if (idx < 0 || idx <= b.zeroUpTo) { b.buf.push_back(cf(0, 0)); continue; }
-                const size_t at = (size_t)(idx % kLook) * (size_t)M + (size_t)k;
-                b.buf.push_back(cf(ringR[at], ringI[at]));
+        while (n) {
+            const int64_t want = (stepNo + 1) * H + nFft + taps;      // the end of the input this step needs
+            const size_t k = std::min(n, (size_t)(want - (xBase + (int64_t)xHave)));
+            if (xHave + k + 16 > xr.size()) {                         // full: the last xKeep samples to the front
+                const size_t drop = xHave - std::min(xHave, xKeep);
+                std::copy(xr.begin() + (ptrdiff_t)drop, xr.begin() + (ptrdiff_t)xHave, xr.begin());
+                std::copy(xi.begin() + (ptrdiff_t)drop, xi.begin() + (ptrdiff_t)xHave, xi.begin());
+                xBase += (int64_t)drop; xHave -= drop;
             }
-            b.start = frame - kLook + 1;
-            return;
+            float* a = xr.data() + xHave; float* b = xi.data() + xHave;
+            wisun::splitClean(reinterpret_cast<const float*>(x), a, b, (int)k);
+            power += (double)ble::energy(a, (int)k) + (double)ble::energy(b, (int)k);
+            xHave += k; x += k; n -= k;
+            if (xBase + (int64_t)xHave == want) step();
         }
-        b.buf.push_back(y);
-        if (hPavg[(size_t)k] < std::max(hFloor[(size_t)k], kFloorMin) * 2.5f) b.quiet++; else b.quiet = 0;
-        if (b.quiet >= kHang || (double)b.buf.size() > kMaxBurstSec * outRate) {
-            b.active = false; hAct[(size_t)k] = 0;
-            tel.bursts++;
-            {
-                std::unique_lock<std::mutex> lk(qm);
-                if (offline) qcv.wait(lk, [&] { return queued + b.buf.size() <= kQueueMax || jobs.empty(); });
-                if (queued + b.buf.size() > kQueueMax && !jobs.empty()) wDropped++;
-                else {
-                    Job j;
-                    j.buf.swap(b.buf);
-                    j.start = b.start; j.chans = b.chans;
-                    queued += j.buf.size();
-                    jobs.push_back(std::move(j));
-                    qcv.notify_one();
+    }
+
+    void step() {
+        const size_t at = (size_t)(stepNo * H - xBase);
+        std::fill(spec.begin(), spec.end(), 0.f);
+        for (int l = 0; l < kLooks; l++) {
+            const size_t o = at + (size_t)(l * (H / kLooks));
+            wisun::window(win.data(), xr.data() + o, xi.data() + o, wr.data(), wi.data(), nFft);
+            fft.run(wr.data(), wi.data(), pw.data());
+            wisun::addTo(spec.data(), pw.data(), nFft);
+        }
+        float base = -1;                  // the level of the whole input's quiet part, in a channel's width: worked out when a channel rises
+        auto quietLevel = [&] {
+            if (base >= 0) return base;
+            sorted = spec;
+            const auto q = sorted.begin() + nFft / 4;
+            std::nth_element(sorted.begin(), q, sorted.end());
+            return base = *q * (float)(2 * kBand / (rate / nFft));
+        };
+        const int64_t end = xBase + (int64_t)xHave;
+        for (Chan& c : chans) {
+            float p = 0;
+            for (const auto& m : c.meas) p += spec[(size_t)m.first] * m.second;
+            if (stepNo == 0) { c.floor = std::min(p, quietLevel()); c.last = p; }
+            const float pf = 0.5f * (p + c.last), fl = std::max(c.floor, kFloorMin);
+            c.last = p;
+            const bool gone = pf < fl * kFall;
+            // the floor does not learn from a burst, or the channel would be deaf to a weak answer after it: only from one that lasts (a carrier)
+            const bool learns = c.st == Idle ? std::max(p, pf) <= fl * kRise : c.st == Busy && stepNo - c.trig > kLasting;
+            if (pf < c.floor ? c.st == Idle || c.st == Busy : learns) c.floor += (pf - c.floor) * (pf < c.floor ? 1.f / 16 : 1.f / 1000);
+            if (c.st == Busy) {
+                if (gone) c.st = Idle;
+                else if (pf > 3 * c.level) rise(c);
+                else c.level += (pf - c.level) * (1.f / 16);
+            } else if (c.st == Idle) {
+                if (std::max(p, pf) > fl * kRise && stepNo > c.notBefore) {
+                    // when the noise itself has risen (the radio's gain), the quiet part of the whole input tells
+                    if (std::max(p, pf) > 0.8f * quietLevel() * kRise) rise(c);
+                    else c.floor = std::max(c.floor, 0.5f * quietLevel());
                 }
             }
-            b.buf.clear();
-            b.zeroUpTo = frame;
+            if (c.st == Wait) {
+                c.up += p > fl * kFall;
+                const int64_t n = stepNo - c.trig + 1;
+                if (gone && n > 2) c.st = Idle;
+                else if (n >= c.wait) {
+                    if (c.up * 4 < 3 * n) c.st = Idle;
+                    else if (reading >= kReadMax) { tel.dropped++; busyFromNow(c, pf); }
+                    else { begin(c); c.level = pf; }
+                }
+            }
+            // what is searched was a steady carrier (the radio's DC) and a frame comes on top of it: from the start again, or the search ends inside the frame
+            if (c.st == Search && pf > 3 * c.level) { reading--; rise(c); }
+            if (c.st == Search || c.st == Read) {
+                c.quiet = gone ? c.quiet + 1 : 0;
+                read(c, end, c.quiet >= kGone);
+                if (c.st == Busy) { busyFromNow(c, pf); if (c.quiet >= kGone) c.st = Idle; }
+            }
         }
+        stepNo++;
+    }
+    void rise(Chan& c) { c.st = Wait; c.trig = stepNo; c.up = 0; }
+    static void busyFromNow(Chan& c, float pf) { c.st = Busy; c.level = pf; }
+
+    void begin(Chan& c) {
+        if (c.hc.empty()) {
+            c.hc.assign((size_t)taps, 0.f); c.hs = c.hc;
+            for (int i = 0; i < N1; i++) {
+                const double a = 2 * kPi * std::remainder(c.offHz / rate * i, 1.0);
+                c.hc[(size_t)i] = (float)(proto[(size_t)i] * std::cos(a)); c.hs[(size_t)i] = (float)(proto[(size_t)i] * std::sin(a));
+            }
+        }
+        c.st = Search; c.quiet = 0; reading++;
+        tel.bursts++;
+        c.start = std::max({(int64_t)0, (c.trig - kBack) * H, c.notBefore > 0 ? c.start + (int64_t)c.need * D1 : 0, xBase});
+        c.need = 0; c.notBefore = 0;
+        c.zr.assign(kPadZ, 0.f); c.zi = c.zr;
+        c.dem.clear();
+        for (const Rate* r : c.defs) c.dem.push_back(demod(r, 0));
+    }
+    static Demod demod(const Rate* r, size_t from) {
+        Demod d; d.r = r; d.from = from; d.f.assign(kPadF, 0.f);
+        return d;
     }
 
-    // ---------------------------------------------------------------- demodulator
-
-    // One bit rate's chain: the burst mixed to 0 Hz, low-pass filtered (the signal's own width) and decimated to about 5 samples per bit or
-    // more, then the phase change per sample
-    struct Rate {
-        int br = 0;
-        double h = 0.5;                   // modulation index (50 kbit/s: 1)
-        int decim = 1;
-        std::vector<float> lp;
-    };
-    std::vector<Rate> rateDefs;
+    // Takes the channel out of the input up to sample `end` and goes on with what it is at. last: the burst is over
+    void read(Chan& c, int64_t end, bool last) {
+        const size_t have = c.zr.size() - kPadZ;
+        const int64_t room = end - taps - c.start;
+        const size_t to = room < 0 ? 0 : (size_t)(room / D1) + 1;
+        if (to > have) {
+            const size_t cnt = to - have;
+            c.zr.resize(kPadZ + to); c.zi.resize(kPadZ + to);
+            float* a = c.zr.data() + kPadZ + have; float* b = c.zi.data() + kPadZ + have;
+            const size_t o = (size_t)(c.start + (int64_t)have * D1 - xBase);
+            wisun::take(c.hc.data(), c.hs.data(), taps, xr.data() + o, xi.data() + o, D1, a, b, (int)cnt);
+            turn(a, b, cnt, c.offHz / outRate, have);
+        }
+        const State was = c.st;
+        if (c.st == Search) search(c);
+        if (c.st == Read && (to >= c.need || last)) readFrame(c, last);
+        if (last && (c.st == Search || c.st == Read)) c.st = Busy;
+        if (was != c.st && c.st != Read) reading--;
+    }
+    // cnt samples, the first of them number `at`, mixed down by cyc cycles per sample
+    static void turn(float* a, float* b, size_t cnt, double cyc, size_t at) {
+        const double w = -2 * kPi * std::remainder(cyc, 1.0);
+        const std::complex<double> st = std::polar(1.0, w);
+        for (size_t i = 0; i < cnt;) {
+            std::complex<double> lo = std::polar(1.0, -2 * kPi * std::remainder(cyc * (double)(at + i), 1.0));
+            for (const size_t e = std::min(cnt, i + 256); i < e; i++) {
+                const float c = (float)lo.real(), s = (float)lo.imag(), u = a[i], v = b[i];
+                a[i] = u * c - v * s; b[i] = u * s + v * c;
+                lo *= st;
+            }
+        }
+    }
 
     void setupRates() {
         // one chain for each FSK mode the band plan's channels carry
@@ -477,46 +477,51 @@ struct WisunReceiver::Impl {
                 const int br = r.br;
                 r.decim = std::max(1, (int)std::floor(outRate / (br * 5.0)));
                 const double cut = r.h * br / 2 + 0.35 * br;   // the deviation and most of the modulation's own width
-                const int n = std::max(31, (int)(5.5 * outRate / (0.6 * cut))) | 1;
-                r.lp = lowpass(n, cut / outRate);
+                r.lpLen = std::min((int)kPadZ - 1, std::max(31, (int)(5.5 * outRate / (0.6 * cut)))) | 1;
+                r.lp = lowpass(r.lpLen, cut / outRate);
+                r.lp.resize((size_t)((r.lpLen + 7) & ~7), 0.f);
+                r.sps = outRate / r.decim / br;
+                r.box = std::max(1, (int)std::floor(r.sps));
                 rateDefs.push_back(std::move(r));
             }
-    }
-
-    struct Demod {
-        const Rate* r = nullptr;
-        std::vector<cf> mixed;            // at the bin rate
-        std::vector<float> f;             // phase change per output sample (bin rate / decim)
-        cf zPrev{0, 0};
-        bool havePrev = false;
-        std::complex<double> lo{1, 0}, step{1, 0};
-        double shiftHz = 0;               // carrier offset already mixed out ahead of the filter
-    };
-
-    // Runs the chain over buf until there are `toOut` output samples (or buf ends)
-    static void extend(Demod& d, const std::vector<cf>& buf, size_t toOut) {
-        const std::vector<float>& lp = d.r->lp;
-        const size_t L = lp.size();
-        const size_t D = (size_t)d.r->decim;
-        while (d.f.size() < toOut) {
-            const size_t i = d.f.size() * D;   // this output: the filter ending at input i
-            if (i >= buf.size()) break;
-            while (d.mixed.size() <= i) {
-                d.mixed.push_back(cf(std::complex<double>(buf[d.mixed.size()]) * d.lo));
-                d.lo *= d.step;
-                if ((d.mixed.size() & 1023) == 0) d.lo /= std::abs(d.lo);
+        // what the channels keep: pointers into rateDefs (complete now), the spectrum points within kBand of the centre
+        int longest = 1;
+        const double bw = rate / nFft, stepSec = H / rate;
+        for (Chan& c : chans) {
+            for (const auto& pr : c.rates) for (const Rate& x : rateDefs) if (x.br == pr.bitRate && x.h == pr.modIndex) c.defs.push_back(&x);
+            for (int k = (int)std::floor((c.offHz - kBand) / bw); k <= (int)std::ceil((c.offHz + kBand) / bw); k++) {
+                const double lo = std::max(c.offHz - kBand, (k - 0.5) * bw), hi = std::min(c.offHz + kBand, (k + 0.5) * bw);
+                if (hi > lo) c.meas.push_back({fft.at(((k % nFft) + nFft) % nFft), (float)((hi - lo) / bw)});
             }
-            float re = 0, im = 0;
-            const size_t m = std::min(L, i + 1);
-            const cf* x = d.mixed.data() + i;
-            for (size_t k = 0; k < m; k++) { re += lp[k] * x[-(ptrdiff_t)k].real(); im += lp[k] * x[-(ptrdiff_t)k].imag(); }
-            const cf z(re, im);
-            if (d.havePrev) {
-                const cf w = z * std::conj(d.zPrev);
-                d.f.push_back(fastAtan2(w.imag(), w.real()));
-            } else d.f.push_back(0.f);
-            d.zPrev = z; d.havePrev = true;
+            for (const Chan& o : chans) if (&o != &c) c.apart = std::min(c.apart, std::fabs(o.offHz - c.offHz));
+            c.wait = std::max(3, (int)(kWaitBits / c.rates.front().bitRate / stepSec));
+            longest = std::max(longest, c.wait);
         }
+        xKeep = (size_t)((longest + kBack + 3) * H + nFft + 2 * taps);
+        xr.assign(2 * xKeep + (size_t)(2 * H + 16), 0.f); xi = xr;
+    }
+    static constexpr double kBand = 80e3;
+
+    // The chain over the channel's samples zr, zi (kPadZ ahead of the first) as far as they go, `most` outputs at most
+    static void extend(Demod& d, const std::vector<float>& zr, const std::vector<float>& zi, size_t most) {
+        const Rate& r = *d.r;
+        const size_t len = zr.size() - kPadZ, D = (size_t)r.decim, n0 = d.n();
+        const size_t all = std::min(most, len > d.from + 8 ? (len - 8 - d.from - 1) / D + 1 : 0);   // 8: the vector reads beyond the filter's end
+        if (all <= n0) return;
+        const size_t cnt = all - n0;
+        float yr[257], yi[257];
+        d.f.resize(kPadF + all); d.g.resize(all); d.cum.resize(all + 1);
+        for (size_t i = 0; i < cnt; i += 256) {
+            const int k = (int)std::min<size_t>(256, cnt - i);
+            const size_t o = kPadZ + d.from + (n0 + i) * D + 1 - (size_t)r.lpLen;
+            yr[0] = d.yr; yi[0] = d.yi;
+            ble::decimate(r.lp.data(), (int)r.lp.size(), zr.data() + o, zi.data() + o, (int)D, yr + 1, yi + 1, k);
+            wisun::phaseStep(yr + 1, yi + 1, d.f.data() + kPadF + n0 + i, k);
+            d.yr = yr[k]; d.yi = yi[k];
+        }
+        if (n0 == 0) d.f[kPadF] = 0;
+        wisun::boxMean(d.f.data() + kPadF + n0, d.g.data() + n0, r.box, (int)cnt);
+        for (size_t i = n0; i < all; i++) d.cum[i + 1] = d.cum[i] + d.g[i];
     }
 
     static float at(const std::vector<float>& g, double t) {
@@ -527,88 +532,58 @@ struct WisunReceiver::Impl {
         return g[i] * (1 - fr) + g[i + 1] * fr;
     }
 
-    // g: f smoothed over L samples (trailing), from index `from` on
-    static void smooth(const std::vector<float>& f, std::vector<float>& g, int L, size_t from) {
-        g.resize(f.size());
-        for (size_t i = from; i < f.size(); i++) {
-            double s = 0;
-            const size_t a = i + 1 >= (size_t)L ? i + 1 - (size_t)L : 0;
-            for (size_t j = a; j <= i; j++) s += f[j];
-            g[i] = (float)(s / L);
+    // The start-of-frame delimiter at each sample phase; the slicing level: the mean over the 16 bits before. True once found (bestT) and the
+    // phases of one more bit are compared; over: not within kSearchBits
+    static bool findStart(Demod& d) {
+        const double sps = d.r->sps, t0 = (d.r->box - 1) / 2.0, win = 16 * sps;
+        const std::vector<float>& g = d.g;
+        for (;; d.q++) {
+            if (d.qFound >= 0 && d.q >= d.qFound + kPhases) return true;
+            if (d.q >= kSearchBits * kPhases) { d.over = d.qFound < 0; return !d.over; }
+            const double t = t0 + d.q * sps / kPhases;
+            if (t + 1 >= (double)g.size()) return false;
+            const size_t e = (size_t)t, s = (size_t)std::max(0.0, t - win);
+            const double m = e > s ? (d.cum[e] - d.cum[s]) / (double)(e - s) : 0.0;
+            uint64_t& reg = d.reg[d.q % kPhases];
+            reg = reg << 1 | (g[e] > m ? 1u : 0u);
+            if (d.q < 40 * kPhases) continue;
+            // 24 bits of the 0101 preamble before the delimiter, 3 of them wrong at most (a weak frame off the channel's centre): random bits
+            // (other systems' bursts) pass both once in 14 million
+            if (bits::popcount32((uint32_t)((reg >> 16) & 0xFFFFFF) ^ 0x555555u) > 3) continue;
+            const bool u = bits::popcount32((uint32_t)(reg & 0xFFFF) ^ wisun::kSfdUncoded) <= 1;
+            const bool c = bits::popcount32((uint32_t)(reg & 0xFFFF) ^ wisun::kSfdCoded) <= 1;
+            if (!u && !c) continue;
+            // how well the 32 bits up to here fit: the soft distance from the slicing level
+            double score = 0;
+            for (int k = 0; k < 32; k++) score += std::fabs(at(g, t - k * sps) - m);
+            if (d.qFound < 0) d.qFound = d.q;
+            if (score > d.bestScore) { d.bestScore = score; d.bestT = t; d.coded = c && !u; }
         }
     }
 
-    void decode(const Job& b) {
-        for (int ci : b.chans) {
-            const Chan& ch = chans[(size_t)ci];
-            for (const wisun::PhyRate& pr : ch.rates) {
-                // too short for the shortest frame at this rate: preamble, delimiter, PHR, a few octets
-                if ((double)b.buf.size() < 120.0 * outRate / pr.bitRate) continue;
-                const Rate* r = nullptr;
-                for (const Rate& x : rateDefs) if (x.br == pr.bitRate && x.h == pr.modIndex) r = &x;
-                if (!r) continue;
-                Demod d;
-                d.r = r;
-                d.step = std::polar(1.0, -2 * kPi * ch.offHz / outRate);
-                if (tryRate(d, b, ch)) return;
-            }
+    void search(Chan& c) {
+        bool all = true;
+        for (Demod& d : c.dem) {
+            if (d.over) continue;
+            extend(d, c.zr, c.zi, SIZE_MAX);
+            if (!findStart(d)) { all = all && d.over; continue; }
+            if (d.coded) { tel.fecFrames++; c.st = Busy; return; }
+            // The low-pass is only about as wide as the signal, so a carrier off the channel's centre loses one tone's skirt: take the offset from
+            // the preamble, mix it out and read the burst again through the centred filter
+            double off = 0;
+            for (int k = 16; k < 32; k++) off += at(d.g, d.bestT - k * d.r->sps);
+            off /= 16 * d.r->decim;       // radians per channel sample
+            const double hz = off * outRate / (2 * kPi);
+            if (std::fabs(hz) > 0.5 * c.apart) { d.over = true; continue; }   // the neighbour channel's frame
+            const double back = std::max(0.0, d.bestT - 60 * d.r->sps);
+            Demod e = demod(d.r, (size_t)back * (size_t)d.r->decim);
+            e.shiftHz = hz;
+            c.dem.assign(1, std::move(e));
+            c.st = Read; c.need = 0; c.tSfd = -1;
+            return;
         }
+        if (all) c.st = Busy;
     }
-
-    bool tryRate(Demod& d, const Job& b, const Chan& ch, bool centred = false) {
-        const int br = d.r->br;
-        const double sps = outRate / d.r->decim / br;
-        extend(d, b.buf, (size_t)((kSearchBits + 40) * sps) + d.r->lp.size() / (size_t)d.r->decim + 1);
-        const int L = std::max(1, (int)std::floor(sps));
-        std::vector<float> g;
-        smooth(d.f, g, L, 0);
-        // the start-of-frame delimiter at each sample phase; the slicing level: the mean over the 16 bits before
-        int bestPh = -1; double bestT = 0, bestScore = 0; bool coded = false;
-        const double win = 16 * sps;
-        std::vector<double> cum(g.size() + 1, 0.0);
-        for (size_t i = 0; i < g.size(); i++) cum[i + 1] = cum[i] + g[i];
-        auto meanBefore = [&](double t) {
-            const size_t e = std::min(g.size(), (size_t)std::max(0.0, t));
-            const size_t s = (size_t)std::max(0.0, t - win);
-            return e > s ? (cum[e] - cum[s]) / (double)(e - s) : 0.0;
-        };
-        for (int ph = 0; ph < kPhases; ph++) {
-            uint64_t reg = 0;
-            int nb = 0;
-            for (double t = (L - 1) / 2.0 + ph * sps / kPhases; t + 1 < (double)g.size() && nb < kSearchBits; t += sps, nb++) {
-                const double m = meanBefore(t);
-                reg = reg << 1 | (g[(size_t)t] > m ? 1u : 0u);
-                if (nb < 40) continue;
-                // 24 bits of the 0101 preamble before the delimiter: random bits (other systems' bursts) rarely pass both
-                const bool pre = bits::popcount32((uint32_t)((reg >> 16) & 0xFFFFFF) ^ 0x555555u) <= 1;
-                if (!pre) continue;
-                const bool u = bits::popcount32((uint32_t)(reg & 0xFFFF) ^ wisun::kSfdUncoded) <= 1;
-                const bool c = bits::popcount32((uint32_t)(reg & 0xFFFF) ^ wisun::kSfdCoded) <= 1;
-                if (!u && !c) continue;
-                // how well the 32 bits up to here fit: the soft distance from the slicing level
-                double score = 0;
-                for (int k = 0; k < 32; k++) score += std::fabs(at(g, t - k * sps) - m);
-                if (bestPh < 0 || t < bestT - sps / 2 || (std::fabs(t - bestT) <= sps / 2 && score > bestScore)) {
-                    bestPh = ph; bestT = t; bestScore = score; coded = c && !u;
-                }
-                break;
-            }
-        }
-        if (bestPh < 0) return false;
-        if (coded) { std::lock_guard<std::mutex> lk(qm); wFec++; return true; }
-        if (centred) return frameAt(d, b, ch, g, sps, L, bestT);
-        // The low-pass is only about as wide as the signal, so a carrier off the channel's centre loses one tone's skirt: take the offset from
-        // the preamble, mix it out and read the burst again through the centred filter
-        double off = 0;
-        for (int k = 16; k < 32; k++) off += at(g, bestT - k * sps);
-        off /= 16 * d.r->decim;           // radians per bin sample
-        Demod c;
-        c.r = d.r;
-        c.shiftHz = off * outRate / (2 * kPi);
-        c.step = d.step * std::polar(1.0, -off);
-        return tryRate(c, b, ch, true);
-    }
-
     // Up to kChase of the least reliable bits flipped: the combination whose CRC syndrome cancels the frame's (the CRC is linear, so the
     // syndrome of a set of flips is the sum of each flip's). With 2^14 candidates against a 32-bit CRC a wrong frame passes once in 260000.
     static constexpr int kChase = 14;
@@ -642,9 +617,22 @@ struct WisunReceiver::Impl {
         return false;
     }
 
-    bool frameAt(Demod& d, const Job& b, const Chan& ch, std::vector<float>& g, double sps, int L, double tSfd) {
-        const int br = d.r->br;
+    // The frame whose start search() found, as far as the channel's samples go: st stays Read until c.need of them are there, then Idle (a frame) or Busy
+    void readFrame(Chan& c, bool last) {
+        Demod& d = c.dem[0];
+        // the samples from the search's start on with the offset mixed out
+        std::vector<float> zr(c.zr.begin(), c.zr.end()), zi(c.zi.begin(), c.zi.end());
+        turn(zr.data(), zi.data(), zr.size(), d.shiftHz / outRate, 0);
+        d = [&] { Demod e = demod(d.r, d.from); e.shiftHz = d.shiftHz; return e; }();
+        extend(d, zr, zi, SIZE_MAX);
+        const std::vector<float>& g = d.g;
+        const double sps = d.r->sps;
         const int D = d.r->decim;
+        const size_t have = zr.size() - kPadZ;
+        // the outputs up to t as channel samples; false: they are not all there yet
+        auto enough = [&](double t) { if ((size_t)t + 1 <= g.size() || last) return true; c.need = std::max(have + 1, d.from + ((size_t)t + 1) * (size_t)D + 8); return false; };
+        if (!findStart(d) || d.coded) { if (d.over || d.coded || last) c.st = Busy; else c.need = have + 1; return; }
+        const double tSfd = d.bestT;
         // the carrier offset and the deviation from the 16 preamble bits and the delimiter
         double off = 0;
         for (int k = 16; k < 32; k++) off += at(g, tSfd - k * sps);
@@ -652,14 +640,10 @@ struct WisunReceiver::Impl {
         double dev = 0;
         for (int k = 0; k < 32; k++) dev += std::fabs(at(g, tSfd - k * sps) - off);
         dev /= 32;
-        if (dev <= 1e-6) return false;
-        auto more = [&](size_t bits, double t) {   // the chain and the smoothing through t + bits
-            const size_t to = (size_t)(t + (bits + 4) * sps) + d.r->lp.size() / (size_t)D + 1;
-            if (to <= g.size()) return;
-            const size_t old = d.f.size();
-            extend(d, b.buf, to);
-            smooth(d.f, g, L, old);
-        };
+        c.st = Busy;
+        if (dev <= 1e-6) return;
+        c.st = Read;
+        if (!enough(tSfd + 20 * sps)) return;
         double t = tSfd;
         int prev = wisun::kSfdUncoded & 1;   // the delimiter's last bit
         double err2 = 0; int nerr = 0;
@@ -681,49 +665,51 @@ struct WisunReceiver::Impl {
             lastRel = (float)(std::fabs(s) / dev);
             return bit;
         };
-        more(16, t);
         uint16_t phrBits = 0;
         for (int k = 0; k < 16; k++) phrBits = (uint16_t)(phrBits << 1 | readBit());
         const wisun::Phr phr = wisun::parsePhr(phrBits);
         const size_t fcsLen = phr.fcs2 ? 2 : 4;
         // A mode switch (the next frame comes in another PHY: FAN 1.1 OFDM or a faster FSK) or a PHR whose first bit was received wrong: read
         // as an ordinary frame first, counted as a mode switch only when that fails
-        auto modeSwitch = [&]() { std::lock_guard<std::mutex> lk(qm); wModeSwitch.push_back(phrBits); return true; };
-        if (phr.length < (int)fcsLen + 3) return phr.modeSwitch ? modeSwitch() : false;
-        more((size_t)phr.length * 8, t);
-        if ((size_t)(t + (phr.length * 8 + 1) * sps) >= g.size() + 1) return phr.modeSwitch ? modeSwitch() : false;   // the burst ends before the frame
+        auto noFrame = [&] { if (phr.modeSwitch) modeSwitch(phrBits); c.st = Busy; };
+        if (phr.length < (int)fcsLen + 3) { noFrame(); return; }
+        if (!enough(t + (phr.length * 8 + 4) * sps)) return;
+        if ((size_t)(t + (phr.length * 8 + 1) * sps) >= g.size() + 1) { noFrame(); return; }   // the burst ends before the frame
         std::vector<uint8_t> psdu((size_t)phr.length, 0);
         std::vector<float> rel((size_t)phr.length * 8);
         for (int k = 0; k < phr.length * 8; k++) { psdu[(size_t)(k >> 3)] |= (uint8_t)(readBit() << (k & 7)); rel[(size_t)k] = lastRel; }
         if (phr.whitened) wisun::whiten(psdu.data(), psdu.size());
         if (!wisun::fcsOk(psdu.data(), psdu.size(), phr.fcs2)) {
             if (phr.fcs2 || !chase(psdu, rel)) {
-                if (phr.modeSwitch) return modeSwitch();
-                std::lock_guard<std::mutex> lk(qm);
-                wBad++;
-                return false;
+                if (!phr.modeSwitch) tel.blocksBad++;
+                noFrame();
+                return;
             }
-            std::lock_guard<std::mutex> lk(qm);
-            wCorrected++;
+            tel.corrected++;
         }
-        // the frame is good: level over the frame, SNR from the slicer (positions in bin samples)
-        const double i0 = (tSfd - 48 * sps) * D, i1 = t * D;
-        double pw = 0; int np = 0;
-        for (size_t i = (size_t)std::max(0.0, i0); i < (size_t)i1 && i < b.buf.size(); i++) { pw += std::norm(b.buf[i]); np++; }
-        const float rssi = (float)(10 * std::log10(pw / std::max(1, np) + 1e-20));
-        const double snr = nerr && err2 > 0 ? 10 * std::log10(dev * dev / (err2 / nerr)) : 40;
-        const double cfo = off * outRate / D / (2 * kPi) + d.shiftHz;
-        const double sec = (double)(b.start + (int64_t)i0) / outRate;
-        const uint32_t crc = wisun::crc32(psdu.data(), psdu.size());
-        for (const Recent& r : recent) if (r.crc == crc && std::fabs(r.sec - sec) < 0.003) return true;   // already decoded
-        recent.push_back({sec, crc});
-        if (recent.size() > 64) recent.erase(recent.begin());
+        // the frame is good: level over the frame, SNR from the slicer (positions in channel samples)
+        const double i0 = (double)d.from + (tSfd - 48 * sps) * D, i1 = (double)d.from + t * D;
+        double pw2 = 0; int np = 0;
+        for (size_t i = (size_t)std::max(0.0, i0); i < (size_t)i1 && i < have; i++) { pw2 += (double)c.zr[kPadZ + i] * c.zr[kPadZ + i] + (double)c.zi[kPadZ + i] * c.zi[kPadZ + i]; np++; }
         Out o;
-        o.psdu = std::move(psdu); o.fcs2 = phr.fcs2; o.chan = (int)(&ch - chans.data()); o.br = br;
-        o.rssi = rssi; o.snr = (float)snr; o.sec = sec; o.cfo = cfo;
-        std::lock_guard<std::mutex> lk(qm);
-        outs.push_back(std::move(o));
-        return true;
+        o.rssi = (float)(10 * std::log10(pw2 / std::max(1, np) + 1e-20));
+        o.snr = (float)(nerr && err2 > 0 ? 10 * std::log10(dev * dev / (err2 / nerr)) : 40);
+        o.cfo = off * outRate / D / (2 * kPi) + d.shiftHz;
+        o.sec = ((double)c.start + i0 * D1) / rate;
+        // the next burst of this channel starts after this frame
+        c.st = Idle; c.need = (size_t)i1;
+        c.notBefore = (c.start + (int64_t)i1 * D1) / H;
+        // (without its FCS: the CRC-32 over a frame and its own FCS is the same for every good frame)
+        const uint32_t crc = wisun::crc32(psdu.data(), psdu.size() - fcsLen);
+        for (const Recent& r : recent) if (r.crc == crc && std::fabs(r.sec - o.sec) < 0.003) return;   // already decoded
+        recent.push_back({o.sec, crc});
+        if (recent.size() > 64) recent.erase(recent.begin());
+        o.psdu = std::move(psdu); o.fcs2 = phr.fcs2; o.br = d.r->br;
+        take(o, c);
+    }
+    // The end of a recording: the frames that are complete in what is there (the detector stays where it is)
+    void finish() {
+        for (Chan& c : chans) if (c.st == Search || c.st == Read) { read(c, xBase + (int64_t)xHave, false); }
     }
 
     // ---------------------------------------------------------------- tables
@@ -902,7 +888,6 @@ struct WisunReceiver::Impl {
     }
 
     void report() {
-        takeFrames();
         tel.seq++;
         tel.timeSec = sigSec();
         tel.levelDb = nPower ? (float)(10 * std::log10(power / (double)nPower + 1e-20)) : -200.f;
@@ -958,11 +943,11 @@ void WisunReceiver::feed(const cf32* x, size_t n) {
     if (m.resetReq.exchange(false)) m.resetState();
     if (m.clearReq.exchange(false)) m.clearAll();
     m.takeRequests();
-    m.takeFrames();
     if (m.rate < wisunTuning().minSampleRate - 1 || n == 0) {
         if (m.rate > 0) { m.nIn += (int64_t)n; if ((double)m.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); } }
         return;
     }
+    const DenormalsOff ftz;
     const auto t0 = std::chrono::steady_clock::now();
     size_t i = 0;
     while (i < n) {
@@ -980,11 +965,10 @@ void WisunReceiver::feed(const cf32* x, size_t n) {
     m.busySec += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
-void WisunReceiver::setOffline(bool on) { p_->offline = on; }
 void WisunReceiver::flush() {
     Impl& m = *p_;
     if (m.rate <= 0) return;
-    m.waitIdle();
+    m.finish();
     m.report();
 }
 
