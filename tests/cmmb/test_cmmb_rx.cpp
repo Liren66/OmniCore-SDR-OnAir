@@ -3,9 +3,11 @@
 // receiver in order, with no gaps and none wrong.
 #include "dect2/cmmb/cmmb_testkit.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 using namespace dect2;
 using namespace dect2::cmmb;
@@ -235,6 +237,26 @@ int main(int argc, char** argv) {
         rx.flush();
         rx.telemetry(t, 0);
         CHECK(!t.locked && t.blocksOk == 0, "nothing but NaN: locked %d, %llu codewords good", t.locked, (unsigned long long)t.blocksOk);
+    }
+
+    // ---- the configuration that was asked for is a copy: whole, and the same after the next setConfig(), also of another thread
+    CASE("config") {
+        CmmbReceiver rx;
+        rx.setDecoderThreads(0);
+        TxConfig a, b;
+        a.mod = Modulation::Qpsk; a.rate = LdpcRate::Half; a.rs = RsCode::R224; a.scramblerOption = 1;
+        b.mod = Modulation::Qam16; b.rate = LdpcRate::ThreeQuarters; b.rs = RsCode::R176; b.scramblerOption = 5;
+        const auto same = [](const TxConfig& x, const TxConfig& y) { return x.mod == y.mod && x.rate == y.rate && x.rs == y.rs && x.scramblerOption == y.scramblerOption; };
+        rx.setConfig(a);
+        const TxConfig& got = rx.config();
+        rx.setConfig(b);
+        CHECK(same(got, a), "the configuration that was handed out changed with setConfig()");
+        std::atomic<bool> stop{false};
+        std::thread other([&] { for (int i = 0; i < 200; i++) rx.setConfig(i & 1 ? a : b); stop = true; });
+        long mixed = 0;
+        while (!stop) { const TxConfig c = rx.config(); mixed += !same(c, a) && !same(c, b); }
+        other.join();
+        CHECK(mixed == 0, "%ld configurations were half of one and half of the other", mixed);
     }
 
     // ---- no signal: nothing comes out and the receiver stays unlocked

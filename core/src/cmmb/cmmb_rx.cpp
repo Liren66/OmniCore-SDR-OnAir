@@ -279,7 +279,8 @@ void CmmbReceiver::setConfig(const TxConfig& cfg) {
     s.clearReport();
 }
 
-const TxConfig& CmmbReceiver::config() const {
+TxConfig CmmbReceiver::config() const {
+    std::lock_guard<std::mutex> lk(state_->mu);
     return state_->cfg;
 }
 
