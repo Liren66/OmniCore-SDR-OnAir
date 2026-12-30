@@ -4514,3 +4514,12 @@ Encrypted (basic privacy): several of your keys fit, set the talkgroup of each
 About this key
 This radio is at another location
 A radio on the network keeps its own latitude, longitude and height. Maps, distances, passes and reports use them while it is the chosen radio; your own location stays as it is.
+Closed
+Accident
+Lane closed
+Slow traffic
+Roadworks
+Affected stretch
+%d of %d messages on the map
+Your location table has no coordinates, so there is no map.
+received %d min ago

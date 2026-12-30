@@ -17049,3 +17049,12 @@ Encrypted (basic privacy): several of your keys fit, set the talkgroup of each	�
 About this key	关于此密钥
 This radio is at another location	此电台位于其他地点
 A radio on the network keeps its own latitude, longitude and height. Maps, distances, passes and reports use them while it is the chosen radio; your own location stays as it is.	网络电台保留自己的纬度、经度和高度。选中该电台时，地图、距离、过境和报告都使用这些值；您自己的位置保持不变。
+Closed	封闭
+Accident	事故
+Lane closed	车道封闭
+Slow traffic	交通缓慢
+Roadworks	道路施工
+Affected stretch	受影响路段
+%d of %d messages on the map	地图上显示 %d / %d 条消息
+Your location table has no coordinates, so there is no map.	您的位置表没有坐标，因此无法显示地图。
+received %d min ago	%d 分钟前收到
