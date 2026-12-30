@@ -25,8 +25,7 @@ private:
     void allocate();
     struct Stored { std::vector<float> samples; int phase = 0; bool valid = false; };
     Stored past_[2][3];   // per field parity: one, two and three frames ago
-    std::vector<float> luma_, chroma_, grid_, pad_, motion_;
-    std::vector<float> planeY_, planeR_, planeB_;
+    std::vector<float> luma_, chroma_, motion_;
 };
 
 } // namespace dect2::muse

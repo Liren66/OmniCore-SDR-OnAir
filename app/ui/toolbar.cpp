@@ -288,7 +288,7 @@ static void toolbarGain(App& a, bool vertical, bool running, bool& retune) {
     ImGui::EndDisabled();
     if (isHw && running) {
         if (!vertical) flowNext(10 * gUi);
-        autogainMeters(a);
+        autogainMeters(a, vertical);
     }
     if (!isHw && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Gain controls apply to radios only (not to a recording, a sound card, or the synthetic signal)"));
     if (!curDev.hasBiasTee) a.tune.biasTee = false;   // a radio without antenna power never inherits the setting of another one

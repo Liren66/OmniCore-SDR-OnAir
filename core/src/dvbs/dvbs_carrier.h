@@ -17,7 +17,7 @@ struct QpskEstimate {
 // z: timing recovered symbols of unit mean power. n is rounded down to a power of two (at most 16384)
 QpskEstimate qpskEstimate(const cf32* z, size_t n);
 
-// the whole DVB-S chain as before the speed-up: libm PLL, scalar paths (for the test that compares the two; process wide)
+// the whole DVB-S chain as before the speed-up: libm PLL, scalar paths; DVB-S2: no short way for strong frames (dvbs_s2hard.h) (for the test that compares the two; process wide)
 void dvbsReferencePath(bool on);
 bool dvbsReferencePath();
 
