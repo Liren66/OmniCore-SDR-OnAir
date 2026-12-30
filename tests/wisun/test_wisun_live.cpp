@@ -121,8 +121,10 @@ static void restarts() {
         WisunReceiver rx, fresh;
         rx.setCenterHz(921.5e6);
         rx.configure(4e6);
-        feed(rx, cut);
-        if (what == 0) rx.reset();
+        for (int k = 0; k < (what == 0 ? 40 : 1); k++) {   // often: nothing of a cut frame stays behind
+            feed(rx, cut);
+            if (what == 0) rx.reset();
+        }
         if (what == 1) rx.setCenterHz(center);
         if (what == 2) rx.configure(rate);
         rx.clearResults();
@@ -158,18 +160,21 @@ static void afterQuiet() {
         Signal s((size_t)(1.03 * 4e6));
         add(s, framesOn(921.0, 2), 1.0, snr);
         const WisunTelemetry t = run(s);
+        printf("  after a second at %.0f dB: %llu bursts\n", snr, (unsigned long long)t.bursts);
+        CHECK(t.bursts <= 15, "after a second at %.0f dB: %llu bursts", snr, (unsigned long long)t.bursts);
         CHECK(t.blocksOk == 2 && t.blocksBad == 0, "after a second at %.0f dB: %llu of 2 frames", snr, (unsigned long long)t.blocksOk);
     }
 }
 
 static void carriers() {
-    for (const double onSec : {0.0, 0.03})   // there from the start; switched on between frames
-        for (const double hz : {-100e3, 0.0}) {   // a carrier 200 kHz below the channel (921.6 MHz has the offset 100 kHz), and the radio's DC
-            Signal s(400000);
-            add(s, framesOn(921.6, 6, 50000), 0.003, 20);
-            for (size_t i = (size_t)(onSec * 4e6); i < s.size(); i++) s[i] += std::polar(0.2f, (float)(2 * 3.14159265358979 * std::remainder(hz / 4e6 * (double)i, 1.0)));
+    for (const double onSec : {0.0, 0.015})   // there from the start; switched on 15 ms before the first frame
+        for (const double hz : {-300e3, 0.0}) {   // 200 kHz below the channel (921.4 MHz: 100 kHz below the centre), and the radio's own DC
+            const double amp = hz == 0 ? 0.025 : 0.2;     // 100 kHz beside the channel: 6 dB weaker than the frames, 200 kHz: 12 dB stronger
+            Signal s(500000);
+            add(s, framesOn(921.4, 6, 150000), 0.03, 20);
+            for (size_t i = (size_t)(onSec * 4e6); i < s.size(); i++) s[i] += std::polar((float)amp, (float)(2 * 3.14159265358979 * std::remainder(hz / 4e6 * (double)i, 1.0)));
             const WisunTelemetry t = run(s);
-            CHECK(onChannel(t, 921.6) == 6, "carrier at %.0f kHz from %.2f s: %d of 6 frames", hz / 1e3, onSec, onChannel(t, 921.6));
+            CHECK(onChannel(t, 921.4) == 6, "carrier at %.0f kHz from %.2f s: %d of 6 frames", hz / 1e3, onSec, onChannel(t, 921.4));
         }
 }
 

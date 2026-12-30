@@ -390,9 +390,11 @@ struct WisunReceiver::Impl {
                 else if (n >= c.wait) {
                     if (c.up * 4 < 3 * n) c.st = Idle;
                     else if (reading >= kReadMax) { tel.dropped++; busyFromNow(c, pf); }
-                    else begin(c);
+                    else { begin(c); c.level = pf; }
                 }
             }
+            // what is searched was a steady carrier (the radio's DC) and a frame comes on top of it: from the start again, or the search ends inside the frame
+            if (c.st == Search && pf > 3 * c.level) { reading--; rise(c); }
             if (c.st == Search || c.st == Read) {
                 c.quiet = gone ? c.quiet + 1 : 0;
                 read(c, end, c.quiet >= kGone);
