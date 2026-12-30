@@ -4,6 +4,7 @@
 """What every mode looks like, from its own test signals: writes core/src/engine/sig_likeness_gen.cpp.
 
   recog_bench --seed 101 --skip 0.4 --snr 21,14,10,6 --features a.feat      (several seeds and skips)
+  recog_bench --vary 1 --trials 28 --snr 20,12,6 --features a.feat   (another station in every case; the file itself says which rows are --field)
   recog_bench --field --seed 201 --trials 6 --snr 21,14,10,6 --features a.field.feat   (names with "field": the harsh conditions, levels of their own)
   fit_likeness.py OUT.cpp a.feat b.feat ... [--check c.feat ...]                 (--check: other seeds; prints how often it is right)
 
@@ -29,13 +30,15 @@ def load(paths):
         field = int('field' in p.rsplit('/', 1)[-1])
         for l in open(p):
             c = l.rstrip('\n').split(',')
-            v = np.array([float(x) for x in c[5:]], dtype=np.float32)
+            f, at = field, 5
+            if c[5][:1] == 's': f, at = int(c[6][1:]), 7      # recog_bench --vary: the setting, and f1 under field conditions
+            v = np.array([float(x) for x in c[at:]], dtype=np.float32)
             rules = {}
             for r in c[4].split(';'):
                 if r:
                     k, s = r.rsplit(':', 1); rules[k] = max(rules.get(k, 0), float(s))
             if np.isnan(v[0]): continue          # nothing was measured there
-            rows.append((c[0] + '/' + c[1], float(c[2]), int(c[3]), rules, v, field))
+            rows.append((c[0] + '/' + c[1], float(c[2]), int(c[3]), rules, v, f))
     return rows
 
 def fit(rows):
