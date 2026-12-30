@@ -39,7 +39,7 @@ constexpr int kBack = 2;                  // a burst is read from this many step
 constexpr double kWaitBits = 90;          // only a burst that lasts this many bits is read (the shortest frame has 120)
 constexpr int kGone = 4;                  // quiet steps that end a burst
 constexpr float kRise = 4.5f, kFall = 2.5f;   // over the floor (which lies near half of the noise's mean): a burst; still a burst
-constexpr int kReadMax = 16;              // channels read at the same time at most: a wide signal of another system does not stop the receiver
+constexpr int kReadMax = 32;               // channels read at the same time at most (all 400 kHz channels of the ANZ band): a wide signal of another system does not stop the receiver
 constexpr float kFloorMin = 1e-9f;        // -90 dBFS: no radio is this quiet; a noiseless input (tests) does not make every sidelobe a burst
 constexpr int kPhases = 8;                // sample phases the start-of-frame search tries
 constexpr int kSearchBits = 512;          // how far into a burst the start of frame is looked for (bits)
