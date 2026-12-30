@@ -316,8 +316,10 @@ struct Chan {
     std::vector<float> mixRe, mixIm;   // mixed samples for the matched filter: its history (one filter length less one), then the new ones
     std::vector<cf> buf;         // matched-filtered samples at 93.6 kHz
     int64_t base = 0;            // absolute index of buf[0]
+    int64_t oldest = 0;          // absolute index of the oldest sample still to be used (those before it wait to be dropped)
     int64_t t0 = 0;              // absolute index of this carrier's first sample
     int64_t produced = 0;
+    void dropAll() { base += (int64_t)buf.size(); oldest = base; buf.clear(); }
     // state
     int role = 0;
     bool locked = false;
@@ -1023,7 +1025,7 @@ struct ThurayaReceiver::Impl {
             } else gridCand = 1e9;
             gridKnown = gridKnown || clear;
             if (std::fabs(gridShift - saved) > 1.0)
-                for (auto& c : chans) if (!c->locked) { retune(*c); c->base += (int64_t)c->buf.size(); c->buf.clear(); }   // old samples were mixed elsewhere
+                for (auto& c : chans) if (!c->locked) { retune(*c); c->dropAll(); }   // old samples were mixed elsewhere
         }
         int k0, k1; gridRange(k0, k1);
         std::vector<std::pair<double, int>> pw;
@@ -1100,7 +1102,7 @@ struct ThurayaReceiver::Impl {
         retune(*c);
         c->rs.configure(fo, kChanRate, 8);
         c->t0 = (int64_t)std::llround(absPos);
-        c->base = c->t0;
+        c->base = c->oldest = c->t0;
         c->snrDb = snr; c->lastActiveSec = now;
         c->nextAcqSec = now + 0.4;
         chans.push_back(std::move(c));
@@ -1280,12 +1282,13 @@ struct ThurayaReceiver::Impl {
             } else { c.locked = false; c.leader = -1; c.tel.role = 0; }
         }
         if (c.locked) runFrames(c, end);
-        // keep about nine frames
+        // keep about 26 frames. Moving them down costs more than the frame's own work: the old ones are dropped sixteen frames at a time
         const size_t keep = (size_t)(kAcqPeriods * kFcchPeriod + 2 * kFrameSamples);
-        if (c.buf.size() > keep + (size_t)kFrameSamples) {
-            const size_t drop = c.buf.size() - keep;
-            c.buf.erase(c.buf.begin(), c.buf.begin() + (long)drop);
-            c.base += (int64_t)drop;
+        const int64_t bufEnd = c.base + (int64_t)c.buf.size();
+        if (bufEnd - c.oldest > (int64_t)keep + kFrameSamples) c.oldest = bufEnd - (int64_t)keep;
+        if (c.oldest - c.base >= 16 * (int64_t)kFrameSamples) {
+            c.buf.erase(c.buf.begin(), c.buf.begin() + (long)(c.oldest - c.base));
+            c.base = c.oldest;
         }
     }
 
@@ -1299,7 +1302,7 @@ struct ThurayaReceiver::Impl {
             c.cfoBefore = o->cfoHz - c.cfoHz;   // what the samples already buffered still carry
             c.cfoHz = o->cfoHz;   // the same receiver error
             c.cfoFixAt = (double)(c.base + (int64_t)c.buf.size());
-            c.nextFrame = (int64_t)std::floor(((double)c.base - c.frameRef) / kFrameSamples) + 1;   // from the oldest whole frame buffered
+            c.nextFrame = (int64_t)std::floor(((double)c.oldest - c.frameRef) / kFrameSamples) + 1;   // from the oldest whole frame buffered
             c.fnBase = o->fnBase;
             c.tel.role = 2;
             return;
@@ -1316,7 +1319,7 @@ struct ThurayaReceiver::Impl {
         c.cfoHz += cfo;
         const int64_t endIdx = c.base + (int64_t)c.buf.size();
         // start with the frames still in the buffer (the BCCH two frames after this FCCH)
-        c.nextFrame = std::max<int64_t>(0, (int64_t)std::floor(((double)c.base - c.frameRef) / kFrameSamples) + 1);
+        c.nextFrame = std::max<int64_t>(0, (int64_t)std::floor(((double)c.oldest - c.frameRef) / kFrameSamples) + 1);
         (void)endIdx;
         c.fcchMiss = 0;
         c.lastGoodSec = now;
@@ -1343,7 +1346,7 @@ struct ThurayaReceiver::Impl {
             for (auto& o : chans) {
                 retune(*o);
                 if (o->locked) o->cfoHz -= delta;
-                else { o->base += (int64_t)o->buf.size(); o->buf.clear(); }
+                else { o->dropAll(); }
             }
         }
         // the receiver's offset seen on this carrier: the grid shift plus what the FCCH measured
@@ -1371,7 +1374,7 @@ struct ThurayaReceiver::Impl {
         for (int guard = 0; guard < 8; guard++) {
             const double fStart = c.frameRef + (double)c.nextFrame * kFrameSamples;
             if (fStart + 34 * kSlotSamples + 64 > (double)endIdx) return;
-            if (fStart - 64 < (double)c.base) { c.nextFrame++; continue; }
+            if (fStart - 64 < (double)c.oldest) { c.nextFrame++; continue; }
             if (c.role == 1) broadcastFrame(c, c.nextFrame, fStart);
             trafficFrame(c, c.nextFrame, fStart);
             c.nextFrame++;

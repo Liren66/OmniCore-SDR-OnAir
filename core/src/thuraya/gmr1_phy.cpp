@@ -193,16 +193,33 @@ DECT2_SIMD_BODY void bachLanesBody(const float* re, const float* im, const float
 DECT2_AVX2_DISPATCH(void, bachLanes, (const float* re, const float* im, const float* pr, const float* pi, const float* refRe, const float* refIm, float* out),
                     (re, im, pr, pi, refRe, refIm, out))
 
-// z[k] turned by p0 + dp k: the oscillator turned step by step in double precision
+// z[k] turned by p0 + dp k: eight symbols at a time from one small table, the oscillator stepped between them in double precision
 void turn(std::vector<cf>& z, double p0, double dp) {
-    const double dr = std::cos(dp), di = std::sin(dp);
+    float tr[8], ti[8];
+    for (int l = 0; l < 8; l++) { tr[l] = (float)std::cos(dp * l); ti[l] = (float)std::sin(dp * l); }
+    const double dr = std::cos(8 * dp), di = std::sin(8 * dp);
     double pr = std::cos(p0), pi = std::sin(p0);
-    for (cf& v : z) {
-        const float a = v.real(), b = v.imag(), c = (float)pr, s = (float)pi;
-        v = cf(a * c - b * s, a * s + b * c);
+    float* v = reinterpret_cast<float*>(z.data());
+    for (size_t k = 0; k < z.size(); k += 8, v += 16) {
+        const float br = (float)pr, bi = (float)pi;
+        const int n = (int)std::min<size_t>(8, z.size() - k);
+        for (int l = 0; l < n; l++) {
+            const float c = br * tr[l] - bi * ti[l], s = br * ti[l] + bi * tr[l], a = v[2 * l], b = v[2 * l + 1];
+            v[2 * l] = a * c - b * s; v[2 * l + 1] = a * s + b * c;
+        }
         const double q = pr * dr - pi * di;
         pi = pr * di + pi * dr; pr = q;
     }
+}
+
+// the angle of a point in the right half plane, to 2e-4 rad (the phase loop takes a fiftieth of it)
+inline float angleRight(float x, float y) {
+    const float ay = std::fabs(y), hi = std::max(x, ay), lo = std::min(x, ay);
+    if (!(hi > 0)) return 0;
+    const float r = lo / hi, s = r * r;
+    float a = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * r + r;
+    if (ay > x) a = 1.57079633f - a;
+    return y < 0 ? -a : a;
 }
 
 inline cf at(const std::vector<cf>& x, double pos) {
@@ -552,7 +569,8 @@ BurstResult demodBurst(const std::vector<cf>& x, double start, BurstType t, int 
         cf dec;
         if (f.bpsk) dec = cf(v.real() >= 0 ? 1.f : -1.f, 0);
         else dec = std::fabs(v.real()) >= std::fabs(v.imag()) ? cf(v.real() >= 0 ? 1.f : -1.f, 0) : cf(0, v.imag() >= 0 ? 1.f : -1.f);
-        const double e = std::arg(v * std::conj(dec));
+        const cf toward = v * std::conj(dec);   // (its nearest point: always in the right half plane)
+        const double e = angleRight(toward.real(), toward.imag());
         const double dp = -g * e, c = 1 - 0.5 * dp * dp, s = dp - dp * dp * dp / 6;   // |dp| < 0.032: exact to 1e-7
         const double q = pr * c - pi * s;
         pi = pr * s + pi * c; pr = q;
