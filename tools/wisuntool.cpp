@@ -182,7 +182,6 @@ int main(int argc, char** argv) {
     rx.setCenterHz(center);
     if (!region.empty()) rx.setRegion(region);
     rx.configure(rate);
-    rx.setOffline(true);
     const size_t chunk = 1 << 16;
     std::vector<cf32> buf(chunk);
     std::vector<int16_t> s16(fmt == FileFormat::CI16 ? 2 * chunk : 0);

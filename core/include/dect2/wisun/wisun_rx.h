@@ -7,17 +7,16 @@
 //
 // The nodes hop over the channels on their own schedules, so the receiver does not follow anyone: it takes in as much of the band as the
 // sample rate allows (all of 915 - 928 MHz at 16 Msps or more) and listens on every channel at once.
-// A polyphase filter bank splits the input into bins of about 300 kHz (rate / M, M a power of two), each at twice the bin spacing. An energy
-// detector per bin marks bursts (with some samples before the rise). Every burst is handed to the channels of the 200 kHz grid whose
-// nearest bin it is: each mixes the burst to 0 Hz, low-pass filters it, takes the frequency (FM discriminator) and, for each bit rate the
-// band plan's channel plans carry there (50, 100, 150 kbit/s), looks for the start-of-frame delimiter after the 0101 preamble at several sample
-// phases (one bit error allowed). The frame then follows with the carrier offset from the preamble and a zero-crossing clock tracker; the PHR
-// gives the length, whitening and FCS type; the PSDU is dewhitened (PN9) and kept when the FCS passes, or when flipping some of its least
-// reliable bits makes it pass (the CRC-32 is linear: the flips are found from the syndrome). The bursts are demodulated on a thread of the
-// receiver's own, beside the feed thread, which keeps the filter bank and the tables.
+// A few short spectra per 100 us give the power of every channel; that is all a channel at rest costs. Where a burst lasts long enough to be a
+// frame, the channel is taken out of the input from before the burst's start: mixed to 0 Hz, low-pass filtered, its frequency taken (FM
+// discriminator), and for each bit rate the band plan's channel plans carry there (50, 100, 150 kbit/s) the start-of-frame delimiter after the
+// 0101 preamble is looked for at several sample phases (one bit error allowed). The frame then follows with the carrier offset from the preamble
+// and a zero-crossing clock tracker; the PHR gives the length, whitening and FCS type; the PSDU is dewhitened (PN9) and kept when the FCS passes,
+// or when flipping some of its least reliable bits makes it pass (the CRC-32 is linear: the flips are found from the syndrome). All of it runs
+// inside feed().
 // Decoded: the MAC header and the Wi-SUN IEs (wisun_proto.h); a table of networks, nodes and links, a frame log and a hop chart.
 //
-// Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never blocks),
+// Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread,
 // telemetry() and the setters from the interface thread.
 #pragma once
 #include "dect2/engine/mode_tuning.h"
@@ -49,11 +48,9 @@ public:
     void reset();                         // the demodulator only: the tables stay
     void clearResults();
     void feed(const cf32* x, size_t n);
-    // Tools and tests: waits for the decoder thread (bursts are decoded beside the feed thread) and publishes a report with everything it
+    // Tools and tests, at the end of a recording: reads the frames that are complete in what was fed and publishes a report with everything
     // decoded. Never from the feed path of a live receiver.
     void flush();
-    // Tools and tests that feed faster than real time: feed() waits for the decoder instead of dropping bursts when it falls behind
-    void setOffline(bool on);
     bool telemetry(WisunTelemetry& out, uint64_t lastSeq);
     // The tables and the frame log stay through reset(), configure() and retunes: only clearResults() empties them
     std::string saveResults() const;                     // for the results file (results_io.h)
