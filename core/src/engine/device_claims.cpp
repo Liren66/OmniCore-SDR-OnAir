@@ -16,8 +16,10 @@ std::map<std::string, int> gHeld;
 std::string deviceClaimKey(const DeviceInfo& d) {
     if (!d.isRadio() && !d.isAudio()) return "";
     std::string id = !d.serial.empty() ? d.serial : !d.nativeArgs.empty() ? d.nativeArgs : !d.soapyArgs.empty() ? d.soapyArgs : d.name;
-    // RTL-SDR dongles are sold with one shared serial (00000001): the second one then looked "in use by RX 1" (#328); the listing position tells them apart
-    if (d.board == "rtlsdr" && !d.serial.empty() && !d.nativeArgs.empty()) id += "@" + d.nativeArgs;
+    // RTL-SDR dongles are sold with one shared serial (00000001): the second one then looked "in use by RX 1" (#328); the name tells them apart, it has the
+    // listing position when two are alike. Never the position alone: it changes when any dongle is put in another USB port, and a dongle in use
+    // then looked like a second, free one that a receiver tried to open (#1085)
+    if (d.board == "rtlsdr" && !d.serial.empty()) id += "@" + d.name;
     return std::to_string((int)d.kind) + "|" + d.board + "|" + id;
 }
 
