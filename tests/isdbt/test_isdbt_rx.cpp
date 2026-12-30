@@ -90,6 +90,7 @@ static bool run(const Case& c) {
         rx.feed(x.data() + i, k);
         i += k;
     }
+    rx.flush();   // the decoder thread may still be behind on a busy machine
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     RxTelemetry t;
     rx.telemetry(t, 0);
