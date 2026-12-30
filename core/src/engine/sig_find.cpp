@@ -400,13 +400,88 @@ double onlyWith(const Burst& x, const std::vector<float>& b) {
     return (on - off) / (sd * std::sqrt(1.0 / x.nOn + 1.0 / nOff));
 }
 
+// How the levels of two bands go together in time (-1 to 1, 0 when they do not surely), at a resolution that keeps them apart: `gapHz` lies
+// between them. a, b: in bins of a spectrum of Nf.
+double bandsTogether(const cf32* x, size_t n, double fs, size_t Nf, Span a, Span b, double gapHz) {
+    const size_t L = std::clamp<size_t>(pow2At((size_t)std::ceil(4 * fs / gapHz)), 256, Nf), rows = std::min<size_t>(n / L, 96);
+    if (rows < 24) return 0;
+    PowerFft F(L);
+    std::vector<float> p(L), u(rows), v(rows);
+    auto sum = [&](Span f) {
+        const long per = (long)(Nf / L), lo = f.lo / per, hi = std::max(lo, f.hi / per);   // both powers of two (and no product: long has 32 bits on Windows)
+        float c = 0;
+        for (long i = lo; i <= hi; i++) c += p[(size_t)i];
+        return c;
+    };
+    const double step = (double)(n - L) / (rows - 1);
+    for (size_t t = 0; t < rows; t++) { F.run(x + (size_t)(t * step), p.data(), 1.f, false); u[t] = sum(a); v[t] = sum(b); }
+    const double r = together(u, v);
+    return std::fabs(r) > 0.4 && std::fabs(r) * std::sqrt((double)rows) > 5 ? r : 0;
+}
+
+// A strong run of the channel-wide spectrum can hold a second, much weaker signal: that spectrum shows both in one piece when they are closer
+// than its resolution, and its rules join what lies near a strong one. The fine spectrum (cum: its running sum) tells them apart. From the core (all within 10 dB of
+// the highest) outwards: what rises again out of a valley, across a gap wider than those within the core and
+// than a third of it (a null between the lobes of one signal is narrow), is another signal, unless it has its
+// like on the other side (sidebands, the lines of a tone) or goes up and down with the core (speech, keying, splatter).
+// Returns where the run ends on both sides, in the middle of those valleys; the ends given when there is nothing to part.
+Span partNeighbours(const cf32* x, size_t n, double fs, const std::vector<double>& cum, double values, Span r) {
+    const long Nf = (long)cum.size() - 1, W = r.hi - r.lo + 1, s = std::max(1l, W / 64);
+    if (W < 16) return r;
+    auto mean = [&](long i) { const long a = std::max(0l, i - s / 2), b = std::min(Nf, i - s / 2 + s); return (float)((cum[(size_t)b] - cum[(size_t)a]) / (b - a)); };   // of s bins around i
+    std::vector<float> sm((size_t)W);
+    for (long i = 0; i < W; i++) sm[(size_t)i] = mean(r.lo + i);
+    const float top = *std::max_element(sm.begin(), sm.end());
+    long c0 = 0, c1 = W - 1;
+    while (sm[(size_t)c0] < 0.1f * top) c0++;
+    while (sm[(size_t)c1] < 0.1f * top) c1--;
+    const double v = values * std::max(1.0, s / kEnbw), rise = std::max(4.0, passLevel(v, kZ) / std::max(0.3, passLevel(v, -3)));
+    const double mid = 0.5 * (c0 + c1);
+    Span out = r;
+    for (int dir : {-1, 1}) {
+        const long from = dir < 0 ? c0 : c1, end = dir < 0 ? -1 : W;
+        double low = sm[(size_t)from];
+        for (long k = from; k != end; k += dir) {
+            const double a = sm[(size_t)k];
+            low = std::min(low, a);
+            if (a < rise * low) continue;
+            double peak = a;                                        // the hump: up to where the level is back in the valley
+            long reach = k;
+            for (long j = k; j != end && sm[(size_t)j] > 2 * low; j += dir) { peak = std::max<double>(peak, sm[(size_t)j]); reach = j; }
+            const double level = std::sqrt(low * peak);
+            long g0 = k, g1, wide = 0, in = 0;                      // the gap before it, and the widest one within the core
+            while (g0 != from && sm[(size_t)g0] > level) g0 -= dir;
+            g1 = g0;
+            while (g1 != from && sm[(size_t)g1] <= level) g1 -= dir;
+            const long gap = std::labs(g0 - g1);
+            for (long j = c0; j <= c1; j++) { in = sm[(size_t)j] <= level ? in + 1 : 0; wide = std::max(wide, in); }
+            const double at = 0.5 * (k + reach), half = 0.5 * std::labs(reach - k) + 0.1 * std::fabs(at - mid) + 2 * s, m = 2 * mid - at;
+            bool other = false;
+            for (long j = std::max(0l, r.lo + (long)(m - half)); j <= std::min(Nf - 1, r.lo + (long)(m + half)); j++) other |= mean(j) * 6 > peak;
+            const Span hump = {r.lo + std::min(k, reach), r.lo + std::max(k, reach)};
+            if (!other && gap > 1.5 * wide && gap >= std::max(3l, (c1 - c0) / 3) && bandsTogether(x, n, fs, (size_t)Nf, {r.lo + c0, r.lo + c1}, hump, gap * fs / Nf) == 0) {
+                (dir < 0 ? out.lo : out.hi) = r.lo + (g0 + g1) / 2;
+                break;
+            }
+            k = reach; low = sm[(size_t)reach];
+        }
+    }
+    return out;
+}
+
 // One found piece: its band in bins of the fine spectrum and its mean level over the floor there
 struct Piece { long lo, hi; double level; bool strong; int burst; int time = -1; };   // burst, time: in the list of bursts (its spectrum; when it is on)
+
+// Two pieces with a cut between them (partNeighbours) are two signals
+bool parted(const std::vector<long>& cuts, const Piece& a, const Piece& b) {
+    const long x = a.lo + a.hi, y = b.lo + b.hi;
+    return std::any_of(cuts.begin(), cuts.end(), [&](long c) { return std::min(x, y) < 2 * c && std::max(x, y) > 2 * c; });
+}
 
 // Pieces of one signal are joined: (a) the level between two pieces does not come back to the floor; (b) they are on and off at the same times;
 // (c) two alike lie at the same distance on both sides of a different one (sidebands, tones around a carrier). Two alike beside each other with
 // the floor between them are two signals. (d) and (e): evidenceJoin.
-void joinPieces(std::vector<Piece>& p, const std::vector<float>& q, double values, const std::vector<Burst>& bs) {
+void joinPieces(std::vector<Piece>& p, const std::vector<float>& q, double values, const std::vector<Burst>& bs, const std::vector<long>& cuts) {
     std::vector<double> cum(q.size() + 1, 0.0);
     for (size_t i = 0; i < q.size(); i++) cum[i + 1] = cum[i] + q[i];
     auto level = [&](long a, long b) { return (cum[(size_t)b + 1] - cum[(size_t)a]) / (b - a + 1); };
@@ -424,6 +499,7 @@ void joinPieces(std::vector<Piece>& p, const std::vector<float>& q, double value
             const Piece &a = p[i], &b = p[i + 1];
             const long wa = a.hi - a.lo + 1, wb = b.hi - b.lo + 1, gap = b.lo - a.hi - 1;
             const double less = std::min(a.level, b.level);
+            if (parted(cuts, a, b)) continue;
             bool one = gap <= 0;
             if (!one && a.burst < 0 && b.burst < 0) {
                 const long part = std::max(1l, std::min(gap, std::max(gap / 16, std::min(std::min(wa, wb) / 4, (b.hi - a.lo) / 32))));
@@ -446,7 +522,7 @@ void joinPieces(std::vector<Piece>& p, const std::vector<float>& q, double value
             const long wa = a.hi - a.lo + 1, wb = b.hi - b.lo + 1, wc = c.hi - c.lo + 1, g1 = c.lo - a.hi, g2 = b.lo - c.hi;
             const bool alike = std::fabs(dB(a.level / b.level)) < 2 && std::min(wa, wb) > 0.7 * std::max(wa, wb) && std::labs(g1 - g2) <= 2 + std::max(wa, wb) / 5;
             const bool other = std::fabs(dB(c.level / a.level)) > 6 || wc > 2 * wa || wa > 2 * wc;
-            if (alike && other && std::max(g1, g2) <= wa + wc) { merge(i, i + 2); again = true; }
+            if (alike && other && std::max(g1, g2) <= wa + wc && !parted(cuts, a, b)) { merge(i, i + 2); again = true; }
         }
     }
 }
@@ -469,7 +545,7 @@ bool hops(const Burst& x, const Burst& y) {
 // Or the hops of one sender.
 // (e) A weak one that is there only while a much stronger one is on, or one of a pair at the same distance on both sides of a much stronger one:
 // the skirts and lines of that signal.
-void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double grid) {
+void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double grid, const std::vector<long>& cuts) {
     for (bool again = true; again && p.size() > 1;) {
         again = false;
         std::sort(p.begin(), p.end(), [](const Piece& a, const Piece& b) { return a.lo < b.lo; });
@@ -483,7 +559,7 @@ void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double gr
             again = true;
         };
         for (size_t i = 0; i < p.size() && !again; i++) for (size_t j = i + 1; j < p.size() && !again; j++) {
-            if (p[i].time < 0 || p[j].time < 0) continue;
+            if (p[i].time < 0 || p[j].time < 0 || parted(cuts, p[i], p[j])) continue;
             const Burst &x = bs[(size_t)p[i].time], &y = bs[(size_t)p[j].time];
             const double wa = p[i].hi - p[i].lo + 1, wb = p[j].hi - p[j].lo + 1, gap = p[j].lo - p[i].hi, d = std::fabs(dB((p[i].level - 1) / std::max(1e-3, p[j].level - 1)));
             if (gap > 12 * std::max({wa, wb, grid})) continue;
@@ -496,23 +572,23 @@ void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double gr
             else if (gap < 6 * std::max({wa, wb, grid}) && std::min(wa, wb) > 0.5 * std::max(wa, wb) && hops(x, y)) put(i, j);
         }
         for (size_t i = 0; i < p.size() && !again; i++) for (size_t j = 0; j < p.size() && !again; j++) {   // j: the strong one
-            if (i == j || p[i].time < 0 || p[j].time < 0) continue;
+            if (i == j || p[i].time < 0 || p[j].time < 0 || parted(cuts, p[i], p[j])) continue;
             const Burst &x = bs[(size_t)p[j].time], &y = bs[(size_t)p[i].time];
-            const double far = std::max(p[i].lo - p[j].hi, p[j].lo - p[i].hi), w = std::max((double)(p[j].hi - p[j].lo + 1), grid);
+            const double apart = std::max(p[i].lo - p[j].hi, p[j].lo - p[i].hi), w = std::max((double)(p[j].hi - p[j].lo + 1), grid);
             const double top = *std::max_element(x.a.begin(), x.a.end());
-            if (x.timed && far < 12 * w && top * (x.f.hi - x.f.lo + 1) > 4 * *std::max_element(y.a.begin(), y.a.end()) * (y.f.hi - y.f.lo + 1) && onlyWith(x, y.a) > 4) { p.erase(p.begin() + (long)i); again = true; }
+            if (x.timed && apart < 12 * w && top * (x.f.hi - x.f.lo + 1) > 4 * *std::max_element(y.a.begin(), y.a.end()) * (y.f.hi - y.f.lo + 1) && onlyWith(x, y.a) > 4) { p.erase(p.begin() + (long)i); again = true; }
         }
         for (size_t i = 0; i + 1 < p.size() && !again; i++) {       // a thin weak one at the foot of a wide one: where its skirt meets the floor
             const double wa = p[i].hi - p[i].lo + 1, wb = p[i + 1].hi - p[i + 1].lo + 1, gap = p[i + 1].lo - p[i].hi;
             const Piece &big = wa > wb ? p[i] : p[i + 1], &thin = wa > wb ? p[i + 1] : p[i];
-            if (std::min(wa, wb) < 0.12 * std::max(wa, wb) && gap < 0.1 * std::max(wa, wb) && thin.level - 1 < 0.8 * (big.level - 1)) put(i, i + 1);
+            if (std::min(wa, wb) < 0.12 * std::max(wa, wb) && gap < 0.1 * std::max(wa, wb) && thin.level - 1 < 0.8 * (big.level - 1) && !parted(cuts, big, thin)) put(i, i + 1);
         }
         for (size_t c = 1; c + 1 < p.size() && !again; c++) for (size_t i = 0; i < c && !again; i++) for (size_t j = c + 1; j < p.size() && !again; j++) {
             const double mid = 0.5 * (p[c].lo + p[c].hi), l = mid - 0.5 * (p[i].lo + p[i].hi), r = 0.5 * (p[j].lo + p[j].hi) - mid, wc = p[c].hi - p[c].lo + 1;
             const double wa = p[i].hi - p[i].lo + 1, wb = p[j].hi - p[j].lo + 1;
             if (p[c].level * wc < 4 * std::max(p[i].level * wa, p[j].level * wb) || p[c].level < std::max(p[i].level, p[j].level) || std::fabs(dB(p[i].level / p[j].level)) > 2.5 || std::min(wa, wb) < 0.5 * std::max(wa, wb)) continue;
             if (std::fabs(l - r) > std::min(0.03 * (l + r), 4 + 0.25 * wc + 0.25 * std::max(wa, wb)) || l > 100 * std::max(wc, grid / 4)) continue;
-            bool clear = true;
+            bool clear = !parted(cuts, p[i], p[j]);
             for (size_t k = i + 1; k < j; k++) clear &= k == c || p[k].level * 4 < p[c].level;
             if (clear) put(i, j);
         }
@@ -523,7 +599,7 @@ void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double gr
 
 std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double strongDb) {
     std::vector<Region> out;
-    if (!x || n < 4096 || fs <= 0) return out;
+    if (!x || n < 4096 || !(fs > 0 && fs < 1e12)) return out;
     n = std::min<size_t>(n, (size_t)4 << 20);
     size_t N = std::max<size_t>(4096, std::min<size_t>(pow2At((size_t)std::ceil(fs / 2000.0)), 65536));   // the channel resolution
     while (N > 1024 && N * 8 > n) N >>= 1;
@@ -542,11 +618,11 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
     // width apart, but not two wide ones of the same width with the floor between them: those are two channels
     std::vector<Span> strong;
     for (Span r : strongRuns(v, fl, strongDb)) {
-        const long near = std::max<long>(4, (long)(1500.0 / v.binHz));
+        const long little = std::max<long>(4, (long)(1500.0 / v.binHz));
         bool one = false;
         if (!strong.empty()) {
             Span& p = strong.back();
-            one = r.lo <= p.hi + std::max(near, (p.hi - p.lo) / 8);
+            one = r.lo <= p.hi + std::max(little, (p.hi - p.lo) / 8);
             // the longest stretch at the floor between their middles (the runs have a margin and may overlap)
             long from = 0, len = 0, k0 = -1;
             const long a = (p.lo + p.hi) / 2, b = (r.lo + r.hi) / 2;
@@ -556,7 +632,7 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
             }
             const long wp = from - p.lo, wr = r.hi - (from + len) + 1;
             auto mean = [&](long lo, long hi) { double m = 0; for (long k = lo; k <= hi; k++) m += db[(size_t)k]; return m / std::max(1l, hi - lo + 1); };
-            if (one && len > near && std::min(wp, wr) > 2 * len && (std::min(wp, wr) > 0.7 * std::max(wp, wr) || std::fabs(mean(p.lo + wp / 4, from - 1 - wp / 4) - mean(from + len + wr / 4, r.hi - wr / 4)) < 1)) { one = false; p.hi = from - 1; r.lo = from + len; }
+            if (one && len > little && std::min(wp, wr) > 2 * len && (std::min(wp, wr) > 0.7 * std::max(wp, wr) || std::fabs(mean(p.lo + wp / 4, from - 1 - wp / 4) - mean(from + len + wr / 4, r.hi - wr / 4)) < 1)) { one = false; p.hi = from - 1; r.lo = from + len; }
         }
         if (one) strong.back().hi = std::max(strong.back().hi, r.hi);
         else strong.push_back(r);
@@ -588,15 +664,25 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
         const long a = (long)std::floor((lo - guard + fs / 2) / fs * Nf), b = (long)std::ceil((hi + guard + fs / 2) / fs * Nf);
         for (long i = std::max(0l, a); i <= std::min((long)Nf - 1, b); i++) used[(size_t)i] = 1;
     };
-    for (const Span& r : strong) cover(v.freq((double)r.lo), v.freq((double)r.hi), std::max(4 * v.binHz, 0.15 * (r.hi - r.lo) * v.binHz));
+    std::vector<double> cum(Nf + 1, 0.0);
+    for (size_t i = 0; i < Nf; i++) cum[i + 1] = cum[i] + q[i];
+    std::vector<Span> body;                                         // the strong ones in bins of the fine spectrum, without the neighbours in them
+    std::vector<long> cuts;
+    for (const Span& r : strong) {
+        const long guard = (long)std::ceil(std::max(4.0, 0.15 * (r.hi - r.lo)) * R), last = (long)Nf - 1;
+        Span b = {r.lo * (long)R, std::min(last, r.hi * (long)R)};
+        const Span all = {std::max(0l, b.lo - guard), std::min(last, b.hi + guard)}, own = partNeighbours(x, n, fs, cum, (double)fine.segs, all);
+        if (own.lo > all.lo) { cuts.push_back(own.lo); b.lo = std::max(b.lo, own.lo); }
+        if (own.hi < all.hi) { cuts.push_back(own.hi); b.hi = std::min(b.hi, own.hi); }
+        for (long i = own.lo; i <= own.hi; i++) used[(size_t)i] = 1;
+        body.push_back(b);
+    }
     cover(0, 0, 3 * fs / Nf);
     vf.db = dbf.data();
     specx::Floor flat; flat.a = dB(enbw / Nf); flat.b = 0;
     std::vector<Piece> pieces;
-    std::vector<double> cum(Nf + 1, 0.0);
-    for (size_t i = 0; i < Nf; i++) cum[i + 1] = cum[i] + q[i];
     auto piece = [&](long lo, long hi, bool st, int burst) { lo = std::clamp(lo, 0l, (long)Nf - 1); hi = std::clamp(hi, lo, (long)Nf - 1); pieces.push_back({lo, hi, (cum[(size_t)hi + 1] - cum[(size_t)lo]) / (hi - lo + 1), st, burst}); };
-    for (const Span& r : strong) piece(r.lo * (long)R, r.hi * (long)R, true, -1);
+    for (const Span& r : body) piece(r.lo, r.hi, true, -1);
     // 2. bursts, before the fine spectrum shows them as a comb of weak lines
     const size_t Ng = std::max<size_t>(256, std::min<size_t>(pow2At((size_t)std::ceil(fs / 2000.0)), 1024)), Q = Nf / Ng;
     const Grid grid = timeGrid(x, n, Ng);
@@ -623,8 +709,8 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
         b.timed = timing(b);
         p.time = (int)bs.size(); bs.push_back(std::move(b));
     }
-    joinPieces(pieces, q, (double)fine.segs, bs);
-    evidenceJoin(pieces, bs, (double)Q);
+    joinPieces(pieces, q, (double)fine.segs, bs, cuts);
+    evidenceJoin(pieces, bs, (double)Q, cuts);
     std::vector<float> dbg(Ng);
     for (const Piece& p : pieces) {
         const double lo = vf.freq((double)p.lo), hi = vf.freq((double)p.hi);

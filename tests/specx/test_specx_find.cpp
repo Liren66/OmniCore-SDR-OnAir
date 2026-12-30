@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The finder of the signal identifier (sigid::findRegions): a weak narrow signal in a wide span, a short burst, a weak wide signal in one piece,
-// two alike beside each other kept apart, and noise, in which nothing is found. Everything is made here from filtered noise.
+// two alike beside each other kept apart, a narrow one beside a much stronger one, and noise, in which nothing is found. Everything is made here from filtered noise.
 #include "dect2/engine/sig_ident.h"
 #include "dect2/common/stable_random.h"
 #include <cmath>
@@ -26,10 +26,10 @@ struct Gauss {
 Samples noise(size_t n, uint32_t seed) { Gauss g(seed); Samples x(n); for (cf32& v : x) v = g(); return x; }   // power 1
 
 // Flat noise-like signal: snrDb over noise of power 1 inside its width, in the samples [from, to)
-void addBand(Samples& x, double fs, double centre, double width, double snrDb, size_t from, size_t to, uint32_t seed) {
+void addBand(Samples& x, double fs, double centre, double width, double snrDb, size_t from, size_t to, uint32_t seed, double over = 4) {
     Gauss g(seed);
     const double r = width / fs, amp = std::sqrt(std::pow(10.0, snrDb / 10));
-    const int step = std::max(1, (int)(0.25 / r)), half = (int)std::ceil(48 / (r * step));      // made at a lower rate, then a line between two samples
+    const int step = std::max(1, (int)(1 / (over * r))), half = (int)std::ceil(48 / (r * step));      // made at a lower rate, then a line between two samples
     std::vector<float> h((size_t)(2 * half + 1));
     double e = 0;
     for (int i = -half; i <= half; i++) {
@@ -111,6 +111,32 @@ int main() {
         for (size_t k = 0; k < 5; k++) addBand(x, fs, 170e3, 12e3, 12, 90000 + k * 370000, 290000 + k * 370000, 33 + (uint32_t)k);
         const std::vector<Region> r = findRegions(x.data(), n, fs);
         CHECK(r.size() == 2, "two senders side by side: %zu regions, expected 2", r.size());
+    }
+    // a narrow signal closer to a neighbour 20 to 40 dB stronger than the channel-wide search can part (244 Hz bins, a lobe of 8 of them)
+    struct Near { double at, width, strongWidth, stronger; };
+    for (const Near& c : {Near{1350, 60, 600, 20}, {-1700, 200, 900, 27}, {2150, 400, 500, 33}, {-2900, 700, 1300, 40}, {1900, 120, 250, 40}}) {
+        Samples x = noise(n, 40);
+        addBand(x, fs, 87e3, c.strongWidth, 15 + c.stronger, 0, n, 41, 25);
+        addBand(x, fs, 87e3 + c.at, c.width, 15, 0, n, 42, 25);
+        const std::vector<Region> r = findRegions(x.data(), n, fs), s = on(r, 87e3 + c.at - c.width / 2, 87e3 + c.at + c.width / 2);
+        CHECK(r.size() == 2 && s.size() == 1, "%.0f Hz wide, %.0f Hz from one %.0f dB stronger: %zu regions, %zu on it", c.width, c.at, c.stronger, r.size(), s.size());
+        if (s.size() == 1) CHECK(std::fabs(s[0].centreHz - 87e3 - c.at) < 100 && s[0].bwHz < c.width + 200, "%.0f Hz wide, %.0f Hz from one %.0f dB stronger: found at %.0f, %.0f wide", c.width, c.at, c.stronger, s[0].centreHz - 87e3, s[0].bwHz);
+    }
+    {   // and high up in a wide span, where the numbers of the fine spectrum's lines are large
+        const double wide = 5e6;
+        const size_t m = (size_t)std::min(wide * captureSeconds(wide), 4.19e6);
+        Samples x = noise(m, 45);
+        addBand(x, wide, 2e6, 300, 38, 0, m, 46);
+        addBand(x, wide, 2e6 + 1800, 400, 20, 0, m, 47);
+        const std::vector<Region> r = findRegions(x.data(), m, wide);
+        CHECK(on(r, 2e6 - 200, 2e6 + 200).size() == 1, "two narrow signals 2 MHz up in 5 MHz: %zu regions", r.size());
+        CHECK(findRegions(x.data(), m, INFINITY).empty() && findRegions(x.data(), m, NAN).empty(), "a sample rate that is no number");
+    }
+    {   // but the weak sidebands of a tone-modulated carrier stay with it
+        Samples x = noise(n, 43);
+        for (size_t i = 0; i < n; i++) x[i] += std::polar((float)(0.5 * (1 + 0.06 * std::cos(2 * 3.14159265358979 * 1700 / fs * (double)i))), (float)std::fmod(2 * 3.14159265358979 * 0.087 * (double)i, 2 * 3.14159265358979));
+        const std::vector<Region> r = findRegions(x.data(), n, fs);
+        CHECK(r.size() == 1, "carrier with two sidebands: %zu regions, expected 1", r.size());
     }
     for (uint32_t s = 0; s < 12; s++) {
         const double rate = s % 3 == 0 ? 48e3 : s % 3 == 1 ? 1e6 : 5e6;

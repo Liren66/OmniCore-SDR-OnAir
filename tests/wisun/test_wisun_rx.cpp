@@ -25,7 +25,6 @@ static WisunTelemetry run(WisunGenConfig c, double secs, const std::string& regi
     rx.setCenterHz(c.centerMhz * 1e6);
     if (!region.empty()) rx.setRegion(region);
     rx.configure(c.rate);
-    rx.setOffline(true);
     std::vector<cf32> buf(1 << 16);
     for (size_t left = (size_t)(secs * c.rate); left > 0;) {
         const size_t n = std::min(left, buf.size());
