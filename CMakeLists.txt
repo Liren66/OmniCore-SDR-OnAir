@@ -972,6 +972,15 @@ else()
   if(Iconv_FOUND AND NOT Iconv_IS_BUILT_IN)
     target_link_libraries(dect2core PUBLIC Iconv::Iconv)
   endif()
+  if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    target_link_libraries(dect2core PUBLIC execinfo)   # backtrace() of the crash report
+    # The system has its own iconv, but with the libiconv package installed (FFmpeg and GLib bring it) its header in /usr/local/include is found first
+    # and renames the functions to those of the package's library.
+    find_library(ONAIR_LIBICONV iconv PATHS /usr/local/lib)
+    if(ONAIR_LIBICONV)
+      target_link_libraries(dect2core PUBLIC ${ONAIR_LIBICONV})
+    endif()
+  endif()
 endif()
 
 if(DECT2_BUILD_APP)
