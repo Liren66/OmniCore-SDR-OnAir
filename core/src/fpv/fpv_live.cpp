@@ -6,6 +6,8 @@
 //   IQ -> spectrum (1024-point FFT, averaged): power of every channel of the plans inside the capture, noise floor
 //      -> channel on the centre (within 4 MHz) mixed to baseband -> analog TV picture decoder in FM video mode (picture, sync, standard)
 //                                                                -> discriminator -> sound subcarrier (6.0 / 6.5 MHz) -> FM demodulator -> 48 kHz
+//      -> is there a carrier (its envelope stands still, that of noise does not)? Without one only the spectrum is measured: the picture decoder's
+//         search for lines in noise costs more than a picture.
 #include "dect2/fpv/fpv_live.h"
 #include "dect2/fpv/fpv_chan.h"
 #include "dect2/audio/audioout.h"
@@ -29,6 +31,22 @@ constexpr double kPresentDb = 8.0;      // a channel this far above the noise fl
 constexpr double kTuneWithinHz = 4e6;   // the radio's centre is taken for a channel when it is this close
 constexpr double kPublishSec = 0.1;
 constexpr double kRefHz = 7.1e6;        // beside the sound subcarriers: the discriminator's noise level there
+constexpr size_t kPiece = 16384;        // the input is taken in pieces of this many samples, however it is handed over
+
+// Is there an FM carrier? The figure is n * sum(p^2) / sum(p)^2 over n = kEnvBlock powers p: 1 for a constant envelope, 2 n / (n + 1) = 1.97 for white
+// noise, about 1.9 for noise through a filter a third as wide as the capture. With the carrier s times the noise of the whole capture it is
+// 2 - (s / (1 + s))^2, below the limit from s = -1 dB; a picture needs 2 dB and more. The discriminator sees the whole capture too, so nothing is
+// missed for being measured in front of a channel filter: there is none. Each block is measured by its own power and counts at most kEnvMost, so that
+// a level that moves and impulses that hit some of the blocks change little.
+constexpr size_t kLook = 2048, kLookEvery = 8192;   // samples looked at, out of how many
+constexpr size_t kEnvBlock = 64;
+constexpr int kLooks = 16;              // looks to a verdict: 6.5 ms at 20 Msps
+constexpr double kEnvLimit = 1.80, kEnvMost = 2.5;
+constexpr double kStartSec = 0.05;      // open after a retune until the first verdicts are in
+constexpr double kHoldSec = 0.5;        // open this long after the last sign of a carrier or a picture
+constexpr double kKeepSec = 1.5;        // the picture decoder tries the other end of the swing after 2 s without lines: not yet by then
+
+inline bool isNumber(cf32 v) { return std::isfinite(v.real()) && std::isfinite(v.imag()); }
 
 // an atan2 good to about 1e-7 rad (the polynomial of Abramowitz & Stegun 4.4.49 on [0, 1])
 inline float fastAtan2(float y, float x) {
@@ -136,6 +154,56 @@ struct SubFilter {
 // the same four places of every line; five has no factor in common with the 16 outputs of a line and comes past all of them.
 constexpr int kMeasureEvery = 5;
 
+class CarrierLook {
+public:
+    void reset() { sum_ = 0; looks_ = 0; dcValid_ = false; }
+    // kLook samples. True when they complete a verdict: carrier() is it then.
+    bool look(const cf32* x) {
+        cf32 clean[kLook];
+        double mr = 0, mi = 0;
+        mean(x, mr, mi);
+        if (!std::isfinite(mr + mi)) {   // samples that are not a number count as silence
+            for (size_t i = 0; i < kLook; i++) clean[i] = isNumber(x[i]) ? x[i] : cf32(0, 0);
+            x = clean;
+            mean(x, mr, mi);
+        }
+        // the radio's own line at 0 Hz has a constant envelope as well: it is taken out, by a mean over many picture lines
+        const double w = dcValid_ ? 1.0 / 8 : 1.0;
+        dcRe_ += (mr - dcRe_) * w; dcIm_ += (mi - dcIm_) * w;
+        dcValid_ = true;
+        const float dr = (float)dcRe_, di = (float)dcIm_;
+        const float* f = reinterpret_cast<const float*>(x);
+        for (size_t at = 0; at < kLook; at += kEnvBlock, f += 2 * kEnvBlock) {
+            float a[8] = {}, b[8] = {};
+            for (size_t i = 0; i < kEnvBlock; i += 8)
+                for (size_t j = 0; j < 8; j++) {
+                    const float re = f[2 * (i + j)] - dr, im = f[2 * (i + j) + 1] - di, p = re * re + im * im;
+                    a[j] += p; b[j] += p * p;
+                }
+            double s = 0, q = 0;
+            for (size_t j = 0; j < 8; j++) { s += a[j]; q += b[j]; }
+            const double e = (double)kEnvBlock * q / (s * s);
+            sum_ += e < kEnvMost ? e : kEnvMost;   // silence (0 / 0) is no carrier
+        }
+        if (++looks_ < kLooks) return false;
+        const double e = sum_ / (double)(kLooks * (kLook / kEnvBlock));
+        carrier_ = e < kEnvLimit;
+        sum_ = 0; looks_ = 0;
+        return true;
+    }
+    bool carrier() const { return carrier_; }
+private:
+    static void mean(const cf32* x, double& re, double& im) {
+        const float* f = reinterpret_cast<const float*>(x);
+        float s[8] = {};
+        for (size_t i = 0; i < 2 * kLook; i += 8) for (size_t j = 0; j < 8; j++) s[j] += f[i + j];
+        re = ((double)s[0] + s[2] + s[4] + s[6]) / (double)kLook; im = ((double)s[1] + s[3] + s[5] + s[7]) / (double)kLook;
+    }
+    double sum_ = 0, dcRe_ = 0, dcIm_ = 0;
+    int looks_ = 0;
+    bool dcValid_ = false, carrier_ = false;
+};
+
 } // namespace
 
 struct FpvReceiver::Impl {
@@ -171,6 +239,14 @@ struct FpvReceiver::Impl {
     double floorBin = 0;      // noise floor per bin (power), tracked: down at once, up slowly
     bool floorValid = false;
     uint64_t nIn = 0, nextPub = 0;
+    std::vector<cf32> part;   // the start of a piece whose rest has not come in yet
+    // the picture and the sound are decoded while this is open
+    CarrierLook env;
+    bool open = true;
+    uint64_t openUntil = 0;
+    bool pictured = false;    // there was a picture since the last reset, seen last at pictureAt
+    uint64_t pictureAt = 0;
+    double silentFrac = 0;    // part of a sound sample owed while it is shut
     std::vector<float> specOut;
     // the tuned channel
     double tunedHz = 0;
@@ -238,6 +314,7 @@ struct FpvReceiver::Impl {
         subSel = 1; subTurn = 0;
         discN = kSubTaps; toNext = audioD;
         disc.assign((size_t)kSubTaps, 0.f);
+        part.reserve(kPiece);
         subUsed = 6.5e6;
         rs.configure(audioRate, 48000.0);
         std::lock_guard<std::mutex> lk(mu);
@@ -253,6 +330,25 @@ struct FpvReceiver::Impl {
         dcAcc = 0;
         video = AtvTelemetry();
         if (audio) audio->flush();
+        part.clear();
+        env.reset();
+        open = true; openUntil = nIn + (uint64_t)(kStartSec * fs);
+        pictured = false;
+    }
+
+    // No carrier and no picture any more: the decoders stand still until there is a carrier. After a picture the picture decoder keeps what it knows
+    // of the transmitter: which end of the swing is the sync tip takes it 1.2 s to find when it is not the usual one. Otherwise it starts anew, so that
+    // it does not stay on a try with the wrong end.
+    void shut() {
+        open = false;
+        if (!pictured || nIn - pictureAt > (uint64_t)(kKeepSec * fs)) { atv.reset(); pictured = false; }
+        video = AtvTelemetry();
+        prevY = cf32(0, 0); prevIq[0] = 1; prevIq[1] = 0;
+        std::fill(disc.begin(), disc.end(), 0.f); discN = kSubTaps; toNext = audioD; subTurn = 0;
+        for (SubFilter& f : sub) { f.sumP = 0; f.nP = 0; }
+        rs.reset();
+        dcAcc = 0; silentFrac = 0;
+        audioPresent = false; audioLevelDb = -120; subDb[0] = subDb[1] = -120;
     }
 
     bool ready() const { return configured && fs >= fpvTuning().minSampleRate - 1; }
@@ -264,7 +360,7 @@ struct FpvReceiver::Impl {
             if (settleLeft > 0) { const size_t k = std::min(n - i, (size_t)std::ceil(settleLeft)); settleLeft -= (double)k; i += k; continue; }
             if (skipLeft >= 1.0) { const size_t k = std::min(n - i, (size_t)skipLeft); skipLeft -= (double)k; i += k; continue; }
             const size_t k = std::min(n - i, (size_t)(kFft - segFill));
-            std::copy(x + i, x + i + k, seg.begin() + segFill);
+            for (size_t j = 0; j < k; j++) seg[(size_t)segFill + j] = isNumber(x[i + j]) ? x[i + j] : cf32(0, 0);
             segFill += (int)k; i += k;
             if (segFill >= kFft) {
                 std::vector<cf32> t(seg);
@@ -336,6 +432,15 @@ struct FpvReceiver::Impl {
         emit();
     }
 
+    // the sound of a shut receiver: the clock of the sound goes on
+    void silence(size_t n) {
+        silentFrac += (double)n * 48000.0 / fs;
+        const size_t k = (size_t)silentFrac;
+        silentFrac -= (double)k;
+        mono.assign(k, 0.f);
+        emit();
+    }
+
     void emit() {
         if (mono.empty()) return;
         {
@@ -378,9 +483,10 @@ struct FpvReceiver::Impl {
             for (int j = -half; j < half; j++) mid.push_back(bins[(size_t)((j + kFft) % kFft)]);
             std::nth_element(mid.begin(), mid.begin() + (long)(mid.size() * 0.15), mid.end());
             const double est = std::max(1e-14, (double)mid[(size_t)(mid.size() * 0.15)] * 1.15);
-            if (!floorValid || est < floorBin) floorBin = est;
-            else floorBin = std::min(est, floorBin * std::pow(10.0, 0.2 * kPublishSec / 10.0));
-            floorValid = true;
+            const bool heard = est > 1e-14;   // an interval of zeros (nothing came in) says nothing about the noise
+            if (!floorValid || (heard && est < floorBin)) floorBin = est;
+            else if (heard) floorBin = std::min(est, floorBin * std::pow(10.0, 0.2 * kPublishSec / 10.0));
+            floorValid |= heard;
             // 256 points for the screen, dB
             specOut.assign(256, -140.f);
             for (int j = 0; j < 256; j++) {
@@ -417,7 +523,9 @@ struct FpvReceiver::Impl {
             f.ageSec = m.t < 0 ? -1 : nowSec - m.t;
         }
         // the audio subcarriers
-        if (audioOn.load()) {
+        if (!audioOn.load() || !open) {
+            audioPresent = false; subDb[0] = subDb[1] = -120;
+        } else if (sub[2].nP >= 100) {   // fewer: just opened, too little to say which subcarrier there is
             for (int m = 0; m < 3; m++) sub[m].takePower(audioPow[m]);
             const double ref = std::max(1e-18, audioPow[2]);
             for (int m = 0; m < 2; m++) {
@@ -433,13 +541,12 @@ struct FpvReceiver::Impl {
             }
             const int pick = want > 0 ? -1 : (subDb[0] > subDb[1] ? 0 : 1);
             audioPresent = want > 0 ? true : subDb[pick] >= 6.0f;
-        } else {
-            audioPresent = false; subDb[0] = subDb[1] = -120;
         }
 
         AtvTelemetry v;
         uint64_t s = videoSeq;
         if (atv.telemetry(v, s)) { videoSeq = v.seq; video = v; }
+        if (video.state >= 1) { pictured = true; pictureAt = nIn; openUntil = nIn + (uint64_t)(kHoldSec * fs); }
         FpvTelemetry t;
         t.seq = ++seqOut;
         t.inputRate = fs; t.centreHz = c; t.tunedHz = tunedHz;
@@ -486,21 +593,34 @@ struct FpvReceiver::Impl {
             loOffset = tunedIdx >= 0 ? chans[(size_t)tunedIdx].freqHz - c : 0.0;
             lo.re = 1; lo.im = 0;
         }
-        const size_t kMax = 16384;
-        for (size_t done = 0; done < n;) {
-            const size_t k = std::min(kMax, n - done);
-            const cf32* p = x + done;
-            collect(p, k);
-            feedVideo(p, k, loOffset);
-            if (audioOn.load()) {
-                const cf32* q = p;
-                if (loOffset != 0.0) q = shifted.data();
-                feedAudio(q, k);
-            }
-            done += k;
-            nIn += k;
-            if (nIn >= nextPub) { nextPub = nIn + (uint64_t)(kPublishSec * fs); publish(); }
+        if (!part.empty()) {
+            const size_t k = std::min(n, kPiece - part.size());
+            part.insert(part.end(), x, x + k);
+            x += k; n -= k;
+            if (part.size() < kPiece) return;
+            piece(part.data());
+            part.clear();
         }
+        for (; n >= kPiece; x += kPiece, n -= kPiece) piece(x);
+        part.assign(x, x + n);
+    }
+
+    // kPiece samples. What is done depends on the count of the samples only, not on how they were handed over.
+    void piece(const cf32* p) {
+        collect(p, kPiece);
+        for (size_t at = 0; at < kPiece; at += kLookEvery) {
+            if (!env.look(p + at) || !env.carrier()) continue;
+            open = true;
+            openUntil = std::max(openUntil, nIn + (uint64_t)(kHoldSec * fs));
+        }
+        if (open && nIn >= openUntil) shut();
+        if (open) feedVideo(p, kPiece, loOffset);
+        if (audioOn.load()) {
+            if (open) feedAudio(loOffset != 0.0 ? shifted.data() : p, kPiece);
+            else silence(kPiece);
+        }
+        nIn += kPiece;
+        if (nIn >= nextPub) { nextPub = nIn + (uint64_t)(kPublishSec * fs); publish(); }
     }
 };
 
