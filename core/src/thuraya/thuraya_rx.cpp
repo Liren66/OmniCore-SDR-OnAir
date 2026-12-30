@@ -381,6 +381,7 @@ struct ThurayaReceiver::Impl {
     int psdN = 0;
     std::vector<float> psdSum;   // the FFTs since the last flushPsd()
     int psdSumN = 0;
+    double scanFrom = 0;         // no scan before this time: the level jumped, the average holds too few FFTs (their noise would pass for carriers)
     double gridShift = 0;        // measured offset of the carrier grid (receiver frequency error), Hz
     bool gridKnown = false;
     double gridCand = 1e9;       // a better grid offset seen in the last scan (it is taken when the next scan agrees)
@@ -535,7 +536,9 @@ struct ThurayaReceiver::Impl {
         inFill = 0; blocks = 0; absPos = 0;
         clearPsd();
         chans.clear();
-        now = 0; nextScan = kScanSec; nextPublish = kPublishSec;
+        // the receiver's clock runs on: the results that stay (events, minutes of activity, satellite tracks, unknown messages) hold its times
+        nextScan = now + kScanSec; nextPublish = now + kPublishSec;
+        lastBcchOk = -100;
         gridKnown = false; gridShift = 0; gridCand = 1e9; addDb = 0.6f;
         noLockUntil.clear();
         pendingAssign.clear(); shiftVotes.clear(); chanShift = 0; invert = false; invertFlips = 0; mirrorProven = false;
@@ -550,13 +553,20 @@ struct ThurayaReceiver::Impl {
     // the FFTs added up since the last call go into the average: a running mean, then an average over about 2 s
     void flushPsd() {
         if (psdSumN == 0) return;
+        const double sc = 1.0 / ((double)NF * NF * psdSumN);
+        // 40 dB under the average: that holds a burst of interference (or an old gain), which would hide every carrier for many seconds while
+        // it fades. The average starts again. (Nothing at all is a gap in the input, not a new level.)
+        double fresh = 0, held = 0;
+        for (int i = 0; i < NF; i++) { fresh += (double)psdSum[(size_t)i] * sc; held += psd[(size_t)i]; }
+        if (fresh > 0 && fresh * 1e4 < held) { std::fill(psd.begin(), psd.end(), 0.0); psdN = 0; scanFrom = now + kScanSec; }
+        else if (psdN > 0 && held > 0 && fresh > held * 1e4) scanFrom = now + kScanSec;   // such a burst begins
         psdN += psdSumN;
-        const double a = std::min(1.0, psdSumN * std::max(1.0 / psdN, (H / fs) / 2.0)), sc = 1.0 / ((double)NF * NF * psdSumN);
+        const double a = std::min(1.0, psdSumN * std::max(1.0 / psdN, (H / fs) / 2.0));
         for (int i = 0; i < NF; i++) psd[(size_t)i] += a * ((double)psdSum[(size_t)i] * sc - psd[(size_t)i]);
         std::fill(psdSum.begin(), psdSum.end(), 0.f); psdSumN = 0;
     }
 
-    // a new frequency: the averaged spectrum, the carriers, the grid, the other signals and the probes (and which offsets were probed)
+    // a new frequency or signal offset: the averaged spectrum, the carriers, the grid, the other signals and the probes (and which offsets were probed)
     // belonged to the old one. Results (beams, events, satellite tracks) stay.
     void dialChanged() {
         clearPsd();
@@ -625,7 +635,7 @@ struct ThurayaReceiver::Impl {
     struct NrProbe { bool active = false; double lo = 0, hi = 0; std::vector<cf32> buf; } nrp;
     std::vector<double> nrTried;
     void nrFeed(const cf32* x, size_t n) {
-        for (size_t i = 0; i < n && nrp.buf.size() < (size_t)(0.1 * fs); i++) nrp.buf.push_back(invert ? std::conj(x[i]) : x[i]);
+        nrp.buf.insert(nrp.buf.end(), x, x + (long)std::min(n, (size_t)(0.1 * fs) - nrp.buf.size()));
         if (nrp.buf.size() < (size_t)(0.1 * fs)) return;
         nrp.active = false;
         const double absLo = dialHz + nrp.lo - sigOff, absHi = dialHz + nrp.hi - sigOff;
@@ -674,8 +684,7 @@ struct ThurayaReceiver::Impl {
         const std::complex<double> step(std::cos(w), std::sin(w));
         std::complex<double> rot(std::cos(bp.ph), std::sin(bp.ph));
         for (size_t i = 0; i < n; i++) {
-            const cf32 v = invert ? std::conj(x[i]) : x[i];
-            m[i] = v * cf32((float)rot.real(), (float)rot.imag());
+            m[i] = x[i] * cf32((float)rot.real(), (float)rot.imag());
             rot *= step;
         }
         bp.ph = std::remainder(bp.ph + w * (double)n, 2 * kPi);
@@ -727,8 +736,7 @@ struct ThurayaReceiver::Impl {
         const std::complex<double> step(std::cos(w), std::sin(w));
         std::complex<double> rot(std::cos(nb.ph), std::sin(nb.ph));
         for (size_t i = 0; i < n; i++) {
-            const cf32 v = invert ? std::conj(x[i]) : x[i];
-            m[i] = v * cf32((float)rot.real(), (float)rot.imag());
+            m[i] = x[i] * cf32((float)rot.real(), (float)rot.imag());
             rot *= step;
         }
         nb.ph = std::remainder(nb.ph + w * (double)n, 2 * kPi);
@@ -974,7 +982,7 @@ struct ThurayaReceiver::Impl {
 
     void scanChannels() {
         flushPsd();
-        if (psdN == 0) return;
+        if (psdN == 0 || now < scanFrom) return;
         // the grid offset (the receiver's frequency error): the shift that puts the most power into the channel centres
         bool locked = false;
         for (auto& c : chans) if (c->locked && c->role == 1) locked = true;
@@ -1115,16 +1123,19 @@ struct ThurayaReceiver::Impl {
     }
 
     // ---- input ----
+    // a sample as it is used: one that is not a number, or so large that sums of its square would overflow, counts as silence
+    static cf32 usable(cf32 v) {
+        const float p = v.real() * v.real() + v.imag() * v.imag();
+        return p <= 1e20f ? v : cf32(0.f, 0.f);   // (false for a value that is not a number, and for a square that overflowed)
+    }
+
     void feed(const cf32* x, size_t n) {
         if (!isReady) return;
-        if (nb.active) nbFeed(x, n);
-        if (nrp.active) nrFeed(x, n);
-        if (bp.active) bpFeed(x, n);
         while (n > 0) {
             const size_t need = (size_t)NF - inFill;
             const size_t take = std::min(need, n);
-            if (invert) for (size_t i = 0; i < take; i++) inBuf[inFill + i] = std::conj(x[i]);
-            else std::copy(x, x + take, inBuf.begin() + (long)inFill);
+            if (invert) for (size_t i = 0; i < take; i++) inBuf[inFill + i] = std::conj(usable(x[i]));
+            else for (size_t i = 0; i < take; i++) inBuf[inFill + i] = usable(x[i]);
             inFill += take; x += take; n -= take;
             if (inFill == (size_t)NF) {
                 block();
@@ -1141,14 +1152,15 @@ struct ThurayaReceiver::Impl {
             for (int i = 0; i < NF; i++) { re[i] = v[2 * i]; im[i] = v[2 * i + 1]; }
         }
         fftSplit(workRe.data(), workIm.data(), log2NF, false);
-        // a sample that is not a number spreads over every bin: such a block counts as silence, so it stays out of the averages and the loops
-        if (!std::isfinite(workRe[0]) || !std::isfinite(workIm[0])) {
-            std::fill(workRe.begin(), workRe.end(), 0.f); std::fill(workIm.begin(), workIm.end(), 0.f);
-        }
         addPower(workRe.data(), workIm.data(), psdSum.data(), NF);
         if (++psdSumN >= 32) flushPsd();
         const double dt = H / fs;
         now += dt;
+        // the probes take the block's new half: they start and stop at blocks, however the input is cut
+        const cf32* fresh = inBuf.data() + (NF - H);
+        if (nb.active) nbFeed(fresh, (size_t)H);
+        if (nrp.active) nrFeed(fresh, (size_t)H);
+        if (bp.active) bpFeed(fresh, (size_t)H);
         for (auto& cp : chans) extract(*cp);
         absPos += H / fs * kChanRate;
         blocks++;
@@ -2043,7 +2055,7 @@ struct ThurayaReceiver::Impl {
 ThurayaReceiver::ThurayaReceiver() : p_(std::make_unique<Impl>()) {}
 ThurayaReceiver::~ThurayaReceiver() = default;
 void ThurayaReceiver::configure(double r) { std::lock_guard<std::mutex> lk(p_->procMu); p_->configure(r); }
-void ThurayaReceiver::setSignalOffset(double hz) { std::lock_guard<std::mutex> lk(p_->procMu); if (hz != p_->sigOff) { p_->sigOff = hz; p_->chans.clear(); p_->gridKnown = false; } }
+void ThurayaReceiver::setSignalOffset(double hz) { std::lock_guard<std::mutex> lk(p_->procMu); if (hz != p_->sigOff) { p_->sigOff = hz; p_->dialChanged(); } }
 void ThurayaReceiver::setDialFreqHz(double hz) { std::lock_guard<std::mutex> lk(p_->procMu); if (hz != p_->dialHz) { p_->dialHz = hz; p_->dialChanged(); } }
 void ThurayaReceiver::setWallClock(bool on) { std::lock_guard<std::mutex> lk(p_->procMu); p_->wallClock = on; }
 void ThurayaReceiver::setMaxCarriers(int n) { std::lock_guard<std::mutex> lk(p_->procMu); p_->maxCarriers = std::clamp(n, 1, 128); }
