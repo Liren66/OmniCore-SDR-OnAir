@@ -457,6 +457,85 @@ int main() {
         c.others = wide;
         CHECK(c.find(wide, 10e6) == -1 && c.find(both, 10e6) == 0, "chosen carrier beside a wide one seen before: the wide one is taken for it");
     }
+    // ---- the chosen carrier (50 ksym/s, 10 dB, chosen at +100 kHz) is not where it was
+    struct Part { double hz, from, to, drift; };        // drift in Hz/s
+    struct Moved { const char* name; std::vector<Part> parts; double secs; };
+    const std::vector<Moved> moved{
+        {"moved before the start", {{160e3, 0, 7, 0}}, 7},
+        {"drifts by 1 kHz/s", {{100e3, 0, 20, 1000}}, 20},
+        {"a gap and a jump", {{100e3, 0, 6, 0}, {160e3, 8, 14, 0}}, 14},
+        {"another one in its place, then the chosen one", {{160e3, 0, 14, 0}, {100e3, 6, 14, 0}}, 14}};
+    for (size_t k = 0; k < moved.size(); k++) jobs.add([&moved, k] {
+        const Moved& m = moved[k];
+        const double fs = 2e6, rs = 50e3;
+        double bitrate = 0;
+        std::vector<cf32> x((size_t)(fs * m.secs));
+        for (size_t q = 0; q < m.parts.size(); q++) {
+            const Part& p = m.parts[q];
+            RunConfig rc = makeRun(2, kQpsk, 3, rs, fs, 200, m.secs);
+            rc.sig.tx.rollOff = 0.20; rc.sig.seed = 1 + (unsigned)q; rc.sig.cfoHz = p.hz;
+            uint64_t pn = 1000000 * q;
+            rc.sig.ts = [&](uint8_t* t) { testPacket(pn++, t); };
+            bitrate = dvbsNetBitrate(rc.sig.tx);
+            DvbsSignal sg(rc.sig);
+            std::vector<cf32> y((size_t)(fs * (p.to - p.from)));
+            for (size_t i = 0; i < y.size(); i += 65536) sg.generate(&y[i], std::min<size_t>(65536, y.size() - i));
+            double P = 0;
+            for (size_t i = y.size() / 2; i < y.size() / 2 + 100000; i++) P += std::norm(y[i]);
+            const float g = (float)std::sqrt(10.0 * rs / fs / (P / 1e5));
+            for (size_t i = 0; i < y.size(); i++) {
+                const double t = (double)i / fs, turns = 0.5 * p.drift * t * t, a = 2 * 3.14159265358979 * (turns - std::floor(turns));
+                x[(size_t)(fs * p.from) + i] += g * y[i] * cf32((float)std::cos(a), (float)std::sin(a));
+            }
+        }
+        std::mt19937_64 g(k + 1);
+        dect2::normal_distribution<float> nd(0.f, std::sqrt(0.5f));
+        for (cf32& v : x) { const float re = nd(g), im = nd(g); v = 0.05f * (v + cf32(re, im)); }
+        DvbsReceiver rx;
+        setup(rx, fs, 0);
+        rx.selectCarrier(true, 100e3);
+        uint64_t fed = 0;
+        double first[2] = {-1, -1}, last = 0, longest = 0;         // when the first packet received of each part was sent; the longest time without one
+        int found = 0;
+        rx.setPacketCallback([&](const uint8_t* p, size_t n, double) {
+            const double now = (double)fed / fs;
+            if (last > 0) longest = std::max(longest, now - last);
+            last = now;
+            for (size_t i = 0; i < n; i++, p += 188) {
+                const uint64_t idx = ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) | ((uint64_t)p[6] << 8) | p[7];
+                const size_t part = idx < 1000000 ? 0 : 1;
+                if (first[part] < 0) first[part] = m.parts[part].from + (double)(idx % 1000000) * 1504 / bitrate;
+            }
+        });
+        rx.setLogCallback([&](const std::string& t) { found += t.find("carrier found") != std::string::npos; });
+        feed(rx, x, fed);
+        rx.flush();
+        jprintf("chosen carrier %s: first packets %.2f, %.2f s, last %.2f s, longest without %.2f s\n", m.name, first[0], first[1], last, longest);
+        CHECK(first[0] >= 0 && first[0] < 3 && last > m.secs - 1.5, "chosen carrier %s: first packet %.2f s, last %.2f s", m.name, first[0], last);
+        if (m.parts.size() > 1) CHECK(first[1] >= 0 && first[1] < m.parts[1].from + 4, "chosen carrier %s: the first packet after it %.2f s", m.name, first[1]);
+        if (k != 1) return;
+        CHECK(longest < 1.5 && found == 1, "chosen carrier %s: %.2f s without a packet, found %d times", m.name, longest, found);
+        // chosen again, as at first and where it is now: it goes on
+        rx.selectCarrier(true, 100e3);
+        rx.selectCarrier(true, 120e3);
+        const std::vector<cf32> tail(1000);
+        rx.feed(tail.data(), tail.size());
+        rx.flush();
+        DvbsTelemetry t;
+        CHECK(rx.telemetry(t, 0) && t.state == 2 && t.carrierPickHz == 120e3, "chosen again after a drift: state %d", t.state);
+    });
+    {
+        // one carrier a little beside the chosen place is the chosen one that moved; a neighbour or one of several is not
+        CarrierChoice c;
+        c.on = true; c.centerHz = 100e3;
+        CHECK(c.findMoved({{160e3, 50e3}}, 2e6) == 0 && c.find({{160e3, 50e3}}, 2e6) == -1, "a carrier that moved: not taken");
+        CHECK(c.findMoved({{160e3, 50e3}, {-300e3, 50e3}}, 2e6) == -1, "one of two carriers beside the chosen place is taken");
+        CHECK(c.findMoved({{250e3, 100e3}}, 10e6) == -1, "the neighbour in a row of carriers is taken");
+        c.rateHz = 50e3;
+        CHECK(c.findMoved({{190e3, 100e3}}, 10e6) == -1, "a carrier of another rate is taken");
+        c.others = {{160e3, 50e3}};
+        CHECK(c.findMoved({{160e3, 50e3}}, 2e6) == -1, "a carrier seen beside the chosen one is taken for it");
+    }
     jobs.run();
     if (!fails) printf("dvbs noise: all passed\n");
     return fails ? 1 : 0;

@@ -191,15 +191,67 @@ struct DvbsReceiver::Impl {
     CarrierChoice chosen;                       // the carrier of selectCarrier() (carMu, as the two above)
     CarrierChoice choice() { std::lock_guard<std::mutex> lk(carMu); return chosen; }
     // Another input: what was seen in the one before says nothing about it (carMu held)
-    void forgetSeen() { carriersNow = false; chosen.others.clear(); }
+    void forgetSeen() {
+        carriersNow = false; received = false; homeKept = false;
+        chosen.others.clear(); chosen.rateHz = 0; chosen.centerHz = pickHz.load();
+    }
+    bool received = false;                      // the chosen carrier is being received, at chosen.centerHz (carMu)
+    // A lone carrier was taken for the chosen one that had moved. If there is one at the place it moved from later, that is the chosen one (carMu)
+    bool homeKept = false;
+    double homeHz = 0;
+    int homeLooks = 0, awayLooks = 0;           // looks in a row with a carrier there, and with the chosen one away from the front end's centre
     // The other carriers of the list, when it shows the chosen one (carMu held)
     void rememberOthers() {
         std::vector<CarrierChoice::Seen> list;
         for (const auto& c : carriers) list.push_back({c.centerHz, c.rateHz});
         const int k = chosen.find(list, fs);
         if (k < 0) return;
+        chosen.rateHz = list[(size_t)k].rateHz;
         list.erase(list.begin() + k);
         chosen.others = std::move(list);
+    }
+    // Frames and FEC are locked on the chosen carrier, at this frequency: its place follows it, and the front end when it is well beside its centre
+    void follow(double hz, double rate) {
+        std::lock_guard<std::mutex> lk(carMu);
+        if (!chosen.on || restartReq.load()) return;
+        if (!chosen.at(hz, rate, fs)) { homeKept = true; homeHz = chosen.centerHz; homeLooks = 0; }
+        chosen.centerHz = hz; chosen.rateHz = rate;
+        received = true;
+        if (std::fabs(hz - front.config().centerHz) > 0.06 * rate) { sliding = true; slideTo = hz; }
+    }
+    bool sliding = false;
+    double slideTo = 0;
+    // The front end's centre goes to slideTo so slowly that the carrier loop follows as it follows a drift: 2 % of the symbol rate in a second
+    void slide(size_t n) {
+        const double c = front.config().centerHz, most = 0.02 * rsUsed * (double)n / fs, d = slideTo - c;
+        front.setCenter(c + std::max(-most, std::min(most, d)));
+        if (std::fabs(d) <= most) sliding = false;
+    }
+    // After a look while a carrier is hunted or received: whether the chosen one is somewhere else
+    bool chosenElsewhere() {
+        std::lock_guard<std::mutex> lk(carMu);
+        if (!chosen.on || restartReq.load()) return false;
+        if (homeKept) {
+            CarrierChoice home = chosen;
+            home.centerHz = homeHz; home.others.clear();
+            bool there = false;
+            for (const auto& c : carriers) {
+                if (!home.at(c.centerHz, c.rateHz, fs) || !chosen.likeRate(c.rateHz)) continue;
+                if (std::fabs(c.centerHz - chosen.centerHz) < 0.5 * c.rateHz) { homeKept = false; return false; }      // it came back
+                there = true;
+            }
+            homeLooks = there ? homeLooks + 1 : 0;
+            if (homeLooks >= 2) {
+                chosen.centerHz = homeHz; homeKept = false; received = false;
+                chosen.others.clear();
+                rememberOthers();
+                return true;
+            }
+        }
+        const bool away = mode == kHunt && specRes.valid && specRes.zscore >= 8.f && specRes.fitRms < 2.5f
+                          && std::fabs(specRes.centerHz - front.config().centerHz) > 0.15 * rsNominal;
+        awayLooks = away ? awayLooks + 1 : 0;
+        return awayLooks >= 2;
     }
     std::atomic<int> stdHint{0}, isiSel{-1}, plCode{-1}, computeMode{2};
     ComputeChoice s1Compute{&ComputeChoice::viterbiUsable, false};                  // DVB-S: where the Viterbi decoder runs
@@ -372,6 +424,7 @@ struct DvbsReceiver::Impl {
         raw.clear(); part.clear();
         specRes = SpectrumResult();
         searchTries = 0;
+        sliding = false; homeLooks = awayLooks = 0;
         huntSkipped = false; keptCycles = 0; huntFails = 0; ditherIdx = 0; huntCycles = 0;
         sym.clear(); y.clear();
         symTotal = 0; timingNarrow = timingTight = false; recentred = false;
@@ -571,6 +624,7 @@ struct DvbsReceiver::Impl {
         foundFine = nspec.averaged(); foundFineSegs = nspec.segments();
         spec.setReference({}, 0);
         rose = huntSpectrum = false;
+        sliding = false; awayLooks = 0;
         raw.clear();
         mode = kHunt;
         logf("carrier found: %.3f Msym/s, %+.0f kHz from the centre", rs / 1e6, r.centerHz / 1e3);
@@ -1041,6 +1095,7 @@ struct DvbsReceiver::Impl {
                 huntSkipSamples += off;
                 huntSkipped = true;
             }
+            if (sliding && (mode == kS1 || mode == kS2)) slide(n);
             if (off < n) {
                 if (huntSkipped) { huntSkipped = false; huntBuf.clear(); }
                 runFront(x + off, n - off);
@@ -1050,7 +1105,17 @@ struct DvbsReceiver::Impl {
         if (inputCount >= reportAt) {
             reportAt = inputCount + (uint64_t)(0.25 * fs);
             if (mode == kHunt && huntSpectrum && !rose && foundSegs + foundFineSegs > 0 && spec.segments() >= kLookSegments * 2 / 3) huntLook();
-            if (mode != kSearch && spec.segments() >= 8) { measure(); spec.reset(); huntSpectrum = true; }
+            if (mode != kSearch && spec.segments() >= 8) {
+                measure(); spec.reset(); huntSpectrum = true;
+                if (chosenElsewhere()) {
+                    log("the chosen carrier is at another frequency: measuring the spectrum again");
+                    s1th.stop(); s2.stop(); s1Lost = false; tsLockFlag = false;
+                    front.unfreezeEqualizer();
+                    keptCycles = 0;
+                    forgetCandidate();
+                    searchAgain();
+                }
+            }
             publish();
         }
     }
@@ -1164,6 +1229,9 @@ struct DvbsReceiver::Impl {
         t.packets = packets.load();
         t.tsLock = tsLockFlag.load() && t.lockFec;
         t.dataValid = t.tsLock;
+        if (t.lockFrame && t.lockFec && (mode == kS1 || mode == kS2))
+            follow(mode == kS2 && t.inverted ? 2 * front.config().centerHz - t.cfoHz : t.cfoHz, front.symbolRateNow());
+        else { sliding = false; std::lock_guard<std::mutex> lk(carMu); received = false; }
         t.secsSinceLock = t.tsLock ? nowSec - (double)lockSinceInput / fs : 0;
         t.netBitrate = netBitrate;
         t.state = t.dataValid ? 2 : (mode == kSearch ? 0 : 1);
@@ -1238,7 +1306,14 @@ void DvbsReceiver::setCidSearch(bool on) { p_->cidOn = on; if (!on) { std::lock_
 void DvbsReceiver::selectCarrier(bool on, double offsetHz) {
     if (on == p_->pickOn.load() && (!on || offsetHz == p_->pickHz.load())) return;
     std::lock_guard<std::mutex> lk(p_->carMu);
+    const CarrierChoice& now = p_->chosen;
+    // the carrier it is on already, at the place it drifted to
+    if (on && now.on && p_->received && !p_->restartReq.load() && std::fabs(offsetHz - now.centerHz) < 0.25 * now.rateHz) {
+        p_->pickHz = offsetHz; p_->homeKept = false;
+        return;
+    }
     p_->pickHz = offsetHz; p_->pickOn = on;
+    p_->received = p_->homeKept = false;
     p_->chosen = CarrierChoice();
     p_->chosen.on = on; p_->chosen.centerHz = offsetHz;
     if (on && p_->carriersNow) p_->rememberOthers();

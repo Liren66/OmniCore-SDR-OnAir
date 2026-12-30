@@ -26,13 +26,18 @@ struct SpectrumResult {
 // The carrier the user chose, and what was seen of it and beside it
 struct CarrierChoice {
     bool on = false;
-    double centerHz = 0;
+    double centerHz = 0;        // where it was received last: it may drift
+    double rateHz = 0;          // its symbol rate, 0: not seen yet
     struct Seen { double centerHz, rateHz; };
     std::vector<Seen> others;   // the carriers beside it when it was seen last: none of them is the chosen one
     // Whether a carrier may be the chosen one: the chosen place lies between its edges, or a little outside
     bool at(double centerHz, double rateHz, double fs) const;
     // The one of `list` that is chosen, -1: none of them
     int find(const std::vector<Seen>& list, double fs) const;
+    // The same, and when the list has one carrier only, a little beside the chosen place: that one, taken for the chosen one that moved
+    int findMoved(const std::vector<Seen>& list, double fs) const;
+    bool isOther(const Seen& c) const;
+    bool likeRate(double hz) const;
 };
 
 class SpectrumEstimator {

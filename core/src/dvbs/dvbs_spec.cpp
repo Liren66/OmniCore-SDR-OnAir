@@ -94,7 +94,11 @@ std::vector<double> SpectrumEstimator::overReference() const {
 
 SpectrumResult SpectrumEstimator::analyseChange() const {
     const int s = std::max(1, segs_);
-    return analysePsd(overReference(), fs_, std::max(1, (int)((double)s * refSegs_ / (s + refSegs_))), choice_);   // both spectra are noisy
+    const SpectrumResult r = analysePsd(overReference(), fs_, std::max(1, (int)((double)s * refSegs_ / (s + refSegs_))), choice_);   // both spectra are noisy
+    if (!r.valid || !choice_.on || choice_.at(r.centerHz, r.rateHz, fs_)) return r;
+    // A carrier beside the chosen place has to be the only one, and the change shows only what is new
+    const SpectrumResult whole = analyse();
+    return whole.valid && std::fabs(whole.centerHz - r.centerHz) < 0.25 * r.rateHz ? r : SpectrumResult();
 }
 
 std::pair<int, int> SpectrumEstimator::bins(double loHz, double hiHz) const {
@@ -472,17 +476,32 @@ bool CarrierChoice::at(double hz, double rateHz, double fs) const {
     return std::fabs(hz - centerHz) <= 0.5 * rateHz + std::min(0.1 * rateHz, 0.005 * fs) + fs / 2048;
 }
 
+bool CarrierChoice::isOther(const Seen& c) const {
+    return std::any_of(others.begin(), others.end(), [&](const Seen& o) {
+        return std::fabs(o.centerHz - c.centerHz) < 0.25 * std::min(o.rateHz, c.rateHz) && std::fabs(std::log(o.rateHz / c.rateHz)) < 0.35;
+    });
+}
+
+bool CarrierChoice::likeRate(double hz) const { return rateHz <= 0 || std::fabs(std::log(hz / rateHz)) < 0.35; }
+
 int CarrierChoice::find(const std::vector<Seen>& list, double fs) const {
     int best = -1;
     for (size_t i = 0; i < list.size(); i++) {
         const Seen& c = list[i];
         if (!at(c.centerHz, c.rateHz, fs) || (best >= 0 && std::fabs(c.centerHz - centerHz) >= std::fabs(list[(size_t)best].centerHz - centerHz))) continue;
-        const bool other = std::any_of(others.begin(), others.end(), [&](const Seen& o) {
-            return std::fabs(o.centerHz - c.centerHz) < 0.25 * std::min(o.rateHz, c.rateHz) && std::fabs(std::log(o.rateHz / c.rateHz)) < 0.35;
-        });
-        if (!other) best = (int)i;
+        if (!isOther(c)) best = (int)i;
     }
     return best;
+}
+
+int CarrierChoice::findMoved(const std::vector<Seen>& list, double fs) const {
+    const int k = find(list, fs);
+    if (k >= 0 || list.size() != 1) return k;
+    const Seen& c = list[0];
+    const double off = std::fabs(c.centerHz - centerHz);
+    if (off - 0.5 * c.rateHz > 0.02 * fs || isOther(c) || !likeRate(c.rateHz)) return -1;
+    // Its rate is not known: a neighbour in a row of carriers is 1.4 symbol rates away or more
+    return rateHz > 0 || off <= 1.35 * c.rateHz ? 0 : -1;
 }
 
 SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments, const CarrierChoice& choice, std::vector<SpectrumResult>* all) {
@@ -497,7 +516,7 @@ SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segment
         // The chosen one may be too weak in this look, or not on the air yet. Another one is no replacement for it.
         std::vector<CarrierChoice::Seen> list;
         for (const auto& r : found) list.push_back({r.centerHz, r.rateHz});
-        const int k = choice.find(list, fs);
+        const int k = choice.findMoved(list, fs);
         return k >= 0 ? found[(size_t)k] : SpectrumResult();
     }
     found.resize(early);          // nothing chosen: one of the strongest
