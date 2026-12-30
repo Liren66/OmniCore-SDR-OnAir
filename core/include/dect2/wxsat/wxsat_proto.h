@@ -5,6 +5,7 @@
 // Copyright (c) Aang23 and contributors, GPL-3.0. Written for OnAir; see THIRD_PARTY.md.
 #pragma once
 #include "wxsat_tel.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -47,6 +48,17 @@ public:
             return;
         }
         pushSlow(bit);
+    }
+    // n bits (at most 32) at once, the first one at the top: the same as push() for each, a byte at a time inside a frame
+    void pushBits(uint32_t v, int n) {
+        while (n > 0) {
+            if (!(lock_ && pos_ >= syncBits_ && pos_ + 1 < frameBits_)) { push((int)(v >> --n & 1)); continue; }
+            const int room = 8 - (pos_ & 7), k = std::min(std::min(n, room), frameBits_ - 1 - pos_);
+            const uint32_t m = (1u << k) - 1, b = v >> (n - k) & m;
+            sr_ = sr_ << k | b;
+            frame_[(size_t)pos_ >> 3] |= (uint8_t)((inv_ ? b ^ m : b) << (room - k));
+            pos_ += k; n -= k;
+        }
     }
     bool locked() const { return lock_; }
     bool inverted() const { return inv_; }
