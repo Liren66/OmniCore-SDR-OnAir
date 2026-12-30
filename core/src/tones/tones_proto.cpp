@@ -93,24 +93,30 @@ std::string dcsName(int code, bool inverted) {
 }
 
 const SeqSet kSeqSets[] = {
-    {"zvei1", "ZVEI1 / PZVEI", {2400, 1060, 1160, 1270, 1400, 1530, 1670, 1830, 2000, 2200}, 2600, 70},
-    {"zvei2", "ZVEI2 / ZVEI3", {2400, 1060, 1160, 1270, 1400, 1530, 1670, 1830, 2000, 2200}, 970, 70},
-    {"ccir", "CCIR", {1981, 1124, 1197, 1275, 1358, 1446, 1540, 1640, 1747, 1860}, 2110, 100},
-    {"eea", "EEA", {1981, 1124, 1197, 1275, 1358, 1446, 1540, 1640, 1747, 1860}, 2110, 40},
-    {"eia", "EIA", {600, 741, 882, 1023, 1164, 1305, 1446, 1587, 1728, 1869}, 459, 33},
-    {"dzvei", "DZVEI", {2200, 970, 1060, 1160, 1270, 1400, 1530, 1670, 1830, 2000}, 2400, 70},
+    {"zvei1", "ZVEI1 / PZVEI", {2400, 1060, 1160, 1270, 1400, 1530, 1670, 1830, 2000, 2200}, 2600, 70, {2800, 810, 970, 885}},
+    {"zvei2", "ZVEI2 / ZVEI3", {2400, 1060, 1160, 1270, 1400, 1530, 1670, 1830, 2000, 2200}, 970, 70, {885, 825, 740, 680}},
+    {"ccir", "CCIR", {1981, 1124, 1197, 1275, 1358, 1446, 1540, 1640, 1747, 1860}, 2110, 100, {2400, 930, 2247, 991}},
+    {"eea", "EEA", {1981, 1124, 1197, 1275, 1358, 1446, 1540, 1640, 1747, 1860}, 2110, 40, {1055, 930, 2400, 991}},
+    {"eia", "EIA", {600, 741, 882, 1023, 1164, 1305, 1446, 1587, 1728, 1869}, 459, 33, {2151, 2433, 2010, 2292}},
+    {"dzvei", "DZVEI", {2200, 970, 1060, 1160, 1270, 1400, 1530, 1670, 1830, 2000}, 2400, 70, {825, 740, 2600, 885}},
 };
 const int kSeqSetN = (int)(sizeof kSeqSets / sizeof kSeqSets[0]);
 
 const std::vector<double>& seqPool() {
     static const std::vector<double> p = [] {
         std::vector<double> v;
-        for (const SeqSet& s : kSeqSets) { for (double d : s.digit) v.push_back(d); v.push_back(s.rep); }
+        for (const SeqSet& s : kSeqSets) { for (double d : s.digit) v.push_back(d); for (double d : s.group) v.push_back(d); v.push_back(s.rep); }
         std::sort(v.begin(), v.end());
         v.erase(std::unique(v.begin(), v.end()), v.end());
         return v;
     }();
     return p;
+}
+
+double seqToneHz(const SeqSet& s, char sym) {
+    if (sym >= '0' && sym <= '9') return s.digit[sym - '0'];
+    if (sym >= 'A' && sym <= 'D') return s.group[sym - 'A'];
+    return sym == 'E' ? s.rep : 0;
 }
 
 double selcalHz(int idx) {
