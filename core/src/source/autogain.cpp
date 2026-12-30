@@ -801,7 +801,7 @@ void applyPlan(const RadioProfile& r, const StagePlan& p, TuneSettings& tune) {
         if (s.id == "lna") tune.lnaDb = (int)std::lround(p.db[i]);
         else if (s.id == "vga") tune.vgaDb = (int)std::lround(p.db[i]);
         else if (s.id == "amp") tune.ampOn = p.ampOn;
-        else if (s.id == "overall") tune.gainDb = p.db[i];
+        else if (s.id == "overall") { tune.gainDb = p.db[i]; overallTakesOver(r, tune); }
     }
 }
 

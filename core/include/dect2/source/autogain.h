@@ -113,6 +113,10 @@ bool setManualStage(const RadioProfile& r, int stage, double db, TuneSettings& t
 bool manualStageValue(const RadioProfile& r, int stage, const TuneSettings& tune, double& db);
 // "Reset to overall gain": every manual stage follows the overall gain again
 void resetManualStages(const RadioProfile& r, TuneSettings& tune);
+// The overall gain was set (its slider, Auto gain, a MIDI knob, the remote API). When every stage it is spread over was set by hand it would change
+// nothing and the radio stayed at an old, often far too low gain (#614): the stages follow it again then. True when they were released. Stages
+// beside the overall gain (the IF stages of an E4000) and a split with a stage left to follow stay as they are.
+bool overallTakesOver(const RadioProfile& r, TuneSettings& tune);
 // True when any manual stage is set
 bool anyManualStage(const RadioProfile& r, const TuneSettings& tune);
 
