@@ -166,15 +166,16 @@ public:
     void reacquire() { acquired = false; acq_.clear(); idle = false; skipLeft_ = 0; }
     double currentCfo() const { return cfoCoarse + freq_ * decRate / (2 * kPi); }
 
-    // The pre-check: with no carrier line in a search block (the power-law spectrum of noise is flat) the receiver looks at one block of
-    // every kIdleEvery and skips the rest, until a line shows. A signal is found within kIdleEvery blocks (8 x 131072 samples: 0.07 s at 15 Msps).
+    // Rest on noise: with no carrier line in a search block (the power-law spectrum of noise is flat) the receiver looks at one block every
+    // kLookEvery of signal (slow links: one block in kIdleEvery) and skips the rest, until a line shows.
     static constexpr int kIdleEvery = 8;
-    // Measured on the test signals (all profiles, 0.15 s, CFO 20 kHz): a signal's line is 40 or more at 3 dB Es/N0 (120-13000 on the links
-    // that still decode there); white noise reached 11.7 at most (the OQPSK and narrow links: their filtered noise is not flat).
-    // A noise block over the threshold only costs what every block cost before.
-    static constexpr double kGatePeak = 16.0;
+    static constexpr double kLookEvery = 0.08;
+    // The line against the spectrum next to it, over four transforms. White and band-shaped noise stays under 7 (build bench, all profiles);
+    // a false wake costs kGiveUp seconds of the whole chain, a line that is missed only costs the wait for the next look.
+    static constexpr double kGatePeak = 7.0;
     float lastPeak = 0;
     bool idle = false;
+    bool mayRest = true;       // false: frames came a moment ago, keep the last carrier and go on through a fade
     uint64_t skipped = 0;
 
     template<class S> void feed(const cf32* x, size_t n, S&& sink) {
@@ -233,72 +234,80 @@ private:
         lastRe_ = lastIm_ = midRe_ = midIm_ = 0;
     }
 
-    // Peak of a power spectrum over carrier bins, for the power law (mult) and optional doublet spacing (side, bins). Returns the peak to mean ratio and the offset in Hz.
-    double scan(int mult, int side, double& offHz, const std::vector<cfp>* use = nullptr, int log2nIn = 15, double rateIn = 0) {
-        const int log2n = log2nIn, N = 1 << log2n;
-        const std::vector<cfp>& src = use ? *use : acq_;
-        const double decRate2 = rateIn > 0 ? rateIn : decRate;
-        std::vector<float> re((size_t)N), im((size_t)N), pow((size_t)N);
-        std::fill(pow.begin(), pow.end(), 0.f);
+    struct Line { double peak = 0, local = 0, off = 0; };   // the peak to the mean of the whole range and of the bins around it, the offset in Hz
+    // Peak of a power spectrum over carrier bins, for the power law (mult) and optional doublet spacing (side, bins)
+    Line scan(int mult, int side, const std::vector<cfp>& src, int log2n, double rate) {
+        const int N = 1 << log2n;
+        std::vector<float> re((size_t)N), im((size_t)N), pow((size_t)N, 0.f), win((size_t)N);
+        for (int i = 0; i < N; i++) win[(size_t)i] = 0.5f - 0.5f * (float)std::cos(2 * kPi * i / N);
         const int blocks = (int)(src.size() / (size_t)N);
-        for (int b = 0; b < std::max(1, blocks); b++) {
+        for (int b = 0; b < blocks; b++) {
+            const float* v = reinterpret_cast<const float*>(src.data() + (size_t)b * (size_t)N);
             for (int i = 0; i < N; i++) {
-                cfp v = src[(size_t)(b * N + i)];
-                cfp w = mult == 4 ? (v * v) * (v * v) : v * v;
-                w /= std::max(1e-7f, std::abs(w));
-                const float win = 0.5f - 0.5f * (float)std::cos(2 * kPi * i / N);
-                re[(size_t)i] = w.real() * win; im[(size_t)i] = w.imag() * win;
+                float a = v[2 * i], c = v[2 * i + 1];
+                for (int m = mult; m > 1; m /= 2) { const float t = a * a - c * c; c = 2 * a * c; a = t; }
+                const float g = win[(size_t)i] / std::max(1e-7f, std::sqrt(a * a + c * c));
+                re[(size_t)i] = a * g; im[(size_t)i] = c * g;
             }
             fftSplit(re.data(), im.data(), log2n, false);
             for (int i = 0; i < N; i++) pow[(size_t)i] += re[(size_t)i] * re[(size_t)i] + im[(size_t)i] * im[(size_t)i];
         }
-        const double maxHz = std::min(0.45 * decRate2 / mult, 1.5e6);
-        const int maxBin = (int)(maxHz * mult / decRate2 * N);
+        const double maxHz = std::min(0.45 * rate / mult, 1.5e6);
+        const int maxBin = (int)(maxHz * mult / rate * N);
         int best = 0; float bv = 0;
         double total = 0;
         const auto metric = [&](int k) { return side == 0 ? pow[(size_t)((k + 2 * N) % N)] : pow[(size_t)((k + side + 2 * N) % N)] + pow[(size_t)((k - side + 2 * N) % N)]; };
         for (int k = -maxBin; k <= maxBin; k++) { const float v = metric(k); total += v; if (v > bv) { bv = v; best = k; } }
-        const double peak = bv / std::max(1e-9, total / (2 * maxBin + 1));
+        // noise that a filter has shaped has a hump, not a line: only the bins next to a line tell them apart
+        constexpr int kGuard = 16, kNear = 256;
+        double near = 0;
+        for (int d = kGuard + 1; d <= kNear; d++) near += metric(best - d) + metric(best + d);
         const float l = metric(best - 1), c = bv, r = metric(best + 1);
         const double d = 2 * c - l - r;
         const double delta = d > 0 ? 0.5 * (r - l) / d : 0;
-        offHz = (best + delta) * decRate2 / N / mult;
-        return peak;
+        Line out;
+        out.peak = bv / std::max(1e-9, total / (2 * maxBin + 1));
+        out.local = bv / std::max(1e-9, near / (2 * (kNear - kGuard)));
+        out.off = (best + delta) * rate / N / mult;
+        return out;
     }
 
     void acquire() {
         // a matched filter first: at many samples a symbol the power law works on the noise of the whole band otherwise
         { Rrc f; f.design(spsNom_, alpha_); for (auto& v : acq_) v = f.push(v); }
-        double off = 0;
-        double peak = 0;
-        const int N = 1 << 15;
-        if (mod == kXbBpsk) peak = scan(2, 0, off);
-        else if (mod == kXbQpsk) peak = scan(4, 0, off);
+        constexpr int kLog = 15, N = 1 << kLog;
+        Line line;
+        if (mod == kXbBpsk) line = scan(2, 0, acq_, kLog, decRate);
+        else if (mod == kXbQpsk) line = scan(4, 0, acq_, kLog, decRate);
         else {
-            double o4 = 0, o2 = 0;
-            double p4;
+            Line l4;
             if (spsNom_ < 3) {
                 // at about 2 samples a symbol the fourth power of OQPSK has almost no line: interpolate by two first
                 std::vector<float> re((size_t)N), im((size_t)N), re2((size_t)2 * N), im2((size_t)2 * N);
-                for (int i = 0; i < N; i++) { re[(size_t)i] = acq_[(size_t)i].real(); im[(size_t)i] = acq_[(size_t)i].imag(); }
-                fftSplit(re.data(), im.data(), 15, false);
-                for (int i = 0; i < N / 2; i++) { re2[(size_t)i] = re[(size_t)i]; im2[(size_t)i] = im[(size_t)i]; re2[(size_t)(2 * N - N / 2 + i)] = re[(size_t)(N / 2 + i)]; im2[(size_t)(2 * N - N / 2 + i)] = im[(size_t)(N / 2 + i)]; }
-                fftSplit(re2.data(), im2.data(), 16, true);
-                std::vector<cfp> up((size_t)2 * N);
-                for (int i = 0; i < 2 * N; i++) up[(size_t)i] = cfp(re2[(size_t)i], im2[(size_t)i]);
-                p4 = scan(4, 0, o4, &up, 16, decRate * 2);
-            } else p4 = scan(4, 0, o4);
-            const double p2 = scan(2, (int)std::lround(sym * 0.5 / decRate * N), o2);
-            peak = p4 >= p2 ? p4 : p2; off = p4 >= p2 ? o4 : o2;
+                std::vector<cfp> up(acq_.size() * 2);
+                for (size_t at = 0; at + (size_t)N <= acq_.size(); at += (size_t)N) {
+                    for (int i = 0; i < N; i++) { re[(size_t)i] = acq_[at + (size_t)i].real(); im[(size_t)i] = acq_[at + (size_t)i].imag(); }
+                    fftSplit(re.data(), im.data(), kLog, false);
+                    std::fill(re2.begin(), re2.end(), 0.f); std::fill(im2.begin(), im2.end(), 0.f);
+                    for (int i = 0; i < N / 2; i++) { re2[(size_t)i] = re[(size_t)i]; im2[(size_t)i] = im[(size_t)i]; re2[(size_t)(2 * N - N / 2 + i)] = re[(size_t)(N / 2 + i)]; im2[(size_t)(2 * N - N / 2 + i)] = im[(size_t)(N / 2 + i)]; }
+                    fftSplit(re2.data(), im2.data(), kLog + 1, true);
+                    for (int i = 0; i < 2 * N; i++) up[2 * at + (size_t)i] = cfp(re2[(size_t)i], im2[(size_t)i]);
+                }
+                l4 = scan(4, 0, up, kLog + 1, decRate * 2);
+            } else l4 = scan(4, 0, acq_, kLog, decRate);
+            const Line l2 = scan(2, (int)std::lround(sym * 0.5 / decRate * N), acq_, kLog, decRate);
+            line = l4.peak >= l2.peak ? l4 : l2;
         }
-        lastPeak = (float)peak;
-        if (peak < kGatePeak) {   // noise: stay in the search, skip ahead
+        lastPeak = (float)line.local;
+        const bool seen = line.local >= kGatePeak;
+        if (!seen && mayRest) {   // noise: stay in the search, skip ahead
             idle = true;
-            skipLeft_ = (uint64_t)(kIdleEvery - 1) * kAcq * (uint64_t)ratio_;
+            const uint64_t block = (uint64_t)kAcq * (uint64_t)ratio_, every = (uint64_t)(kLookEvery * inRate);
+            skipLeft_ = std::max<uint64_t>((uint64_t)(kIdleEvery - 1) * block, every > block ? every - block : 0);
             return;
         }
         idle = false;
-        if (peak > 6) cfoCoarse += off;
+        if (seen) cfoCoarse += line.off;
         updateStep();
         startTracking();
         acquired = true;
@@ -428,7 +437,12 @@ struct XbandReceiver::Impl {
     int hypT = 0, hypAlign = 0, frameSyms = 0;
     int sinceSearch = 0;
     uint64_t lastHits = 0;
-    double lastFrameT = 0;
+    double lastFrameT = 0;          // seconds of signal (now()): a recording read at any speed behaves as the radio does
+    double lastGoodT = -1e9;        // the last frame that decoded
+    static constexpr double kGiveUp = 8, kStayAwake = 20;
+    double now() const { return rate > 0 ? (double)nIn / rate : 0; }
+    // a deframer that still holds its sync
+    bool holdsSync() const { return P == kXbDmsp ? def.locked() : P == kXbKanopus ? kanLocked : P == kXbOceansat2 ? osDef[0].locked() || osDef[1].locked() : locked; }
     // the locked path
     bool altVit = false;
     float pendingSoft = 0;
@@ -468,7 +482,7 @@ struct XbandReceiver::Impl {
         if (haveRate) dem.resetAll();
         locked = false; symI.clear(); symQ.clear(); sinceSearch = 0;
         def.reset(); vit.reset(); havePending = false; prevI = prevQ = nrzPrev = 0; lastHits = 0;
-        lastFrameT = steadyNowSec();
+        lastFrameT = now(); lastGoodT = -1e9;
         tel.state = 0; tel.frameLock = false;
     }
 
@@ -631,7 +645,7 @@ struct XbandReceiver::Impl {
         snprintf(b, sizeof b, "sync word found, ambiguity %d, pairing %d", t, al);
         tel.phase = b;
         say(b);
-        lastFrameT = steadyNowSec();
+        lastFrameT = now();
         return true;
     }
 
@@ -651,7 +665,7 @@ struct XbandReceiver::Impl {
         accept();
     }
     void accept() {
-        tel.blocksOk++; tel.state = 3; tel.frameLock = true; lastFrameT = steadyNowSec();
+        tel.blocksOk++; tel.state = 3; tel.frameLock = true; lastFrameT = lastGoodT = now();
         xband::Header h;
         xband::parseHeader(L, frameTmp.data(), h);
         tel.scid = h.scid; tel.vcid = h.vcid;
@@ -666,7 +680,7 @@ struct XbandReceiver::Impl {
     wxsat::Deframer osDef[2];
     int osPrev[2] = {0, 0};
     void oceansatFrame(const uint8_t* f) {
-        tel.blocksOk++; tel.state = 3; lastFrameT = steadyNowSec(); tel.asmHits++;
+        tel.blocksOk++; tel.state = 3; lastFrameT = lastGoodT = now(); tel.asmHits++;
         std::vector<uint8_t> b(f, f + 92220);
         std::lock_guard<std::mutex> g(store.mu);
         inst.oceansatFrame(b.data());
@@ -706,7 +720,7 @@ struct XbandReceiver::Impl {
         if (pmssIn > 0) {
             pmssFrm.push_back(b);
             if (--pmssIn == 0) {
-                tel.blocksOk++; tel.state = 3; lastFrameT = steadyNowSec();
+                tel.blocksOk++; tel.state = 3; lastFrameT = lastGoodT = now();
                 std::lock_guard<std::mutex> g(store.mu);
                 inst.kanopusFrame(pmssFrm.data());
             }
@@ -742,7 +756,7 @@ struct XbandReceiver::Impl {
         }
     }
     void dmspFrame(const uint8_t* f) {
-        tel.blocksOk++; tel.state = 3; lastFrameT = steadyNowSec(); tel.asmHits++;
+        tel.blocksOk++; tel.state = 3; lastFrameT = lastGoodT = now(); tel.asmHits++;
         std::lock_guard<std::mutex> g(store.mu);
         inst.rawFrame(f);
     }
@@ -756,16 +770,21 @@ struct XbandReceiver::Impl {
         const size_t st = std::max<size_t>(1, n / 64);
         for (size_t i = 0; i < n; i += st) e += (double)x[i].real() * x[i].real() + (double)x[i].imag() * x[i].imag();
         tel.levelDb = (float)(10 * std::log10(std::max(1e-12, e / std::max<size_t>(1, n / st))));
+        dem.mayRest = now() - lastGoodT > kStayAwake;
+        const bool rested = !dem.acquired;
         dem.feed(x, n, [this](float I, float Q) { symbol(I, Q); });
         nIn += (int64_t)n;
         if (L.fec == kXbFecConv) { /* the Viterbi output stays in the buffer until 256 bits, see vitPush */ }
-        const double now = steadyNowSec();
+        const double t = now();
+        if (rested && dem.acquired) lastFrameT = t;   // a wake has the whole of kGiveUp to find its frames
         if (dem.acquired) tel.state = std::max(tel.state, dem.carrierLock > 0.5f ? 1 : 0);
-        if (L.caduBytes == 0 && !def.locked() && P == kXbDmsp && tel.state == 3 && now - lastFrameT > 1) tel.state = 1;
-        if (locked && !def.locked() && now - lastFrameT > std::max(1.0, 0.5 * (double)frameSyms / L.symbolRate * 4)) {
+        if (L.caduBytes == 0 && !def.locked() && P == kXbDmsp && tel.state == 3 && t - lastFrameT > 1) tel.state = 1;
+        if (locked && !def.locked() && t - lastFrameT > std::max(1.0, 0.5 * (double)frameSyms / L.symbolRate * 4)) {
             locked = false; symI.clear(); symQ.clear(); tel.state = dem.carrierLock > 0.5f ? 1 : 0; tel.frameLock = false;
         }
-        if (now - lastFrameT > 8 && tel.state < 2) { dem.reacquire(); lastFrameT = now; }
+        // by the sync, not by tel.state: one false sync word on noise left that at 2 and the whole chain ran for ever
+        if (dem.acquired && !holdsSync() && t - lastFrameT > kGiveUp) { dem.reacquire(); lastFrameT = t; }
+        if (dem.idle) { tel.state = 0; tel.frameLock = false; }
         maybePublish(n);
     }
 
