@@ -6,7 +6,6 @@
 #include "dvbs_vlsnr.h"
 #include "dect2/dsp/fftutil.h"
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 
 namespace dect2 {
@@ -46,10 +45,7 @@ const std::vector<VlCand>& candidates() {
 
 } // namespace
 
-bool vlHunt(const cf32* z, size_t n, S2HuntResult& out, bool force) {
-    // the search is heavy (about 30 FFTs): every other attempt of the caller
-    static std::atomic<unsigned> calls{0};
-    if ((calls.fetch_add(1) & 1) != 0 && !force) return false;
+bool vlHunt(const cf32* z, size_t n, S2HuntResult& out) {
     if (n < 40000) return false;
     const std::vector<VlCand>& C = candidates();
     size_t N = 1;

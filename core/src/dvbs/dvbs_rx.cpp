@@ -239,6 +239,7 @@ struct DvbsReceiver::Impl {
     std::vector<cf32> raw;                      // the input before the end of a look while searching, for cyclicRate()
     std::vector<cf32> clean;                    // the input with samples that are none (not finite, huge) replaced
     size_t block = 65536;                       // the input is worked on in blocks of this many samples, however the caller cuts it
+                                                // (with 16384 a DVB-S carrier 3 MHz off and a 32 ksym/s one were not received)
     std::vector<cf32> part;                     // a block being collected
     DvbsFront front;
     std::vector<cf32> sym, y;
@@ -259,6 +260,7 @@ struct DvbsReceiver::Impl {
     std::vector<double> foundPsd, foundFine;               // the two spectra it was found in
     int foundSegs = 0, foundFineSegs = 0;
     bool resting = false, retry = false;
+    unsigned s2Hunts = 0;                                  // attempts of the DVB-S2 frame search
     int misfits = 0, fineMisfits = 0;                      // looks in a row with something that cannot be received, in the two spectra
     int misfitLooks() const { return restSecs > 0 ? 1 : 3; }   // after a rest one look is enough
     double restSecs = 0, restLo = 0, restHi = 0;
@@ -343,7 +345,7 @@ struct DvbsReceiver::Impl {
         spec.reset();
         nspec.reset();
         setNarrowRest(false); quietLooks = 0;
-        forgetCandidate(); lineWanted = false;
+        forgetCandidate(); lineWanted = false; s2Hunts = 0;
         raw.clear(); part.clear();
         specRes = SpectrumResult();
         searchTries = 0;
@@ -588,7 +590,7 @@ struct DvbsReceiver::Impl {
             // DVB-S first: its test is a fourth-power estimate and one sync search, while the DVB-S2 header hunt (fitHeader over every
             // gain and code, the VL-SNR hunt) is the dearest part of acquiring; a DVB-S signal now skips it (CPU over the first 1.5 s of a
             // 1 Msym/s DVB-S signal 0.29 -> 0.13 s per second, DVB-S2 lock and thresholds unchanged; 3.9 sensitivity pass D)
-            if (tryDvbs() || tryDvbs2()) { huntFails = 0; forgetCandidate(); return; }
+            if (tryDvbs() || tryDvbs2()) { huntFails = 0; return; }
             // The spectrum gives the symbol rate to a percent or two at best, and in noise the timing loop cannot pull in much more than that:
             // after a few attempts the rate is moved a little and the front end starts again
             if (++huntFails >= 3 && huntBuf.size() >= 150000) {
@@ -645,7 +647,7 @@ struct DvbsReceiver::Impl {
         if (stdHint.load() == 1 || huntBuf.size() < 100000) return false;
         const size_t n = std::min(huntBuf.size(), kS2Window);
         const cf32* w = huntBuf.data() + huntBuf.size() - n;
-        const S2HuntResult h = s2Hunt(w, n, sfPilotsNow());
+        const S2HuntResult h = s2Hunt(w, n, sfPilotsNow(), (s2Hunts++ & 1) == 0);   // the very low SNR frames at every other attempt
         if (!h.ok) return false;
         s2.setSymbolRate(front.symbolRateNow());
         s2.setPlCode(plCode.load());
@@ -953,6 +955,8 @@ struct DvbsReceiver::Impl {
             if (mode != kSearch) std::vector<cf32>().swap(raw);
         } else {
             spec.push(x, n);
+            // received: the spectra it was found in are not a false carrier's. A frame header seen in noise, lost at once, does not count.
+            if (foundSegs + foundFineSegs > 0 && (tsLockFlag.load() || (mode == kS2 && (double)s2Symbols > rsUsed))) forgetCandidate();
             if (lineWanted) {
                 if (mode == kHunt) findLine(x, n);
                 else { lineWanted = false; std::vector<cf32>().swap(raw); }
@@ -1131,7 +1135,6 @@ void DvbsReceiver::configure(double inputRateHz) {
     p_->spec.setStride((size_t)std::max(4096.0, inputRateHz * 0.004));
     const int nn = narrowFftSize(inputRateHz);
     p_->nspec.configure(inputRateHz, nn);  // every other block (setNarrowRest): 48 segments in about 1.3 s at 10 Msps and 1.6 s at 2 Msps
-    p_->block = inputRateHz >= 20e6 ? 65536 : 16384;   // at most 8 ms
     p_->resetState();
 }
 bool DvbsReceiver::ready() const { return p_->fs >= dvbsTuning().minSampleRate - 1; }
