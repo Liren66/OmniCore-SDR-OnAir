@@ -16815,3 +16815,7 @@ It is shown over the picture, with a remote control here.	它显示在画面之�
 It opens in your web browser.	它会在您的网页浏览器中打开。
 Close the channel's app (Esc).\nKeys: R, G, Y and B are the colour keys; the arrows, Enter, Backspace (back) and 0 to 9 work too.	关闭频道应用（Esc）。\n按键：R、G、Y、B 为彩色键；方向键、Enter、Backspace（返回）和 0 至 9 也可使用。
 Previous messages	历史消息
+Record MDI (.af)	录制 MDI (.af)
+Open MDI (.af / .mdi)...	打开 MDI (.af / .mdi)...
+Stop the receiver before playing an MDI file.	播放 MDI 文件前请先停止接收机。
+Play a recorded DRM MDI file (ETSI TS 102 820/821 .af or .mdi) without a radio.	无需接收机即可播放录制的 DRM MDI 文件（ETSI TS 102 820/821 .af 或 .mdi）。
