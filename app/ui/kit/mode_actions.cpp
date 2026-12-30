@@ -41,13 +41,14 @@ void doUndo(App& a) {
     gUndo.have = false;
 }
 
+}  // namespace
+
 void resetThisMode(App& a) {
+    if (!hasRadioRunning(a)) return;
     snapshot(a, tr("Mode reset to its defaults"));
     if (rxWidthIsCustom(a)) rxWidthReset(a);
     presetsapp::resetModeToDefaults(a);
 }
-
-}  // namespace
 
 void modeResetButton(App& a) {
     if (!hasRadioRunning(a)) return;

@@ -29,6 +29,7 @@ struct State {
     uint32_t tags = 0;
     bool showHidden = false;
     int focus = 0;                 // flat index over the tiles drawn
+    bool menu = false;             // "Put on key" is open over a row: the arrows, Enter and letters are not for the list
     bool kbd = false;              // the keyboard moved the focus (show it, show the card)
     bool scrollTo = false, focusActive = false, focusSearch = false;
     float scroll = 0;
@@ -476,7 +477,9 @@ void modePicker(App& a) {
         S.focusActive = false;
     }
     S.focus = flat.empty() ? 0 : std::clamp(S.focus, 0, (int)flat.size() - 1);
-    {
+    const bool keyMenu = S.menu;   // as of the last frame
+    S.menu = false;
+    if (!keyMenu) {
         auto go = [&](Move m) { S.focus = moveFocus(sizes, S.lastCols, S.focus, m); S.kbd = true; S.scrollTo = true; };
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) go(Down);
         if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) go(Up);
@@ -558,6 +561,7 @@ void modePicker(App& a) {
                     if (showCard && !onStar) card(a, m, fit, conf[mi], detected[mi]);
                 }
                 if (clicked) { if (onStar) toggleFav(a, m); else pick(a, m, io.KeyShift || io.KeyCtrl); }
+                if (modeKeyMenu(a, m, hov)) S.menu = true;
                 ImGui::PopID();
             }
         }
@@ -666,6 +670,7 @@ void modePicker(App& a) {
             }
             const bool showCard = hov ? (hoveredFlat == flatI && S.hoverFlat == flatI && ImGui::GetTime() - S.hoverT > 0.35) : (kfocus && ImGui::GetTime() - S.hoverT > 0.35);
             if (showCard && S.open) card(a, m, fit, conf[mi], detected[mi]);
+            if (modeKeyMenu(a, m, hov)) S.menu = true;
             ImGui::PopID();
             if (!S.open) break;
         }

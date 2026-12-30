@@ -215,8 +215,7 @@ void drawShell2(App& a, ImVec2 disp) {
         ImGuiIO& io = ImGui::GetIO();
         if (!io.WantTextInput && !ImGui::IsAnyItemActive()) {   // the keys are Settings > Keys and mouse (ui/input_map.h): Space, 1-9 by default, with exactly their modifiers
             if (!gFreqHovered) for (int k = 0; k < 9; k++) if (inputmap::pressed((inputmap::Action)((int)inputmap::Action::Mode1 + k))) {
-                int n = 0;
-                for (int g = 0; g < kNumGroups; g++) for (int i = 0; i < kNumModes; i++) if (kModes[i].group == g && modeListed(a, kModes[i]) && n++ == k) selectMode(a, kModes[i].family, kModes[i].subId);
+                if (const int i = modeKeyIndex(a, k); i >= 0) selectMode(a, kModes[i].family, kModes[i].subId);
             }
             const bool spaceTaken = gSpaceClaimFrame >= ImGui::GetFrameCount() - 1 || txViewFlag() || scanViewFlag();   // the TV picture or the transmitter has it
             if (!spaceTaken && inputmap::pressed(inputmap::Action::StartStop)) { if (a.engine.running()) a.engine.stop(); else startReceiver(a); }
@@ -229,6 +228,9 @@ void drawShell2(App& a, ImVec2 disp) {
                 if (inputmap::pressed(d > 0 ? inputmap::Action::FilterWider : inputmap::Action::FilterNarrower)) generalFilterStep(a, d);
             if (inputmap::pressed(inputmap::Action::ControlsWin)) inputmap::windowOpen() = !inputmap::windowOpen();
             if (inputmap::pressed(inputmap::Action::RecordIq)) toggleIqRecording(a);
+            if (inputmap::pressed(inputmap::Action::SpecReset)) resetSpectrum(a);
+            // only on the receiver's screen, where the button and its Undo are
+            if (!txViewFlag() && !scanViewFlag() && !hamViewFlag() && inputmap::pressed(inputmap::Action::ModeReset)) resetThisMode(a);
         }
     }
     if (a.kitGallery) { kit::gallery(a, disp); return; }
