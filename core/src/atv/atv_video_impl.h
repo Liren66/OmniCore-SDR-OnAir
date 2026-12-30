@@ -413,6 +413,14 @@ struct AtvVideo::Impl {
         const float up = (float)(th + hy), dn = (float)(th - hy), t = (float)th;
         auto cross = [&](size_t k) { const float a = x[k - 1], b = x[k]; return (double)(k - 1) + ((b == a) ? 0.0 : (double)(t - a) / (double)(b - a)); };
         for (size_t k = 1; k < n; k++) {
+            // sixteen samples below the threshold outside a pulse, or none below it inside one: nothing happens in them
+            while ((st == 0 || st == 2) && k + 16 <= n) {
+                int c = 0;
+                for (size_t j = 0; j < 16; j++) c += x[k + j] < t ? 1 : 0;
+                if (c != (st == 0 ? 16 : 0)) break;
+                k += 16;
+            }
+            if (k >= n) break;
             const float a = x[k - 1], b = x[k];
             switch (st) {
             case 0: if (a < t && b >= t) { c0 = cross(k); st = 1; } break;

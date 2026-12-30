@@ -8,6 +8,7 @@
 //                                                                -> discriminator -> sound subcarrier (6.0 / 6.5 MHz) -> FM demodulator -> 48 kHz
 //      -> is there a carrier (its envelope stands still, that of noise does not)? Without one only the spectrum is measured: the picture decoder's
 //         search for lines in noise costs more than a picture.
+#include "../atv/atv_fm_kernels.h"
 #include "dect2/fpv/fpv_live.h"
 #include "dect2/fpv/fpv_chan.h"
 #include "dect2/audio/audioout.h"
@@ -61,45 +62,6 @@ inline float fastAtan2(float y, float x) {
 }
 
 struct Mixer { double re = 1, im = 0; };
-
-typedef int32_t Vec8i __attribute__((vector_size(32)));
-
-// The discriminator: d[i] = the angle of x[i] * conj(x[i-1]) for i < n, eight at a time with the polynomial of fastAtan2. (pr, pi) is the sample
-// before x[0] and becomes the last one. `d` needs room for n rounded up to a multiple of 8. An angle that is not a finite number (0 / 0 at a zero
-// sample, NaN or infinity in the input) becomes 0, so nothing of it reaches the filters.
-DECT2_SIMD_BODY void discriminateBody(const cf32* x, size_t n, float& pr, float& pi, float* d) {
-    constexpr size_t kBlk = 1024;
-    float re[kBlk + 8], im[kBlk + 8];   // [0]: the sample before
-    const Vec8i absMask = Vec8i{} + 0x7fffffff, expMask = Vec8i{} + 0x7f800000, signMask = Vec8i{} + INT32_MIN;
-    const Vec8f zero = {}, halfPi = zero + 1.57079632679f, pi8 = zero + 3.14159265359f;
-    for (size_t at = 0; at < n; at += kBlk) {
-        const size_t m = std::min(kBlk, n - at);
-        const float* xf = reinterpret_cast<const float*>(x + at);
-        re[0] = pr; im[0] = pi;
-        for (size_t i = 0; i < m; i++) { re[i + 1] = xf[2 * i]; im[i + 1] = xf[2 * i + 1]; }
-        pr = re[m]; pi = im[m];
-        for (size_t i = m + 1; i < ((m + 7) & ~(size_t)7) + 1; i++) re[i] = im[i] = 0.f;
-        for (size_t i = 0; i < m; i += 8) {
-            Vec8f ar, ai, br, bi;
-            DECT2_VEC_LOAD(ar, re + i); DECT2_VEC_LOAD(ai, im + i);
-            DECT2_VEC_LOAD(br, re + i + 1); DECT2_VEC_LOAD(bi, im + i + 1);
-            const Vec8f yy = bi * ar - br * ai, xx = br * ar + bi * ai;
-            const Vec8f ax = (Vec8f)((Vec8i)xx & absMask), ay = (Vec8f)((Vec8i)yy & absMask);
-            const Vec8i steep = (Vec8i)(ay > ax);
-            const Vec8f hi = (Vec8f)(((Vec8i)ay & steep) | ((Vec8i)ax & ~steep)), lo = (Vec8f)(((Vec8i)ax & steep) | ((Vec8i)ay & ~steep));
-            const Vec8f a = lo / hi, s = a * a;
-            Vec8f r = a * (1.f + s * (-0.3333314528f + s * (0.1999355085f + s * (-0.1420889944f + s * (0.1065626393f + s * (-0.0752896400f + s * (0.0429096138f + s * (-0.0161657367f + s * 0.0028662257f))))))));
-            r = (Vec8f)(((Vec8i)(halfPi - r) & steep) | ((Vec8i)r & ~steep));
-            const Vec8i left = (Vec8i)(xx < zero);
-            r = (Vec8f)(((Vec8i)(pi8 - r) & left) | ((Vec8i)r & ~left));
-            r = (Vec8f)((Vec8i)r ^ ((Vec8i)(yy < zero) & signMask));
-            const Vec8i bad = (Vec8i)(((Vec8i)r & expMask) == expMask);
-            r = (Vec8f)((Vec8i)r & ~bad);
-            DECT2_VEC_STORE(d + at + i, r);
-        }
-    }
-}
-DECT2_AVX2_DISPATCH(void, discriminate, (const cf32* x, size_t n, float& pr, float& pi, float* d), (x, n, pr, pi, d))
 
 constexpr int kSubTaps = 256;
 
@@ -397,7 +359,7 @@ struct FpvReceiver::Impl {
             discN = kSubTaps;
             disc.resize(std::max(disc.size(), 2 * (kSubTaps + n + 8)));
         }
-        discriminate(x, n, prevIq[0], prevIq[1], disc.data() + discN);
+        fmvec::discriminate(x, n, prevIq[0], prevIq[1], disc.data() + discN);
         size_t end = discN + (size_t)toNext;   // one past the newest sample of the next output's window
         discN += n;
         // FM demodulation of the chosen subcarrier: Hz of deviation, scaled so that 50 kHz is full scale
