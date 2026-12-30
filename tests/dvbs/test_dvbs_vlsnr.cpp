@@ -173,6 +173,18 @@ int main() {
                dvbsSummary(r.tel).c_str());
     }
 
+    // ---- the first lock on a very weak signal holds, wherever the carrier lies: the clock has settled before the frames are followed
+    for (int i = 0; i < 5; i++) {
+        const VlMode& m = vlMode(5);
+        RunConfig rc = makeRun(3, kQpsk, 0, 2e6, 4e6, m.esn0 + 4.0, 3.0);
+        rc.sig.tx.vlMode = 5; rc.sig.cfoHz = 20e3 + 290.0 * i;
+        const RunResult r = runCase(rc);
+        int lost = 0;
+        for (const auto& l : r.log) lost += l.find("synchronisation lost") != std::string::npos;
+        CHECK(lost == 0 && r.gaps == 0 && r.bad == 0, "%s, carrier %.0f Hz: lock lost %d times, %llu jumps in the counter", vlModeName(5), rc.sig.cfoHz, lost, (unsigned long long)r.gaps);
+        CHECK(r.firstPacketSecs > 0 && r.firstPacketSecs < 1.6, "%s, carrier %.0f Hz: first packet after %.2f s", vlModeName(5), rc.sig.cfoHz, r.firstPacketSecs);
+    }
+
     // ---- the low roll-offs of EN 302 307-2 table 2: the BBHEADER alternates RO = 11 with 00, 01, 10 for 0.15, 0.10, 0.05 (the receiver reports them as signalled)
     for (double ro : {0.15, 0.10, 0.05}) {
         RunConfig rc = makeRun(3, kQpsk, 0, 2e6, 4e6, 12.0, 5.0);
