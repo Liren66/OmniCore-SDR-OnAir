@@ -40,8 +40,8 @@ public:
     const QcLdpc& qcTable() const { return qc_; }
 
     struct Result { bool ok = false; int iterations = 0; };
-    // Layered normalised min-sum decoder; one per thread. On ARM with NEON it works in 16 bit fixed point (twice the lanes of float, issue #758);
-    // elsewhere, and with the two-minimum correction, in float.
+    // Layered normalised min-sum decoder; one per thread. On ARM with NEON and on x86-64 with AVX2 it works in 16 bit fixed point (twice the
+    // lanes of float, issue #758); elsewhere, and with the two-minimum correction, in float.
     class Decoder {
     public:
         explicit Decoder(const LdpcCode& code);
@@ -54,7 +54,9 @@ public:
         void setFixedPoint(bool on) { fixed_ = on; }
         static bool hasFixedPoint();
     private:
-        template <class T> Result decodeBody(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr);
+        bool cleanWord(const float* llr, uint8_t* info);
+        Result decodeFixed(const float* llr, uint8_t* info, int maxIter, float alpha);
+        Result decodeBody(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr);
         Result decodeAvx2(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr);
         const LdpcCode& code_;
         std::vector<float> lv_, r_, q_;
@@ -73,6 +75,7 @@ private:
     std::vector<std::vector<Edge>> rows_;       // per block row, all edges
     std::vector<int> edgeBase_;                 // first edge number of every block row
     QcLdpc qc_;
+    int puncRow_ = -1, puncShift_ = 0;          // a block row with one edge to block column 0 (the punctured bits), and its shift
     // encoder plan
     std::vector<int> gap_;
     std::vector<std::pair<int, int>> order_;    // (row used as pivot, unknown block solved)
