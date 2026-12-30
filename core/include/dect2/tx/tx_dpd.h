@@ -145,6 +145,7 @@ private:
     size_t pos_ = 0;
     std::atomic<bool> bypassWanted_{false};
     float mix_ = 1.f;                                      // 1 = predistorted, 0 = bypassed
+    bool fresh_ = true;                                    // nothing sent since configure(): the first sample needs no cross-fade
 };
 
 // ---- observation ------------------------------------------------------------------------------------------------------------------------------

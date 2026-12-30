@@ -532,7 +532,7 @@ void Predistorter::configure(const Model& m) {
     model_ = m;
     set_ = std::make_shared<const Set>(Set{identityCoeffs(m), 1.f});
     dl_.assign(m.terms(), cf(0.f, 0.f));
-    mix_ = bypassWanted_.load() ? 0.f : 1.f;
+    fresh_ = true;
 }
 
 void Predistorter::setCoefficients(const std::vector<cf>& w, float trainedPeak) {
@@ -575,6 +575,7 @@ void Predistorter::process(const cf* in, cf* out, size_t n) {
     const size_t K = model_.orders.size(), M = (size_t)model_.memory;
     const float target = bypassWanted_.load() ? 0.f : 1.f;
     constexpr float kStep = 1.f / 512.f;
+    if (fresh_ && n) { mix_ = target; fresh_ = false; }   // the bypass may be chosen after configure(): fading in from nothing would round 512 samples
     cf bk[8];
     for (size_t i = 0; i < n; i++) {
         const cf s = in[i];
@@ -594,6 +595,7 @@ void Predistorter::process(const cf* in, cf* out, size_t n) {
         if (mix_ < target) mix_ = std::min(target, mix_ + kStep);
         else if (mix_ > target) mix_ = std::max(target, mix_ - kStep);
         if (mix_ >= 1.f) out[i] = cf(accr, acci);
+        else if (mix_ <= 0.f) out[i] = s;
         else out[i] = cf(mix_ * accr + (1.f - mix_) * s.real(), mix_ * acci + (1.f - mix_) * s.imag());
     }
 }

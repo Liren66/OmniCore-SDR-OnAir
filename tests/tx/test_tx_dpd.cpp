@@ -279,6 +279,17 @@ static void predistorterChecks() {
     CHECK(d < 1e-6, "output depends on the block sizes (%g)", d);
     // bypass: crossfades into the unchanged signal, and back
     pd.reset();
+    {   // bypassed before the first sample: every sample as it came, the first 512 too
+        size_t other = 0;
+        for (size_t p0 = 0; p0 + 500 <= x.size(); p0 += 500) {
+            Predistorter fresh;
+            fresh.setBypass(true);
+            cf o[500];
+            fresh.process(x.data() + p0, o, 500);
+            for (size_t i = 0; i < 500; i++) other += o[i] != x[p0 + i];
+        }
+        CHECK(other == 0, "bypassed from the start: %zu samples changed", other);
+    }
     pd.setBypass(true);
     std::vector<cf> c(x.size());
     pd.process(x.data(), c.data(), x.size());
@@ -922,7 +933,10 @@ static void offIsIdentical() {
     while (d < cmp && d < off.size() && off[d] == ref[d]) d++;
     if (d < cmp && d < off.size()) printf("  first difference at %zu: %g %g, expected %g %g\n", d, (double)off[d].real(), (double)off[d].imag(), (double)ref[d].real(), (double)ref[d].imag());
     CHECK(off.size() >= ref.size() && std::equal(ref.begin(), ref.begin() + (long)cmp, off.begin()), "DPD off changes the samples (%zu of %zu)", off.size(), ref.size());
-    CHECK(byp.size() == off.size() && byp == off, "DPD bypassed changes the samples");
+    for (d = 0; d < std::min(byp.size(), off.size()) && byp[d] == off[d];) d++;
+    const bool within = d < std::min(byp.size(), off.size());
+    CHECK(byp.size() == off.size() && byp == off, "DPD bypassed changes the samples: %zu and %zu of them, the first other one at %zu (%.9g and %.9g)", byp.size(), off.size(), d,
+          within ? (double)byp[d].real() : 0., within ? (double)off[d].real() : 0.);
 }
 
 int main() {
