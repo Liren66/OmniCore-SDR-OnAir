@@ -49,8 +49,29 @@ struct TestStream {
     bool tx = false;   // a transmit stream: writeStream appends the samples to the file named by ONAIR_TEST_TX_FILE (cf32)
 };
 
+// ONAIR_TEST_KEEP=1: the radio keeps its settings and its transmit antenna after it is let go of, as a radio that stays powered does; the next
+// handle finds them as they were left.
+struct TestState {
+    std::map<std::string, std::string> settings = {{"direct_samp", "0"}, {"testmode", "false"}, {"biastee", "false"}, {"label", ""}};
+    std::map<std::string, std::string> txSettings = {{"tx_amp", "false"}, {"tx_band", "low"}, {"tx_level", "10"}, {"tx_note", ""}};
+    std::string txAntenna = "VGA_R";
+};
+TestState gKept;
+
+// ONAIR_TEST_SILENT=read: the driver cannot read a setting back (it answers with nothing); =all: it lists no values either
+bool silent() { return getenv("ONAIR_TEST_SILENT") != nullptr; }
+SoapySDR::ArgInfoList listed(SoapySDR::ArgInfoList l) {
+    if (const char* v = getenv("ONAIR_TEST_SILENT"); v && !strcmp(v, "all")) for (auto& i : l) i.value.clear();
+    return l;
+}
+
 class OnAirTestDevice : public SoapySDR::Device {
 public:
+    OnAirTestDevice() {
+        if (!getenv("ONAIR_TEST_KEEP")) return;
+        settings_ = gKept.settings; txSettings_ = gKept.txSettings; txAntenna_ = gKept.txAntenna;
+    }
+    ~OnAirTestDevice() override { if (getenv("ONAIR_TEST_KEEP")) gKept = {settings_, txSettings_, txAntenna_}; }
     std::string getDriverKey() const override { return "onairtest"; }
     std::string getHardwareKey() const override { return "OnAir synthetic radio"; }
     size_t getNumChannels(const int dir) const override {
@@ -67,8 +88,10 @@ public:
         return {"RX1", "RX2"};
     }
     void setAntenna(const int dir, const size_t ch, const std::string& name) override {
-        if (dir == SOAPY_SDR_TX) {
+        if (dir == SOAPY_SDR_TX) {   // ONAIR_TEST_TXANT_REFUSE=<name>: the driver refuses that output
+            if (const char* no = getenv("ONAIR_TEST_TXANT_REFUSE"); no && name == no) throw std::runtime_error("no relay for " + name);
             txAntenna_ = name;
+            note("TXANT_STREAM", std::to_string(txStreams_));
             note("TXANTENNA", name);
             note("TXANTCH", std::to_string(ch));
             note("TXANT_N", std::to_string(++txAntWrites_));
@@ -82,7 +105,12 @@ public:
 #endif
     }
     std::string getAntenna(const int dir, const size_t) const override { return dir == SOAPY_SDR_TX ? txAntenna_ : antenna_; }
-    std::vector<std::string> listGains(const int, const size_t) const override { return {"TOTAL"}; }
+    // one gain stage; ONAIR_TEST_TX_STAGES=2: the transmitter has two (TOTAL and PAD, 0 to 20 dB)
+    static bool twoStages() { const char* n = getenv("ONAIR_TEST_TX_STAGES"); return n && atoi(n) == 2; }
+    std::vector<std::string> listGains(const int dir, const size_t) const override {
+        if (dir == SOAPY_SDR_TX && twoStages()) return {"TOTAL", "PAD"};
+        return {"TOTAL"};
+    }
     bool hasGainMode(const int, const size_t) const override { return true; }
     void setGainMode(const int, const size_t, const bool automatic) override { agc_ = automatic; }
     bool getGainMode(const int, const size_t) const override { return agc_; }
@@ -101,7 +129,10 @@ public:
         auto it = txStageGain_.find(name);
         return it == txStageGain_.end() ? 0 : it->second;
     }
-    SoapySDR::Range getGainRange(const int, const size_t, const std::string& name) const override { return name == "TOTAL" ? SoapySDR::Range(0, 60, 1) : SoapySDR::Range(); }
+    SoapySDR::Range getGainRange(const int dir, const size_t, const std::string& name) const override {
+        if (dir == SOAPY_SDR_TX && name == "PAD" && twoStages()) return SoapySDR::Range(0, 20, 1);
+        return name == "TOTAL" ? SoapySDR::Range(0, 60, 1) : SoapySDR::Range();
+    }
     void setFrequency(const int dir, const size_t ch, const double f, const SoapySDR::Kwargs&) override {
         if (dir == SOAPY_SDR_TX) {   // ONAIR_TEST_TX_MAXFREQ: a radio that cannot tune above that and says so, as a driver does
             if (const char* m = getenv("ONAIR_TEST_TX_MAXFREQ"); m && f > atof(m)) throw std::runtime_error("setFrequency(" + std::to_string(f) + ") out of range: the synthesiser stops at " + m);
@@ -135,9 +166,10 @@ public:
         bt.key = "biastee"; bt.value = "false"; bt.name = "Bias Tee"; bt.type = SoapySDR::ArgInfo::BOOL;
         SoapySDR::ArgInfo txt;
         txt.key = "label"; txt.value = ""; txt.type = SoapySDR::ArgInfo::STRING;   // free text: offered as a text field (RadioSetting::Text)
-        return {ds, tm, bt, txt};
+        return listed({ds, tm, bt, txt});
     }
     std::string readSetting(const std::string& key) const override {
+        if (silent()) return {};
         auto it = settings_.find(key);
         return it == settings_.end() ? std::string() : it->second;
     }
@@ -156,10 +188,10 @@ public:
         lv.key = "tx_level"; lv.value = "10"; lv.name = "TX level"; lv.type = SoapySDR::ArgInfo::INT; lv.range = SoapySDR::Range(0, 30, 2);
         SoapySDR::ArgInfo nt;
         nt.key = "tx_note"; nt.value = ""; nt.name = "TX note"; nt.type = SoapySDR::ArgInfo::STRING;
-        return {bo, ch, lv, nt};
+        return listed({bo, ch, lv, nt});
     }
     std::string readSetting(const int dir, const size_t, const std::string& key) const override {
-        if (dir != SOAPY_SDR_TX) return {};
+        if (dir != SOAPY_SDR_TX || silent()) return {};
         auto it = txSettings_.find(key);
         return it == txSettings_.end() ? std::string() : it->second;
     }
@@ -169,6 +201,7 @@ public:
         txSettings_[key] = value;
         note("TXSETCH", std::to_string(ch));
         note("TXSET_" + key, value);
+        note("TXSET_STREAM", std::to_string(txStreams_));   // the transmit streams open at this write
         static std::map<std::string, int> writes;
         note("TXSET_N_" + key, std::to_string(++writes[key]));
         note("TXSET_WRITES", std::to_string(++txSetWrites));
@@ -185,9 +218,15 @@ public:
         if (dir == SOAPY_SDR_TX) note("TXCH", chans.empty() ? "0" : std::to_string(chans[0]));
         auto* s = new TestStream;
         s->tx = dir == SOAPY_SDR_TX;
+        if (s->tx) txStreams_++;
         return reinterpret_cast<SoapySDR::Stream*>(s);
     }
-    void closeStream(SoapySDR::Stream* st) override { delete reinterpret_cast<TestStream*>(st); gLastEndMs = nowMs(); }
+    void closeStream(SoapySDR::Stream* st) override {
+        auto* s = reinterpret_cast<TestStream*>(st);
+        if (s->tx) txStreams_--;
+        delete s;
+        gLastEndMs = nowMs();
+    }
     size_t getStreamMTU(SoapySDR::Stream*) const override { return 1 << 15; }
 
     int activateStream(SoapySDR::Stream* st, const int, const long long, const size_t) override {
@@ -244,13 +283,13 @@ public:
 
 private:
     double freq_ = 0, rate_ = kRate, gain_ = 0, corr_ = 0, txRate_ = kRate;
-    std::map<std::string, std::string> settings_ = {{"direct_samp", "0"}, {"testmode", "false"}, {"biastee", "false"}, {"label", ""}};
-    std::map<std::string, std::string> txSettings_ = {{"tx_amp", "false"}, {"tx_band", "low"}, {"tx_level", "10"}, {"tx_note", ""}};
+    std::map<std::string, std::string> settings_ = TestState().settings;
+    std::map<std::string, std::string> txSettings_ = TestState().txSettings;
     std::map<std::string, double> txStageGain_;
     int txSetWrites = 0;
     bool agc_ = true;
-    std::string antenna_ = "RX1", txAntenna_ = "VGA_R";
-    int txAntWrites_ = 0;
+    std::string antenna_ = "RX1", txAntenna_ = TestState().txAntenna;
+    int txAntWrites_ = 0, txStreams_ = 0;
     std::string clk_ = "internal", tm_ = "internal";
 };
 

@@ -917,11 +917,7 @@ static void soapyChecks(const std::string& moduleDir) {
         CHECK(lvl && lvl->type == RadioSetting::Number && lvl->minV == 0 && lvl->maxV == 30 && lvl->step == 2 && lvl->def == "10", "numbered TX setting");
         const RadioSetting* note = setting("txset.tx_note");
         CHECK(note && note->type == RadioSetting::Text && note->def.empty() && !note->secret, "free-text TX setting");
-        const RadioSetting* stage = setting("txgain.TOTAL");
-        CHECK(stage && stage->type == RadioSetting::Number && stage->minV == 0 && stage->maxV == 60 && stage->step == 1 && stage->def == "0", "TX gain stage setting");
-        CHECK(stage && stage->label == "Gain stage TOTAL" && stage->labelKey == "Gain stage" && stage->labelSuffix == " TOTAL", "TX gain stage label key and suffix");
-        CHECK(stage && stage->help.find("One transmit gain element of the radio's driver (TOTAL), in dB.") == 0
-            && stage->helpFmt.find("One transmit gain element of the radio's driver (%s), in dB.") == 0 && stage->helpArgs.size() == 1 && stage->helpArgs[0] == "TOTAL", "TX gain stage help template");
+        CHECK(!setting("txgain.TOTAL"), "the only gain stage is the output level itself, not a setting of its own");
         // settings the driver lists only device-wide (as the FL2K does) are transmit settings too
         const RadioSetting* ds = setting("txset.direct_samp");
         CHECK(ds && ds->type == RadioSetting::Choice && ds->values.size() == 3 && ds->names.size() == 3 && ds->names[1] == "I-ADC" && ds->def == "0", "device-wide choice TX setting");
@@ -932,7 +928,27 @@ static void soapyChecks(const std::string& moduleDir) {
         CHECK(bt && bt->type == RadioSetting::Bool && bt->def == "0", "device-wide bool TX setting");
         const RadioSetting* lbl = setting("txset.label");
         CHECK(lbl && lbl->type == RadioSetting::Text, "device-wide text TX setting");
-        CHECK(learned.txSettings.size() == 10, "the antenna, nine TX settings and gain stages listed (%zu)", learned.txSettings.size());
+        CHECK(learned.txSettings.size() == 9, "the antenna and eight TX settings listed (%zu)", learned.txSettings.size());
+    }
+    {   // a transmitter with two gain stages offers each of them
+        setenv("ONAIR_TEST_TX_STAGES", "2", 1);
+        const auto sink = makeTxSink(radio);
+        CHECK(sink && sink->open(r.tune, err), "open with two gain stages: %s", err.c_str());
+        if (sink) sink->close();
+        unsetenv("ONAIR_TEST_TX_STAGES");
+        DeviceInfo learned = radio;
+        soapyLearnRanges(learned);
+        auto setting = [&](std::string_view k) -> const RadioSetting* {
+            const auto it = std::ranges::find_if(learned.txSettings, [&](const RadioSetting& s) { return s.key == k; });
+            return it == learned.txSettings.end() ? nullptr : &*it;
+        };
+        const RadioSetting* stage = setting("txgain.TOTAL");
+        CHECK(stage && stage->type == RadioSetting::Number && stage->minV == 0 && stage->maxV == 60 && stage->step == 1 && stage->def == "0", "TX gain stage setting");
+        CHECK(stage && stage->label == "Gain stage TOTAL" && stage->labelKey == "Gain stage" && stage->labelSuffix == " TOTAL", "TX gain stage label key and suffix");
+        CHECK(stage && stage->help.find("One transmit gain element of the radio's driver (TOTAL), in dB.") == 0
+            && stage->helpFmt.find("One transmit gain element of the radio's driver (%s), in dB.") == 0 && stage->helpArgs.size() == 1 && stage->helpArgs[0] == "TOTAL", "TX gain stage help template");
+        CHECK(setting("txgain.PAD"), "the second gain stage is listed");
+        CHECK(learned.txSettings.size() == 11, "the antenna, eight TX settings and two gain stages listed (%zu)", learned.txSettings.size());
     }
     // what writeStream received decodes
     {

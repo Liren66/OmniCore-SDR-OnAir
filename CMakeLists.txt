@@ -3427,6 +3427,10 @@ if(DECT2_BUILD_TESTS)
     add_test(NAME soapy COMMAND test_soapy $<TARGET_FILE_DIR:SoapyOnAirTest>)
     add_executable(test_soapy_logic tests/source/test_soapy_logic.cpp)   # pure SoapySDR helpers on fake driver tables, no hardware
     add_test(NAME soapy_logic COMMAND test_soapy_logic)
+    add_executable(test_soapy_tx tests/source/test_soapy_tx.cpp tests/source/soapy_testdriver.cpp)   # what the SoapySDR transmitter leaves behind; the fake driver is linked in
+    target_include_directories(test_soapy_tx PRIVATE ${SOAPY_INCLUDE_DIRS})
+    target_link_libraries(test_soapy_tx PRIVATE dect2core)
+    add_test(NAME soapy_tx COMMAND test_soapy_tx)
     add_executable(test_perseus_logic tests/source/test_perseus_logic.cpp)   # Perseus sample conversion and attenuator steps, no hardware
     add_test(NAME perseus_logic COMMAND test_perseus_logic)
     add_executable(test_atten_map tests/source/test_atten_map.cpp)   # the gain slider below 0 dB per radio, no hardware
