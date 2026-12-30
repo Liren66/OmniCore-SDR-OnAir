@@ -7,6 +7,7 @@
 #include "dect2/wifi/wifi_proto.h"
 #include "dect2/wifi/wifi_rx.h"
 #include "dect2/wifi/wifi_tel.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -126,6 +127,43 @@ int main() {
         const WifiTelemetry t = run(c, 1.0);
         printf("  noise: %zu APs, %llu ok, %llu SFD hits, %llu headers\n", t.aps.size(), (unsigned long long)t.blocksOk, (unsigned long long)t.sfdHits, (unsigned long long)t.headersOk);
         CHECK(t.aps.empty() && t.blocksOk == 0 && t.headersOk == 0, "noise decoded something");
+    }
+    {   // broken and absurd samples between the frames: the receiver goes on; blocks of any length give the same frames; a weak frame right after a strong one
+        WifiGenConfig c;
+        c.snrDb = 30;
+        std::vector<WifiGenFrame> fr = wifiTestSchedule();
+        for (int phy : {0, 1}) for (int weak = 0; weak < 2; weak++) {
+            WifiGenFrame f = fr[(size_t)weak];
+            f.phy = phy; f.ampScale = weak ? 0.1 : 1; f.gapSec = weak ? 0.0005 : 0;   // 20 dB down, no gap before it
+            c.frames.push_back(f);
+        }
+        for (auto& f : fr) c.frames.push_back(f);
+        WifiGenerator g(c);
+        std::vector<cf32> x((size_t)(0.12 * c.rate));
+        g.generate(x.data(), x.size());
+        struct Got { uint64_t strong = 0, weak = 0, ofdm = 0, all = 0; };
+        auto count = [&](const std::vector<cf32>& in, const std::vector<size_t>& blocks) {
+            WifiReceiver r;
+            Got q;
+            r.configure(c.rate);
+            r.setFrameMetaCallback([&](const uint8_t*, size_t, const WifiFrameMeta& m) { if (!m.fcsOk) return; q.all++; q.ofdm += m.ofdm; (m.rssiDbfs < -25 ? q.weak : q.strong)++; });
+            for (size_t i = 0, b = 0; i < in.size(); b++) { const size_t k = std::min(in.size() - i, blocks[b % blocks.size()]); r.feed(in.data() + i, k); i += k; }
+            return q;
+        };
+        const Got ref = count(x, {65536});
+        printf("  back to back: %llu frames, %llu 20 dB down, %llu OFDM\n", (unsigned long long)ref.all, (unsigned long long)ref.weak, (unsigned long long)ref.ofdm);
+        CHECK(ref.weak >= 13 && ref.ofdm >= 13, "weak after strong: %llu weak, %llu OFDM", (unsigned long long)ref.weak, (unsigned long long)ref.ofdm);
+        for (const std::vector<size_t>& b : {std::vector<size_t>{1}, {1, 7, 63, 64, 65, 1023, 5000, 3}, {511, 513}, {4097}}) {
+            const Got q = count(x, b);
+            CHECK(q.all == ref.all && q.weak == ref.weak && q.ofdm == ref.ofdm, "blocks from %zu: %llu frames, not %llu", b[0], (unsigned long long)q.all, (unsigned long long)ref.all);
+        }
+        const float bad[] = {NAN, INFINITY, -INFINITY, 1e38f, -3e38f, 1e19f, 1e10f};
+        for (float v : bad) {
+            std::vector<cf32> y = x;
+            for (size_t i = 0; i < 2000; i++) y[i * 97 % 20000] = cf32(v, i & 1 ? v : 0.f);   // in the first millisecond
+            const Got q = count(y, {65536});
+            CHECK(q.all + 2 >= ref.all && q.ofdm + 1 >= ref.ofdm, "after samples of %g: %llu frames (%llu OFDM), not %llu", (double)v, (unsigned long long)q.all, (unsigned long long)q.ofdm, (unsigned long long)ref.all);
+        }
     }
     {   // too slow a rate: not ready, no crash
         WifiReceiver r;

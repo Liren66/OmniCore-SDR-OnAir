@@ -104,6 +104,7 @@ struct OfdmRx::Impl {
     // a decoded packet waiting for its last sample
     bool pending = false;
     int64_t pd = 0, pend = 0;
+    int64_t lastEnd = 0;                // where the last decoded packet ended
     double pcfo = 0;
     int plen = 0, pnsym = 0;
     std::vector<cf32> H;                // channel estimate per carrier index k + 26 (0 for DC)
@@ -113,7 +114,7 @@ struct OfdmRx::Impl {
 
     const cf32& at(int64_t i) const { return b[(size_t)(i - base)]; }
 
-    void reset() { b.clear(); base = n = 0; pos = kFirst; trig = -1; pending = false; }
+    void reset() { b.clear(); base = n = 0; pos = kFirst; trig = -1; pending = false; lastEnd = 0; }
 
     // Samples s .. s + cnt - 1 turned by -f (phase 0 at sample ref), into the real and imaginary rows: a table of 64 steps times the phase at the
     // start of every 64
@@ -208,7 +209,7 @@ struct OfdmRx::Impl {
     bool sync() {
         const int64_t n = trig + kSyncWait;   // what is looked at does not depend on how much more is in the buffer
         const std::vector<cf32>& L = ltfSymbol();
-        const int64_t r0 = std::max(base, trig - 260);
+        const int64_t r0 = std::max({base, trig - 260, lastEnd});   // not back into the packet before: a stronger one would hide this one
         const int64_t rEnd = std::min(n - (kFft * 2 + 4), r0 + kSearch);
         if (rEnd <= r0) { st.noSync++; return false; }
         // derotate the search region once
@@ -373,7 +374,7 @@ struct OfdmRx::Impl {
             if (pending) {
                 if (n < pend + 4) return;
                 decodeData();
-                pending = false; pos = pend;
+                pending = false; pos = lastEnd = pend;
             } else if (trig >= 0) {
                 if (n < trig + kSyncWait) return;
                 pos = trig + kSyncWait;
