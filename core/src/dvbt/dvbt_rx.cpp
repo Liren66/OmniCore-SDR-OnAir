@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dvbt_look.h"
 #include "dect2/ofdm/csi_erase.h"
 #include "dect2/dvbt/dvbt_rx.h"
 #include "dect2/dvbt/dvbt_fec.h"
@@ -172,6 +173,102 @@ struct DvbtReceiver::Impl {
 
     ChannelLocator locator;       // where the channel sits in the input band (not reset with the acquisition)
     ChannelMixer mixer;
+
+    // ---- rest on noise. Without a signal the input is only kept, and at fixed places of it (every restEvery samples, whatever the blocks it
+    // comes in) the last lookLen samples are searched for a cyclic prefix (dvbt_look.h). When they hold one, everything kept goes through the
+    // receiver, so the start of a signal is not lost. The times below are in native-rate samples: a narrow channel is slower in everything.
+    static constexpr double kSec = 64e6 / 7;         // a second of an 8 MHz channel
+    static constexpr int64_t kStartAwake = (int64_t)(0.25 * kSec);   // awake without any sign of a signal: after configure(),
+    static constexpr int64_t kLookAwake = (int64_t)(0.25 * kSec);    // after a look that found something
+    static constexpr int64_t kLostAwake = (int64_t)(5 * kSec);       // and after a signal that was received (a fade)
+    static constexpr int64_t kFirstTry = (int64_t)(2 * kSec), kNextTry = (int64_t)(1 * kSec);   // awake with a prefix but no TPS: not DVB-T, or far too weak
+    static constexpr int64_t kLongestPause = (int64_t)(2 * kSec);
+    static constexpr size_t kMostKept = 3u << 20;    // input samples; a rate that needs more for one look does not rest
+    PrefixLook looker;
+    bool canRest = false, resting = false, keptGap = false;
+    size_t lookLen = 0, restEvery = 0, restNeed = 0;   // input samples
+    std::vector<cf32> kept, lookBuf;
+    int64_t quiet = 0, awakeFor = kStartAwake;       // native samples without a sign of a signal, and how many of them are waited for
+    int64_t tried = 0, tryFor = kFirstTry;           // native samples awake without TPS since the last look that found nothing
+    int64_t pauseLen = 0, pauseLeft = 0;             // the same answer again is left alone for a while
+    int nothing = 0, otherMode = -1, otherGi = -1;
+    PrefixLook::Answer answer;                       // of the look that woke the receiver last
+    void restConfigure() {
+        const double r = inRate / fn;
+        lookLen = (size_t)std::ceil((double)PrefixLook::kSamples * r) + 64;
+        restEvery = std::min(std::max((size_t)(0.08 * kSec * r), lookLen), kMostKept);
+        canRest = rateOk && lookLen <= kMostKept / 2;
+        restReset();
+    }
+    void restReset() {
+        resting = keptGap = false; std::vector<cf32>().swap(kept); quiet = tried = 0; awakeFor = kStartAwake; tryFor = kFirstTry;
+        pauseLen = pauseLeft = 0; nothing = 0; otherMode = otherGi = -1; answer = PrefixLook::Answer();
+    }
+    void startRest() { resting = true; keptGap = false; kept.clear(); restNeed = lookLen; quiet = 0; awakeFor = kLookAwake; }
+    // after n native samples went through the receiver
+    void restCheck(int64_t n) {
+        if (!canRest) return;
+        if (tpsOk) { quiet = tried = 0; awakeFor = kLostAwake; tryFor = kLostAwake + kFirstTry; pauseLen = 0; nothing = 0; return; }
+        tried += n;
+        quiet = state == 0 && agreeCount == 0 ? quiet + n : 0;
+        if (tried >= tryFor) {
+            // a prefix, or something like it, that brings no TPS: another service, or a signal far below what decodes
+            if (state != 0) { state = 0; agreeCount = 0; detect = 1; keptGap = true; }
+            pauseLen = std::min(kLongestPause, pauseLen ? 2 * pauseLen : kNextTry / 2);
+            pauseLeft = pauseLen; tried = 0; tryFor = kNextTry; otherMode = otherGi = -1;
+            startRest(); keptGap = true;
+        } else if (quiet >= awakeFor) startRest();
+    }
+    bool lookKept(size_t len) {
+        DECT2_STAGE("dvbt.look");
+        lookBuf.assign(kept.end() - (std::ptrdiff_t)len, kept.end());
+        mixer.apply(lookBuf.data(), len);
+        const std::vector<cf32>* v = &lookBuf;
+        if (decimate) { stage.clear(); resampler.reset(); resampler.process(lookBuf.data(), len, stage); resampler.reset(); v = &stage; }
+        const PrefixLook::Answer a = looker.look(v->data(), v->size());
+        if (!a.yes) { if (++nothing >= 4) { tried = 0; tryFor = kFirstTry; pauseLen = pauseLeft = 0; } return false; }
+        nothing = 0;
+        if (pauseLeft > 0) {
+            // what brought nothing last time is left alone, unless it has grown or is something else (seen twice)
+            const bool other = a.mode != answer.mode || a.gi != answer.gi, again = other && a.mode == otherMode && a.gi == otherGi;
+            otherMode = other ? a.mode : -1; otherGi = other ? a.gi : -1;
+            if (!again && a.strength < 1.3 * answer.strength) return false;
+            pauseLen = pauseLeft = 0; tried = 0; tryFor = kFirstTry;
+        }
+        answer = a;
+        return true;
+    }
+    void wake() {
+        resting = false; quiet = 0;
+        if (keptGap) { buf.clear(); agreeCount = 0; }   // samples between what the search still holds and what was kept are gone
+        std::vector<cf32> k; k.swap(kept);
+        const size_t used = work(k.data(), k.size(), false);
+        if (used < k.size()) {   // at rest again already: the rest of it counts towards the next look
+            kept.assign(k.begin() + (std::ptrdiff_t)used, k.end());
+            restNeed = kept.size() < lookLen ? lookLen - kept.size() : restEvery;
+        }
+    }
+    // the input from here on, DC taken out: kept and looked at while resting
+    void take(cf32* x, size_t n) {
+        while (n > 0) {
+            if (!resting) { const size_t used = work(x, n, true); x += used; n -= used; continue; }
+            const size_t k = std::min(n, restNeed);
+            locate(x, k);
+            kept.insert(kept.end(), x, x + k);
+            x += k; n -= k; restNeed -= k; pauseLeft = std::max<int64_t>(0, pauseLeft - (int64_t)((double)k * fn / inRate));
+            if (restNeed > 0) return;
+            restNeed = restEvery;
+            if (lookKept(lookLen)) { wake(); continue; }
+            kept.erase(kept.begin(), kept.end() - (std::ptrdiff_t)lookLen);   // the end stays: a signal may have begun in it, too short to show
+            keptGap = true;
+        }
+    }
+    // The recording ends (or the caller waits for the decoder): what came since the last look gets one too
+    void lookAtRest() {
+        if (!resting || kept.size() < lookLen || restNeed == restEvery) return;
+        if (lookKept(lookLen)) wake();
+    }
+
     void restartAt(double hz) {
         const cf32 d = dc;
         reset();
@@ -1756,6 +1853,72 @@ struct DvbtReceiver::Impl {
         t.seq = ++seq;
         tel = std::move(t);
     }
+    void locate(const cf32* x, size_t n) {
+        // A channel recorded beside the centre (gqrx, SDR#) or a radio tuned far off: until the TPS is found, the spectrum says where the channel
+        // is; when that is further from the current guess than the carrier search covers, mix it to the centre and start the acquisition again.
+        if (!tpsOk) {
+            double hz; bool found;
+            if (locator.feed(x, n, hz, found) && found && std::fabs(hz - mixer.hz) > recentreHz) {
+                if (getenv("DECT2_DEBUG")) fprintf(stderr, "  [dbg] channel found %.1f kHz from the centre\n", hz / 1e3);
+                restartAt(hz);
+            }
+        }
+    }
+    // Input samples through the receiver, until it goes to rest: returns how many were used. The search takes one step per call and drops what it
+    // has gone over: long blocks are cut up for it. fresh: the channel locator has not had them yet
+    size_t work(cf32* x, size_t n, bool fresh) {
+        const size_t part = std::max<size_t>(4096, (size_t)(32768 * inRate / fn));
+        size_t done = 0;
+        while (done < n && !resting) {
+            const size_t k = state == 0 ? std::min(n - done, part) : n - done;
+            if (fresh) locate(x + done, k);
+            run(x + done, k);
+            done += k;
+            restCheck((int64_t)((double)k * fn / inRate));
+        }
+        return done;
+    }
+    void run(cf32* x, size_t n) {
+        mixer.apply(x, n);
+        if (mirror) for (size_t q = 0; q < n; q++) x[q] = std::conj(x[q]);
+        {
+            DECT2_STAGE("dvbt.resample");
+            stage.clear();
+            if (decimate && clk.merged) clk.rs.process(x, n, stage);   // resampling and clock correction in one filter
+            else if (decimate) resampler.process(x, n, stage);
+            else stage.assign(x, x + n);
+            clk.process(stage);
+            buf.insert(buf.end(), stage.begin(), stage.end());
+        }
+        // work through the buffer
+        for (int guard = 0; guard < 100000; guard++) {
+            if (state == 0) {
+                const size_t need = (size_t)(6.0 * (8192 + 2048) + 8192 + 2048);
+                if (buf.size() < need) break;
+                // acquisition every ~2 symbols of the longest mode; keep a sliding window
+                if (!acquire()) {
+                    // After two seconds without a cyclic prefix (no signal, an empty channel) the search looks at every sample once instead
+                    // of twice: the windows still overlap by an eighth (a symbol of the longest mode), the CPU of the search halves.
+                    const bool slow = searchSamples > (uint64_t)(2 * fn);
+                    const size_t drop = buf.size() - (slow ? need / 8 : need / 2);
+                    searchSamples += drop;
+                    buf.erase(buf.begin(), buf.begin() + drop);
+                    base += (int64_t)drop;
+                    break;
+                }
+            } else {
+                searchSamples = 0;
+                if (!step()) break;
+                // free what is no longer needed
+                const int64_t keep = (int64_t)std::llround(symStart) - 2 * (N + G) - 64;
+                if (keep - base > (int64_t)(1 << 20)) {
+                    const size_t drop = (size_t)(keep - base);
+                    buf.erase(buf.begin(), buf.begin() + drop);
+                    base += (int64_t)drop;
+                }
+            }
+        }
+    }
 };
 
 DvbtReceiver::DvbtReceiver() : p_(new Impl) { p_->makeFecPipe(false, false); }
@@ -1778,6 +1941,7 @@ void DvbtReceiver::configure(double inputRateHz, double bandwidthMhz) {
     I.decimate = I.rateOk && !I.resampler.passthrough();
     I.clk.merged = false;
     if (I.decimate) { I.clk.setMerged(inputRateHz, I.fn); I.clk.reset(); }
+    I.restConfigure();
 }
 
 void DvbtReceiver::setLowPriority(bool lp) { p_->lpReq = lp; }
@@ -1790,7 +1954,7 @@ void DvbtReceiver::setPipelined(bool on, bool blocking) {
     I.makeFecPipe(on, blocking);
 }
 
-void DvbtReceiver::flush() { p_->fecPipe->flush(); p_->publish(); }   // (the telemetry then has the decoder's final counts)
+void DvbtReceiver::flush() { p_->lookAtRest(); p_->fecPipe->flush(); p_->publish(); }   // (the telemetry then has the decoder's final counts)
 
 void DvbtReceiver::reset() { Impl& I = *p_; const double r = I.inRate, b = I.bwMhz; configure(r, b); }
 
@@ -1825,55 +1989,8 @@ void DvbtReceiver::feed(const cf32* x, size_t n) {
         for (size_t q = 0; q < n; q++) I.dcOut[q] = cf32(x[q].real() - dr, x[q].imag() - di);
         x = I.dcOut.data();
     }
-    // A channel recorded beside the centre (gqrx, SDR#) or a radio tuned far off: until the TPS is found, the spectrum says where the channel
-    // is; when that is further from the current guess than the carrier search covers, mix it to the centre and start the acquisition again.
-    if (!I.tpsOk) {
-        double hz; bool found;
-        if (I.locator.feed(I.dcOut.data(), n, hz, found) && found && std::fabs(hz - I.mixer.hz) > I.recentreHz) {
-            if (getenv("DECT2_DEBUG")) fprintf(stderr, "  [dbg] channel found %.1f kHz from the centre\n", hz / 1e3);
-            I.restartAt(hz);
-        }
-    }
-    I.mixer.apply(I.dcOut.data(), n);
-    if (I.mirror) for (size_t q = 0; q < n; q++) I.dcOut[q] = std::conj(I.dcOut[q]);
     inp.stop();
-    {
-        DECT2_STAGE("dvbt.resample");
-        I.stage.clear();
-        if (I.decimate && I.clk.merged) I.clk.rs.process(x, n, I.stage);   // resampling and clock correction in one filter
-        else if (I.decimate) I.resampler.process(x, n, I.stage);
-        else I.stage.assign(x, x + n);
-        I.clk.process(I.stage);
-        I.buf.insert(I.buf.end(), I.stage.begin(), I.stage.end());
-    }
-    // work through the buffer
-    for (int guard = 0; guard < 100000; guard++) {
-        if (I.state == 0) {
-            const size_t need = (size_t)(6.0 * (8192 + 2048) + 8192 + 2048);
-            if (I.buf.size() < need) break;
-            // acquisition every ~2 symbols of the longest mode; keep a sliding window
-            if (!I.acquire()) {
-                // After two seconds without a cyclic prefix (no signal, an empty channel) the search looks at every sample once instead
-                // of twice: the windows still overlap by an eighth (a symbol of the longest mode), the CPU of the search halves.
-                const bool slow = I.searchSamples > (uint64_t)(2 * I.fn);
-                const size_t drop = I.buf.size() - (slow ? need / 8 : need / 2);
-                I.searchSamples += drop;
-                I.buf.erase(I.buf.begin(), I.buf.begin() + drop);
-                I.base += (int64_t)drop;
-                break;
-            }
-        } else {
-            I.searchSamples = 0;
-            if (!I.step()) break;
-            // free what is no longer needed
-            const int64_t keep = (int64_t)std::llround(I.symStart) - 2 * (I.N + I.G) - 64;
-            if (keep - I.base > (int64_t)(1 << 20)) {
-                const size_t drop = (size_t)(keep - I.base);
-                I.buf.erase(I.buf.begin(), I.buf.begin() + drop);
-                I.base += (int64_t)drop;
-            }
-        }
-    }
+    I.take(I.dcOut.data(), n);
     I.publish();
 }
 
