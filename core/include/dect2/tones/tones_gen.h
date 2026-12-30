@@ -23,6 +23,7 @@ public:
     const std::vector<float>& audio() const { return a_; }
     double seconds() const { return (double)a_.size() / rate_; }
     void pad(double sec);                                                   // make the scene at least this long
+    size_t lengthFrom(size_t i0, double sec) const;
     void tone(double hz, double t0, double sec, double amp);               // a plain tone (added)
     void ctcss(double hz, double t0, double sec, double amp);              // = tone()
     void dcs(int code, bool inverted, double t0, double sec, double amp, double startBit = 0);   // 134.4 bit/s NRZ, low-passed

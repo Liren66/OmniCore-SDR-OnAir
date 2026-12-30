@@ -22,9 +22,11 @@ void ToneScene::pad(double sec) {
     const size_t n = (size_t)std::lround(sec * rate_);
     if (a_.size() < n) a_.resize(n, 0.f);
 }
+// The start and the length are rounded one by one, the scene's end as their sum: up to one sample may not fit any more
+size_t ToneScene::lengthFrom(size_t i0, double sec) const { return std::min((size_t)std::lround(sec * rate_), a_.size() > i0 ? a_.size() - i0 : 0); }
 void ToneScene::tone(double hz, double t0, double sec, double amp) {
     pad(t0 + sec);
-    const size_t i0 = (size_t)std::lround(t0 * rate_), n = (size_t)std::lround(sec * rate_);
+    const size_t i0 = (size_t)std::lround(t0 * rate_), n = lengthFrom(i0, sec);
     for (size_t i = 0; i < n; i++) a_[i0 + i] += (float)(amp * std::sin(2 * kPi * hz * (double)(i0 + i) / rate_));
 }
 void ToneScene::ctcss(double hz, double t0, double sec, double amp) { tone(hz, t0, sec, amp); }
@@ -32,7 +34,7 @@ void ToneScene::ctcss(double hz, double t0, double sec, double amp) { tone(hz, t
 void ToneScene::dcs(int code, bool inverted, double t0, double sec, double amp, double startBit) {
     pad(t0 + sec);
     const uint32_t w = tones::dcsWord(code);
-    const size_t i0 = (size_t)std::lround(t0 * rate_), n = (size_t)std::lround(sec * rate_);
+    const size_t i0 = (size_t)std::lround(t0 * rate_), n = lengthFrom(i0, sec);
     // NRZ, then a two-pole low-pass at 250 Hz like the transmitters' deviation filter
     std::vector<float> d(n);
     for (size_t i = 0; i < n; i++) {
@@ -96,7 +98,7 @@ void ToneScene::speech(double t0, double sec, double amp) {
     pad(t0 + sec);
     std::mt19937 rng(seed_ + (uint32_t)(t0 * 1000));
     dect2::uniform_real_distribution<double> u(0, 1);
-    const size_t i0 = (size_t)std::lround(t0 * rate_), n = (size_t)std::lround(sec * rate_);
+    const size_t i0 = (size_t)std::lround(t0 * rate_), n = lengthFrom(i0, sec);
     double ph = 0, f0 = 100 + 40 * u(rng), lp = 0;
     double target = f0, syl = 0;
     for (size_t i = 0; i < n; i++) {
@@ -122,7 +124,7 @@ void ToneScene::noise(double t0, double sec, double rms) {
     pad(t0 + sec);
     std::mt19937 rng(seed_ * 7919u + (uint32_t)(t0 * 10));
     dect2::normal_distribution<double> g(0, rms);
-    const size_t i0 = (size_t)std::lround(t0 * rate_), n = (size_t)std::lround(sec * rate_);
+    const size_t i0 = (size_t)std::lround(t0 * rate_), n = lengthFrom(i0, sec);
     for (size_t i = 0; i < n; i++) a_[i0 + i] += (float)g(rng);
 }
 void ToneScene::normalize(double peak) {

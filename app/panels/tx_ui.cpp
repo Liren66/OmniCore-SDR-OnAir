@@ -413,7 +413,8 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         s.error = tr("Manual TX sample rate must be greater than zero.");
         return false;
     }
-    if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }   // the radio notice is for a radio, not for a file
+    if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }
+    if (dpdNoticeNeeded(s)) { s.dpd.askNotice = true; return false; }   // what the observation receiver can take, once per receiver   // the radio notice is for a radio, not for a file
     std::string err;
     TxRequest req = makeReq(s, *mode, carrier);
     if (const std::string no = txFileFor(mode->id, s.file, s.paintFile, paintWriteFailed(s.paintFile)).refuse; !no.empty() && !carrier) { s.error = tr(no.c_str()); return false; }
@@ -452,6 +453,11 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         if (!sink) { DIAG(971405, "This radio has no transmit driver in OnAir SDR, so transmitting did not start."); s.error = txUnavailableReason(*radio); if (s.error.empty()) s.error = tr("This radio has no transmit driver in OnAir SDR."); release(s); return false; }
         lim = TxRateLimits{radio->txMinRateHz, radio->txMaxRateHz};
         mapPauseForTransmit(a);   // before the radio is keyed, so this frame cannot post what the receiver hears from it
+    }
+    if (!dpdPrepare(a, s, radio, *mode, err)) {   // DPD asked for but not possible: the transmission does not start (nothing goes out without it)
+        s.error = err;
+        if (!toFile && !toNet && !toSound && !s.dryRun) { release(s); }
+        return false;
     }
     txIqStreamSetConfig(txIqStreamFromPrefs());
     txExternalPtt(a, s, true);   // the amplifier / sequencer first, then the radio's RF
@@ -526,8 +532,8 @@ void txExternalPtt(App& a, TxUi& s, bool on) {
 
 void stopTx(App& a, TxUi& s, const char* why) {
     const bool was = s.session.running() || s.claimed;
-    s.session.stop();
-    txExternalPtt(a, s, false);
+    s.session.stop([&] { txExternalPtt(a, s, false); });   // the amplifier's key goes as soon as the radio is off, before a DPD observation receiver that may be slow to stop
+    txExternalPtt(a, s, false);   // a session that had already ended does not call it
     release(s);
     s.radioName.clear(); s.carrierOnly = false; s.carrierHeld = false; s.sessionDry = false; s.sessionFile = false; s.sessionOut.clear(); s.pendingStart = false; s.pendingCarrier = false;
     if (s.schedArmed) a.engine.log("transmit: the schedule is cancelled");
@@ -581,7 +587,9 @@ bool txActive() { return ui().session.running(); }
 
 void txShutdown() {
     TxUi& s = ui();
-    s.session.stop();
+    const auto unkey = [&] { std::string err; if (s.pttKeeper) { s.pttKeeper->ptt(false, err); s.pttKeeper->disconnect(); s.pttKeeper.reset(); } };
+    s.session.stop(unkey);
+    unkey();
     release(s);
 }
 
@@ -593,7 +601,8 @@ void txTick(App& a) {
     if (!s.session.running() && (s.claimed || s.sessionDry)) {
         const TxSession::Stats st = s.session.stats();
         if (st.failed && s.error.empty()) s.error = st.error;
-        s.session.stop();
+        s.session.stop([&] { txExternalPtt(a, s, false); });
+        txExternalPtt(a, s, false);   // also with the Transmit screen closed: the rig must not stay keyed
         release(s);
         s.radioName.clear();
         s.carrierOnly = false;

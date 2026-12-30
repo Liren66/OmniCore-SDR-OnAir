@@ -148,6 +148,7 @@ void body(App& a, bool inWindow) {
         ImGui::EndChild();
     }
     txNoticePopup(s);
+    dpdNoticePopup(s);
 }
 
 } // namespace
