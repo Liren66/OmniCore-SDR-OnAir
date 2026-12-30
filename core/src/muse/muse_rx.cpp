@@ -150,7 +150,7 @@ struct MuseReceiver::Impl {
             rest = kRestLooks * looked;
             looked = 0;
             demod.restart();
-            sync.restart();
+            sync.restart(rest);
         }
         count(muse::kFrontBlock, was != sync.locked());
     }

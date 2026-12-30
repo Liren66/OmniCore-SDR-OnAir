@@ -4,7 +4,10 @@
 // Line sync: the nine samples of the sync ramp are fitted with level + gain * shape. The gain gives presence and polarity,
 // the ramp's middle gives the timing, and the fit residual rejects noise and picture content.
 // The search adds eight lines on top of each other, every other one inverted: the sync stays, the noise falls by 9 dB and what repeats
-// from line to line cancels. The fit then runs over one line only, and most of the eight syncs must be found one by one to confirm it.
+// from line to line cancels. A hard edge between two colours alternates too, because the colour differences take turns, so the fit over
+// the folded line takes the whole shape of 11 samples: the sync comes from the middle level and goes back to it. The best places are tried
+// in turn; most of the eight syncs must be found one by one to confirm one. Rows 0 and 1 (references and frame pulse) must then come
+// in time, or the place is given up and left out of the next searches.
 
 #include "dect2/muse/muse_dsp.h"
 #include "dect2/muse/muse_proto.h"
@@ -18,7 +21,8 @@ namespace dect2::muse {
 namespace {
 
 constexpr int kTaps = 12, kPhases = 256, kAcquireLines = 8, kConfirmLines = 5;
-constexpr int kLineSteps = 2 * kCols, kFitReach = 8;   // the search works in half symbols; the fit reaches 8 of them to either side
+constexpr int kTries = 4, kPulseLines = 2 * kLines + 2, kBarredWindows = 8;
+constexpr int kLineSteps = 2 * kCols, kFitReach = 12;   // the search works in half symbols; the fit reaches 10 of them to either side
 constexpr float kMinGain = 0.35f, kClearGain = 0.55f, kMaxGain = 1.8f, kMaxResidual = 36.0f;
 
 struct Interp {
@@ -63,19 +67,18 @@ DECT2_SIMD_BODY void foldLinesBody(const float* grid, int n, float* sum) {
 }
 DECT2_AVX2_DISPATCH(void, foldLines, (const float* grid, int n, float* sum), (grid, n, sum))
 
-// The fit of measure() at every half symbol: gain and squared residual
+// The fit at every half symbol: gain and squared residual. The fold has taken the mean out.
 DECT2_SIMD_BODY void fitAllBody(const float* x, float* gain, float* residual2) {
     float norm = 0;
-    for (int k = 0; k < 9; k++) norm += syncShape(k + 1) * syncShape(k + 1);
+    for (int k = 0; k < kSyncCols; k++) norm += syncShape(k) * syncShape(k);
+    x += kFitReach - 2 * kSyncInstant;
     for (int i = 0; i < kLineSteps; i += 8) {
-        Vec8f v[9], mean = {}, dot = {}, r = {};
-        for (int k = 0; k < 9; k++) { load8(v[k], x + i + 2 * k); mean += v[k]; }
-        mean *= 1.0f / 9;
-        for (int k = 0; k < 9; k++) { v[k] -= mean; dot += v[k] * syncShape(k + 1); }
+        Vec8f v[kSyncCols], dot = {}, r = {};
+        for (int k = 0; k < kSyncCols; k++) { load8(v[k], x + i + 2 * k); dot += v[k] * syncShape(k); }
         dot *= 1 / norm;
-        for (int k = 0; k < 9; k++) { const Vec8f d = v[k] - dot * syncShape(k + 1); r += d * d; }
+        for (int k = 0; k < kSyncCols; k++) { const Vec8f d = v[k] - dot * syncShape(k); r += d * d; }
         store8(gain + i, dot);
-        store8(residual2 + i, r * (1.0f / 9));
+        store8(residual2 + i, r * (1.0f / kSyncCols));
     }
 }
 DECT2_AVX2_DISPATCH(void, fitAll, (const float* x, float* gain, float* residual2), (x, gain, residual2))
@@ -95,7 +98,8 @@ void LineSync::configure(double sampleRate) {
 
 void LineSync::reset() {
     locked_ = frameStarted_ = curClear_ = false;
-    restart();
+    barred_ = 0;
+    restart(0);
     row_ = -1;
     consecutive_ = windowLines_ = windowMissed_ = 0;
     lines_ = missed_ = locks_ = reanchors_ = 0;
@@ -104,8 +108,10 @@ void LineSync::reset() {
     prev_[0] = prev_[1] = line_;
 }
 
-void LineSync::restart() {
+void LineSync::restart(int64_t gap) {
+    barredPos_ -= (double)((int64_t)buf_.size() + gap);
     pos_ = 16 * sps_ + 16 + bank_.half();
+    barredPos_ += (double)(size_t)pos_;
     buf_.assign((size_t)pos_, 0.0f);
     period_ = nominal_;
     vain_ = false;
@@ -165,17 +171,19 @@ bool LineSync::acquire() {
     float sum[kLineSteps + 2 * kFitReach], gain[kLineSteps], residual2[kLineSteps];
     foldLines(grid_.data(), fold, sum);
     fitAll(sum, gain, residual2);
-    float best = 0.5f;
-    int at = -1;
+    float score[kLineSteps];
     for (int i = 0; i < kLineSteps; i++) {
         const float g = std::fabs(gain[i]);
-        if (g < best || g > kMaxGain || residual2[i] > kMaxResidual * kMaxResidual) continue;
-        const float score = g - std::sqrt(residual2[i]) / (float)kSyncStep;
-        if (score > best) { best = score; at = i; }
+        score[i] = g > kMaxGain || residual2[i] > kMaxResidual * kMaxResidual ? 0 : std::min(g, 1.0f) - std::sqrt(residual2[i]) / (float)kSyncStep;
+        if (barred_ > 0 && std::fabs(std::remainder(from + i * 0.5 * sps_ - barredPos_, barredPeriod_)) < 4 * sps_) score[i] = 0;
     }
+    if (barred_ > 0) barred_--;
     double n = 0, sk = 0, st = 0, skk = 0, skt = 0;
-    if (at >= 0) {
+    for (int tries = 0; tries < kTries && n < kConfirmLines; tries++) {
+        const int at = (int)(std::max_element(score, score + kLineSteps) - score);
+        if (score[at] <= 0.5f) break;
         const int sign = gain[at] >= 0 ? 1 : -1;
+        n = sk = st = skk = skt = 0;
         for (int k = 0; k < kAcquireLines; k++) {
             const double wanted = from + (at + k * kLineSteps) * 0.5 * sps_;
             look(wanted);
@@ -186,6 +194,7 @@ bool LineSync::acquire() {
             n++; sk += k; st += t; skk += (double)k * k; skt += k * t;
         }
         curSign_ = sign;
+        std::fill(score + std::max(0, at - 2 * kSyncInstant), score + std::min(kLineSteps, at + 2 * kSyncInstant + 1), 0.0f);
     }
     if (n < kConfirmLines) {
         vain_ = true;
@@ -200,8 +209,23 @@ bool LineSync::acquire() {
     row_ = -1;
     frameStarted_ = false;
     consecutive_ = windowLines_ = windowMissed_ = 0;
+    sincePulse_ = 0;
+    pulseSeen_ = false;
+    curGain_ = prevGain_ = 0;
     locks_++;
     return true;
+}
+
+// line_ is row 1 and the line before it row 0: the references and the pulse stand between the right columns, behind a sync
+bool LineSync::atPulse() const {
+    if (prevGain_ - curGain_ < 2 * kMinGain) return false;
+    auto step = [&](int a, int b) {
+        float sum = 0;
+        for (int c = a; c < b; c++) sum += prev_[1][(size_t)c] - line_[(size_t)c];
+        return sum / (float)(b - a);
+    };
+    const float low = std::min(step(kRefFrom, kRefTo), step(kPulseFrom, kPulseTo));
+    return low > 223 * kMinGain && step(kRefTo + 4, kPulseFrom - 4) < 0.5f * low;
 }
 
 void LineSync::putLine(double from, double to) {
@@ -216,6 +240,8 @@ void LineSync::putLine(double from, double to) {
             if (onFrame) onFrame(frame_.data());
         }
     }
+    sincePulse_++;
+    if (atPulse()) { sincePulse_ = 0; pulseSeen_ = true; }
     prev_[0].swap(prev_[1]);
     prev_[1] = line_;
 }
@@ -257,12 +283,15 @@ bool LineSync::track() {
     row_ = row;
     curSign_ = sign;
     curClear_ = clear;
+    prevGain_ = curGain_;
+    curGain_ = e.gain;
 
     lines_++;
     windowLines_++;
     if (found) consecutive_ = 0;
     else { missed_++; consecutive_++; windowMissed_++; }
-    if (consecutive_ > 64 || windowMissed_ > 96) {
+    if (consecutive_ > 64 || windowMissed_ > 96 || sincePulse_ > kPulseLines) {
+        if (!pulseSeen_) { barred_ = kBarredWindows; barredPos_ = pos_; barredPeriod_ = period_; }
         locked_ = false;
         row_ = -1;
         frameStarted_ = false;
@@ -279,6 +308,7 @@ void LineSync::feed(const float* x, size_t n) {
     if (drop > 0) {
         buf_.erase(buf_.begin(), buf_.begin() + (std::ptrdiff_t)std::min<int64_t>(drop, (int64_t)buf_.size()));
         pos_ -= (double)drop;
+        barredPos_ -= (double)drop;
     }
 }
 

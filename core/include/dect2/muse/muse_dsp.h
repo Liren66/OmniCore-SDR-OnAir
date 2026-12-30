@@ -55,7 +55,7 @@ class LineSync {
 public:
     void configure(double sampleRate);   // restarts
     void reset();                        // forgets the signal, keeps the counters at zero
-    void restart();                      // after a gap in the samples while not locked
+    void restart(int64_t gap);           // after so many missing samples, while not locked
     void feed(const float* x, size_t n);
 
     std::function<void(const float* frame)> onFrame;   // kFrameSamples levels, from row 0
@@ -78,6 +78,7 @@ private:
     double refine(double t, Edge& e) const;
     bool acquire();
     bool track();
+    bool atPulse() const;
     void putLine(double from, double to);
 
     RxBank bank_;
@@ -88,6 +89,11 @@ private:
     double sps_ = 32e6 / 16.2e6, nominal_ = 0, period_ = 0, pos_ = 0;
     bool locked_ = false, vain_ = false, curClear_ = false, frameStarted_ = false;
     int curSign_ = 1, row_ = -1, consecutive_ = 0, windowLines_ = 0, windowMissed_ = 0;
+    int sincePulse_ = 0;                 // lines
+    bool pulseSeen_ = false;             // since the lock
+    float curGain_ = 0, prevGain_ = 0;   // of the last two syncs
+    int barred_ = 0;                     // search windows that leave out the place of a lock without a pulse
+    double barredPos_ = 0, barredPeriod_ = 1;
     uint64_t lines_ = 0, missed_ = 0, locks_ = 0, reanchors_ = 0;
     std::vector<float> frame_, line_, prev_[2];
 };
