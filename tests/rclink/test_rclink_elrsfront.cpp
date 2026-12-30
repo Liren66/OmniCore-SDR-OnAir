@@ -101,6 +101,19 @@ int main() {
         CHECK(ordered, "the packets are listed in the order of their time");
         gFs = 8e6;
     }
+    {   // the frequency shown, in both polarities
+        const double gap = lora::airSeconds(params(7), 8) + 0.002, cfo[2] = {40e3, -60e3};
+        std::vector<cf32> x((size_t)((8 * gap + 0.004) * gFs), cf32(0, 0));
+        for (int i = 0; i < 8; i++) add(x, i, 7, 0.001 + i * gap, i, cfo[i / 2 % 2], 10, i & 1);
+        addNoise(x, unit);
+        RcLinkReceiver rx; rx.setProtocols(Elrs); rx.setElrsDomain(2); rx.setBindingPhrase("onair test"); rx.configure(gFs);
+        rx.feed(x.data(), x.size()); rx.flush();
+        RcTelemetry t; rx.telemetry(t, ~0ull);
+        CHECK(t.frames.size() == 8, "%zu of 8 packets", t.frames.size());
+        for (const auto& f : t.frames)
+            for (int i = 0; i < 8; i++)
+                if (f.hex == hexOf(packet(i).data(), 8)) CHECK(std::fabs(f.freqHz - channelHz(i) - cfo[i / 2 % 2]) < 2000, "packet %d%s is shown %.1f kHz off", i, i & 1 ? " (inverted)" : "", (f.freqHz - channelHz(i) - cfo[i / 2 % 2]) / 1e3);
+    }
     {   // a recording that ends with the packet, and one sample at a time
         std::vector<cf32> x((size_t)((0.002 + lora::airSeconds(params(6), 8)) * gFs), cf32(0, 0));
         add(x, 77, 6, 0.002, 3, 400, 5, false);

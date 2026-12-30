@@ -491,6 +491,7 @@ private:
         preambles += r.dm->stats().preambles - r.seen; r.seen = r.dm->stats().preambles;
         for (lora::RxFrame& f : frames_) {
             lastEnd_[last(r.channel, r.pol, r.param)] = (int64_t)f.endSample;
+            if (r.pol) f.cfoHz = -f.cfoHz;        // measured on the conjugate
             found.push_back({r.channel, f.endSample / out_ - padSec_, std::move(f)});
         }
         const int64_t keep = std::min(r.buf.end(), r.dm->oldestNeeded());
