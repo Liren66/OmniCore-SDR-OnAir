@@ -9,6 +9,7 @@
 #include "../common/test_util.h"
 #include <cmath>
 #include <cstring>
+#include <random>
 #include <set>
 #include <string>
 using namespace dect2;
@@ -108,6 +109,35 @@ int main(int argc, char** argv) {
         CHECK(c.got >= c.want - 1, "v1 at -3000 ppm: %d of %d", c.got, c.want);
         const Run r = run(3, 15, 500, 2000, true, 30, 24);
         CHECK(r.got >= r.want - 1, "RTTY 300 mirrored, +2000 ppm: %d of %d", r.got, r.want);
+    }
+    // Single frames with a pause, each on another frequency (a cooling transmitter, a dial that was moved), alone and after a second of
+    // wide FSK on the same channel, as a balloon that also sends CATS: the first frame on a new frequency must decode too (#835)
+    for (int cats = 0; cats < 2; cats++) {
+        constexpr double kRate = 48000;
+        std::mt19937 rng(7);
+        std::normal_distribution<float> noise(0, (float)(0.1 * std::sqrt(kRate / (2 * 3000 * 10.0))));   // 10 dB in 3 kHz
+        HorusReceiver rx; rx.configure(kRate); rx.setSignalOffset(0);
+        std::vector<cf32> buf;
+        double ph = 0;
+        auto put = [&](double hz, double secs, float amp) {
+            for (int64_t i = std::llround(secs * kRate); i > 0; i--) {
+                ph = std::remainder(ph + 2 * 3.14159265358979 * hz / kRate, 2 * 3.14159265358979);
+                const float re = amp * (float)std::cos(ph) + noise(rng);
+                buf.push_back(cf32(re, amp * (float)std::sin(ph) + noise(rng)));
+                if (buf.size() == 4800) { rx.feed(buf.data(), buf.size()); buf.clear(); }
+            }
+        };
+        const double centre[5] = {1500, 1710, 1440, 2100, 1300};
+        for (int k = 0; k < 5; k++) {
+            put(0, 5, 0);
+            if (cats) { for (int i = 0; i < 9600; i++) put(centre[k] + ((rng() & 1) ? 2400 : -2400), 1 / 9600.0, 0.1f); put(0, 1, 0); }
+            const auto bits = airBits(buildBinary(simPacket(2, k, 10), 2, nullptr));
+            for (size_t i = 0; i + 1 < bits.size(); i += 2) put(centre[k] + (bits[i] * 2 + bits[i + 1] - 1.5) * 270, 0.01, 0.1f);
+        }
+        put(0, 2, 0);
+        HorusTelemetry t; rx.telemetry(t, 0);
+        CHECK(t.packets.size() == 5, "single frames on moving frequencies%s: %zu of 5", cats ? " after wide FSK" : "", t.packets.size());
+        for (const auto& q : t.packets) CHECK(std::fabs(q.offsetHz - centre[q.seq % 5]) < 40, "frame %u at %.0f Hz", q.seq, q.offsetHz);
     }
     // noise only: nothing decodes
     {
