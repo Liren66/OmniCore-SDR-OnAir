@@ -176,6 +176,116 @@ int main() {
             CHECK(r.good > 0 && r.bad == 0, "packets at any start, I and Q swapped or not");
         }
     }
+    // a signal whose guard interval shows but whose TMCC is too weak to read keeps no search busy, and is found when it gets stronger
+    for (int mode : {1, 3}) {
+        const auto s = signalAt(mode, kGi8, mode == 1 ? 60 : 15, p);
+        const auto weak = lead(0, s, -5);
+        double t = processCpuSecs();
+        receive(lead(0, s, 25), 65536);
+        const double readable = processCpuSecs() - t;
+        t = processCpuSecs();
+        const Result w = receive(weak, 65536);
+        const double cost = processCpuSecs() - t;
+        auto x = weak;
+        const size_t rise = (size_t)(1.7 * kRate);
+        const auto strong = lead(0, s, 15);
+        std::copy(strong.begin() + (long)rise, strong.end(), x.begin() + (long)rise);
+        const Result r = receive(x, 16384);
+        printf("  mode %d at -5 dB: %.2f of the time of a readable signal; from there to 15 dB: lock %.2f s after the rise\n", mode, cost / readable, r.lock - 1.7);
+        CHECK(w.good == 0 && w.bad == 0, "no packets out of a signal that is too weak");
+        CHECK(cost < 0.5 * readable, "a signal too weak to read costs less than half of one that is read");
+        CHECK(r.lock > 1.7 && r.lock < 1.7 + 1.5, "a signal that gets readable is found within 1.5 s");
+    }
+    // a signal that moves without a pause is found at its new place
+    {
+        auto x = signalAt(1, kGi8, 16, p), y = signalAt(1, kGi8, 45, p);
+        const size_t first = x.size();
+        impair::shift(x, 300e3, kRate);
+        impair::shift(y, -300e3, kRate);
+        x.insert(x.end(), y.begin(), y.end());
+        x = lead(0, x, 15);
+        const Result a = receive(std::vector<cf32>(x.begin(), x.begin() + (long)first), 16384), b = receive(x, 16384);
+        printf("  from +300 to -300 kHz: %ld packets, %ld of them after the move\n", b.good, b.good - a.good);
+        CHECK(a.good > 0 && b.good > a.good + a.good / 2, "a signal that moves without a pause");
+    }
+    // ISDB-TSB with I and Q swapped: the TMCC carriers of one segment in mode 2 fit both ways round, 15 carriers apart; the pilots tell. A
+    // three-segment signal that was away for 7 s comes back with three segments.
+    {
+        constexpr double kNarrow = 2.048e6;
+        auto narrow = [&](int segments, int mode, double seconds) {
+            Params q; q.mode = mode; q.guard = kGi8; q.tsb = segments;
+            q.layer[0] = {1, kQpsk, kR12, 0};
+            if (segments == 3) { q.partial = true; q.layer[1] = {2, k16Qam, kR12, 0}; }
+            const double native = kSampleRate / tsbDecimation(segments);
+            Generator gen(q, countingSource(5), 1);
+            std::vector<cf32> s, f, y;
+            while ((double)s.size() < seconds * native) { gen.nextFrame(f); s.insert(s.end(), f.begin(), f.end()); }
+            ExactResampler rs;
+            rs.configure(native, kNarrow);
+            rs.process(s.data(), s.size(), y);
+            double power = 0;
+            for (const cf32& v : y) power += std::norm(v);
+            const float a = (float)std::sqrt((double)y.size() / power);
+            for (cf32& v : y) v *= a;
+            return y;
+        };
+        auto run = [&](const std::vector<cf32>& x, int& segments) {
+            IsdbtReceiver rx;
+            rx.configureTsb(kNarrow, 6, 0);
+            Result r;
+            rx.setPacketCallback([&](const uint8_t* k, size_t n, double) { for (size_t i = 0; i < n; i++) (!(k[i * 188 + 1] & 0x80) && checkCountingPacket(k + i * 188) ? r.good : r.bad)++; });
+            for (size_t i = 0; i < x.size(); i += 16384) rx.feed(x.data() + i, std::min<size_t>(16384, x.size() - i));
+            flushIt(rx);
+            segments = rx.tsbSegments();
+            return r;
+        };
+        for (int segments : {1, 3}) for (int mode : {2, 3}) {
+            auto x = lead(0, narrow(segments, mode, segments == 3 ? 2.2 : 1.6), 20);
+            int got = 0;
+            const Result a = run(x, got);
+            impair::swapIq(x);
+            const Result b = run(x, got);
+            printf("  ISDB-TSB, %d segment(s), mode %d: %ld packets, I and Q swapped %ld and %ld bad\n", segments, mode, a.good, b.good, b.bad);
+            CHECK(a.good > 0 && b.good >= a.good * 9 / 10 && b.bad == 0, "ISDB-TSB with I and Q swapped");
+        }
+        // three segments beside the centre, which one segment cannot read; and an offset of half a carrier, where the estimate of its fraction
+        // jumps between +0.5 and -0.5 (mode 1: 1984 Hz)
+        for (double hz : {-300e3, 300e3}) {
+            auto x = narrow(3, 2, 2.2);
+            impair::shift(x, hz, kNarrow);
+            int got = 0;
+            const Result a = run(lead(0, x, 20), got);
+            printf("  three segments at %+.0f kHz: %d segments, %ld packets, %ld bad\n", hz / 1e3, got, a.good, a.bad);
+            CHECK(got == 3 && a.good > 0 && a.bad == 0, "three segments beside the centre");
+        }
+        long centred = 0;
+        for (double hz : {0.0, kSampleRate / 2048 / 2, -kSampleRate / 2048 / 2}) {
+            auto x = narrow(1, 1, 0.9);
+            impair::shift(x, hz, kNarrow);
+            int got = 0;
+            const Result a = run(lead(0, x, 14), got);
+            if (hz == 0) centred = a.good;
+            printf("  one segment, mode 1, %+.0f Hz: %ld packets, %ld bad\n", hz, a.good, a.bad);
+            CHECK(a.good > 0 && a.good >= centred * 9 / 10 && a.bad == 0, "half a carrier off");
+        }
+        const auto s = narrow(3, 2, 2.0);
+        auto x = s;
+        x.resize(x.size() + (size_t)(7 * kNarrow), cf32(0, 0));
+        x.insert(x.end(), s.begin(), s.end());
+        int before = 0, after = 0;
+        const Result a = run(lead(0, s, 20), before), b = run(lead(0, x, 20), after);
+        printf("  three segments, 7 s away: %d and %d segments, %ld and %ld packets\n", before, after, a.good, b.good);
+        CHECK(before == 3 && after == 3 && b.good > a.good + a.good / 2, "three segments again after a long fade");
+        // the carriers of that ambiguity once more: the signal turns over and moves 15 carriers, and its TMCC reads on without a break
+        auto y = narrow(1, 2, 1.6), z = narrow(1, 2, 5.0);
+        impair::swapIq(z);
+        impair::shift(z, -15 * kSampleRate / 4096, kNarrow);
+        const Result c = run(lead(0, y, 20), before);
+        y.insert(y.end(), z.begin(), z.end());
+        const Result d = run(lead(0, y, 20), after);
+        printf("  turned over under a TMCC that reads on: %ld packets before, %ld after\n", c.good, d.good - c.good);
+        CHECK(d.good > 2 * c.good, "a signal that is read the wrong way round is searched again");
+    }
     // reset() and configure() from the packet callback
     for (int how = 0; how < 2; how++) {
         const auto x = lead(0, sig, 20);

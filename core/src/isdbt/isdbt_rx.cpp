@@ -10,12 +10,14 @@
 #include "dect2/ofdm/echo_window.h"
 #include "dect2/t2/t2ofdm.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <string>
 #include <mutex>
 #include <thread>
@@ -37,6 +39,9 @@ constexpr double kLookMost = 1 << 21;    // ... in input samples at most, which 
 constexpr double kLookLevel = 0.1;       // correlation that answers (1 = no noise; acquire() wants 0.12)
 constexpr double kLookPower = 14;        // ... and its power above the mean of the positions away from the peak (acquire(): 3 times the mean, of fewer symbols)
 constexpr double kLookPowerTsb = 18;     // ISDB-TSB: guards of 8 samples give many more independent positions, and a signal that can be read reaches 60
+constexpr double kReadable = 0.64;       // agreement of the TMCC carriers from symbol to symbol at 0 dB: below it no layer can be read (QPSK 1/2 needs 2 dB)
+constexpr double kPauseLeast = 0.1, kPauseMost = 0.8;   // seconds from a failed search for the TMCC to the next look, doubled at every failure
+constexpr int kTries3 = 4;               // failed searches with the three segments a TMCC spoke of, after which it is one segment again
 constexpr int kMisses = 4;               // failed acquisitions in a row after which the search rests again
 }
 
@@ -53,6 +58,7 @@ struct IsdbtReceiver::Impl {
     bool resting = true, unseen = true;         // unseen: nothing published since the reset
     int64_t lookAt = 0, wokenAt = 0, awakeTo = 0;   // the next look; the start and the end of the look that answered
     int misses = 0;
+    double pause = 0; int64_t quietUntil = 0;   // after a search for the TMCC that failed: no look before this input sample
     std::vector<float> lagRe, lagIm, lagEn, foldRe, foldIm, foldEn, sumRe, sumIm, sumEn;
     std::atomic<int> tsbShown{0};
     double inRate = 0;
@@ -64,7 +70,9 @@ struct IsdbtReceiver::Impl {
     int tsb = 0;
     bool tsbAuto = false;
     int wantTsb = 0;          // the TMCC of a one-segment search says three segments: change over after the search
-    bool tried3 = false;
+    bool tried3 = false;      // ... and three segments have not been locked since: stay with one, until there is no signal
+    int fails3 = 0;           // failed searches with three segments
+    bool shown3 = false;      // three segments were tried because the spectrum shows a block of that width
     int dec() const { return tsbDecimation(tsb); }
     double occupied(int w) const { return tsb ? occupiedHz(tsb, w) : 5.572e6 * w / 6.0; }
     TrackingResampler resampler;
@@ -82,7 +90,7 @@ struct IsdbtReceiver::Impl {
     // second guess (a recording made beside the channel), and the receiver goes through the guesses whenever the TMCC cannot be found.
     std::vector<double> mixCand{0.0};
     // I and Q swapped (a mirrored spectrum, from some radios and file formats). It is no guess: the search for the TMCC reads the same symbols
-    // both ways round (hunt), and only one of them fits.
+    // both ways round (hunt) and takes the way that fits best.
     bool mirror = false;
     size_t candIdx = 0;
     double mixHz = 0;
@@ -144,7 +152,7 @@ struct IsdbtReceiver::Impl {
         fft.reset(); agreeCount = 0; agreeMode = agreeGi = -1; absSym = 0; symbols = 0;
         spec.clear(); specBase = 0; huntFails = 0; sinceHunt = 0; tmccOk = false; tmccSeg = -1; prevTmcc.clear(); tmccSoft.clear(); tmccFailures = 0; secSinceTmcc = 0;
         streamSecs = 0; packetsOut = 0; detect = 0; sroPpm = 0;
-        wantTsb = 0; tried3 = false;
+        wantTsb = 0; tried3 = shown3 = false; fails3 = 0; pause = 0; quietUntil = 0;
         buf.clear(); base = 0; resampler.reset();
         raw.clear(); rawBase = arrived = pos = 0; unseen = true; setup++;
         mixCand = {0.0}; candIdx = 0; mirror = false; setMix(0); estimateAgain(); searchedSince = 0;
@@ -180,7 +188,7 @@ struct IsdbtReceiver::Impl {
         if (mixCand.size() > 1) takeCandidate(candIdx + 1); else searchedSince = 0;
     }
     void setTsb(int t) {
-        tsb = t; tsbShown = t; setWidth(bw);
+        tsb = t; tsbShown = t; fails3 = 0; setWidth(bw);
         state = 0; agreeCount = 0; detect = 0; tmccOk = false; symStart = 0; searchedSince = 0; estimateAgain();
         if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] ISDB-TSB: %d segment(s)\n", t);
     }
@@ -220,12 +228,13 @@ struct IsdbtReceiver::Impl {
         bool changed = false;
         std::vector<double> cum(F + 1, 0.0);
         for (int i = 0; i < F; i++) cum[(size_t)i + 1] = cum[(size_t)i] + estPow[(size_t)i];
+        // the fullest box W bins wide, and whether the band beside it is much weaker
+        auto box = [&](int W, int& at) { double bs = -1; at = -1; for (int a = 0; a + W <= F; a++) { const double v = cum[(size_t)(a + W)] - cum[(size_t)a]; if (v > bs) { bs = v; at = a; } } return bs / std::max(1, W); };
+        auto clear = [&](int a0, int a1, double inside) { a0 = std::max(0, a0); a1 = std::min(F, a1); return a1 - a0 < 2 || (cum[(size_t)a1] - cum[(size_t)a0]) / (a1 - a0) < 0.25 * inside; };
         if (bwSet == 0) {
             // automatic width: the 13 segments fill 5.57 MHz per 6 MHz of channel. A box as wide as the signal is as full as a narrower one;
             // a wider one takes in the noise beside it (7 MHz in an 8 MHz box: 87 %, 6 MHz in a 7 MHz box: 86 %), and with a neighbouring
             // channel its edges land on the neighbour instead of the gap between the channels
-            auto box = [&](int W, int& at) { double bs = -1; at = -1; for (int a = 0; a + W <= F; a++) { const double v = cum[(size_t)(a + W)] - cum[(size_t)a]; if (v > bs) { bs = v; at = a; } } return bs / std::max(1, W); };
-            auto clear = [&](int a0, int a1, double inside) { a0 = std::max(0, a0); a1 = std::min(F, a1); return a1 - a0 < 2 || (cum[(size_t)a1] - cum[(size_t)a0]) / (a1 - a0) < 0.25 * inside; };
             const int W6 = (int)std::lround(occupied(6) / inRate * F);
             int at6 = -1;
             const double m6 = W6 >= 16 && W6 <= F - 2 ? box(W6, at6) : 0;
@@ -241,6 +250,17 @@ struct IsdbtReceiver::Impl {
             if (m6 > 0 && pick != bw && !tmccOk) {
                 if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] spectrum: %d MHz wide\n", pick);
                 setWidth(pick); state = 0; agreeCount = 0; detect = 0; symStart = 0; searchedSince = 0; changed = true;
+            }
+        }
+        // One segment reads the TMCC of a three-segment signal only if that signal is in the middle of the input. Elsewhere a flat block of three
+        // segments with nothing beside it is tried with three, once (it may be three signals side by side)
+        if (tsbAuto && tsb == 1 && !tried3 && !shown3 && !tmccOk && inRate >= occupiedHz(3, bw) * 1.05) {
+            const int W1 = (int)std::lround(occupiedHz(1, bw) / inRate * F), W3 = (int)std::lround(occupiedHz(3, bw) / inRate * F), e = std::max(2, W3 / 25);
+            int a1 = -1, a3 = -1;
+            if (W1 >= 16 && W3 <= F - 2) {
+                const double m1 = box(W1, a1), m3 = box(W3, a3);
+                const bool aside = std::fabs(((double)a3 + W3 / 2.0 - F / 2.0) * inRate / F - mixHz) >= 40e3;
+                if (aside && m3 >= 0.8 * m1 && clear(a3 - e - 2, a3 - 2, m3) && clear(a3 + W3 + 2, a3 + W3 + e + 2, m3)) { shown3 = true; setTsb(3); fails3 = kTries3 - 1; estDone = true; changed = true; }
             }
         }
         const int W = (int)std::lround(occupied(bw) / inRate * F);
@@ -326,7 +346,7 @@ struct IsdbtReceiver::Impl {
         }
         int64_t keep = resting || state != 0 ? pos : pos - (int64_t)lookWindow();   // awake without a signal: enough for a look back
         if (!resting && !estDone) keep = std::min(keep, wokenAt);                   // the channel's place may still change: all of it again
-        keep = std::max(keep, rawBase);
+        keep = std::max(std::min(keep, end), rawBase);                              // (in a pause pos lies ahead of the input)
         if (keep - rawBase > (int64_t)raw.size() / 2) { raw.erase(raw.begin(), raw.begin() + (ptrdiff_t)(keep - rawBase)); rawBase = keep; }
         return arrived != was;
     }
@@ -349,6 +369,7 @@ struct IsdbtReceiver::Impl {
     size_t lookWindow() const { const double r = inRate / fs; return (size_t)std::ceil((double)(searchSamples() + 64) * r + 36.0 * std::max(1.0, r)) + 16; }
     // false: not enough input for the next look
     bool rest() {
+        if (lookAt < quietUntil) pos = lookAt = quietUntil;
         if (arrived < lookAt + (int64_t)lookWindow()) return false;
         if (look(lookAt)) { wake(lookAt); return true; }
         if (bwSet == 0) {   // with the wrong width no look answers: the spectrum may show the right one, and the same window is looked at again
@@ -358,6 +379,8 @@ struct IsdbtReceiver::Impl {
             estimateAgain();
             if (changed) { lookAt = here; return true; }
         }
+        pause = pause > kPauseLeast / 2 ? 0.7 * pause : 0;
+        if (tsb == 1) tried3 = shown3 = false;   // the next signal may have three segments
         pos = lookAt;   // this window stays: a signal may have begun in it
         lookAt += (int64_t)std::max(std::min(kLookSeconds * inRate, kLookMost), (double)lookWindow());
         return true;
@@ -459,6 +482,8 @@ struct IsdbtReceiver::Impl {
                     pos = std::max(rawBase, pos - (int64_t)lookWindow());
                     searchAgain();
                     estimateAgain();                 // the next signal may be somewhere else
+                    // looks that answer time after time with nothing to acquire: a signal far too weak
+                    if (pause > 0) longerPause(); else pause = kPauseLeast / 2;
                 }
                 break;
             }
@@ -676,10 +701,11 @@ struct IsdbtReceiver::Impl {
         if (std::fabs(timingAcc) >= 1.0) { const double stp = std::round(timingAcc); symStart += stp; timingAcc -= stp; stepNow = (int64_t)stp; }
         const double d = wrap(eraw - epsFrac);
         epsFrac += 0.15 * d;
-        if (epsFrac > 0.5 || epsFrac < -0.5) {
+        // (not in the search for the TMCC: near half a carrier the stored symbols would jump from one carrier to the next and back)
+        if (state == 2 && (epsFrac > 0.5 || epsFrac < -0.5)) {
             const double stp = epsFrac > 0 ? 1.0 : -1.0;
             epsFrac -= stp;
-            if (state == 2) intShift += (int)stp;
+            intShift += (int)stp;
         }
         transform(s);
         cumStep += stepNow;
@@ -721,17 +747,105 @@ struct IsdbtReceiver::Impl {
         if (spec.empty()) specBase = absSym;
         spec.push_back(std::move(w));
         sinceHunt++;
-        if ((int)spec.size() >= 2 * kSymbolsPerFrame + 16 && sinceHunt >= 100) {
-            sinceHunt = 0;
-            if (hunt()) { state = 2; spec.clear(); spec.shrink_to_fit(); }
-            else if (wantTsb) { const int w = wantTsb; wantTsb = 0; tried3 = true; spec.clear(); setTsb(w); return; }
-            else {
-                if (++huntFails >= 8) { state = 0; detect = 1; agreeCount = 0; spec.clear(); nextCandidate(); return; }
-                const size_t drop = 100;
-                spec.erase(spec.begin(), spec.begin() + (long)drop);
-                specBase += drop;
+        const bool due = (int)spec.size() >= 2 * kSymbolsPerFrame + 16 && sinceHunt >= 100;
+        // 13 segments show after 100 symbols already whether there is a TMCC and whether it is strong enough
+        if ((due || (!tsb && spec.size() == 100)) && !promising()) { giveUp(); return; }
+        if (!due) return;
+        sinceHunt = 0;
+        if (hunt()) { state = 2; spec.clear(); spec.shrink_to_fit(); }
+        else if (wantTsb) { const int w = wantTsb; wantTsb = 0; tried3 = true; spec.clear(); setTsb(w); }
+        else if (++huntFails >= 8) giveUp();
+        else {
+            const size_t drop = 100;
+            spec.erase(spec.begin(), spec.begin() + (long)drop);
+            specBase += drop;
+        }
+    }
+    // Nothing that can be read here: the next guess of the channel's place, after a pause that grows from failure to failure. A signal that is
+    // too weak, or another one with the same guard interval, would keep the search busy for ever.
+    void giveUp() {
+        state = 0; detect = 1; agreeCount = 0; tmccOk = false; spec.clear();
+        if (!(tsbAuto && tsb == 3 && ++fails3 < kTries3)) {
+            const bool all = mixCand.size() <= 1 || candIdx + 1 >= mixCand.size();
+            nextCandidate();
+            if (all) estimateAgain();        // every place failed: the signal may have moved
+        }
+        searchAgain();
+        longerPause();
+    }
+    void longerPause() {
+        pause = std::min(std::max(2 * pause, kPauseLeast), kPauseMost);
+        quietUntil = pos + (int64_t)(pause * inRate);
+    }
+
+    // The TMCC carriers of all segments carry the same bits, as sign changes from symbol to symbol. Their products with the symbol before, each
+    // divided by the carrier's mean power, add up to a real value of either sign where the carriers are the right ones, and to a value of any
+    // phase elsewhere. (The carriers of a differential segment include those of a synchronous one, which are enough here.)
+    struct Place { double fit = 0, level = 0; int s = 0; bool mir = false; };   // fit: 1 real values only, 0 any phase; level: see kReadable
+    std::vector<int> commonCarriers() const {
+        std::vector<int> ks;
+        for (int p = firstPosition(tsb); p <= lastPosition(tsb); p++) for (int k : tmccCarriers(mode, p, false)) ks.push_back(k);
+        return ks;
+    }
+    // the shifts and directions that fit the last H symbols, the best first
+    std::vector<Place> places(size_t H) const {
+        const std::vector<int> ks = commonCarriers();
+        const size_t W = spec[0].size(), from = spec.size() - H, shifts = (size_t)(2 * R + 1);
+        std::vector<float> scale(W, 0.f), re(W), im(W);
+        for (size_t n = from; n < spec.size(); n++) for (size_t j = 0; j < W; j++) scale[j] += std::norm(spec[n][j]);
+        for (float& v : scale) v = v > 0 ? (float)H / v : 0.f;
+        std::vector<cd> square(2 * shifts, cd(0, 0));
+        std::vector<double> power(2 * shifts, 0.0);
+        for (size_t n = from + 1; n < spec.size(); n++) {
+            const float* a = reinterpret_cast<const float*>(spec[n].data());
+            const float* c = reinterpret_cast<const float*>(spec[n - 1].data());
+            for (size_t j = 0; j < W; j++) {
+                re[j] = (a[2 * j] * c[2 * j] + a[2 * j + 1] * c[2 * j + 1]) * scale[j];
+                im[j] = (a[2 * j + 1] * c[2 * j] - a[2 * j] * c[2 * j + 1]) * scale[j];
+            }
+            for (size_t i = 0; i < shifts; i++) {
+                float r0 = 0, i0 = 0, r1 = 0, i1 = 0;
+                for (int k : ks) { const size_t j = (size_t)k + i, m = W - 1 - j; r0 += re[j]; i0 += im[j]; r1 += re[m]; i1 -= im[m]; }
+                square[2 * i] += cd(r0 * r0 - i0 * i0, 2 * r0 * i0); power[2 * i] += r0 * r0 + i0 * i0;
+                square[2 * i + 1] += cd(r1 * r1 - i1 * i1, 2 * r1 * i1); power[2 * i + 1] += r1 * r1 + i1 * i1;
             }
         }
+        std::vector<Place> out;
+        for (size_t i = 0; i < 2 * shifts; i++) {
+            Place q; q.s = (int)(i / 2) - R; q.mir = i % 2 != 0;
+            const double real = (square[i] * std::polar(1.0, -4.0 * M_PI * q.s * (double)G / (double)N)).real();   // the turn by the shift, twice
+            q.fit = power[i] > 0 ? real / power[i] : 0;
+            q.level = std::sqrt(std::max(0.0, real) / (double)(H - 1)) / (double)ks.size();
+            if (q.fit > (tsb ? 0.25 : 0.3)) out.push_back(q);
+        }
+        std::sort(out.begin(), out.end(), [](const Place& x, const Place& y) { return x.fit != y.fit ? x.fit > y.fit : x.s != y.s ? x.s < y.s : x.mir < y.mir; });
+        return out;
+    }
+    // the level of the better half of the 13 segments: the others may lie under an interferer or in a fade
+    double betterHalf(const Place& q, size_t H) const {
+        const size_t from = spec.size() - H, W = spec[0].size();
+        const cd unturn = std::polar(1.0, -2.0 * M_PI * q.s * (double)G / (double)N);
+        const std::vector<int> ks = commonCarriers();
+        const size_t each = ks.size() / kSegments;
+        std::vector<double> scale(ks.size(), 0.0), v(ks.size());
+        std::array<double, kSegments> level{};
+        auto cell = [&](size_t n, size_t i) { const size_t j = (size_t)(ks[i] + q.s + R); return q.mir ? std::conj(spec[n][W - 1 - j]) : spec[n][j]; };
+        for (size_t i = 0; i < ks.size(); i++) { for (size_t n = from; n < spec.size(); n++) scale[i] += std::norm(cell(n, i)); scale[i] = scale[i] > 0 ? 1 / scale[i] : 0; }
+        for (size_t n = from + 1; n < spec.size(); n++) {
+            double sum = 0;
+            for (size_t i = 0; i < ks.size(); i++) sum += v[i] = (cd(cell(n, i) * std::conj(cell(n - 1, i))) * unturn).real() * scale[i];
+            for (size_t i = 0; i < ks.size(); i++) level[i / each] += (sum < 0 ? -v[i] : v[i]) / (double)each;
+        }
+        std::sort(level.begin(), level.end(), std::greater<double>());
+        double m = 0;
+        for (int i = 0; i < 7; i++) m += level[(size_t)i] / 7;
+        return m;
+    }
+    bool promising() const {
+        const size_t H = std::min(spec.size(), (size_t)(tsb ? kSymbolsPerFrame : 100));
+        const std::vector<Place> found = places(H);
+        for (size_t i = 0; i < found.size() && (tsb || i < 3); i++) if ((tsb ? found[i].level : betterHalf(found[i], H)) >= kReadable) return true;
+        return false;
     }
 
     // the carriers of a mirrored signal are the other way round and conjugated
@@ -741,48 +855,53 @@ struct IsdbtReceiver::Impl {
             for (cf32& v : w) v = std::conj(v);
         }
     }
+    // a TMCC word that was read: its place, and the start of its frame in spec
+    struct Hit { double score = -1; Place at; int f = 0, pos = 0; bool diff = false; Tmcc t; Params q; uint8_t info[kTmccInfoBits] = {}; };
+    // The TMCC alone does not always tell the direction: in one segment of mode 2 its two carriers, mirrored, are the same pair 15 carriers
+    // further. So everything that can be read is, and the place where the pilots fit too is taken.
     bool hunt() {
-        if (huntOneWay()) return true;
-        if (wantTsb) return false;
-        mirrorSpec();
-        if (huntOneWay()) { turnOver(); return true; }
-        mirrorSpec();
-        return false;
+        std::vector<Place> found = places(spec.size());
+        if (!tsb && found.size() > 8) found.resize(8);
+        Hit best;
+        for (bool mir : {false, true}) {
+            if (mir) mirrorSpec();
+            for (const Place& q : found) { Hit h; h.at = q; if (q.mir == mir && !wantTsb && huntAt(h) && h.score > best.score) best = h; }
+        }
+        if (wantTsb || best.score < 0) { mirrorSpec(); return false; }
+        if (best.at.mir) turnOver();
+        accept(best);
+        return true;
     }
-    bool huntOneWay() {
-        const int H = (int)spec.size();
-        const int cps = carriersPerSegment(mode);
-        (void)cps;
+    bool huntAt(Hit& h) {
+        const int H = (int)spec.size(), s = h.at.s;
         std::vector<float> b((size_t)H);
         std::vector<double> num((size_t)H), den((size_t)H);
-        for (int s = -R; s <= R; s++) {
-            // a shift of s carriers turns every carrier by 2 pi s G / N between symbols: take it out of the products
-            const double th = 2.0 * M_PI * (double)s * (double)G / (double)N;
-            const cf32 unturn((float)std::cos(th), (float)-std::sin(th));
-            for (int pos = firstPosition(tsb); pos <= lastPosition(tsb) && !wantTsb; pos++) {
-                for (int type = 0; type < 2; type++) {
-                    const bool diff = type == 0;
-                    const auto ks = tmccCarriers(mode, pos, diff);
-                    // soft bit values: a flip of the carrier's sign between consecutive symbols is a 1
-                    b[0] = 0;
-                    std::fill(num.begin(), num.end(), 0.0); std::fill(den.begin(), den.end(), 0.0);
-                    const float ur = unturn.real(), ui = unturn.imag();
-                    for (int k : ks) {   // carrier by carrier: each value is the new one once and the old one once, its magnitude is worked out once
-                        const size_t j = (size_t)(k + s + R);
-                        cf32 c = spec[0][j];
-                        float mc = std::sqrt(std::norm(c));
-                        for (int n = 1; n < H; n++) {
-                            const cf32 a = spec[(size_t)n][j];
-                            const float ma = std::sqrt(std::norm(a));
-                            const float pr = a.real() * c.real() + a.imag() * c.imag(), pi = a.imag() * c.real() - a.real() * c.imag();
-                            num[(size_t)n] += pr * ur - pi * ui;
-                            den[(size_t)n] += ma * mc;
-                            c = a; mc = ma;
-                        }
+        // a shift of s carriers turns every carrier by 2 pi s G / N between symbols: take it out of the products
+        const double th = 2.0 * M_PI * (double)s * (double)G / (double)N;
+        const cf32 unturn((float)std::cos(th), (float)-std::sin(th));
+        for (int pos = firstPosition(tsb); pos <= lastPosition(tsb) && !wantTsb; pos++) {
+            for (int type = 0; type < 2; type++) {
+                const bool diff = type == 0;
+                const auto ks = tmccCarriers(mode, pos, diff);
+                // soft bit values: a flip of the carrier's sign between consecutive symbols is a 1
+                b[0] = 0;
+                std::fill(num.begin(), num.end(), 0.0); std::fill(den.begin(), den.end(), 0.0);
+                const float ur = unturn.real(), ui = unturn.imag();
+                for (int k : ks) {   // carrier by carrier: each value is the new one once and the old one once, its magnitude is worked out once
+                    const size_t j = (size_t)(k + s + R);
+                    cf32 c = spec[0][j];
+                    float mc = std::sqrt(std::norm(c));
+                    for (int n = 1; n < H; n++) {
+                        const cf32 a = spec[(size_t)n][j];
+                        const float ma = std::sqrt(std::norm(a));
+                        const float pr = a.real() * c.real() + a.imag() * c.imag(), pi = a.imag() * c.real() - a.real() * c.imag();
+                        num[(size_t)n] += pr * ur - pi * ui;
+                        den[(size_t)n] += ma * mc;
+                        c = a; mc = ma;
                     }
-                    for (int n = 1; n < H; n++) b[(size_t)n] = den[(size_t)n] > 0 ? (float)(-num[(size_t)n] / den[(size_t)n]) : 0.f;
-                    if (tryDecode(b, H, s, pos, diff)) return true;
                 }
+                for (int n = 1; n < H; n++) b[(size_t)n] = den[(size_t)n] > 0 ? (float)(-num[(size_t)n] / den[(size_t)n]) : 0.f;
+                if (tryDecode(b, H, pos, diff, h)) return true;
             }
         }
         return false;
@@ -820,7 +939,39 @@ struct IsdbtReceiver::Impl {
         return used > 0 && mag > 0 && c / mag > 0.3;
     }
 
-    bool tryDecode(const std::vector<float>& b, int H, int s, int pos, bool diff) {
+    // how well the TMCC carriers of all segments and the scattered pilots (the same again four symbols later) fit a word that was read
+    double pilotsFit(int s, int f, const uint8_t* info, bool even, const Params& q) const {
+        SegmentInfo seg[kSegments];
+        if (!segmentLayout(q, seg)) return 0;
+        const cd turn1 = std::polar(1.0, -2.0 * M_PI * s * (double)G / (double)N), turn4 = turn1 * turn1 * turn1 * turn1;
+        uint8_t bits[2][kSymbolsPerFrame];
+        tmccFrameBits(info, even, true, bits[0]);
+        tmccFrameBits(info, even, false, bits[1]);
+        double sum = 0, power = 0;
+        std::vector<uint8_t> roles((size_t)carriersPerSegment(mode));
+        for (int pos = firstPosition(tsb); pos <= lastPosition(tsb); pos++) {
+            const int sn = kSegmentAtPosition[pos];
+            if (seg[sn].layer < 0) continue;
+            const size_t first = (size_t)(pos * carriersPerSegment(mode) + s + R);
+            cd pilots = 0;
+            for (int i = 0; i < kSymbolsPerFrame && f + i < (int)spec.size(); i++) {
+                const std::vector<cf32>& a = spec[(size_t)(f + i)];
+                segmentRoles(mode, sn, seg[sn].diff, i, roles.data());
+                for (size_t k = 0; k < roles.size(); k++) {
+                    const int back_ = roles[k] == kTMCC ? 1 : roles[k] == kSP ? 4 : 0;
+                    if (!back_ || i < back_) continue;
+                    const cf32 v = a[first + k], old = spec[(size_t)(f + i - back_)][first + k];
+                    const cd c = cd(v * std::conj(old));
+                    if (back_ == 4) pilots += c * turn4; else sum += (c * turn1).real() * (bits[seg[sn].diff ? 0 : 1][i] ? -1.0 : 1.0);
+                    power += 0.5 * (std::norm(v) + std::norm(old));
+                }
+            }
+            sum += std::abs(pilots);
+        }
+        return power > 0 ? std::max(0.0, sum / power) : 0;
+    }
+
+    bool tryDecode(const std::vector<float>& b, int H, int pos, bool diff, Hit& h) {
         for (int f = 0; f + kSymbolsPerFrame <= H; f++) {
             if (f >= kSymbolsPerFrame) break;
             // synchronising word and segment type
@@ -847,20 +998,26 @@ struct IsdbtReceiver::Impl {
             // TMCC carrier of another segment and look right on its own)
             uint8_t info[kTmccInfoBits];
             std::memcpy(info, w, kTmccInfoBits);
-            if (!allSegmentsAgree(s, f, info, even, q)) continue;
-            // found
-            intShift = s; tmccSeg = kSegmentAtPosition[pos]; tmccDiff = diff; tmccK = tmccCarriers(mode, pos, diff);
-            tmcc = t; prm = q; tmccOk = true;
-            frameStartAbs = specBase + (uint64_t)f;
-            tmccFailures = 0; secSinceTmcc = 0;
-            demod.configure(prm); window.reset(N, G); lastDelay = 0;
-            demod.setDelayCentre((double)back + G / 2.0);
-            demod.setTmccInfo(info);
-            prevTmcc.clear(); tmccSoft.clear();
-            detect = 2;
+            if (!allSegmentsAgree(h.at.s, f, info, even, q)) continue;
+            h.f = f; h.pos = pos; h.diff = diff; h.t = t; h.q = q;
+            std::memcpy(h.info, info, kTmccInfoBits);
+            h.score = pilotsFit(h.at.s, f, info, even, q);
             return true;
         }
         return false;
+    }
+    void accept(const Hit& h) {
+        intShift = h.at.s; tmccSeg = kSegmentAtPosition[h.pos]; tmccDiff = h.diff; tmccK = tmccCarriers(mode, h.pos, h.diff);
+        tmcc = h.t; prm = h.q; tmccOk = true;
+        frameStartAbs = specBase + (uint64_t)h.f;
+        tmccFailures = 0; secSinceTmcc = 0;
+        pause = 0; fails3 = 0;
+        if (tsb == 3) tried3 = shown3 = false;
+        demod.configure(prm); window.reset(N, G); lastDelay = 0;
+        demod.setDelayCentre((double)back + G / 2.0);
+        demod.setTmccInfo(h.info);
+        prevTmcc.clear(); tmccSoft.clear();
+        detect = 2;
     }
 
     // ------------------------------------------------------------------ locked
