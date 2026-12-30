@@ -17,6 +17,11 @@ static int failures = 0;
 
 int main() {
     using namespace setup;
+    {   // a new user starts on DVB: from October to 5.8 it was DJI drones, a replace that turned every 0 of that line into 68
+        std::ifstream f(std::string(DECT2_SOURCE_DIR) + "/app/app.h");
+        std::stringstream h; h << f.rdbuf();
+        CHECK(std::regex_search(h.str(), std::regex("\n    int family = 0; +// 0 DVB, 1 ATSC,")), "App::family does not start as 0, DVB");
+    }
     // the tables: unique codes, valid regions, band plans that exist in the data file
     std::stringstream ss;
     { std::ifstream f(std::string(DECT2_SOURCE_DIR) + "/data/bandplans/builtin.json"); ss << f.rdbuf(); }
