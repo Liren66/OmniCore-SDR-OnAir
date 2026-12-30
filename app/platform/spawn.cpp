@@ -4,6 +4,7 @@
 // Starting programs and desktop notifications, for the Automations. No shell is used anywhere: a value from a decoded message can be any text,
 // so every argument is passed to the program as one argument.
 #include "dect2/net/netgate.h"
+#include "dect2/common/exe_path.h"
 #include "dect2/common/thread_name.h"
 #include "platform.h"
 #include <cstdio>
@@ -37,8 +38,7 @@ std::string exePath() {
     char p[4096]; uint32_t n = sizeof p;
     return _NSGetExecutablePath(p, &n) == 0 ? std::string(p) : std::string();
 #else
-    char p[4096]; const ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
-    return n > 0 ? std::string(p, (size_t)n) : std::string();
+    return dect2::exePathPosix();
 #endif
 }
 

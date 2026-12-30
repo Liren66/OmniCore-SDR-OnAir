@@ -14,6 +14,8 @@
 #include <mutex>
 #ifndef _WIN32
 #include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #endif
 #include <random>
 #include <thread>

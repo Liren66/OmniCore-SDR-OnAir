@@ -28,9 +28,9 @@ on:
         description: "job time limit in minutes (long sweeps)"
         default: "90"
       os:
-        description: "linux, linux-arm (ubuntu-24.04-arm, arm64 NEON), macos or windows (Windows: a separate MSYS2 UCRT64 job like the Windows shards of ci.yml)"
+        description: "linux, linux-arm (ubuntu-24.04-arm, arm64 NEON), macos, freebsd (a virtual machine; builds from nothing) or windows (Windows: a separate MSYS2 UCRT64 job like the Windows shards of ci.yml)"
         type: choice
-        options: [linux, linux-arm, macos, windows]
+        options: [linux, linux-arm, macos, windows, freebsd]
         default: linux
       verbose:
         description: "run ctest with -V (prints the output of passing tests)"
@@ -67,7 +67,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   source:
-    if: inputs.source && inputs.os != 'windows'
+    if: inputs.source && inputs.os != 'windows' && inputs.os != 'freebsd'
     name: From source ${{ inputs.os }}
     runs-on: ${{ inputs.os == 'macos' && 'macos-15' || inputs.os == 'linux-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ fromJSON(inputs.minutes || '90') }}
@@ -87,7 +87,7 @@ jobs:
         if: always()
         run: python3 tools/build_times.py build
   quick:
-    if: inputs.os != 'windows' && !inputs.source
+    if: inputs.os != 'windows' && inputs.os != 'freebsd' && !inputs.source
     name: Quick ${{ inputs.os }}
     runs-on: ${{ inputs.os == 'macos' && 'macos-15' || inputs.os == 'linux-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ fromJSON(inputs.minutes || '90') }}
@@ -277,6 +277,22 @@ jobs:
             perf record -F 999 -o "perf-$T.data" -- ctest --test-dir build -R "^$T\$" > /dev/null 2>&1 || true
             perf report -i "perf-$T.data" --stdio --no-children --percent-limit 0.5 --sort dso,symbol 2>/dev/null | grep -vE "^$|^#" | head -20 || true
           done
+  # FreeBSD has no runner of its own: a virtual machine on a Linux one. Everything that fails to compile is listed, not only the first file
+  quick-freebsd:
+    if: inputs.os == 'freebsd'
+    name: Quick freebsd
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(inputs.minutes || '90') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45   # v1
+        env: { TESTS: "${{ inputs.tests }}", TARGETS: "${{ inputs.targets }}", CMAKE_ARGS: "${{ inputs.cmake_args }}" }
+        with:
+          envs: TESTS TARGETS CMAKE_ARGS
+          usesh: true
+          mem: 12288
+          prepare: pkg install -y cmake ninja pkgconf bash git python3 rust libusb hackrf soapysdr ffmpeg glfw curl
+          run: sh tools/ci_freebsd.sh
   quick-windows:
     if: inputs.os == 'windows' && !inputs.source
     name: Quick windows

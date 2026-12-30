@@ -39,6 +39,8 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/select.h>
 #include <sys/time.h>
 #endif
