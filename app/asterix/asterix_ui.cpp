@@ -10,6 +10,7 @@
 #include "ui/kit/mode_export_ui.h"
 #include "dect2/export/mode_exports.h"
 #include "../adsb/adsb_map.h"
+#include "../station/station_loc.h"
 #include "dect2/asterix/asterix_engine.h"
 #include "dect2/geo/maidenhead.h"
 #include <algorithm>
@@ -383,6 +384,7 @@ void summary(const App&, std::string& l1, std::string& l2) {
 
 void tick(App& a) {
     loadState();
+    stationloc::follow(S.lat, S.lon, S.haveRef);
     dect2::AsterixReceiver& rx = a.engine.asterix();
     dect2::AsterixTelemetry t;
     if (rx.telemetry(t, S.seq)) { S.seq = t.seq; S.tel = std::move(t); }

@@ -17,6 +17,7 @@
 #include "app.h"
 #include "ui/ui_common.h"
 #include "../adsb/adsb_map.h"
+#include "../station/station_loc.h"
 #include "dect2/flarm/flarm_proto.h"
 #include "dect2/flarm/flarm_rx.h"
 #include "dect2/flarm/flarm_tel.h"
@@ -339,6 +340,7 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void tick(App& a) {
     loadState();
+    stationloc::follow(S.lat, S.lon, S.haveRef);
     if (S.pushedLat != S.lat || S.pushedLon != S.lon) {
         S.pushedLat = S.lat; S.pushedLon = S.lon;
         if (S.haveRef) a.engine.flarm().setReference(S.lat, S.lon); else a.engine.flarm().clearReference();

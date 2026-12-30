@@ -4512,3 +4512,5 @@ Key number (1 to 255)
 Encrypted (basic privacy): enter the key number of this system in Voice keys
 Encrypted (basic privacy): several of your keys fit, set the talkgroup of each
 About this key
+This radio is at another location
+A radio on the network keeps its own latitude, longitude and height. Maps, distances, passes and reports use them while it is the chosen radio; your own location stays as it is.

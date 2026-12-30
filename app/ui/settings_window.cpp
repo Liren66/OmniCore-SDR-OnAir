@@ -739,6 +739,7 @@ void settingsWindow(App& a) {
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Reset this page"))) for (const Info& i : t) if (catName == i.cat) resetOne(a, i);
         ImGui::Separator();
+        if (catName == kLocation) stationloc::radioRow(a);
         if (catName == kLocation && plat::prefs().getD("adsbLat", 0) == 0 && plat::prefs().getD("adsbLon", 0) == 0) {   // 0, 0 is not a place anyone lives
             ImGui::PushTextWrapPos(0);
             ImGui::TextColored(pal::warnAmber(), "%s", tr("Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below."));

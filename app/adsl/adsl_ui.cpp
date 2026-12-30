@@ -15,6 +15,7 @@
 #include "dect2/flarm/flarm_outland.h"
 #include "dect2/airports/airports.h"
 #include "../smart5/smart5_ui.h"
+#include "../station/station_loc.h"
 #include <deque>
 #include <unordered_map>
 #include "dect2/geo/maidenhead.h"
@@ -330,6 +331,7 @@ void summary(const App& a, std::string& l1, std::string& l2) {
 
 void tick(App& a) {
     loadState();
+    stationloc::follow(S.lat, S.lon, S.haveRef);
     if (S.pushedLat != S.lat || S.pushedLon != S.lon) {
         S.pushedLat = S.lat; S.pushedLon = S.lon;
         if (S.haveRef) { a.engine.adsl().setReference(S.lat, S.lon); a.engine.flarm().setReference(S.lat, S.lon); S.flarmRefSet = true; }

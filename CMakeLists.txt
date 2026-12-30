@@ -1293,6 +1293,9 @@ if(DECT2_BUILD_APP)
   add_executable(test_radio_gain tests/app/test_radio_gain.cpp)   # #1051 each radio keeps its own gain
   target_include_directories(test_radio_gain PRIVATE app)
   add_test(NAME radio_gain COMMAND test_radio_gain)
+  add_executable(test_radio_place tests/app/test_radio_place.cpp app/state/rx_prefs.cpp)   # #1056 a location per network radio
+  target_include_directories(test_radio_place PRIVATE app core/include)
+  add_test(NAME radio_place COMMAND test_radio_place)
   add_executable(test_wheel_zoom_limits tests/app/test_wheel_zoom_limits.cpp app/gfx/plot.cpp)   # #425 #442 the wheel stops at limits and never hangs; #465 modes without a slot
   target_include_directories(test_wheel_zoom_limits PRIVATE app core/include)
   target_compile_definitions(test_wheel_zoom_limits PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")

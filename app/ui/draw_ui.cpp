@@ -6,6 +6,7 @@
 #include <unistd.h>
 #endif
 #include "app.h"
+#include "../station/station_loc.h"
 #include "window_groups.h"
 #include "../scan/alerts_ui.h"
 #include "ui/input_guard.h"
@@ -38,6 +39,7 @@ void sondePredict40FeedFollow();   // app/sonde/sonde_predict_ui.cpp
 
 // the per-frame work of a receiver: ingest, the mode's tick, scans, EPG, gain control, the video and subtitles (drawn or not)
 static void tickReceiver(App& a) {
+    stationloc::radioTick(a);   // before anything reads the location
     bbfSyncPrefs();
     ingestSpectrum(a);
     ingestRx(a);
