@@ -70,7 +70,7 @@ private fun RadioRow(r: UsbRadio, i: RadioInfo?, selected: Boolean, onClick: () 
         Text((if (selected) "● " else "") + (i?.name?.takeIf { it.isNotBlank() } ?: r.label), style = MaterialTheme.typography.titleSmall)
         Text(statusText(r), style = MaterialTheme.typography.bodySmall, color = if (r.ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         capsText(ctx, r, i)?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
-        val warn = r.message.ifEmpty { r.powerWarning }
+        val warn = UsbText.pickerDetail(ctx, r)
         if (warn.isNotEmpty()) { Spacer(Modifier.height(2.dp)); Text(warn, style = MaterialTheme.typography.bodySmall) }
     }
 }
@@ -83,8 +83,8 @@ private fun statusText(r: UsbRadio): String = when (r.status) {
     UsbRadioStatus.DENIED -> stringResource(R.string.usb_status_denied)
     UsbRadioStatus.FAILED -> stringResource(R.string.usb_status_failed)
     UsbRadioStatus.NO_DRIVER -> stringResource(R.string.usb_status_no_driver)
-    UsbRadioStatus.PORTAPACK -> "Tap to switch it to HackRF mode"
-    UsbRadioStatus.SWITCHING -> "Switching to HackRF mode"
+    UsbRadioStatus.PORTAPACK -> stringResource(R.string.usb_status_portapack)
+    UsbRadioStatus.SWITCHING -> stringResource(R.string.usb_status_switching)
 }
 
 /** "24 - 1766 MHz · up to 2.4 Msps · bias tee" from the driver's report, else from the catalog. */

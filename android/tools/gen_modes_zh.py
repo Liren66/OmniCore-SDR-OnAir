@@ -9,8 +9,7 @@ translate endpoint unless --offline is given. Human-reviewed protocol names and 
 tools/modes_zh_overrides.json take precedence over the cache, and untranslated entries fall back to English so the
 localized arrays always have the same length and order as the generated default arrays.
 
-Writes res/values-zh/modes.xml (the Simplified fallback), res/values-b+zh+Hans/modes.xml (Simplified) and
-res/values-b+zh+Hant/modes.xml (Traditional). The Traditional catalog is converted from the reviewed Simplified
+Writes res/values-zh/modes.xml (Simplified) and res/values-b+zh+Hant/modes.xml (Traditional). The Traditional catalog is converted from the reviewed Simplified
 text with the Windows Simplified/Traditional mapping table (or OpenCC on other systems) plus a small set of Taiwan
 usage replacements. mode_keys keeps the English search keywords and appends the localized subtitle so that a mode
 can still be found by its English protocol name.
@@ -31,7 +30,7 @@ ANDROID = Path(__file__).resolve().parent.parent
 RES = ANDROID / "app/src/main/res"
 SOURCE = RES / "values/modes.xml"
 TARGETS = {
-    "Hans": [RES / "values-zh/modes.xml", RES / "values-b+zh+Hans/modes.xml"],
+    "Hans": [RES / "values-zh/modes.xml"],
     "Hant": [RES / "values-b+zh+Hant/modes.xml"],
 }
 CACHE = ANDROID / "tools/modes_zh.json"

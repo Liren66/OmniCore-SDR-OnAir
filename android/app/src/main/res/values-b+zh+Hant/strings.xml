@@ -402,7 +402,7 @@
     <string name="tv_status_lost_before">，播放器前丟失 %1$d</string>
     <string name="tv_status_stream_gaps">，流間隙 %1$d</string>
     <string name="usb_no_host">此手機不支援 USB 主機（OTG）。請改用網路電臺（rtl_tcp、SpyServer、KiwiSDR）。</string>
-    <string name="usb_no_supported">未插入受支援的電臺。\n\n請通過 USB OTG 轉接頭連線 RTL-SDR、HackRF或 Airspy。Android 隨後會詢問是否允許 OnAir SDR 使用它。\n\nSDRplay 電臺無法在 Android 上使用（沒有適用於 Android 的驅動）。</string>
+    <string name="usb_no_supported">未插入受支援的電臺。\n\n請通過 USB OTG 轉接頭連線 RTL-SDR、HackRF 或 Airspy。Android 隨後會詢問是否允許 OnAir SDR 使用它。\n\nSDRplay 電臺無法在 Android 上使用（沒有適用於 Android 的驅動）。</string>
     <string name="usb_status_ready">已就緒</string>
     <string name="usb_status_needs_permission">點擊允許 OnAir SDR 使用</string>
     <string name="usb_status_asking">正在等待您在 Android 對話框中的回答</string>
@@ -436,4 +436,24 @@
     <string name="soundcard_no_stereo">此手機無法以 %1$d Hz 錄製立體聲</string>
     <string name="soundcard_open_failed">此手機未能打開聲音輸入（可能另有應用正在錄音）</string>
     <string name="net_probe_failed">探測失敗</string>
+    <string name="drm_text_history">歷史訊息 (%1$d)</string>
+    <string name="dab_start">開始接收後即可查看 DAB 電臺。</string>
+    <string name="dab_wait_stations">正在等待可收聽的 DAB 電臺。</string>
+    <string name="dab_unavailable">暫無可收聽的 DAB+ 電臺。</string>
+    <string name="dab_choose_station">請在「音訊」頁選擇可收聽的 DAB+ 電臺。</string>
+    <string name="dab_decoder">音訊解碼器</string>
+    <string name="dab_logo">電臺標誌</string>
+    <string name="dab_no_guide">暫未收到節目表。</string>
+    <string name="dab_waiting">暫未收到臺標或幻燈片。</string>
+    <string name="dab_scrambled">已加擾</string>
+    <string name="dab_unsupported">暫不支援 MP2</string>
+    <string name="dab_pending">等待服務資訊</string>
+    <string name="panel_dab_now_playing">正在播放</string>
+    <string name="usb_status_portapack">點按以切換到 HackRF 模式</string>
+    <string name="usb_status_switching">正在切換到 HackRF 模式</string>
+    <string name="usb_msg_portapack">PortaPack 正在其自身螢幕上執行。在此點按可切換到 HackRF 模式，之後 OnAir SDR 即可將其用作電臺。</string>
+    <string name="usb_msg_switching">正在切換到 HackRF 模式。Android 會再次詢問是否允許 OnAir SDR 使用該電臺。如果沒有反應，請在 PortaPack 自身螢幕上點按 HackRF。</string>
+    <string name="usb_msg_not_switched">PortaPack 未切換。請改在其自身螢幕上點按 HackRF。</string>
+    <string name="usb_note_portapack">正在執行自身介面的 HackRF：請切換到 HackRF 模式</string>
+    <string name="usb_note_mirics_rsp1a">OnAir SDR 自帶驅動，未經硬體測試：請回報是否可用（issue #1049）</string>
 </resources>

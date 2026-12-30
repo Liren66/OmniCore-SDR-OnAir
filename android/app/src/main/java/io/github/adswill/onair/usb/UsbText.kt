@@ -8,28 +8,42 @@ import io.github.adswill.onair.R
 
 /** Turns the USB layer's stable English messages into the language selected for the app. */
 object UsbText {
-    fun radioDetail(ctx: Context, radio: UsbRadio): String =
-        if (radio.ready) powerWarning(ctx, radio).ifEmpty { note(ctx, radio.model.notes) }
-        else message(ctx, radio.message, radio.model.name)
+    /** The picker's line under a radio: its message, else the power warning. */
+    fun pickerDetail(ctx: Context, radio: UsbRadio): String =
+        if (radio.message.isEmpty()) powerWarning(ctx, radio) else message(ctx, radio.message, radio.model)
 
-    fun message(ctx: Context, text: String, modelName: String = ""): String = when (text) {
+    /** The source list's line under a radio: its message, else the model's notes when ready. */
+    fun listDetail(ctx: Context, radio: UsbRadio): String = when {
+        radio.message.isNotBlank() -> message(ctx, radio.message, radio.model)
+        radio.ready -> note(ctx, radio.model.notes)
+        else -> ""
+    }
+
+    fun message(ctx: Context, text: String, model: UsbCatalog.Model): String = when (text) {
+        "" -> ""
+        model.powerWarning -> warning(ctx, model.name, model.typicalMa)
+        UsbRadioController.MSG_PORTAPACK -> ctx.getString(R.string.usb_msg_portapack)
+        UsbRadioController.MSG_SWITCHING -> ctx.getString(R.string.usb_msg_switching)
+        UsbRadioController.MSG_NOT_SWITCHED -> ctx.getString(R.string.usb_msg_not_switched)
         UsbRadioController.MSG_DENIED -> ctx.getString(R.string.usb_msg_denied)
         UsbRadioController.MSG_CANNOT_ASK -> ctx.getString(R.string.usb_msg_cannot_ask)
         UsbRadioController.MSG_OPEN_FAILED -> ctx.getString(R.string.usb_msg_open_failed)
         UsbRadioController.MSG_CORE_REFUSED -> ctx.getString(R.string.usb_msg_core_refused)
-        UsbRadioController.MSG_NO_DRIVER.format(modelName) -> ctx.getString(R.string.usb_msg_no_driver, modelName)
+        UsbRadioController.MSG_NO_DRIVER.format(model.name) -> ctx.getString(R.string.usb_msg_no_driver, model.name)
         UsbRadioController.MSG_UNPLUGGED -> ctx.getString(R.string.usb_msg_unplugged)
         else -> text
     }
 
-    fun powerWarning(ctx: Context, radio: UsbRadio): String {
-        val currentMa = if (radio.device.maxPowerMa > radio.model.typicalMa && radio.device.maxPowerMa >= 400) radio.device.maxPowerMa
-        else radio.model.typicalMa
-        return when {
-            currentMa >= 400 -> ctx.getString(R.string.usb_power_high, radio.model.name, currentMa)
-            currentMa >= 280 -> ctx.getString(R.string.usb_power_medium, radio.model.name, currentMa)
-            else -> ""
-        }
+    /** UsbRadio.powerWarning in the app's language. */
+    private fun powerWarning(ctx: Context, radio: UsbRadio): String {
+        val drawn = radio.device.maxPowerMa
+        return warning(ctx, radio.model.name, if (drawn > radio.model.typicalMa && drawn >= 400) drawn else radio.model.typicalMa)
+    }
+
+    private fun warning(ctx: Context, name: String, currentMa: Int): String = when {
+        currentMa >= 400 -> ctx.getString(R.string.usb_power_high, name, currentMa)
+        currentMa >= 280 -> ctx.getString(R.string.usb_power_medium, name, currentMa)
+        else -> ""
     }
 
     fun note(ctx: Context, text: String): String = when (text) {
@@ -42,6 +56,8 @@ object UsbText {
         "HF 9 kHz - 31 MHz and VHF 60 - 260 MHz" -> ctx.getString(R.string.usb_note_airspyhf)
         "OnAir SDR's own driver, untested on hardware: please report whether it works (issue #503)" -> ctx.getString(R.string.usb_note_mirics_untested)
         "MSi2500 + MSi001 TV stick; OnAir SDR's own driver, untested on hardware" -> ctx.getString(R.string.usb_note_mirics_tv)
+        "A HackRF running its own screen: switch it to HackRF mode" -> ctx.getString(R.string.usb_note_portapack)
+        "OnAir SDR's own driver, untested on hardware: please report whether it works (issue #1049)" -> ctx.getString(R.string.usb_note_mirics_rsp1a)
         else -> text
     }
 }

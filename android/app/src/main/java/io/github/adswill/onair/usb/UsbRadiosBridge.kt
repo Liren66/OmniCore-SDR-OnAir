@@ -34,7 +34,7 @@ class UsbRadiosBridge(
             list.map { r ->
                 UsbRadioInfo(
                     id = r.key, name = r.label,
-                    detail = UsbText.radioDetail(ctx, r),
+                    detail = UsbText.listDetail(ctx, r),
                     permitted = r.ready,
                     selected = r.ready && s.source == SourceKind.USB && r.key == using,
                 )

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OnAir SDR</string>
+    <string name="app_name" translatable="false">OnAir SDR</string>
 
     <!-- top bar -->
     <string name="run">Start</string>
@@ -479,4 +479,11 @@
     <string name="soundcard_no_stereo">This phone cannot record stereo at %1$d Hz</string>
     <string name="soundcard_open_failed">The phone did not open its sound input (another app may be recording)</string>
     <string name="net_probe_failed">probe failed</string>
+    <string name="usb_status_portapack">Tap to switch it to HackRF mode</string>
+    <string name="usb_status_switching">Switching to HackRF mode</string>
+    <string name="usb_msg_portapack">A PortaPack running on its own screen. Tap it here to switch it to HackRF mode, then OnAir SDR can use it as a radio.</string>
+    <string name="usb_msg_switching">Switching to HackRF mode. Android asks again whether OnAir SDR may use the radio. If nothing happens, tap HackRF on the PortaPack\'s own screen.</string>
+    <string name="usb_msg_not_switched">The PortaPack did not switch. Tap HackRF on its own screen instead.</string>
+    <string name="usb_note_portapack">A HackRF running its own screen: switch it to HackRF mode</string>
+    <string name="usb_note_mirics_rsp1a">OnAir SDR\'s own driver, untested on hardware: please report whether it works (issue #1049)</string>
 </resources>

@@ -152,7 +152,7 @@ class RadioRepository(
         val l = usb.radios.value
         return when {
             l.isEmpty() -> ctx.getString(R.string.usb_no_radio_plugged)
-            else -> UsbText.message(ctx, l.first().message, l.first().model.name).ifEmpty { ctx.getString(R.string.usb_not_ready) }
+            else -> UsbText.message(ctx, l.first().message, l.first().model).ifEmpty { ctx.getString(R.string.usb_not_ready) }
         }
     }
 

@@ -82,4 +82,20 @@
     <string name="codecs_removed_note">移除已載入的庫要在關閉並重新打開 OnAir SDR 後生效。</string>
     <string name="codecs_need">請在“設定 &gt; 編解碼器”中安裝 %1$s 編解碼器</string>
     <string name="codecs_open">打開編解碼器</string>
+    <string name="tv_mheg_red_button">紅鍵互動</string>
+    <string name="tv_mheg_no_app">輪播中尚未收到 MHEG-5 啟動應用程式。</string>
+    <string name="tv_mheg_red">紅</string>
+    <string name="tv_mheg_green">綠</string>
+    <string name="tv_mheg_yellow">黃</string>
+    <string name="tv_mheg_blue">藍</string>
+    <string name="tv_mheg_text">圖文</string>
+    <string name="tv_mheg_up">上</string>
+    <string name="tv_mheg_down">下</string>
+    <string name="tv_mheg_left">左</string>
+    <string name="tv_mheg_right">右</string>
+    <string name="tv_mheg_ok">確定</string>
+    <string name="tv_mheg_back">返回</string>
+    <string name="tv_mheg_stop">停止</string>
+    <string name="tv_mheg_text_missing">未收到文字</string>
+    <string name="tv_mheg_status">場景 %1$s  |  %2$d 個檔案  |  %3$d 個事件  |  %4$d 個連結</string>
 </resources>

@@ -422,7 +422,7 @@
     <string name="tv_status_lost_before">，播放器前丢失 %1$d</string>
     <string name="tv_status_stream_gaps">，流间隙 %1$d</string>
     <string name="usb_no_host">此手机不支持 USB 主机（OTG）。请改用网络电台（rtl_tcp、SpyServer、KiwiSDR）。</string>
-    <string name="usb_no_supported">未插入受支持的电台。\n\n请通过 USB OTG 转接头连接 RTL-SDR、HackRF、Airspy。Android 随后会询问是否允许 OnAir SDR 使用它。\n\nSDRplay 电台无法在 Android 上使用（没有适用于 Android 的驱动）。</string>
+    <string name="usb_no_supported">未插入受支持的电台。\n\n请通过 USB OTG 转接头连接 RTL-SDR、HackRF 或 Airspy。Android 随后会询问是否允许 OnAir SDR 使用它。\n\nSDRplay 电台无法在 Android 上使用（没有适用于 Android 的驱动）。</string>
     <string name="usb_status_ready">已就绪</string>
     <string name="usb_status_needs_permission">点击允许 OnAir SDR 使用</string>
     <string name="usb_status_asking">正在等待您在 Android 对话框中的回答</string>
@@ -456,4 +456,11 @@
     <string name="soundcard_no_stereo">此手机无法以 %1$d Hz 录制立体声</string>
     <string name="soundcard_open_failed">此手机未能打开声音输入（可能另有应用正在录音）</string>
     <string name="net_probe_failed">探测失败</string>
+    <string name="usb_status_portapack">点按以切换到 HackRF 模式</string>
+    <string name="usb_status_switching">正在切换到 HackRF 模式</string>
+    <string name="usb_msg_portapack">PortaPack 正在其自身屏幕上运行。在此点按可切换到 HackRF 模式，之后 OnAir SDR 即可将其用作电台。</string>
+    <string name="usb_msg_switching">正在切换到 HackRF 模式。Android 会再次询问是否允许 OnAir SDR 使用该电台。如果没有反应，请在 PortaPack 自身屏幕上点按 HackRF。</string>
+    <string name="usb_msg_not_switched">PortaPack 未切换。请改在其自身屏幕上点按 HackRF。</string>
+    <string name="usb_note_portapack">正在运行自身界面的 HackRF：请切换到 HackRF 模式</string>
+    <string name="usb_note_mirics_rsp1a">OnAir SDR 自带驱动，未经硬件测试：请反馈是否可用（issue #1049）</string>
 </resources>
