@@ -57,6 +57,10 @@ DECT2_SIMD_BODY float energyBody(const float* a, int n) {
 }
 DECT2_AVX2_DISPATCH(inline float, energy, (const float* a, int n), (a, n))
 
+// The power of each sample
+DECT2_SIMD_BODY void powerBody(const float* __restrict a, const float* __restrict b, float* __restrict p, int n) { for (int k = 0; k < n; k++) p[k] = a[k] * a[k] + b[k] * b[k]; }
+DECT2_AVX2_DISPATCH(inline void, power, (const float* __restrict a, const float* __restrict b, float* __restrict p, int n), (a, b, p, n))
+
 // out[k] = sum h[t] x[k D + t] for both parts, h of n taps padded with zeros to a multiple of 8
 DECT2_SIMD_BODY void decimateBody(const float* h, int n, const float* a, const float* b, int D, float* oa, float* ob, int cnt) {
     for (int k = 0; k < cnt; k++, a += D, b += D) {
@@ -112,6 +116,27 @@ DECT2_SIMD_BODY void boxBody(const int32_t* __restrict fz, int32_t* __restrict s
 }
 DECT2_AVX2_DISPATCH(inline void, box, (const int32_t* __restrict fz, int32_t* __restrict s, int n), (fz, s, n))
 
+// The slicer against the running mean: mean is the sum of the len samples before s[0] (they are there to be read) and is returned moved on by n (a multiple
+// of 8, at most 320); cmp[j] < 0 where s[j] is above the mean of the len samples that end with it. The sum moves on by eight at a time.
+DECT2_SIMD_BODY int32_t sliceBody(const int32_t* __restrict s, int len, int32_t mean, int32_t* __restrict cmp, int n) {
+    typedef int32_t Vec8i __attribute__((vector_size(32)));
+    int32_t d1[8 + 320], d2[8 + 320], d4[8 + 320];          // the change at each sample, over two samples, over four
+    for (int j = 0; j < 8; j++) d1[j] = d2[j] = d4[j] = 0;
+    int32_t* const a = d1 + 8; int32_t* const b = d2 + 8; int32_t* const c = d4 + 8;
+    for (int j = 0; j < n; j++) a[j] = s[j] - s[j - len];
+    for (int j = 0; j < n; j++) b[j] = a[j] + a[j - 1];
+    for (int j = 0; j < n; j++) c[j] = b[j] + b[j - 2];
+    Vec8i m = Vec8i{} + mean, u, v;
+    for (int j = 0; j < n; j += 8) {
+        std::memcpy(&u, c + j, sizeof u); std::memcpy(&v, c + j - 4, sizeof v); m += u + v;
+        std::memcpy(&u, s + j, sizeof u);
+        const Vec8i r = m - u * len;
+        std::memcpy(cmp + j, &r, sizeof r);
+    }
+    return m[7];
+}
+DECT2_AVX2_DISPATCH(inline int32_t, slice, (const int32_t* __restrict s, int len, int32_t mean, int32_t* __restrict cmp, int n), (s, len, mean, cmp, n))
+
 // Bit k: v[k] < 0, k = 0 .. 63
 inline uint64_t signBits64(const int32_t* v) {
     uint64_t w = 0;
@@ -136,6 +161,21 @@ inline uint64_t signBits64(const int32_t* v) {
     for (int k = 0; k < 64; k++) w |= (uint64_t)(v[k] < 0) << k;
 #endif
     return w;
+}
+
+// The access address aa at four samples a bit in the hard bits of 64 positions (w; h1 the 64 before them, h0 those before h1), all positions at a time: a
+// counter of the wrong bits that stops at two, as a bit in each of two words. Bit b of the result: the address ends at position b with one wrong bit at most;
+// then bit b of one: with one.
+inline uint64_t matchAddress(uint32_t aa, uint64_t w, uint64_t h1, uint64_t h0, uint64_t& one) {
+    uint64_t two = 0;
+    one = 0;
+    for (int k = 31; k >= 0 && ~two; k--) {   // bit k of the access address came 31 - k bits before its end
+        const int sh = 4 * (31 - k);
+        const uint64_t v = sh == 0 ? w : sh < 64 ? w << sh | h1 >> (64 - sh) : sh == 64 ? h1 : h1 << (sh - 64) | h0 >> (128 - sh);
+        const uint64_t e = v ^ (0 - (uint64_t)(~aa >> k & 1)) ^ ~0ull;
+        two |= one & e; one |= e;
+    }
+    return ~two;
 }
 
 } // namespace dect2::ble

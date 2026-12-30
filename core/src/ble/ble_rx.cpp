@@ -248,7 +248,7 @@ struct BleReceiver::Impl {
     // ---------------------------------------------------------------- demodulator
 
     // cnt samples (a multiple of 64, at most kBlock) from done on: their frequency, the smoothing, the slicer against the running mean, and the access
-    // address in the hard bits, 64 positions at a time: a counter of the wrong bits that stops at two, as a bit in each of two words
+    // address in the hard bits, 64 positions at a time
     void search(int cnt) {
         const size_t o = (size_t)(done - base + kHist);
         ble::discriminate(yr.data() + o, yi.data() + o, (float)(kOut / (2 * kPi) / kHzUnit), fz + 3, cnt);
@@ -256,20 +256,12 @@ struct BleReceiver::Impl {
         ble::box(fz + 3, s, cnt);
         std::memmove(fz, fz + cnt, 3 * sizeof fz[0]);
         int32_t cmp[kBlock];                   // below 0: a one
-        int32_t m = mean;
-        for (int j = 0; j < cnt; j++) { m += s[j] - s[j - kMean]; cmp[j] = m - kMean * s[j]; }
-        mean = m;
+        mean = ble::slice(s, kMean, mean, cmp, cnt);
         for (int j = 0; j < cnt; j += 64) {
             const uint64_t w = ble::signBits64(cmp + j), h1 = hard[1], h0 = hard[0];
             hard[0] = h1; hard[1] = w;
-            uint64_t one = 0, two = 0;
-            for (int k = 31; k >= 0 && ~two; k--) {   // bit k of the access address came 31 - k bits before its end
-                const int sh = kSps * (31 - k);
-                const uint64_t v = sh == 0 ? w : sh < 64 ? w << sh | h1 >> (64 - sh) : sh == 64 ? h1 : h1 << (sh - 64) | h0 >> (128 - sh);
-                const uint64_t e = v ^ (0 - (uint64_t)(~ble::kAdvAccess >> k & 1)) ^ ~0ull;
-                two |= one & e; one |= e;
-            }
-            for (uint64_t hit = ~two; hit; hit &= hit - 1) {
+            uint64_t one = 0;
+            for (uint64_t hit = ble::matchAddress(ble::kAdvAccess, w, h1, h0, one); hit; hit &= hit - 1) {
                 const int b = std::countr_zero(hit);
                 const int64_t at = done + j + b;
                 if (at < skipUntil) continue;
