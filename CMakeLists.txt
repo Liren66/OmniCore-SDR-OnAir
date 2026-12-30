@@ -1455,7 +1455,7 @@ if(DECT2_BUILD_APP)
     endif()
     set(_ak_lib "")
     set(_ak_expected FALSE)
-    if(NOT _ak_arch OR (NOT APPLE AND NOT WIN32 AND _ak_arch STREQUAL "arm64"))
+    if(NOT _ak_arch OR (NOT APPLE AND NOT WIN32 AND (_ak_arch STREQUAL "arm64" OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")))   # (FreeBSD: the Linux library needs glibc)
       message(STATUS "AccessKit: no prebuilt library for ${CMAKE_SYSTEM_NAME} ${_ak_proc}; the screen reader tree is off")
     else()
       set(_ak_expected TRUE)   # a prebuilt library exists for this system: a release build must use it
