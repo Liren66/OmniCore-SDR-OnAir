@@ -57,18 +57,6 @@ double slotCarrierOffset(const cf32* carriers) {
     return acc / (double)n * kSampleRate8M / (2.0 * 3.14159265358979323846 * (double)g.ofdmStep);
 }
 
-// The data carriers of a symbol: neither a continuous nor a scattered pilot (5.5.3).
-bool isDataCarrier(int symbol, int index) {
-    static const std::vector<char> continuous = [] {
-        std::vector<char> v((size_t)geometry().validCarriers, 0);
-        for (int p : continuousPilotPositions()) v[(size_t)p] = 1;
-        return v;
-    }();
-    if (index < 0 || index >= geometry().validCarriers) return false;
-    if (continuous[(size_t)index]) return false;
-    return !isScatteredPilot(symbol, index);
-}
-
 // Modulation error ratio / C/N of the equalised data carriers (decision error vs unit-power
 // constellation of 5.4). The front end already divides data by the channel; pilots are left
 // unequalised, so their spread is channel variation across the band — not noise (see cmmb_chain).
@@ -84,23 +72,16 @@ double slotMer(const cf32* carriers, Modulation mod) {
     // ones. The median does not care, and for noise the median of the squared error is ln 2 of its mean.
     static thread_local std::vector<float> errs;
     errs.clear();
-    int p = 0;
-    for (int s = 0; s < g.symbols && p < g.payloadCarriers; s++) {
-        const cf32* c = carriers + (size_t)s * (size_t)g.validCarriers;
-        for (int i = 0; i < g.validCarriers && p < g.payloadCarriers; i++) {
-            const bool data = isDataCarrier(s, i);
-            if (data && (p & 15) == 0) {
-                const cf32 v = c[i];
-                float best = 1e30f;
-                for (int k = 0; k < npts; k++) {
-                    const float dr = v.real() - pts[k].re, di = v.imag() - pts[k].im;
-                    const float d = dr * dr + di * di;
-                    if (d < best) best = d;
-                }
-                errs.push_back(best);
-            }
-            if (data) p++;
+    const DataCarriers& data = dataCarriers();
+    for (int p = 0; p < g.payloadCarriers; p += 16) {
+        const cf32 v = carriers[data.at(p)];
+        float best = 1e30f;
+        for (int k = 0; k < npts; k++) {
+            const float dr = v.real() - pts[k].re, di = v.imag() - pts[k].im;
+            const float d = dr * dr + di * di;
+            if (d < best) best = d;
         }
+        errs.push_back(best);
     }
     if (errs.empty()) return 0;
     std::nth_element(errs.begin(), errs.begin() + (long)(errs.size() / 2), errs.end());
@@ -116,15 +97,8 @@ void fillCells(const cf32* carriers, std::vector<cf32>& cells) {
     constexpr size_t kMax = 2048;
     const int stride = std::max(1, g.payloadCarriers / (int)kMax);
     cells.reserve(kMax);
-    int p = 0;
-    for (int s = 0; s < g.symbols && cells.size() < kMax && p < g.payloadCarriers; s++) {
-        const cf32* c = carriers + (size_t)s * (size_t)g.validCarriers;
-        for (int i = 0; i < g.validCarriers && p < g.payloadCarriers && cells.size() < kMax; i++) {
-            if (!isDataCarrier(s, i)) continue;
-            if ((p % stride) == 0) cells.push_back(c[i]);
-            p++;
-        }
-    }
+    const DataCarriers& data = dataCarriers();
+    for (int p = 0; p < g.payloadCarriers && cells.size() < kMax; p += stride) cells.push_back(carriers[data.at(p)]);
 }
 
 // The net bit rate of the configuration (Annex E): the payload of one slot times the slots of a frame.
@@ -357,12 +331,12 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                                              ? chain->slotConfig(info.slotNumber, slotCfg, &muxMbps)
                                              : true;
                 if (haveSlotCfg) {
-                    s.merDb = slotMer(carriers, slotCfg.mod);
+                    { DECT2_STAGE("cmmb.mer"); s.merDb = slotMer(carriers, slotCfg.mod); }
                     s.snrDb = s.merDb;
                     if (muxMbps < 0.0 || info.slotNumber != 0) s.activeCfg = slotCfg;
                     s.activeNetMbps = muxMbps;
                 }
-                fillCells(carriers, s.cellScratch);
+                { DECT2_STAGE("cmmb.cells"); fillCells(carriers, s.cellScratch); }
                 s.slots++;
                 chain->pushSlot(carriers, slotCarriers);
                 s.symPos += slotCarriers;

@@ -7,6 +7,7 @@
 #include "dect2/cmmb/cmmb_defs.h"
 
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace dect2::cmmb {
@@ -34,6 +35,30 @@ struct NearestScattered {
 inline const NearestScattered& nearestScattered() {
     static const NearestScattered n;
     return n;
+}
+
+// The data carriers (5.5.3): neither a continuous nor a scattered pilot. They too only depend on the parity of the symbol number, so one list
+// of each kind is made once.
+struct DataCarriers {
+    std::vector<uint16_t> pos[2];   // the valid carriers of an even and an odd symbol, geometry().dataCarriers each
+    DataCarriers() {
+        const Geometry& g = geometry();
+        std::vector<char> continuous((size_t)g.validCarriers, 0);
+        for (int p : continuousPilotPositions()) continuous[(size_t)p] = 1;
+        for (int par = 0; par < 2; par++)
+            for (int i = 0; i < g.validCarriers; i++)
+                if (!continuous[(size_t)i] && !isScatteredPilot(par, i)) pos[par].push_back((uint16_t)i);
+    }
+    // where data carrier p of a slot stands among the carriers of the slot
+    size_t at(int p) const {
+        const Geometry& g = geometry();
+        const int s = p / g.dataCarriers;
+        return (size_t)s * (size_t)g.validCarriers + pos[s & 1][(size_t)(p % g.dataCarriers)];
+    }
+};
+inline const DataCarriers& dataCarriers() {
+    static const DataCarriers d;
+    return d;
 }
 
 // The transmission indication information (5.5.1, Table 6): the sixteen pilots of every bit, the

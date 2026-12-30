@@ -7,8 +7,10 @@
 #include "cmmb_slotinfo.h"
 
 #include "dect2/dsp/resampler.h"
+#include "dect2/dsp/simd.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <complex>
@@ -1090,31 +1092,84 @@ bool hasCarrierNoise(size_t count) {
     const CarrierNoise& cn = carrierNoise();
     return count > 0 && cn.count == count && !cn.scale.empty();
 }
+//
+// The points of 5.4 lie on a grid with the bits of the two axes apart, so the nearest point with a bit of 0 and the nearest one with a bit
+// of 1 differ on one axis only and the difference of their distances is a formula of that axis. With k the unit of the grid and a = 2k*x:
+//   16QAM (+-k, +-3k)   the sign bit: sign(a) * max(2|a|, 4|a| - 8k^2), the inner or outer bit: 2|a| - 8k^2
+//   QPSK (+-k)          2a
+//   BPSK (both axes)    2(a_I + a_Q)
+// A carrier that is not a number or beyond 1e15 is worth nothing, and so is a gain beyond kGainMax: the soft bits are always finite.
+namespace {
+
+constexpr float kPowerMax = 1e30f, kGainMax = 1e22f;
+
+inline float keep(float v, uint32_t mask) { return std::bit_cast<float>(std::bit_cast<uint32_t>(v) & mask); }
+// all ones for a carrier that counts (a comparison with a NaN is false)
+inline uint32_t usable(float re, float im, float gain) {
+    return (0u - (uint32_t)(re * re + im * im < kPowerMax)) & (0u - (uint32_t)(gain < kGainMax));
+}
+
+DECT2_SIMD_BODY void demapBpskBody(const float* __restrict y, const float* __restrict gain, size_t count, float* __restrict o) {
+    const float k4 = 4.f * constellation(Modulation::Bpsk)[0].re;
+    for (size_t s = 0; s < count; s++) {
+        const float re = y[2 * s], im = y[2 * s + 1];
+        const uint32_t ok = usable(re, im, gain[s]);
+        o[s] = k4 * (keep(re, ok) + keep(im, ok)) * keep(gain[s], ok);
+    }
+}
+DECT2_AVX2_DISPATCH(void, demapBpsk, (const float* y, const float* gain, size_t count, float* o), (y, gain, count, o))
+
+DECT2_SIMD_BODY void demapQpskBody(const float* __restrict y, const float* __restrict gain, size_t count, float* __restrict o) {
+    const float k4 = 4.f * constellation(Modulation::Qpsk)[0].re;
+    for (size_t s = 0; s < count; s++) {
+        const float re = y[2 * s], im = y[2 * s + 1];
+        const uint32_t ok = usable(re, im, gain[s]);
+        const float g = k4 * keep(gain[s], ok);
+        o[2 * s] = keep(im, ok) * g;
+        o[2 * s + 1] = keep(re, ok) * g;
+    }
+}
+DECT2_AVX2_DISPATCH(void, demapQpsk, (const float* y, const float* gain, size_t count, float* o), (y, gain, count, o))
+
+DECT2_SIMD_BODY void demapQam16Body(const float* __restrict y, const float* __restrict gain, size_t count, float* __restrict o) {
+    const float k = constellation(Modulation::Qam16)[3].re;   // the label 0011: the inner point (k, k)
+    const float k4 = 4.f * k, k8 = 8.f * k * k;
+    for (size_t s = 0; s < count; s++) {
+        const float re = y[2 * s], im = y[2 * s + 1];
+        const uint32_t ok = usable(re, im, gain[s]);
+        const float g = keep(gain[s], ok);
+        const float i = k4 * keep(re, ok), q = k4 * keep(im, ok);   // 2a of the two axes
+        const float ai = std::fabs(i), aq = std::fabs(q);
+        const float li = ai - k8, lq = aq - k8;
+        const float hi = ai + (li > 0.f ? li : 0.f), hq = aq + (lq > 0.f ? lq : 0.f);
+        o[4 * s] = lq * g;
+        o[4 * s + 1] = li * g;
+        o[4 * s + 2] = std::copysign(hq, q) * g;
+        o[4 * s + 3] = std::copysign(hi, i) * g;
+    }
+}
+DECT2_AVX2_DISPATCH(void, demapQam16, (const float* y, const float* gain, size_t count, float* o), (y, gain, count, o))
+
+} // namespace
 
 void demodulate(Modulation m, const cf32* symbols, size_t count, float noiseVariance, float* llr) {
-    const QamPoint* c = constellation(m);
-    const int n = constellationSize(m);
-    const int bits = bitsPerSymbol(m);
-    if (!c || n < 2 || bits < 1) return;
-    const float inv = noiseVariance > 0.f ? 1.f / noiseVariance : 0.f;
+    constexpr size_t kBlock = 512;
+    const size_t bits = (size_t)bitsPerSymbol(m);
     const CarrierNoise& cn = carrierNoise();
-    const bool perCarrier = cn.count == count && count > 0 && !cn.scale.empty();
-    for (size_t s = 0; s < count; s++) {
-        const cf32 y = symbols[s];
+    const bool perCarrier = hasCarrierNoise(count);
+    float same[kBlock];
+    if (!perCarrier) std::fill(same, same + kBlock, noiseVariance > 0.f ? 1.f / noiseVariance : 0.f);
+    for (size_t at = 0; at < count; at += kBlock) {
+        const size_t n = std::min(kBlock, count - at);
+        const float* y = reinterpret_cast<const float*>(symbols + at);
         // the noise of the carrier itself, measured by the front end: the soft bits of a carrier in a
         // deep fade are as unsure as that carrier deserves
-        const float gain = perCarrier ? cn.scale[s] : inv;
-        float* o = llr + s * (size_t)bits;
-        for (int b = 0; b < bits; b++) {
-            float d0 = 1e30f, d1 = 1e30f;
-            for (int k = 0; k < n; k++) {
-                const float dr = y.real() - c[k].re;
-                const float di = y.imag() - c[k].im;
-                const float d = dr * dr + di * di;
-                if ((k >> b) & 1) { if (d < d1) d1 = d; }
-                else { if (d < d0) d0 = d; }
-            }
-            o[b] = (d1 - d0) * gain;   // positive means a zero bit
+        const float* gain = perCarrier ? cn.scale.data() + at : same;
+        float* o = llr + at * bits;
+        switch (m) {
+        case Modulation::Bpsk: demapBpsk(y, gain, n, o); break;
+        case Modulation::Qpsk: demapQpsk(y, gain, n, o); break;
+        default: demapQam16(y, gain, n, o); break;
         }
     }
 }

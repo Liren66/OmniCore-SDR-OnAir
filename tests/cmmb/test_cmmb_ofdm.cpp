@@ -3,9 +3,11 @@
 // not needed to check the front end.
 #include "dect2/cmmb/cmmb_defs.h"
 #include "dect2/cmmb/cmmb_ofdm.h"
+#include "../../core/src/cmmb/cmmb_slotinfo.h"
 #include <cstdlib>
 #include "dect2/dsp/resampler.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <complex>
@@ -259,6 +261,67 @@ int main() {
             CHECK(mean > 0.5f, "%s: the llr magnitudes are too small (%g)", mod == Modulation::Bpsk ? "BPSK" :
                   mod == Modulation::Qpsk ? "QPSK" : "16QAM", mean);
         }
+    }
+
+    // ---- the soft demapper against the max-log rule as it is written: the nearest point with a 0 and the nearest one with a 1, out of all of them
+    for (Modulation mod : {Modulation::Bpsk, Modulation::Qpsk, Modulation::Qam16}) {
+        const int bits = bitsPerSymbol(mod), points = constellationSize(mod);
+        const QamPoint* c = constellation(mod);
+        const auto reference = [&](cf32 y, int b) {
+            double d[2] = {1e300, 1e300};
+            for (int k = 0; k < points; k++) {
+                const double dr = (double)y.real() - c[k].re, di = (double)y.imag() - c[k].im;
+                d[(k >> b) & 1] = std::min(d[(k >> b) & 1], dr * dr + di * di);
+            }
+            return d[1] - d[0];
+        };
+        Rng rng;
+        const int n = 3001;
+        std::vector<cf32> y((size_t)n);
+        std::vector<float> llr((size_t)(n * bits));
+        double worst = 0;
+        for (float gain : {1e-6f, 1e-3f, 1.f, 37.f, 1e3f})
+            for (float size : {0.1f, 1.5f, 40.f}) {
+                for (auto& v : y) { const float re = rng.norm(), im = rng.norm(); v = cf32(size * re, size * im); }
+                demodulate(mod, y.data(), (size_t)n, 1.f / gain, llr.data());
+                for (int s = 0; s < n; s++)
+                    for (int b = 0; b < bits; b++) {
+                        const double want = reference(y[(size_t)s], b), got = (double)llr[(size_t)(s * bits + b)] / gain;
+                        // relative to the soft bit, but not finer than a float tells the carrier itself
+                        worst = std::max(worst, std::fabs(got - want) / std::max(std::fabs(want), 0.01 * (1.0 + (double)std::abs(y[(size_t)s]))));
+                    }
+            }
+        CHECK(worst < 1e-4, "%d points: the soft bits are off by %.3g", points, worst);
+
+        // what is not a carrier gives soft bits of 0, and a very strong one finite ones; its neighbours are not touched
+        const float nan = std::nanf(""), inf = HUGE_VALF;
+        const std::vector<cf32> bad = {{nan, 0.3f}, {0.3f, nan}, {nan, nan}, {inf, 0.3f}, {0.3f, -inf}, {inf, -inf}, {nan, inf}, {1e16f, 0.f}, {-3e38f, 3e38f}, {0.f, 2e19f}};
+        const std::vector<cf32> strong = {{1e14f, -1e14f}, {-9e14f, 0.f}, {0.f, 0.f}, {1e-40f, -1e-40f}};
+        for (float nv : {1.f, 1e-12f, 1e-30f, 0.f, inf}) {
+            std::vector<cf32> in;
+            for (cf32 v : bad) { in.push_back(v); in.push_back(cf32(0.5f, -0.2f)); }
+            for (cf32 v : strong) in.push_back(v);
+            std::vector<float> o(in.size() * (size_t)bits, nan), one((size_t)bits);
+            demodulate(mod, in.data(), in.size(), nv, o.data());
+            demodulate(mod, &in[1], 1, nv, one.data());
+            for (size_t i = 0; i < o.size(); i++) CHECK(std::isfinite(o[i]), "%d points: the soft bit %zu is not finite (noise %g)", points, i, (double)nv);
+            for (size_t i = 0; i < bad.size(); i++)
+                for (size_t b = 0; b < (size_t)bits; b++) {
+                    CHECK(o[2 * i * (size_t)bits + b] == 0.f, "%d points: the bad carrier %zu gives %g", points, i, (double)o[2 * i * (size_t)bits + b]);
+                    CHECK(o[(2 * i + 1) * (size_t)bits + b] == one[b], "%d points: the neighbour of the bad carrier %zu changed", points, i);
+                }
+        }
+    }
+
+    // ---- the list of the data carriers (5.5.3) against the test of every carrier
+    {
+        std::vector<char> continuous((size_t)g.validCarriers, 0);
+        for (int p : continuousPilotPositions()) continuous[(size_t)p] = 1;
+        int p = 0, wrong = 0;
+        for (int s = 0; s < g.symbols; s++)
+            for (int i = 0; i < g.validCarriers; i++)
+                if (!continuous[(size_t)i] && !isScatteredPilot(s, i)) wrong += dataCarriers().at(p++) != (size_t)(s * g.validCarriers + i);
+        CHECK(p == g.dataPerSlot && wrong == 0, "%d data carriers, %d of them in the wrong place", p, wrong);
     }
 
     // ---- the slot and the beacon

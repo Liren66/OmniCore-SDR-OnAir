@@ -182,7 +182,6 @@ struct ChainState {
     double pendingSecs = 0;
 
     // the working buffers of pushSlot
-    std::vector<char> isContinuous;
     std::vector<cf32> symBuf;
     std::vector<float> llrBuf, deintBuf, probeDeintBuf;
 
@@ -235,9 +234,6 @@ void ChainState::start(const TxConfig& c, int w) {
                 if (order[i] >= first) pos[(size_t)(order[i] - first)] = (uint16_t)i;
     }
     workers = dect2::fecWorkers(std::max(0, w));
-    const Geometry& g = geometry();
-    isContinuous.assign((size_t)g.validCarriers, 0);
-    for (int p : continuousPilotPositions()) isContinuous[(size_t)p] = 1;
     inlineDecHalf = std::make_unique<LdpcDecoder>(LdpcRate::Half);
     for (int i = 0; i < workers; i++) threads.emplace_back(dect2::namedThread("onair-cmmb-w", [this] { workerLoop(); }));
 }
@@ -875,7 +871,7 @@ void ChainState::buildSoftLlr(Modulation mod, bool applyLegacyHyp, std::vector<f
 
     const int modBps = bitsPerSymbol(mod);
     llrBuf.resize((size_t)g.payloadCarriers * (size_t)modBps);
-    demodulate(mod, symBuf.data(), (size_t)g.payloadCarriers, noiseVar, llrBuf.data());
+    { DECT2_STAGE("cmmb.demap"); demodulate(mod, symBuf.data(), (size_t)g.payloadCarriers, noiseVar, llrBuf.data()); }
     if (applyLegacyHyp && inv) {
         for (size_t i = 0; i < llrBuf.size(); i++) llrBuf[i] = -llrBuf[i];
     }
@@ -970,16 +966,18 @@ void ChainState::pushSlot(const cf32* carriers, size_t count) {
     if (std::abs(gain) < 1e-12f) return;            // no signal at all
 
     symBuf.resize((size_t)g.payloadCarriers);
-    int p = 0;
-    for (int n = 0; n < g.symbols && p < g.payloadCarriers; n++) {
-        const cf32* c = carriers + (size_t)n * (size_t)g.validCarriers;
-        for (int i = 0; i < g.validCarriers && p < g.payloadCarriers; i++) {
-            if (isContinuous[(size_t)i]) continue;
-            if (isScatteredPilot(n, i)) continue;
-            symBuf[(size_t)p++] = c[i];
+    {
+        DECT2_STAGE("cmmb.pick");
+        const DataCarriers& data = dataCarriers();
+        cf32* o = symBuf.data();
+        for (int n = 0, left = g.payloadCarriers; left > 0; n++) {
+            const cf32* c = carriers + (size_t)n * (size_t)g.validCarriers;
+            const uint16_t* pos = data.pos[n & 1].data();
+            const int k = std::min(left, g.dataCarriers);
+            for (int i = 0; i < k; i++) o[i] = c[pos[i]];
+            o += k; left -= k;
         }
     }
-    if (p < g.payloadCarriers) return;
     static const bool dumpP = std::getenv("CMMB_DUMPP") != nullptr;
     if (dumpP) {
         static int done = 0;
