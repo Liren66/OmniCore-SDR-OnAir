@@ -430,6 +430,7 @@ void Channel::init(double inRate, double mixerHz, bool dynamic) {
 void Channel::reset() {
     filt_.reset(); est_.reset(); fsk_.reset(); def_.reset(); rtty_.reset();
     t_ = 0; nextEst_ = 0.5; mode = 0; snrDb = -99; rttyTones[0] = rttyTones[1] = 0;
+    past_.clear(); readAgain_ = false;
 }
 // SNR in 3 kHz from the averaged spectrum: the power above the floor between lo and hi against the floor. With a Hann window the
 // signal sums to N A^2 sum(w^2) over the bins and the noise is sigma^2 sum(w^2) in each, so A^2 / sigma^2 = sum(P - floor) / (N floor),
@@ -453,6 +454,8 @@ double Channel::toneSpacing() const {
     const double* f = fsk_.tones();
     return (f[3] - f[0]) / 3.0;
 }
+constexpr double kNewSignalHz = 15;   // tones that moved further than this are another signal, not the drift of this one
+constexpr double kPastSec = 12;       // the longest frame (128 bytes) takes 10.4 s
 void Channel::updateTones() {
     const double maxHz = 0.40 * filt_.outRate();
     double f[4]; float d[4];
@@ -461,9 +464,22 @@ void Channel::updateTones() {
     for (int i = 0; n4 == 4 && i < 3; i++) worst = std::max(worst, std::fabs(f[i + 1] - f[i] - meanGap));
     if (n4 == 4 && worst < 0.25 * meanGap) {   // four tones evenly spaced (the RTTY pair with two noise peaks is not)
         // a fresh set only when it moved: retuning the correlators costs one symbol
-        bool moved = !fsk_.hasTones();
-        for (int i = 0; i < 4 && !moved; i++) if (std::fabs(f[i] - fsk_.tones()[i]) > 0.25 * est_.binHz() + 1.5) moved = true;
-        if (moved) fsk_.setTones(f);
+        double most = 0, again = 0;
+        for (int i = 0; i < 4; i++) {
+            most = std::max(most, fsk_.hasTones() ? std::fabs(f[i] - fsk_.tones()[i]) : 1e9);
+            again = std::max(again, std::fabs(f[i] - newTones_[i]));
+            newTones_[i] = f[i];
+        }
+        if (most <= kNewSignalHz) {
+            if (most > 0.25 * est_.binHz() + 1.5) fsk_.setTones(f);
+        } else if (again < kNewSignalHz) {
+            // Another frequency, seen twice: a balloon that sends one short frame now and then has sent most or all of it by now. The
+            // kept samples are read again with the right tones, or the first frame after every retune and drift would be lost.
+            fsk_.reset();
+            fsk_.setTones(f);
+            def_.reset();
+            readAgain_ = true;
+        }
     }
     double g[2];
     if (est_.peaks(2, 80, maxHz, g, d) == 2 && g[1] - g[0] < 1300) {
@@ -478,7 +494,12 @@ void Channel::feed(const cf32* x, size_t n, const Tables& t, double dialHz, std:
     t_ += (double)y_.size() / filt_.outRate();
     if (t_ >= nextEst_ && est_.primed()) { nextEst_ = t_ + 0.5; updateTones(); }
     const size_t first = out.size();
-    fsk_.process(y_.data(), y_.size(), [&](int s, const float* e) { def_.push(s, e, t, 100, out); });
+    const auto symbol = [&](int s, const float* e) { def_.push(s, e, t, 100, out); };
+    past_.insert(past_.end(), y_.begin(), y_.end());
+    if (readAgain_) { readAgain_ = false; fsk_.process(past_.data(), past_.size(), symbol); }
+    else fsk_.process(y_.data(), y_.size(), symbol);
+    const size_t keep = (size_t)(kPastSec * filt_.outRate());
+    if (past_.size() > 2 * keep) past_.erase(past_.begin(), past_.end() - (ptrdiff_t)keep);
     for (size_t i = first; i < out.size(); i++) {
         const double* f = fsk_.tones();
         out[i].offsetHz = filt_.mixer() - dialHz + (f[0] + f[3]) / 2;

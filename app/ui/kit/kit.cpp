@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "../table_widths.h"
 #include "kit.h"
 #include "anim.h"
 #include <string>
@@ -227,7 +228,7 @@ bool beginTable(const char* id, int columns, const char* const* headers) {
     if (open && headers) {
         for (int i = 0; i < columns; i++) ImGui::TableSetupColumn(headers[i]);
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
     }
     return open;
 }

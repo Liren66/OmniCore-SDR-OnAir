@@ -351,7 +351,7 @@ void mailList(Folder f) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Date (UTC)")); ImGui::TableSetupColumn(f == Folder::Inbox ? tr("From") : tr("To"));
         ImGui::TableSetupColumn(tr("Subject"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Size"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const MailEntry& e : d.list) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -477,7 +477,7 @@ void gateways(int ctx) {
     if (ImGui::BeginTable("##wlgw", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Gateway")); ImGui::TableSetupColumn(tr("Link")); ImGui::TableSetupColumn(tr("MHz / host"));
         ImGui::TableSetupColumn(tr("Via")); ImGui::TableSetupColumn(tr("Note"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < d.gws.size(); i++) {
             const Gateway& g = d.gws[i];
             ImGui::TableNextRow();
@@ -633,7 +633,7 @@ void modems() {
     if (ImGui::BeginTable("##wlmod", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Host : command / data port"));
         ImGui::TableSetupColumn(tr("BW"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < d.modems.size(); i++) {
             const ModemProfile& m = d.modems[i];
             ImGui::TableNextRow();

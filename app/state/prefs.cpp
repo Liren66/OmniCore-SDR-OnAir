@@ -624,6 +624,11 @@ void savePrefs(const App& a) {
     }
     d.setS("devName", a.devIdx >= 2 && a.devIdx < (int)a.devices.size() ? a.devices[a.devIdx].name : std::string());   // the radio of this receiver, found again at the next start
     saveModeAndGains(d, a);
+    if (!a.gainTrack.key.empty()) {   // the radio's own gain; right after another radio was chosen the live gains are not yet that one's
+        const bool live = a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && radioKeyOf(a.devices[(size_t)a.devIdx]) == a.gainTrack.key;
+        d.setS(("radioGain." + a.gainTrack.key).c_str(), radiogain::encode(live ? radiogain::Gains{a.tune.lnaDb, a.tune.vgaDb, a.tune.gainDb, a.tune.ampOn, a.agcOn} : a.gainTrack.seen));
+        d.setS("gainRadio", a.gainTrack.key);
+    }
     saveKeys(d, a, false);
     saveSpectrumRanges(d, a);
     if (a.rxId > 1) { d.flush(); return; }   // a further receiver keeps only its own radio, mode, frequency and gains: everything else is shared and written by RX 1

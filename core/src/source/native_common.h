@@ -4,6 +4,8 @@
 // Shared parts of the native radio drivers (source_rtlsdr.cpp, source_airspy.cpp, source_sdrplay.cpp, ...): loading a radio's own library at run time and the
 // base class every native source builds on.
 #pragma once
+#include "dect2/common/win_library.h"
+#include "dect2/audio/bursty_input.h"
 #include "dect2/common/verbose_log.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/platform.h"
@@ -136,8 +138,8 @@ private:
 #ifdef _WIN32
         // a full path: the libraries it needs in turn are looked for in its own folder first as well
         const bool full = n.find('\\') != std::string::npos || n.find('/') != std::string::npos;
-        h = full ? (void*)LoadLibraryExA(n.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) : (void*)LoadLibraryA(n.c_str());
-        if (!h && full && GetFileAttributesA(n.c_str()) != INVALID_FILE_ATTRIBUTES) {   // the file is there but does not load: a library it needs is missing, or it was blocked
+        h = (void*)loadLibraryU8(n);
+        if (!h && full && GetFileAttributesW(u8file(n).c_str()) != INVALID_FILE_ATTRIBUTES) {   // the file is there but does not load: a library it needs is missing, or it was blocked
             fprintf(stderr, "radio library %s is there but does not load (Windows error %lu)\n", n.c_str(), (unsigned long)GetLastError());
             fflush(stderr);
         }
@@ -425,6 +427,9 @@ inline std::string usbErrorText(int code, bool windows = kOnWindows) {
 
 // ------------------------------------------------------------------ the common part of every native source
 
+// tcpConnect() gave up after its whole wait (tcp_client.h): the address is wrong or the radio is off, and asking again waits as long again
+inline bool connectTimedOut(const std::string& e) { return e.find("no answer from ") != std::string::npos && e.find(" s (wrong address") != std::string::npos; }
+
 // An open that failed for a reason that may pass by itself (the radio was just closed by us or another program, a libusb handle is still
 // closing, a USB hiccup): worth trying again. Drivers can say so themselves through openFailure_; otherwise their message decides.
 inline bool openErrorLooksTransient(const std::string& e) {
@@ -477,6 +482,7 @@ public:
             std::this_thread::sleep_for(std::chrono::milliseconds(kOpenRetryMs));
         }
         open_ = true;
+        pace_ = overNetwork() ? std::make_unique<NetPace>() : nullptr;
         startStream();
         return waitForStreamStart(err);
     }
@@ -485,6 +491,7 @@ public:
         std::lock_guard<std::mutex> lk(devMu_);
         closeDevice();
         open_ = false;
+        pace_.reset();
     }
     bool retune(const TuneSettings& s, std::string& err) override {
         std::lock_guard<std::mutex> lk(cfg_);
@@ -512,12 +519,18 @@ public:
     static constexpr int kOpenRetries = 3;
     static constexpr int kOpenRetryMs = 500;
     static constexpr int kReconnectMs = 1000;
+    // A radio that opens but whose stream dies within kShortLifeSec, again and again: its next open waits 1, 2, 4 ... 30 s. Every open sets the
+    // radio up anew, and at two opens a second the relays of a Perseus clicked without end (#746). The first two are tried at once.
+    static constexpr double kShortLifeSec = 3.0;
+    static constexpr int reopenDelayMs(int shortLives) { return shortLives <= 2 ? 0 : shortLives >= 8 ? 30000 : 1000 << (shortLives - 3); }
 
 protected:
     virtual bool openDevice(const TuneSettings& s, std::string& err) = 0;   // open and configure()
     virtual bool configure(const TuneSettings& s, std::string& err, bool live) = 0;
     virtual void closeDevice() = 0;          // must be safe to call twice, and after a failed openDevice()
     virtual void streamLoop() = 0;            // runs until run_ is false (or the stream fails: then the radio is opened again)
+    // the samples come from a server over the network, in lumps when the link stutters: the sound then queues as much as the link needs (NetPace)
+    virtual bool overNetwork() const { return false; }
     virtual void interrupt() {}              // makes a blocking read in streamLoop() return
     // Called by stop() without devMu_, while the stream thread may be inside openDevice() reopening a lost radio: makes a blocking wait
     // in there (a network server's greeting) return at once. Must be thread-safe against openDevice()/closeDevice(); see openCancelled().
@@ -533,6 +546,7 @@ protected:
     virtual bool resumeAfterConfigureFailure() const { return false; }
     // whether a failed openDevice() is worth trying again (start() only; after an unplug every attempt is)
     virtual bool openRetryable(const std::string& err) const {
+        if (connectTimedOut(err)) return false;   // the wait was long enough: three more of them froze the program for a minute (#1036)
         if (openFailure_ == OpenFailure::Retry) return true;
         if (openFailure_ == OpenFailure::Final) return false;
         return openErrorLooksTransient(err);
@@ -555,7 +569,12 @@ protected:
         { std::lock_guard<std::mutex> lk(devMu_); interrupt(); }
         th_.join();
     }
-    void push(const cf32* p, size_t n) { raiseCallbackThreadOnce(); if (ring_ && n) ring_->write(p, n); }
+    void push(const cf32* p, size_t n) {
+        raiseCallbackThreadOnce();
+        if (!ring_ || !n) return;
+        if (pace_) pace_->add(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), n, rate_);
+        ring_->write(p, n);
+    }
     // reports a rate below what the channel needs (the receiver may still work for narrower channels)
     void checkRate(double want, std::string& err) {
         if (rate_ < want * 0.97) {
@@ -565,6 +584,7 @@ protected:
         }
     }
 
+    std::unique_ptr<NetPace> pace_;   // overNetwork(): from start() to stop(), used by the stream thread
     IqRing* ring_ = nullptr;
     std::atomic<bool> run_{false};
     std::thread th_;
@@ -579,12 +599,21 @@ private:
     // The stream thread. When streamLoop() returns while nobody asked it to stop, the radio is gone (unplugged, or its stream died): it is
     // closed, and opened again every second with the settings in use until it is back; then the samples go on into the same ring.
     void streamThread() {
+        int shortLives = 0;
         while (run_) {
-            if (open_) streamLoop();
+            if (open_) {
+                const auto t0 = std::chrono::steady_clock::now();
+                streamLoop();
+                shortLives = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < kShortLifeSec ? shortLives + 1 : 0;
+            }
             if (!run_ || waitStop(std::chrono::milliseconds(100))) return;   // a stop that was already on its way is not a loss
             if (open_) {
                 dect2::diagLog("radio lost: the stream ended (unplugged?); trying to open it again every second");
                 if (!closeWhileRunning()) return;
+            }
+            if (const int ms = reopenDelayMs(shortLives); ms > 0) {
+                dect2::diagLog("the radio opens but its stream ends at once (%d times in a row): the next try is in %d s", shortLives, ms / 1000);
+                if (waitStop(std::chrono::milliseconds(ms))) return;
             }
             while (!reopen()) if (waitStop(std::chrono::milliseconds(kReconnectMs))) return;
             dect2::diagLog("radio reconnected");
@@ -826,7 +855,10 @@ const char* hpsdr2BoardName(int board);
 std::string hpsdr2Detail(const Hpsdr2Info& i);
 std::vector<unsigned char> hpsdr2GeneralPacket(uint32_t seq);   // the port fields left at the radio's defaults
 std::vector<unsigned char> hpsdr2DdcSpecificPacket(uint32_t seq, int adcs, unsigned ddcMask, int rateKhz);
-std::vector<unsigned char> hpsdr2HighPriorityPacket(uint32_t seq, bool run, double ddc0Hz, int attenuationDb);
+std::vector<unsigned char> hpsdr2HighPriorityPacket(uint32_t seq, bool run, double ddc0Hz, int attenuationDb, uint32_t alex0 = 0);
+// The relays of the radio's filter board ("Alex 0", 32 bits) for receiving loHz..hiHz on antenna socket 1 to 3: the antenna, and the receive filter
+// that lets the whole range through (the bypass when none does, or when autoFilter is off). Never the transmit relay (bit 27).
+uint32_t hpsdr2AlexWord(int board, double loHz, double hiHz, int antenna, bool autoFilter);
 uint32_t hpsdr2PhaseWord(double hz);
 bool hpsdr2ParseIq(const unsigned char* b, size_t n, uint32_t& seq, std::vector<cf32>& out);
 bool hpsdr2ParseStatus(const unsigned char* b, size_t n, bool& ptt, int& adcOverload);

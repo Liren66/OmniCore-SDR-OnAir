@@ -305,7 +305,7 @@ void modeList(const SystemState& st, DvbSystem system) {
     ImGui::TableSetupColumn(satellite ? tr("Max Mbit/s") : "Mbit/s");
     ImGui::TableSetupColumn(tr("C/N dB"));
     ImGui::TableSetupColumn(tr("Margin dB"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clipper;
     clipper.Begin((int)st.list.size());
     while (clipper.Step())

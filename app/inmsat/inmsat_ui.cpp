@@ -191,7 +191,7 @@ void carriersView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("Eb/N0");
     ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     std::vector<dect2::inmsat::CarrierRow> rows = t.carriers;
     std::sort(rows.begin(), rows.end(), [](const dect2::inmsat::CarrierRow& x, const dect2::inmsat::CarrierRow& y) { return x.offsetHz < y.offsetHz; });
@@ -232,7 +232,7 @@ void messagesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Aircraft / area")); ImGui::TableSetupColumn(tr("Label")); ImGui::TableSetupColumn(tr("Rate"));
     ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (size_t i = t.messages.size(); i-- > 0;) {
         const auto& m = t.messages[i];
@@ -459,7 +459,7 @@ void aircraftTable(App& a) {
     ImGui::TableSetupColumn(tr("Source"), ImGuiTableColumnFlags_NoSort, 0, 8);
     ImGui::TableSetupColumn(tr("Heard on"), ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthStretch, 0, 9);
     ImGui::TableSetupColumn(tr("Msgs"), ImGuiTableColumnFlags_PreferSortDescending, 0, 10);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     dect2::inmsat::PlaneSort key = dect2::inmsat::PlaneSort::Age; bool desc = false;
     if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs(); sp && sp->SpecsCount > 0) {
         const int id = (int)sp->Specs[0].ColumnUserID;
@@ -554,7 +554,7 @@ void voiceView(App& a) {
         ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn("GES");
         ImGui::TableSetupColumn("Eb/N0"); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Mute"));
         ImGui::TableSetupColumn(tr("Solo")); ImGui::TableSetupColumn(tr("Recording"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& v : t.voice) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.4f MHz", v.freqHz / 1e6);
@@ -578,7 +578,7 @@ void voiceView(App& a) {
         if (ImGui::BeginTable("##inmvh", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0, 140 * gUi))) {
             ImGui::TableSetupColumn(tr("Start")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn("GES");
             ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Bit errors")); ImGui::TableSetupColumn(tr("File"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (auto it = t.callHistory.rbegin(); it != t.callHistory.rend(); ++it) {
                 ImGui::TableNextRow();
                 char tm[32] = "";

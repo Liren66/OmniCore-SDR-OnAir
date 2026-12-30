@@ -44,6 +44,8 @@ public:
     // the session changed its display since the last settled(): what the graphics context holds may be gone
     bool moved() const { std::lock_guard<std::mutex> lk(mu_); return moved_; }
     void settled() { std::lock_guard<std::mutex> lk(mu_); moved_ = false; }
+    // the graphics layer could not get a working context yet: still nothing may be drawn
+    void unsettled() { std::lock_guard<std::mutex> lk(mu_); moved_ = true; }
 
 private:
     mutable std::mutex mu_;

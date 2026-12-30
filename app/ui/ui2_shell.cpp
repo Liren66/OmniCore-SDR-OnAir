@@ -185,6 +185,7 @@ static void sideModesBody(App& a) {
         ImGui::PushID(m->name);
         if (ImGui::Selectable(tr(m->name), modeSelected(a, *m))) selectMode(a, m->family, m->subId);
         if (ImGui::IsItemHovered() && m->blurb) ImGui::SetTooltip("%s%s%s", favs.count(n) ? tr("Favourite") : "", favs.count(n) ? ". " : "", tr(m->blurb));
+        modeKeyMenu(a, *m, ImGui::IsItemHovered());
         ImGui::PopID();
     }
     if (!shown) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("The modes you star or pick appear here.")); ImGui::PopTextWrapPos(); }
@@ -567,7 +568,7 @@ static void viewMenu(App& a) {
                 a.splitSide = a.splitRight = a.splitBottom = a.splitStage = 0; a.stageOn = true;
                 specWaterfallSplit() = 0.5f; generalLayoutReset(); uniLayoutReset(a); savePrefs(a); }   // also the spectrum / waterfall bar, so a waterfall squeezed away comes back
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Forgets the saved window positions of every mode and the sizes of the panels"));
-            if (ImGui::MenuItem(tr("Reset spectrum"))) resetSpectrum(a);
+            if (ImGui::MenuItem(tr("Reset spectrum"), inputmap::shortcut(inputmap::Action::SpecReset).c_str())) resetSpectrum(a);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Put the panels back to their automatic sizes (drag the bars between panels to resize them)"));
             ImGui::EndMenu();
         }

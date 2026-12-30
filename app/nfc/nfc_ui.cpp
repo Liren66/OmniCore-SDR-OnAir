@@ -47,7 +47,7 @@ void tab(App& a) {
             ImGui::TableSetupColumn("SAK");
             ImGui::TableSetupColumn("ATS");
             ImGui::TableSetupColumn(tr("Seen"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const dect2::NfcTag& tag : t.tags) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(tag.uid.empty() ? "-" : tag.uid.c_str());
@@ -83,7 +83,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("Proto"), ImGuiTableColumnFlags_WidthFixed, 64 * gUi);
         ImGui::TableSetupColumn(tr("Bytes"));
         ImGui::TableSetupColumn(tr("Decoded"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.log.rbegin(); it != t.log.rend(); ++it) {
             const dect2::NfcLogEntry& e = *it;
             ImGui::TableNextRow();

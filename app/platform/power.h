@@ -16,6 +16,7 @@ bool windowOccluded(GLFWwindow* window);  // macOS: no part of the window can be
 bool sessionAway();                       // Windows: the input desktop is unreachable (Remote Desktop disconnected, screen locked): drawing then crashes some GL drivers (#783); false elsewhere
 bool displayMoved();                      // Windows: the session went to another display (Remote Desktop) since displaySettled(): no graphics call until Backend::recover() ran
 void displaySettled();
+void displayUnsettled();                  // ... it could not get a working context: displayMoved() stays true and it tries again
 void setReceiving(bool on);               // macOS: while a receiver runs the app is kept out of App Nap (the radio's timers stay on time)
 
 struct ThreadCpu { std::string name; float pct = 0; };   // pct: percent of one core

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Talkgroup activity (airtime ranking, 50-minute timeline, busiest talkgroup) for P25, NXDN and TETRA, as DMR already has. docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "d40_ui.h"
 #include "../ui/typography.h"
 #include "../smart5/smart5_ui.h"
@@ -45,7 +46,7 @@ void draw(Panel& P, const char* id, const std::vector<TgCall>& calls, bool showR
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The talkgroup with the most airtime in the last 2 minutes. It only changes when another one is clearly busier for a while."));
     if (ImGui::BeginTable("##tgact", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Airtime s")); ImGui::TableSetupColumn(tr("Radios")); ImGui::TableSetupColumn(tr("Last 50 min"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < rows.size() && i < 8; i++) {
             const auto& r = rows[i];
             ImGui::TableNextRow(); ImGui::TableNextColumn(); if (gAliasRows) ImGui::Text("%u %s", r.tg, tgText(r.tg).c_str()); else ImGui::Text("%u", r.tg);

@@ -9,6 +9,7 @@
 //
 // SynthConfig (makeDpmrSynth): snrDb (carrier to noise in 6.25 kHz), cfoHz.
 #pragma once
+#include "dect2/dpmr/dpmr_proto.h"
 #include "dect2/engine/mode_synth.h"
 #include <cstdint>
 #include <memory>
@@ -21,6 +22,7 @@ struct DpmrGenTx {
     enum Kind { Voice, Status, Message, Packet } kind = Voice;
     uint32_t own = 1001, called = 200;
     int callType = 1, cc = 7, status = 0;
+    dpmr::Form form = dpmr::kFormEtsi;   // as published; the old form is for the tests
     bool emergency = false;
     std::string text;
     double durSec = 2;

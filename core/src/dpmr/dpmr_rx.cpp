@@ -10,6 +10,7 @@
 #include "dect2/results/results_io.h"
 #include "dect2/dpmr/dpmr_tel.h"
 #include "dect2/dpmr/dpmr_proto.h"
+#include "dect2/dpmr/dpmr_slow.h"
 #include "dect2/nxdn/nxdn_ambe.h"
 #include <algorithm>
 #include <atomic>
@@ -129,7 +130,10 @@ struct DpmrReceiver::Impl : voice::CallAudio {
     void symsAt(int64_t first, int n, float* v) const { for (int k = 0; k < n; k++) v[k] = at(first + (int64_t)k * kSps); }
 
     enum Mode { Search, Header, Sync, Frame, EndWait } mode = Search;
-    enum SyncT { S1, S2, S3, S4 };
+    enum SyncT { S1, S2, S3, S4, S2Etsi };
+    // The coding of the transmission on air (dpmr::Form); -1 until a header or a CCH has shown it. The syncs FS1 and FS4 are the same in both.
+    int form = -1;
+    int formTry = dpmr::kFormOld;   // while it is unknown: the one the last FS2 or colour code looked like
     int64_t candN = -1; float candR = 0; int candT = 0;
     int64_t mark = 0;            // Header / EndWait: the last sync symbol; Frame: the frame's first symbol; Sync: the expected frame start
     bool packetHdr = false, fromSearch = false, fly = false;
@@ -151,26 +155,29 @@ struct DpmrReceiver::Impl : voice::CallAudio {
     }
 
     void search(int64_t last) {
-        static const int* pats[4] = {dpmr::kFs1, dpmr::kFs2, dpmr::kFs3, dpmr::kFs4};
+        // The standard's FS3 is not searched for: twelve symbols alone are weak, and its end frame names nobody. It is found where a frame is due.
+        static const int* pats[5] = {dpmr::kFs1, dpmr::kFs2, dpmr::kFs3, dpmr::kFs4, dpmr::kFs2Etsi};
+        const auto isS2 = [](int t) { return t == S2 || t == S2Etsi; };
         float v[dpmr::kFsLong];
-        for (int t0 = 0; t0 < 3; t0++) {   // FS4 is FS1 upside down: which one it is follows from the polarity last seen
-            const int n = t0 == S2 ? dpmr::kFsShort : dpmr::kFsLong;
+        for (int t0 : {S1, S2, S3, S2Etsi}) {   // FS4 is FS1 upside down: which one it is follows from the polarity last seen
+            const int n = isS2(t0) ? dpmr::kFsShort : dpmr::kFsLong;
             const int64_t first = last - (int64_t)(n - 1) * kSps;
             symsAt(first, n, v);
             float r = pearson(v, pats[t0], n);
             int t = t0;
             if (t0 == S1 && r * pol < 0) { t = S4; r = -r; }
-            const float thr = t == S2 ? 0.9f : 0.85f;
+            const float thr = isS2(t) ? 0.9f : 0.85f;
             if (std::fabs(r) > thr && std::fabs(r) > candR) {
                 double gg, dd;
                 lsFit(v, pats[t], n, gg, dd);
-                if (levelOk(gg) && symsMatch(v, pats[t], n, gg, dd, t == S2 ? 0 : 1)) { candN = last; candR = std::fabs(r); candT = t; }
+                if (levelOk(gg) && symsMatch(v, pats[t], n, gg, dd, isS2(t) ? 0 : 1)) { candN = last; candR = std::fabs(r); candT = t; }
             }
         }
         if (candN < 0 || last - candN <= kSps / 2) return;
         const int64_t e = candN; const int t = candT;
         candN = -1; candR = 0;
-        const int n = t == S2 ? dpmr::kFsShort : dpmr::kFsLong;
+        const int n = isS2(t) ? dpmr::kFsShort : dpmr::kFsLong;
+        form = t == S1 || t == S4 ? -1 : t == S2Etsi ? dpmr::kFormEtsi : dpmr::kFormOld;
         fitSync(e - (int64_t)(n - 1) * kSps, pats[t], n);
         fly = false; miss = 0; bad = 0;
         if (t == S1 || t == S4) { tel.fs1 += t == S1; tel.fs4 += t == S4; packetHdr = t == S4; mark = e; mode = Header; }
@@ -205,20 +212,35 @@ struct DpmrReceiver::Impl : voice::CallAudio {
             const int W = kSps / 4;
             if (last < mark + 23 * kSps + W) break;
             float v[dpmr::kFsLong];
-            int ccs[dpmr::kCcSym];
             const bool even = frameIdx % 2 == 0;
             const bool haveCc = tel.cc >= 0;
-            if (haveCc) dpmr::ccSymbols(tel.cc, ccs);
-            const int* p2 = even ? dpmr::kFs2 : haveCc ? ccs : nullptr;
             const float pol = g > 0 ? 1.f : -1.f;
-            float b2 = -2, b3 = -2; int64_t n2 = mark, n3 = mark;
-            for (int64_t s = mark - W; s <= mark + W; s++) {
-                if (p2) { symsAt(s, 12, v); const float r = pearson(v, p2, 12) * pol; if (r > b2) { b2 = r; n2 = s; } }
-                symsAt(s, 24, v); const float r3 = pearson(v, dpmr::kFs3, 24) * pol; if (r3 > b3) { b3 = r3; n3 = s; }
+            const bool startKnown = even || haveCc;                    // else a colour code frame before the colour code is known
+            float b2 = -2; int64_t n2 = mark; int p2[dpmr::kFsShort] = {};
+            float b3 = -2; int64_t n3 = mark; const int* p3 = dpmr::kFs3;
+            for (int f : {dpmr::kFormOld, dpmr::kFormEtsi}) {
+                if (form >= 0 && f != form) continue;
+                const bool etsi = f == dpmr::kFormEtsi;
+                int start[dpmr::kFsShort];
+                if (even) std::copy_n(etsi ? dpmr::kFs2Etsi : dpmr::kFs2, dpmr::kFsShort, start);
+                else if (haveCc) dpmr::ccSymbols(tel.cc, start, (dpmr::Form)f);
+                const int* end = etsi ? dpmr::kFs3Etsi : dpmr::kFs3;
+                const int nEnd = etsi ? dpmr::kFsShort : dpmr::kFsLong;
+                for (int64_t s = mark - W; s <= mark + W; s++) {
+                    if (startKnown) { symsAt(s, 12, v); const float r = pearson(v, start, 12) * pol; if (r > b2) { b2 = r; n2 = s; formTry = f; std::copy_n(start, 12, p2); } }
+                    symsAt(s, nEnd, v);
+                    const float r3 = pearson(v, end, nEnd) * pol;
+                    if (r3 > (etsi ? 0.85f : 0.75f) && r3 > b3) { b3 = r3; n3 = s; p3 = end; }   // half the length: a higher bar
+                }
             }
-            if (b3 > 0.75f && b3 >= b2) { tel.fs3++; fitSync(n3, dpmr::kFs3, 24); mark = n3 + 23 * kSps; mode = EndWait; break; }
-            if (p2 && b2 > 0.6f) { if (even) tel.fs2++; fitSync(n2, p2, 12); mark = n2; fly = false; miss = 0; mode = Frame; break; }
-            if (!p2) { fly = false; mode = Frame; break; }             // a colour code frame before the colour code is known
+            if (b3 > 0 && b3 >= b2) {
+                const bool etsi = p3 == dpmr::kFs3Etsi;
+                const int n = etsi ? dpmr::kFsShort : dpmr::kFsLong;
+                form = etsi ? dpmr::kFormEtsi : dpmr::kFormOld;
+                tel.fs3++; fitSync(n3, p3, n); mark = n3 + (int64_t)(n - 1) * kSps; mode = EndWait; break;
+            }
+            if (startKnown && b2 > 0.6f) { if (even) tel.fs2++; fitSync(n2, p2, 12); mark = n2; fly = false; miss = 0; mode = Frame; break; }
+            if (!startKnown) { fly = false; mode = Frame; break; }
             if (++miss <= 2) { fly = true; mode = Frame; break; }      // flywheel over a damaged sync
             lost(); mode = Search;
             break;
@@ -231,6 +253,8 @@ struct DpmrReceiver::Impl : voice::CallAudio {
     double berErr = 0, berBits = 0, snrAvg = 0;
     uint32_t callBer = 0, callBits = 0;
     int idHalves[4] = {-1, -1, -1, -1};
+    bool statusDue = false; DpmrCall status;   // the standard: a status header seen, its code comes in the end frame
+    int sdFrame = 0;                           // the standard's type 2 data: frames since the header
     bool sdOn = false; DpmrCall sd; int sdBlocks = 0; std::vector<int> sdRaw; bool sdBinary = false;
     std::unique_ptr<NxdnAmbe> ambe;
 
@@ -280,17 +304,22 @@ struct DpmrReceiver::Impl : voice::CallAudio {
         }
     }
     // a block of Hamming words, soft decision (about 1.5 dB over the hard decoder)
-    int blockAt(int64_t first, int nSym, int nWords, uint8_t* info) {
+    int blockAt(int64_t first, int nSym, int nWords, uint8_t* info, dpmr::Form f, int pnFrom = 0) {
         float soft[288];
         softAt(first, nSym, soft);
-        return dpmr::blockDecodeSoft(soft, nWords, info);
+        return dpmr::blockDecodeSoft(soft, nWords, info, f, pnFrom);
     }
     int ccAt(int64_t first) {
         float v[dpmr::kCcSym];
         for (int k = 0; k < dpmr::kCcSym; k++) v[k] = (float)((at(first + (int64_t)k * kSps) - d) / g);
-        float sc = 0;
-        const int cc = dpmr::ccDecode(v, &sc);
-        return sc > 0.6f ? cc : -1;
+        float sc = 0, best = 0.6f;
+        int cc = -1;
+        for (int f : {dpmr::kFormOld, dpmr::kFormEtsi}) {
+            if (form >= 0 && f != form) continue;
+            const int c = dpmr::ccDecode(v, &sc, (dpmr::Form)f);
+            if (sc > best) { best = sc; cc = c; }
+        }
+        return cc;
     }
     DpmrCall fresh(int kind) {
         DpmrCall n;
@@ -300,27 +329,34 @@ struct DpmrReceiver::Impl : voice::CallAudio {
 
     void decodeHeader(int64_t e) {
         tel.frames++;
-        uint8_t air[dpmr::kHiBits], info[80];
         dpmr::Header h;
         bool ok = false; double snr = 0;
-        for (int flip = 0; flip < 2 && !ok; flip++) {
-            if (flip) { g = -g; packetHdr = !packetHdr; }   // FS1 seen as FS4 (or the other way): the polarity was wrong
-            for (int part = 0; part < 2 && !ok; part++) {
-                snr = bitsAt(e + (int64_t)(1 + 72 * part) * kSps, 60, air);
-                const int fixed = blockAt(e + (int64_t)(1 + 72 * part) * kSps, 60, 10, info);
-                if (fixed >= 0 && dpmr::headerParse(info, h)) { ok = true; addBer(fixed, 120); }
-            }
-            if (!ok) {
-                // HI1 repeats HI0: both copies' soft values added are 3 dB stronger than either
-                float s0[120], s1[120];
-                softAt(e + kSps, 60, s0);
-                softAt(e + 73 * kSps, 60, s1);
-                for (int i = 0; i < 120; i++) s0[i] += s1[i];
-                const int fixed = dpmr::blockDecodeSoft(s0, 10, info);
-                if (fixed >= 0 && dpmr::headerParse(info, h)) { ok = true; addBer(fixed, 240); }
-            }
+        // Both polarities (FS1 seen as FS4, or the other way) and both forms, each from HI0, HI1 and the two added (3 dB stronger than either).
+        // The CRC-8 alone lets the wrong form through once in 256 tries, with about one correction a word: the fewest corrections win, and the
+        // standard's form may not need more than kMaxFix.
+        constexpr int kMaxFix = 8;
+        int best = 1000, bestBits = 120;
+        bool flipped = false;
+        const double g0 = g;
+        for (int flip = 0; flip < 2; flip++) {
+            g = flip ? -g0 : g0;
+            float s[3][dpmr::kHiBits];
+            for (int part = 0; part < 2; part++) softAt(e + (int64_t)(1 + 72 * part) * kSps, 60, s[part]);
+            for (int i = 0; i < dpmr::kHiBits; i++) s[2][i] = s[0][i] + s[1][i];
+            for (int f : {dpmr::kFormOld, dpmr::kFormEtsi})
+                for (int part = 0; part < 3; part++) {
+                    uint8_t info[80];
+                    dpmr::Header t;
+                    const int fixed = dpmr::blockDecodeSoft(s[part], 10, info, (dpmr::Form)f);
+                    if (fixed < 0 || fixed >= best || (f == dpmr::kFormEtsi && fixed > kMaxFix) || !dpmr::headerParse(info, t, (dpmr::Form)f)) continue;
+                    ok = true; best = fixed; bestBits = part == 2 ? 240 : 120; h = t; form = f; flipped = flip == 1;
+                    uint8_t air[dpmr::kHiBits];
+                    snr = bitsAt(e + (int64_t)(1 + 72 * (part % 2)) * kSps, 60, air);
+                }
         }
-        if (!ok) { g = -g; packetHdr = !packetHdr; }
+        g = flipped ? -g0 : g0;
+        if (flipped) packetHdr = !packetHdr;
+        if (ok) addBer(best, bestBits);
         const int cc = ccAt(e + 61 * kSps);
         if (cc >= 0) tel.cc = cc;
         if (!ok) { tel.hdrBad++; counts(); return; }
@@ -328,10 +364,20 @@ struct DpmrReceiver::Impl : voice::CallAudio {
         good(snr);
         counts();
         char b[220];
-        snprintf(b, sizeof b, "%s %s: %s -> %s, %s, %s, CC %d%s", packetHdr ? "FS4 packet header" : "header", dpmr::hdrTypeName(h.type), dpmrId(h.own).c_str(), dpmrId(h.called).c_str(),
+        snprintf(b, sizeof b, "%s %s: %s -> %s, %s, %s, CC %d%s", packetHdr ? "FS4 packet header" : "header", dpmr::hdrTypeName(h.type, (dpmr::Form)form), dpmrId(h.own).c_str(), dpmrId(h.called).c_str(),
                  dpmr::callTypeName(h.callType), dpmr::commModeName(h.commMode), tel.cc, h.emergency ? ", EMERGENCY" : "");
         event(b);
-        if (h.type == dpmr::kHdrStatus) {
+        const bool etsi = form == dpmr::kFormEtsi;
+        statusDue = false;
+        const bool dataMode = h.commMode == dpmr::kData1 || h.commMode == dpmr::kData2;
+        // the standard sends the status code in the end frame: a status header (5.2.9), or a data header of format 0 (5.5.19.2)
+        if (etsi && (h.type == dpmr::kEtsiStatus || (h.type == dpmr::kHdrComm && dataMode && h.extra == 0x100))) {
+            status = fresh(1);
+            status.src = h.own; status.dst = h.called; status.callType = h.callType; status.commMode = h.commMode; status.emergency = h.emergency;
+            statusDue = true;
+            return;
+        }
+        if (!etsi && h.type == dpmr::kHdrStatus) {
             DpmrCall n = fresh(1);
             n.src = h.own; n.dst = h.called; n.callType = h.callType; n.commMode = h.commMode; n.emergency = h.emergency; n.endSeen = true;
             n.text = "status " + std::to_string(h.extra);
@@ -339,11 +385,12 @@ struct DpmrReceiver::Impl : voice::CallAudio {
             return;
         }
         if (h.type != dpmr::kHdrComm) return;
-        if (h.commMode == dpmr::kData1 || h.commMode == dpmr::kData2 || h.commMode == dpmr::kPacket) {
+        if (dataMode || h.commMode == dpmr::kPacket) {
             endData();
             sdOn = true; sd = fresh(h.commMode == dpmr::kPacket ? 3 : 2); sdRaw.clear(); sdBinary = false;
             sd.src = h.own; sd.dst = h.called; sd.callType = h.callType; sd.commMode = h.commMode; sd.emergency = h.emergency;
-            sdBlocks = h.extra;
+            sdBlocks = etsi ? 0 : h.extra;
+            sdFrame = 0;
             return;
         }
         if (tel.now.active && tel.now.src == h.own && tel.now.dst == h.called) return;
@@ -372,16 +419,30 @@ struct DpmrReceiver::Impl : voice::CallAudio {
         uint8_t air[dpmr::kTchBits], info[192];
         const double snr = bitsAt(s + 12 * kSps, 36, air);
         dpmr::Cch c;
-        const int fixed = blockAt(s + 12 * kSps, 36, 6, info);
-        const bool ok = fixed >= 0 && dpmr::cchParse(info, c);
+        int fixed = -1;
+        bool ok = false;
+        for (int f : {dpmr::kFormOld, dpmr::kFormEtsi}) {
+            if (form >= 0 && f != form) continue;
+            uint8_t b[48];
+            dpmr::Cch t;
+            const int fx = blockAt(s + 12 * kSps, 36, 6, b, (dpmr::Form)f);
+            if (fx < 0 || !dpmr::cchParse(b, t, (dpmr::Form)f) || (ok && fx >= fixed)) continue;
+            // A CRC-7 is little proof when nothing else is known. Twelve sync symbols led here, and in the standard they start frames 0 and 2 only
+            if (f == dpmr::kFormEtsi && (fromSearch || form < 0) && (fx > 4 || (fromSearch && t.frame % 2))) continue;
+            ok = true; fixed = fx; c = t; formTry = f;
+        }
+        if (ok) form = formTry;
+        const bool etsi = (form >= 0 ? form : formTry) == dpmr::kFormEtsi;
         if (ok) { tel.cchOk++; addBer(fixed, 72); fn = c.frame; tel.slowData = c.slowData; tel.cchVersion = c.version; tel.cchMode = c.commMode; good(snr); }
         else tel.cchBad++;
         if (fromSearch && !ok) { counts(); return false; }
         if (fromSearch) frameIdx = c.frame;   // late entry: the frame number places it in the superframe
         bitsAt(s + 48 * kSps, 144, air);
         const int mode = ok ? c.commMode : sdOn ? sd.commMode : tel.now.active ? tel.now.commMode : -1;
-        if (mode == dpmr::kData1 || mode == dpmr::kData2 || mode == dpmr::kPacket) {
-            const int fx = blockAt(s + 48 * kSps, 144, 24, info);
+        if (etsi && (mode == dpmr::kData1 || mode == dpmr::kData2 || mode == dpmr::kPacket)) {
+            if (mode == dpmr::kData2) data2Frame(s, ok, c);   // types 1 and 3 have no blocks to check here
+        } else if (mode == dpmr::kData1 || mode == dpmr::kData2 || mode == dpmr::kPacket) {
+            const int fx = blockAt(s + 48 * kSps, 144, 24, info, dpmr::kFormOld);
             int blk = 0; std::string txt;
             if (fx >= 0 && dpmr::dataParse(info, blk, txt)) {
                 tel.dataOk++; addBer(fx, 288);
@@ -399,12 +460,15 @@ struct DpmrReceiver::Impl : voice::CallAudio {
                 idHalves[c.frame & 3] = c.idPart;
                 if (idHalves[0] >= 0 && idHalves[1] >= 0) tel.now.dst = ((int64_t)idHalves[0] << 12) | idHalves[1];
                 if (idHalves[2] >= 0 && idHalves[3] >= 0) tel.now.src = ((int64_t)idHalves[2] << 12) | idHalves[3];
+                if (etsi && tel.now.dst >= 0) tel.now.callType = dpmr::etsiCallType(c.callType == dpmr::kAllCall ? 0 : 1, (uint32_t)tel.now.dst);
                 if (tel.now.cc < 0) tel.now.cc = tel.cc;
             }
             if (tel.now.active && (ok || !fly)) {
-                uint8_t pn[288];
-                dpmr::pn9(pn, 288);
-                for (int i = 0; i < 288; i++) air[i] ^= pn[i];
+                if (!etsi) {   // the standard adds the voice after the scrambler (11.2, figure 11.4)
+                    uint8_t pn[288];
+                    dpmr::pn9(pn, 288);
+                    for (int i = 0; i < 288; i++) air[i] ^= pn[i];
+                }
                 for (int vf = 0; vf < 4; vf++) voiceFrame(air + 72 * vf);
             }
         }
@@ -412,18 +476,48 @@ struct DpmrReceiver::Impl : voice::CallAudio {
         return ok;
     }
 
+    // the standard's type 2 data: four blocks of five bytes after the CCH, on the same scrambler run; the slow data field gives the length
+    void data2Frame(int64_t s, bool cchOk, const dpmr::Cch& c) {
+        const dpmr::SlowFields f = dpmr::slowFields(c.slowData, dpmr::kData2);
+        const int idx = sdFrame++;
+        if (cchOk && f.dp != 3) return;   // no data in this frame
+        const int len = cchOk ? std::min(f.dataLength, 20) : 20;
+        for (int b = 0; b < 4; b++) {
+            uint8_t info[48], by[5];
+            const int fx = blockAt(s + (48 + 36 * b) * kSps, 36, 6, info, dpmr::kFormEtsi, 72 * (b + 1));
+            if (fx < 0 || !dpmr::data2Parse(info, by)) { tel.dataBad++; continue; }
+            tel.dataOk++; addBer(fx, 72);
+            if (!sdOn) continue;
+            for (int i = 0; i < 5 && 5 * b + i < len; i++) {
+                const size_t at = (size_t)(20 * idx + 5 * b + i);
+                if (sdRaw.size() <= at) sdRaw.resize(at + 1, -1);
+                sdRaw[at] = by[i]; sdBinary = sdBinary || dect2::payloadBinary(by[i]);
+            }
+        }
+        sd.text.clear();
+        for (int v : sdRaw) if (v) sd.text += v < 0 ? '?' : v >= 32 && v < 127 ? (char)v : '.';
+    }
+
     void decodeEnd(int64_t first) {
         uint8_t air[dpmr::kEndBits], info[48];
         const double snr = bitsAt(first, 36, air);
         dpmr::End e;
-        const int fixed = blockAt(first, 36, 6, info);
+        const bool etsi = form == dpmr::kFormEtsi;
+        int fixed = -1;
+        if (etsi) {
+            float soft[dpmr::kEndBits];
+            softAt(first, 36, soft);
+            fixed = dpmr::endDecodeEtsi(soft, e);
+        } else fixed = blockAt(first, 36, 6, info, dpmr::kFormOld);
         tel.frames++;
-        if (fixed >= 0 && dpmr::endParse(info, e)) {
+        if (fixed >= 0 && (etsi || dpmr::endParse(info, e))) {
             tel.endOk++; addBer(fixed, 72); good(snr);
             if (sdOn) endData();
-            else if (tel.now.active) { if (tel.now.src < 0) tel.now.src = e.own; endCall(true); }
-            event("end frame from " + dpmrId(e.own));
+            else if (tel.now.active) { if (tel.now.src < 0 && !etsi) tel.now.src = e.own; endCall(true); }
+            if (etsi && statusDue && e.type == 1) { status.text = "status " + std::to_string(e.status); status.endSeen = true; pushLog(status); }
+            event(etsi ? e.type == 1 ? "end frame, status " + std::to_string(e.status) : std::string("end frame") : "end frame from " + dpmrId(e.own));
         } else { tel.endBad++; if (sdOn) endData(); else if (tel.now.active) endCall(true); }
+        statusDue = false;
         counts();
     }
 
@@ -471,7 +565,7 @@ struct DpmrReceiver::Impl : voice::CallAudio {
             voice::CallInfo ci;
             ci.carrierHz = channel.at(mon);
             ci.src = tel.now.src > 0 ? (uint32_t)tel.now.src : 0; ci.dst = tel.now.dst > 0 ? (uint32_t)tel.now.dst : 0;
-            ci.group = tel.now.callType != dpmr::kIndividual; ci.emergency = tel.now.emergency; ci.codecMissing = !ambe || !ambe->ok();
+            ci.group = tel.now.callType == dpmr::kGroup || tel.now.callType == dpmr::kAllCall; ci.emergency = tel.now.emergency; ci.codecMissing = !ambe || !ambe->ok();
             ci.errorRate = callBits > 200 ? (float)callBer / callBits : -1.f;
             if (tel.now.cc >= 0) ci.access = "CC " + std::to_string(tel.now.cc);
             if (tel.now.channel > 0) ci.access += (ci.access.empty() ? "" : ", ") + std::string("PMR446 ch ") + std::to_string(tel.now.channel);
@@ -487,7 +581,7 @@ struct DpmrReceiver::Impl : voice::CallAudio {
         if (aud8.size() >= 1600) flushAudio();
     }
 
-    void resetChain() { mode = Search; candN = -1; candR = 0; g = kUnit; d = 0; std::fill(y.begin(), y.end(), 0.f); yN = 0; initSym(); }
+    void resetChain() { mode = Search; form = -1; statusDue = false; candN = -1; candR = 0; g = kUnit; d = 0; std::fill(y.begin(), y.end(), 0.f); yN = 0; initSym(); }
 
     // The call log and the decoded headers stay through resets: Clear and a loaded file reach the feed thread's copy through these requests (mu), and the
     // published report at once

@@ -230,7 +230,7 @@ void table(App& a, MemoryBank& b, float h) {
         ImGui::TableSetupColumn(tr("Tags"), ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoSort, 1.5f);
         ImGui::TableSetupColumn(tr("Last used"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
         ImGui::TableSetColumnEnabled(4, order.empty());   // grouped with folders in use: the folder is the group
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs(); sp && sp->SpecsDirty) {   // a click on a heading
             static const int colSort[8] = {0, 1, 2, 5, 4, 0, 0, 3};   // Name, Frequency, Mode, Group, Last used
             const int c = sp->SpecsCount > 0 ? sp->Specs[0].ColumnIndex : 0;

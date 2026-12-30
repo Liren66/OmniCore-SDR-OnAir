@@ -189,7 +189,9 @@ private:
     Fsk4Demod fsk_;
     Deframer def_;
     RttyDemod rtty_;
-    std::vector<cf32> y_;
+    std::vector<cf32> y_, past_;     // the new channel samples, and the last kPastSec or more of them
+    double newTones_[4] = {0, 0, 0, 0};   // the tones of the last look
+    bool readAgain_ = false;
     double t_ = 0, nextEst_ = 0.5;
     bool dynamic_ = false;
     void updateTones();

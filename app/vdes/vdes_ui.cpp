@@ -67,7 +67,7 @@ void asmView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Bits")); ImGui::TableSetupColumn("SNR");
         ImGui::TableSetupColumn(tr("AIS type")); ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Payload"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::VdesAsm& f : fr) {
             const uint64_t k = keyOf(f);
             ImGui::TableNextRow();
@@ -123,7 +123,7 @@ void vdeView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Modulation"));
         ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Offset"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::VdeBurst& b : bs) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(b.wallTime, b.timeSec).c_str());

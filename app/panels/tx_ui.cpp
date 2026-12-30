@@ -337,7 +337,7 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
     }
     r.dest = s.dest;
     r.path = s.path;
-    r.file = s.file;
+    r.file = txFileFor(mode.id, s.file, s.paintFile, false).file;   // RF painting has its own
     if (std::string(mode.id) == "kavb") r.file = s.kavbFile;
     if (std::string(mode.id) == "kapp") r.file = s.kappFile;   // their own file fields: the audio or video file of another mode is never sent as data
     if (std::string(mode.id) == "kaft") r.file = s.kaftFile;
@@ -413,9 +413,11 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         s.error = tr("Manual TX sample rate must be greater than zero.");
         return false;
     }
-    if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }   // the radio notice is for a radio, not for a file
+    if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }
+    if (dpdNoticeNeeded(s)) { s.dpd.askNotice = true; return false; }   // what the observation receiver can take, once per receiver   // the radio notice is for a radio, not for a file
     std::string err;
     TxRequest req = makeReq(s, *mode, carrier);
+    if (const std::string no = txFileFor(mode->id, s.file, s.paintFile, paintWriteFailed(s.paintFile)).refuse; !no.empty() && !carrier) { s.error = tr(no.c_str()); return false; }
     std::unique_ptr<TxSink> sink;
     TxRateLimits lim;
     if (toFile) {   // an IQ file: no radio, no claim, no map suspension
@@ -451,6 +453,11 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         if (!sink) { DIAG(971405, "This radio has no transmit driver in OnAir SDR, so transmitting did not start."); s.error = txUnavailableReason(*radio); if (s.error.empty()) s.error = tr("This radio has no transmit driver in OnAir SDR."); release(s); return false; }
         lim = TxRateLimits{radio->txMinRateHz, radio->txMaxRateHz};
         mapPauseForTransmit(a);   // before the radio is keyed, so this frame cannot post what the receiver hears from it
+    }
+    if (!dpdPrepare(a, s, radio, *mode, err)) {   // DPD asked for but not possible: the transmission does not start (nothing goes out without it)
+        s.error = err;
+        if (!toFile && !toNet && !toSound && !s.dryRun) { release(s); }
+        return false;
     }
     txIqStreamSetConfig(txIqStreamFromPrefs());
     txExternalPtt(a, s, true);   // the amplifier / sequencer first, then the radio's RF
@@ -490,7 +497,7 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         a.engine.log(std::string(toNet ? "transmit to the network: " : toSound ? "transmit to the sound card: " : toFile ? "transmit into an IQ file: " : s.dryRun ? "transmit test (no RF): " : "transmit: ") + (carrier ? "carrier tune " : "") + mode->name + " on " + s.radioName + " at " + std::to_string(s.freqMhz) + " MHz");
         return true;
     }
-    s.error = err;
+    s.error = tr(err.c_str());
     txExternalPtt(a, s, false);
     if (!s.session.running()) { release(s); if (!s.dryRun && !noRf) mapTransmitAbort(a); }
     return false;
@@ -525,8 +532,8 @@ void txExternalPtt(App& a, TxUi& s, bool on) {
 
 void stopTx(App& a, TxUi& s, const char* why) {
     const bool was = s.session.running() || s.claimed;
-    s.session.stop();
-    txExternalPtt(a, s, false);
+    s.session.stop([&] { txExternalPtt(a, s, false); });   // the amplifier's key goes as soon as the radio is off, before a DPD observation receiver that may be slow to stop
+    txExternalPtt(a, s, false);   // a session that had already ended does not call it
     release(s);
     s.radioName.clear(); s.carrierOnly = false; s.carrierHeld = false; s.sessionDry = false; s.sessionFile = false; s.sessionOut.clear(); s.pendingStart = false; s.pendingCarrier = false;
     if (s.schedArmed) a.engine.log("transmit: the schedule is cancelled");
@@ -580,7 +587,9 @@ bool txActive() { return ui().session.running(); }
 
 void txShutdown() {
     TxUi& s = ui();
-    s.session.stop();
+    const auto unkey = [&] { std::string err; if (s.pttKeeper) { s.pttKeeper->ptt(false, err); s.pttKeeper->disconnect(); s.pttKeeper.reset(); } };
+    s.session.stop(unkey);
+    unkey();
     release(s);
 }
 
@@ -592,7 +601,8 @@ void txTick(App& a) {
     if (!s.session.running() && (s.claimed || s.sessionDry)) {
         const TxSession::Stats st = s.session.stats();
         if (st.failed && s.error.empty()) s.error = st.error;
-        s.session.stop();
+        s.session.stop([&] { txExternalPtt(a, s, false); });
+        txExternalPtt(a, s, false);   // also with the Transmit screen closed: the rig must not stay keyed
         release(s);
         s.radioName.clear();
         s.carrierOnly = false;
@@ -636,8 +646,12 @@ void txui::txSelectById(App& a, const char* modeId) {
     const TxModeSpec* t = txModeById(modeId ? modeId : "");
     if (!t) return;
     const bool ham = !strcmp(t->id, "hamtv");   // amateur TV has no row of its own in the receiver's list: the row of Analog TV
-    const TxModeSpec* row = ham ? txModeById("atv") : t;
-    for (const auto& m : allModes()) if (txModeForList(m.family, m.subId, ui().dvbVariant) == row) { txSelectMode(a, m.family, ham ? "hamtv" : m.subId); break; }
+    const bool paint = !strcmp(t->id, "paint");   // nor has RF painting: the row of the General receiver
+    const TxModeSpec* row = ham ? txModeById("atv") : paint ? txModeById("general") : t;
+    for (const auto& m : allModes()) {
+        if (paint && m.subId && *m.subId) continue;
+        if (txModeForList(m.family, m.subId, ui().dvbVariant) == row) { txSelectMode(a, m.family, ham ? "hamtv" : paint ? "paint" : m.subId); break; }
+    }
 }
 
 bool txModeHighlighted(const ModeDef& m) {

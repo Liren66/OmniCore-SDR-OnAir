@@ -41,7 +41,7 @@ void framesView(App& a) {
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Sync word")); ImGui::TableSetupColumn(tr("Base"));
     ImGui::TableSetupColumn(tr("Blocks")); ImGui::TableSetupColumn(tr("CRC ok"));
     ImGui::TableSetupColumn(tr("Data (hex and ASCII)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& f : fr) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(f.utc).c_str());

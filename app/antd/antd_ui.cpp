@@ -5,6 +5,7 @@
 // wires in the 3D view), see the impedance and SWR across a band, the radiation pattern in 3D and as azimuth / elevation cuts, the gain,
 // front to back, beamwidth, take-off angle and efficiency, the current on every wire; trim or optimise the dimensions; calculators for the
 // feed side; export the pattern for Analyse > Propagation (docs/ANTENNA.md). The solver is core/include/dect2/antd/antd.h (method of moments).
+#include "../ui/table_widths.h"
 #include "antd_ui.h"
 #include "../ui/typography.h"
 #include "../gfx/colormap.h"
@@ -562,7 +563,7 @@ void wiresTab() {
         ImGui::TableSetupColumn(S.u.sys ? "length ft" : "length m");
         ImGui::TableSetupColumn(S.u.sys ? "radius in" : "radius mm");
         ImGui::TableSetupColumn(tr("segs"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < (int)m.wires.size(); ++i) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

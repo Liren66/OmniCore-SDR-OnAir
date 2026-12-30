@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Sweep scanner: activity map per cell and hour (saved, merged over days), new-signal alert against it, classification of the persistent signals. docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "dect2/common/incognito.h"
 #include "d40_ui.h"
 #include "../ui/typography.h"
@@ -108,7 +109,7 @@ void d40ScanCard(const std::vector<dect2::sweep::PersistentSignal>& persist) {
     if (!persist.empty() && ImGui::BeginTable("##d40cls", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY, ImVec2(0, 130 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Looks like")); ImGui::TableSetupColumn(tr("Sure")); ImGui::TableSetupColumn(tr("Busy hours"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& p : persist) {
             d4::HitFeatures f; f.centreHz = p.freqHz; f.bwHz = p.bwHz; f.duty = p.occupancy; f.peakToMeanDb = p.maxDb - p.meanDb; f.levelStdDb = (p.maxDb - p.meanDb) / 2;
             const auto c = d4::classifyHit(f);

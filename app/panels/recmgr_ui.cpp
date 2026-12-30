@@ -485,7 +485,7 @@ void drawStorage(App& a) {
     if (ImGui::BeginTable("##stor", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn(tr("Folder")); ImGui::TableSetupColumn(tr("Files")); ImGui::TableSetupColumn(tr("Used"));
         ImGui::TableSetupColumn(tr("Keep newest (GB, 0 = no limit)")); ImGui::TableSetupColumn(tr("Delete older (days, 0 = never)")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < S.roots.size(); i++) {
             Root& r = S.roots[i];
             ImGui::PushID((int)i);
@@ -599,7 +599,7 @@ void recmgrWindow(App& a) {
         ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_NoSort);
         ImGui::TableSetupColumn(tr("Folder"), ImGuiTableColumnFlags_NoSort);
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs()) {
             if (sp->SpecsDirty && sp->SpecsCount > 0) {
                 S.sortCol = (rm::Column)sp->Specs[0].ColumnUserID; S.sortAsc = sp->Specs[0].SortDirection == ImGuiSortDirection_Ascending;

@@ -4,6 +4,7 @@
 // ADS-B Atmosphere view (3.9, docs/SMART5-avia-3.9.md): the sounding built from the aircraft's winds and temperatures, and the altimetry
 // cross-check (an aircraft whose GNSS-minus-barometric difference disagrees with the others at its level; a whole band moving together).
 // The logic is in core (dect2/adsb/adsb_atmos.h); this file feeds it from the telemetry and draws it.
+#include "../ui/table_widths.h"
 #include "adsb_internal.h"
 #include "dect2/adsb/adsb_atmos.h"
 
@@ -48,7 +49,7 @@ void atmosView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Layer (ft)")); ImGui::TableSetupColumn(tr("Wind")); ImGui::TableSetupColumn(tr("Temp C"));
         ImGui::TableSetupColumn(tr("ISA dev")); ImGui::TableSetupColumn(tr("Lapse")); ImGui::TableSetupColumn(tr("Samples"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = p.layers.size(); i-- > 0;) {   // highest first, like a sounding chart
             const auto& L = p.layers[i];
             ImGui::TableNextRow();

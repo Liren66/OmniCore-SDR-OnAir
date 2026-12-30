@@ -102,7 +102,7 @@ void filesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("File"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Size"));
     ImGui::TableSetupColumn(tr("Progress")); ImGui::TableSetupColumn("");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int row = 0;
     for (const auto& f : t.files) {
         ImGui::TableNextRow();
@@ -147,7 +147,7 @@ void sessionsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Session"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Address"));
     ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Files")); ImGui::TableSetupColumn(tr("Data"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& s : t.sessions) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(s.announcement ? tr("Announcement channel") : s.name.c_str());

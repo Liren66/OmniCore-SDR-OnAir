@@ -699,7 +699,7 @@ void impulseTab(App& a) {
     if (!er.fix.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", er.fix.c_str()); ImGui::PopTextWrapPos(); }
     if (!er.echoes.empty() && ImGui::BeginTable("##echoes", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("delay (us)")); ImGui::TableSetupColumn(tr("level (dB)")); ImGui::TableSetupColumn(tr("extra path (km)")); ImGui::TableSetupColumn(tr("kind"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::tvdiag::Echo& e : er.echoes) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%+.2f", e.delayUs);
@@ -821,7 +821,7 @@ static void tsPidsView(App& a) {
         ImGui::TableSetupColumn(tr("rate"), ImGuiTableColumnFlags_WidthFixed, 100 * gUi);
         ImGui::TableSetupColumn(tr("CC err"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn(tr("scr"), ImGuiTableColumnFlags_WidthFixed, 40 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto& p : ts.pids) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("0x%04X", p.pid);
@@ -865,7 +865,7 @@ static void tsTablesView(App& a, int view) {
             ImGui::TextColored(pal::accent(), tr("network 0x%04X \"%s\"%s  %zu transport streams"), n.id, n.name.c_str(), n.actual ? "  (this network)" : "", n.transponders.size());
             if (ImGui::BeginTable(("##nit" + std::to_string(n.id)).c_str(), 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
                 ImGui::TableSetupColumn("onid"); ImGui::TableSetupColumn("tsid"); ImGui::TableSetupColumn(tr("delivery")); ImGui::TableSetupColumn(tr("frequency")); ImGui::TableSetupColumn(tr("pol / bw")); ImGui::TableSetupColumn(tr("symbol rate")); ImGui::TableSetupColumn(tr("modulation, FEC")); ImGui::TableSetupColumn(tr("position, services"));
-                ImGui::TableHeadersRow();
+                tablew::headersRow();
                 for (const auto& t : n.transponders) {
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn(); ImGui::Text("0x%04X", t.onid);
@@ -885,7 +885,7 @@ static void tsTablesView(App& a, int view) {
         else if (ImGui::BeginTable("##sdto", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("onid"); ImGui::TableSetupColumn("tsid"); ImGui::TableSetupColumn(tr("service")); ImGui::TableSetupColumn(tr("name")); ImGui::TableSetupColumn(tr("provider")); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& v : si->otherServices) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::Text("0x%04X", v.onid);

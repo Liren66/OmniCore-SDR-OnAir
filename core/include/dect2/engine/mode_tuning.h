@@ -30,10 +30,12 @@ struct ModeTuning {
     bool offsetByRate = false;      // tuneOffsetHz shrinks with a slow sample rate (tuneOffsetAt): a receiver used at any rate, whose channel would else leave the capture
 };
 
-// How far above the user's frequency the radio of the mode is tuned at this sample rate (#1114). With offsetByRate it is at most an eighth of
-// the rate: the channel stays near the middle of the spectrum at every rate and still off the DC spike. rateHz 0 = not known.
+// How far above the user's frequency the radio of the mode is tuned at this sample rate (#1114, #681). With offsetByRate it is at most an
+// eighth of the rate: the channel stays near the middle of the spectrum at every rate and still off the DC spike. Every other mode keeps its
+// offset until that would take the channel to the edge of a slow capture or out of it: then it is an eighth too. rateHz 0 = not known.
 inline double tuneOffsetAt(const ModeTuning& t, double rateHz) {
-    return t.offsetByRate && rateHz > 0 && t.tuneOffsetHz > rateHz / 8 ? rateHz / 8 : t.tuneOffsetHz;
+    if (!(rateHz > 0) || t.tuneOffsetHz <= rateHz / 8) return t.tuneOffsetHz;
+    return t.offsetByRate || t.tuneOffsetHz > 0.3 * rateHz ? rateHz / 8 : t.tuneOffsetHz;
 }
 
 // Registry (modes.cpp): nullptr when the code or the id is not one of these modes

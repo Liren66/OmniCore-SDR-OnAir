@@ -313,7 +313,7 @@ void streamsSection(App& a, const DvbsTelemetry& t) {
     ImGui::TextColored(pal::accent(), t.streams.size() > 1 ? "INPUT STREAMS (MULTISTREAM)" : "INPUT STREAM");
     if (ImGui::BeginTable("##dvbsstreams", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
         ImGui::TableSetupColumn("ISI"); ImGui::TableSetupColumn(tr("carries")); ImGui::TableSetupColumn(tr("mode")); ImGui::TableSetupColumn(tr("frames")); ImGui::TableSetupColumn("MODCODs"); ImGui::TableSetupColumn(tr("rate")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& d : t.streams) {
             ImGui::TableNextRow();
@@ -355,7 +355,7 @@ void feedHunterSection(App& a, const DvbsTelemetry& t) {
     if (g_hunter.feeds().empty()) { ImGui::TextDisabled("%s", tr("No narrow carrier found yet.")); return; }
     if (ImGui::BeginTable("##feeds", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Msym/s"); ImGui::TableSetupColumn(tr("Seen")); ImGui::TableSetupColumn(tr("State"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& f : g_hunter.feeds()) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.3f%s", f.mhz, f.isNew ? "  NEW" : "");
@@ -375,7 +375,7 @@ void carriersSection(App& a, const DvbsTelemetry& t) {
     if (t.carriers.size() > 1 || t.carrierPicked) {
         if (ImGui::BeginTable("##dvbscarriers", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
             ImGui::TableSetupColumn(tr("offset")); ImGui::TableSetupColumn(tr("symbol rate")); ImGui::TableSetupColumn(tr("roll-off")); ImGui::TableSetupColumn(tr("level")); ImGui::TableSetupColumn("C/N"); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             ImGui::PushFont(a.mono, 0);
             int id = 0;
             for (const auto& c : t.carriers) {
@@ -485,7 +485,7 @@ void ipSection(App& a, const DvbsTelemetry& t) {
     if (!ip.flows.empty() && ImGui::BeginTable("##dvbsipflows", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, 160 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("source")); ImGui::TableSetupColumn(tr("destination")); ImGui::TableSetupColumn(tr("proto")); ImGui::TableSetupColumn(tr("packets")); ImGui::TableSetupColumn(tr("bytes")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& f : ip.flows) {
             ImGui::TableNextRow();
@@ -503,7 +503,7 @@ void ipSection(App& a, const DvbsTelemetry& t) {
         ImGui::TextDisabled(tr("multicast streams in the traffic: %zu"), ip.media.size());
         if (ImGui::BeginTable("##dvbsipmedia", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
             ImGui::TableSetupColumn(tr("address")); ImGui::TableSetupColumn(tr("kind")); ImGui::TableSetupColumn(tr("codec")); ImGui::TableSetupColumn(tr("packets")); ImGui::TableSetupColumn(tr("rate")); ImGui::TableSetupColumn(tr("what it carries"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             ImGui::PushFont(a.mono, 0);
             for (const auto& m : ip.media) {
                 ImGui::TableNextRow();
@@ -528,7 +528,7 @@ void ipSection(App& a, const DvbsTelemetry& t) {
         if (ImGui::BeginTable("##dvbsiplabels", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, 140 * gUi))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("label")); ImGui::TableSetupColumn("PDUs"); ImGui::TableSetupColumn(tr("bytes")); ImGui::TableSetupColumn(tr("addresses")); ImGui::TableSetupColumn("MODCODs");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             ImGui::PushFont(a.mono, 0);
             for (const auto& l : ip.labels) {
                 ImGui::TableNextRow();

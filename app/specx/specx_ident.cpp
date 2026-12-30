@@ -290,7 +290,7 @@ void identifyWindow(App& a) {
                 else if (ImGui::BeginTable("##sidall", 6, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders)) {
                     ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Best guess")); ImGui::TableSetupColumn(tr("Sure"));
                     ImGui::TableSetupColumn(tr("Verified")); ImGui::TableSetupColumn("");
-                    ImGui::TableHeadersRow();
+                    tablew::headersRow();
                     for (size_t i = 0; i < I.found.size(); i++) {
                         const si::Result& r = I.found[i].res;
                         ImGui::PushID((int)i);

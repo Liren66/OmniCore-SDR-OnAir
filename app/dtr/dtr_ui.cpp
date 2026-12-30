@@ -23,7 +23,7 @@ void tableView(const App& a, const dect2::DtrTelemetry& t) {
     if (ImGui::BeginTable("##dtrt", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX)) {
         ImGui::TableSetupColumn(tr("Hopset")); ImGui::TableSetupColumn(tr("Active")); ImGui::TableSetupColumn(tr("Dwell")); ImGui::TableSetupColumn(tr("Hop rate"));
         ImGui::TableSetupColumn(tr("Channels seen")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Radio"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::DtrHopsetInfo& h : t.hop) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(hopCol(h.hopset))); ImGui::Text("%d", h.hopset); ImGui::PopStyleColor();

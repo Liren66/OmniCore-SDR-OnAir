@@ -206,7 +206,7 @@ void callsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wideActive(a)) ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
     ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     auto row = [&](const dect2::P25Call& e, bool on) {
         ImGui::TableNextRow();
         if (wideActive(a)) { ImGui::TableNextColumn(); wideCarrierCell(a, e.carrierId, e.carrierHz); }
@@ -249,7 +249,7 @@ void trunkingView(App& a) {
     if (t.adjacent.empty()) ImGui::TextDisabled(tr("  none heard"));
     else if (ImGui::BeginTable("##p25adj", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("System")); ImGui::TableSetupColumn(tr("RFSS / site")); ImGui::TableSetupColumn(tr("Control channel")); ImGui::TableSetupColumn(tr("Heard"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& j : t.adjacent) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%03X", j.sysId);
@@ -279,7 +279,7 @@ void trunkingView(App& a) {
         if (!t.affiliations.empty() && ImGui::BeginTable("##p25aff", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, 150 * gUi))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Heard"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& u : t.affiliations) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::p25Id(u.unit).c_str());
@@ -296,7 +296,7 @@ void trunkingView(App& a) {
     if (!any) ImGui::TextDisabled(tr("  none heard (identifier updates turn channel numbers into frequencies)"));
     else if (ImGui::BeginTable("##p25iden", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Base")); ImGui::TableSetupColumn(tr("Spacing")); ImGui::TableSetupColumn(tr("Transmit offset")); ImGui::TableSetupColumn(tr("Width"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < 16; i++) {
             const auto& r = t.idens[i];
             if (!r.valid) continue;
@@ -333,7 +333,7 @@ void talkgroupView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Grants")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Last unit"));
     ImGui::TableSetupColumn(tr("Last channel")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Followed")); ImGui::TableSetupColumn(tr("Airtime")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& g : tg) {
         ImGui::TableNextRow();
         const ImVec4 c = g.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text);
@@ -791,7 +791,7 @@ void followView(App& a) {
     if (nt.empty()) ImGui::TextDisabled(tr("  nobody"));
     else if (ImGui::BeginTable("##tnow", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const CallRecord* r : nt) {
             const TgEntry* e = T.ctl.tgs.find(r->tg);
             ImGui::TableNextRow();
@@ -818,7 +818,7 @@ void followView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Listen")); ImGui::TableSetupColumn(tr("Lockout"));
         ImGui::TableSetupColumn(tr("Priority")); ImGui::TableSetupColumn(tr("Tag"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         std::vector<TgEntry>& v = const_cast<std::vector<TgEntry>&>(T.ctl.tgs.entries());
         for (TgEntry& e : v) {
             ImGui::PushID(e.id);
@@ -840,7 +840,7 @@ void followView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Channel"));
         ImGui::TableSetupColumn(tr("Encrypted")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const auto& rs = T.ctl.log.records();
         for (size_t i = rs.size(); i-- > 0;) {
             const CallRecord& r = rs[i];

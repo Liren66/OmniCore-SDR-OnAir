@@ -26,10 +26,15 @@ struct MhegLimits {
     int actionsPerStep = 50000;     // elementary actions run in one step()
     size_t queue = 4096;            // pending events; more are dropped
     size_t objects = 4000;          // objects of one group
-    size_t stringBytes = 65536;     // a text or octet string variable
+    size_t stringBytes = 64u << 10; // a text or octet string variable
     size_t fileBytes = 4u << 20;    // one carousel file
+    size_t frameBytes = 32u << 20;  // total text and bitmap bytes in one rendered frame
+    size_t stepBytes = 64u << 20;   // total bytes copied or rendered in one step()
+    size_t fetchBytes = 64u << 20;  // carousel bytes read from one step() to the next (every read counts as 64 KB or more), and the bytes kept of them
     int transitionsPerStep = 8;     // scene changes in one step()
 };
+
+struct MhegServiceInfo { int onid = 0, tsid = 0, sid = 0, nid = 0, lcn = 0; };
 
 struct MhegKeys {                    // UK profile user input codes
     enum { Up = 1, Down = 2, Left = 3, Right = 4, Digit0 = 5, Select = 15, Cancel = 16, Red = 100, Green = 101, Yellow = 102, Blue = 103, Text = 104 };
@@ -39,10 +44,12 @@ struct MhegStats { uint64_t events = 0, actions = 0, linksFired = 0, unsupported
 
 class MhegEngine {
 public:
-    // path as in the carousel ("a", "s1", "img/p.png"): false when the file is not (yet) there
+    // path as in the carousel ("a", "s1", "img/p.png"): false when the file is not (yet) there. A file above
+    // MhegLimits::fileBytes is refused: the callback should check that before it copies. A path that failed is not asked for again until invalidateFiles().
     using Fetch = std::function<bool(const std::string& path, std::vector<uint8_t>& out)>;
     explicit MhegEngine(Fetch fetch, MhegLimits lim = MhegLimits());
     ~MhegEngine();
+    void setServices(std::vector<MhegServiceInfo> services, int currentIndex = 0);
     bool start(const std::string& entry = "a", uint64_t nowMs = 0);   // load the Application and run its start-up; false when it is missing or damaged
     void key(int code);                       // a user input key code (MhegKeys); delivered at the next step()
     void click(int x, int y);                 // a pointer click in scene coordinates: selects the topmost Hotspot/PushButton under it

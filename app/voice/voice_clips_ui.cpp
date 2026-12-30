@@ -164,7 +164,7 @@ void panel(App& a, const char* mode, const char* id, const std::string& folder, 
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Source"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Play")); ImGui::TableSetupColumn(tr("Keep")); ImGui::TableSetupColumn(tr("File"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < list.size(); i++) {
             const vc::Clip& c = list[i];
             ImGui::PushID(int(i));

@@ -6,6 +6,7 @@
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/dsp/exact_resampler.h"
 #include "dect2/packet/packet_demod.h"
+#include "dect2/tones/seq_decoder.h"
 #include "dect2/tones/tones_proto.h"
 #include "../audio/ham_listen.h"
 #include "dect2/common/mathconst.h"
@@ -27,7 +28,6 @@ constexpr double kFull = 5000.0;          // audio units are Hz of deviation; 5 
 constexpr size_t kRing = 4096;            // 8 kHz history (power of two)
 constexpr size_t kRing1k = 2048;
 constexpr int kDtmfN = 205, kDtmfHop = 80;
-constexpr int kSeqN = 128, kSeqHop = 64;
 constexpr int kSelN = 800, kSelHop = 400;
 constexpr int kSel32N = 1600;   // SELCAL 32: tones down to 16 Hz apart need a 0.2 s window (5 Hz bins)
 constexpr int kLongN = 512, kLongHop = 256;
@@ -232,9 +232,8 @@ struct TonesReceiver::Impl {
     int dtmfCand = -1, dtmfRun = 0, dtmfGone = 0; bool dtmfDone = false;
     int dtmfEv = -1; double dtmfLastSec = -1e9; std::string dtmfString;
     // sequential
-    struct Seg { int pool; int dwellMs; };
-    std::vector<Seg> segs;
-    int sqCur = -1, sqRun = 0, sqPend = -2, sqPendRun = 0; int sqSilent = 0;
+    SeqToneDecoder seqDec;
+    uint64_t seqRejected = 0;            // of seqDec, already counted in blocksBad
     // SELCAL
     int slCur = -1, slRun = 0, slPend = -2, slPendRun = 0;
     std::string slFirst; double slFirstEnd = -1e9;
@@ -266,6 +265,7 @@ struct TonesReceiver::Impl {
         for (int i = 0; i < kLongN; i++) hann512[(size_t)i] = 0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / kLongN);
         lp1.lowpass(300, kRate, 0.5412); lp2.lowpass(300, kRate, 1.3066);   // 4th order Butterworth
         hpListen.highpass(300, kRate, 0.7071);
+        seqDec.setCallback([this](const SeqCall& c) { onSeqCall(c); });
     }
 
     void configure(double rate) {
@@ -280,7 +280,7 @@ struct TonesReceiver::Impl {
         } else {
             if (!fe.configure(fs, tonesTuning().minSampleRate)) return;
             audio48.design(dmr::lowpassTaps(3300.0, 8000.0, pktdemod::kMidRate, 50, 9), 2);
-            audio8.design(dmr::lowpassTaps(3200.0, 800.0, 48000.0, 50, 9), 6);
+            audio8.design(dmr::lowpassTaps(3200.0, 4800.0, 48000.0, 50, 9), 6);
         }
         isReady = true;
         resetState();
@@ -297,7 +297,7 @@ struct TonesReceiver::Impl {
         cPend = -1; cPendRun = cMiss = 0; ctcssIdx = -1; ctcssHz = 0; ctcssDb = -200; std::fill(ctcssPow.begin(), ctcssPow.end(), -120.f);
         dPendCode = -1; dPendRun = 0; dLastHit = 0; dcsCode = -1; dcsInv = dcsStd = false; dcsAlias.clear();
         dtmfCand = -1; dtmfRun = dtmfGone = 0; dtmfDone = false; dtmfString.clear(); dtmfLastSec = -1e9; dtmfOtherUntil = -1e9;
-        segs.clear(); sqCur = -1; sqRun = 0; sqPend = -2; sqPendRun = 0; sqSilent = 0;
+        seqDec.reset();
         slCur = -1; slRun = 0; slPend = -2; slPendRun = 0; slFirst.clear(); slFirstEnd = -1e9;
         ltF = 0; ltRun = 0; ltPendRun = 0; ltEmitted = false; ltLast = {0, 0, -1e9}; toneHz = 0; toneDb = -200;
         std::fill(spec.begin(), spec.end(), -100.f);
@@ -506,73 +506,11 @@ struct TonesReceiver::Impl {
     }
 
     // ---- five-tone sequential
-    void seqHop() {
-        if (n8 < kSeqN) return;
-        const std::vector<double>& pool = tones::seqPool();
-        win.resize(kSeqN);
-        tail(ring, n8, kSeqN, win.data());
-        double e = 0;
-        for (float v : win) e += (double)v * v;
-        int cand = -1;
-        if (now() > dtmfOtherUntil && e / kSeqN >= 30.0 * 30.0) {
-            const double nf = 2.0 / kSeqN;
-            double bp = 0;
-            for (size_t i = 0; i < pool.size(); i++) {
-                const double f = nf * goertzel(win.data(), kSeqN, pool[i], kRate) / e;
-                if (f > bp) { bp = f; cand = (int)i; }
-            }
-            if (bp < 0.55) cand = -1;
-        }
-        // tracking with a two-hop confirmation of a change
-        if (cand == sqCur) { sqRun++; sqPend = -2; sqPendRun = 0; }
-        else if (cand == sqPend) {
-            if (++sqPendRun >= 2) {
-                if (sqCur >= 0 && sqRun >= 2 && sqRun <= 40) segs.push_back({sqCur, sqRun * 1000 * kSeqHop / (int)kRate + 8});
-                sqCur = cand; sqRun = sqPendRun; sqPend = -2; sqPendRun = 0;
-                sqSilent = 0;
-            }
-        } else { sqPend = cand; sqPendRun = 1; }
-        if (sqRun > 40) { segs.clear(); }   // a tone of 0.3 s and more is no sequential tone (SELCAL, two-tone pages)
-        if (sqCur < 0) sqSilent++; else sqSilent = 0;
-        if (!segs.empty() && sqCur < 0 && sqSilent * kSeqHop * 1000 / (int)kRate > 160) closeSeq();
-        else if (segs.size() > 12) { segs.clear(); }
-    }
-    void closeSeq() {
-        std::vector<Seg> s;
-        s.swap(segs);
-        if (s.size() < 3) return;
-        const std::vector<double>& pool = tones::seqPool();
-        std::vector<int> dw;
-        for (const Seg& g : s) dw.push_back(g.dwellMs);
-        std::sort(dw.begin(), dw.end());
-        const int med = dw[dw.size() / 2];
-        struct Cand { int set; std::string digits, raw; };
-        std::vector<Cand> c;
-        for (int si = 0; si < tones::kSeqSetN; si++) {
-            const tones::SeqSet& st = tones::kSeqSets[si];
-            std::string d, raw; char prev = '?';
-            bool all = true;
-            for (const Seg& g : s) {
-                const double f = pool[(size_t)g.pool];
-                int sym = -1;
-                for (int k = 0; k < 10; k++) if (std::fabs(st.digit[k] - f) < 0.5) sym = k;
-                if (std::fabs(st.rep - f) < 0.5) sym = 10;
-                if (sym < 0) { all = false; break; }
-                if (sym == 10) { d += prev; raw += 'E'; } else { prev = (char)('0' + sym); d += prev; raw += prev; }
-            }
-            if (all) c.push_back({si, d, raw});
-        }
-        if (c.empty()) { t.blocksBad++; return; }
-        // CCIR (100 ms) and EEA (40 ms) share their tones: the tone length decides; the others by closeness to their usual length
-        auto score = [&](const Cand& k) { return std::fabs((double)med - tones::kSeqSets[k.set].toneMs) + (k.set == 0 ? 0 : 0.01 * k.set); };
-        std::sort(c.begin(), c.end(), [&](const Cand& a, const Cand& b) { return score(a) < score(b); });
-        std::string also;
-        for (size_t i = 1; i < c.size(); i++) also += (also.empty() ? "" : ", ") + std::string(tones::kSeqSets[c[i].set].name);
-        const tones::SeqSet& st = tones::kSeqSets[c[0].set];
-        std::string detail = fmt("%s, %zu tones of about %d ms", st.name, s.size(), med);
-        if (c[0].raw != c[0].digits) detail += ", sent as " + c[0].raw;
-        if (!also.empty()) detail += "; the tones also fit " + also;
-        addEvent(TkSeq, c[0].digits, detail, audioDb, false, (double)s.size() * med / 1000.0);
+    void onSeqCall(const SeqCall& c) {
+        std::string detail = fmt("%s, %d tones of about %d ms", c.standard.c_str(), c.tones, c.toneMs);
+        if (c.raw != c.digits) detail += ", sent as " + c.raw;
+        if (!c.alsoFits.empty()) detail += "; the tones also fit " + c.alsoFits;
+        addEvent(TkSeq, c.digits, detail, audioDb, false, (double)c.tones * c.toneMs / 1000.0);
     }
 
     // ---- SELCAL (16 tones and SELCAL 32)
@@ -729,6 +667,8 @@ struct TonesReceiver::Impl {
             lastState = t.state;
         }
         t.blocksOk = okCount;
+        t.blocksBad += seqDec.rejected() - seqRejected;
+        seqRejected = seqDec.rejected();
         for (int k = 0; k < TkKinds; k++) t.counts[k] = counts[k];
         t.ctcssIdx = ctcssIdx; t.ctcssHz = ctcssHz; t.ctcssDb = ctcssDb; t.ctcssPow = ctcssPow;
         t.dcsCode = dcsCode; t.dcsInv = dcsInv; t.dcsStd = dcsStd; t.dcsAlias = dcsAlias;
@@ -757,7 +697,7 @@ struct TonesReceiver::Impl {
                 if (!selcalOnly && n1k % kCtcssHop == 0) ctcssHop();
             }
             if (!selcalOnly && n8 % kDtmfHop == 0) dtmfHop();
-            if (!selcalOnly && n8 % kSeqHop == 0) seqHop();
+            if (!selcalOnly) seqDec.feed(&x, 1, now() <= dtmfOtherUntil);
             if (n8 % kSelHop == 0) selcalHop();
             if (!selcalOnly && n8 % kLongHop == 0) longHop();
         }

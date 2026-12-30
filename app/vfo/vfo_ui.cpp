@@ -172,7 +172,7 @@ void vfoPanelWindow(App& a) {
         if (ImGui::BeginTable("##vfot", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX)) {
             const char* hd[] = {"", "MHz", "Mode", "BW kHz", "Squelch dB", "Volume / pan", "dB", ""};
             for (const char* h : hd) ImGui::TableSetupColumn(h);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (size_t i = 0; i < a.vfoRows.size(); i++) {
                 VfoRow& r = a.vfoRows[i];
                 ImGui::PushID(r.id);

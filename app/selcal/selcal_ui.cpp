@@ -70,7 +70,7 @@ void callsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Code")); ImGui::TableSetupColumn(tr("Tones (Hz)")); ImGui::TableSetupColumn(tr("Frequency (kHz)"));
     ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("Aircraft"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& c : cs) {
         ImGui::TableNextRow();
@@ -91,7 +91,7 @@ void codesView(App& a) {
     if (!ImGui::BeginTable("##selcalk", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Code")); ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& c : cd) {
         ImGui::TableNextRow();

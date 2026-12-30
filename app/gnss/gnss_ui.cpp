@@ -434,7 +434,7 @@ void channelTable(const App& a, bool compact) {
     ImGui::TableSetupColumn(tr("State"));
     if (!compact) { ImGui::TableSetupColumn(tr("Lock s")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Resid m")); ImGui::TableSetupColumn(tr("Health")); }
     ImGui::TableSetupColumn(tr("Fix"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         std::vector<const GnssChannel*> ch;
         for (const auto& c : t.channels) ch.push_back(&c);
@@ -687,7 +687,7 @@ void interfView(App& a) {
         ImGui::Spacing();
         if (!r.spikes.empty() && ImGui::BeginTable("##gspk", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableSetupColumn(tr("Line kHz")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& sp : r.spikes) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::Text("%+.1f", sp.offsetHz / 1e3);
@@ -833,7 +833,7 @@ void receiver(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Sat")); ImGui::TableSetupColumn(tr("Ephemeris")); ImGui::TableSetupColumn("IODE"); ImGui::TableSetupColumn(tr("Age s"));
         ImGui::TableSetupColumn(tr("Week")); ImGui::TableSetupColumn("TOW s"); ImGui::TableSetupColumn(tr("Clock us"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& n : t.nav) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(satNameK(n.sys, n.prn, n.fcn).c_str());

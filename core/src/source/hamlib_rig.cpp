@@ -183,7 +183,7 @@ std::vector<DeviceInfo> hamlibRigDevices(const std::vector<HamlibRig>& v) {
         d.canTransmit = hamlibSupported();
         d.txMinRateHz = 48000;
         d.txMaxRateHz = 48000;
-        d.txGainNote = "Hamlib: PTT and frequency only; RF audio is not sent through Hamlib";
+        d.txGainNote = "Hamlib: PTT and frequency only. RF painting is also played into the rig's sound card; no other mode is.";
         d.settings = {
             choiceSetting("hamlib_mode", "Mode", "The rig mode sent over CAT when tuning or transmitting. A mode you turn on the rig itself shows here.",
                           hamlibModeChoices(), {"USB", "LSB", "AM", "FM (narrow)", "FM (wide)", "CW", "CW reverse", "packet USB", "packet LSB", "packet FM", "RTTY"}, "USB", false),
@@ -195,6 +195,17 @@ std::vector<DeviceInfo> hamlibRigDevices(const std::vector<HamlibRig>& v) {
         out.push_back(std::move(d));
     }
     return out;
+}
+
+bool hamlibTxSoundCard(const std::string& paired, const std::string& rxId, const std::vector<AudioInputDevice>& inputs,
+                       const std::vector<std::string>& outputs, std::string& out, std::string& err) {
+    std::string want = paired;
+    std::string id;
+    if (want.empty() && !rxId.empty() && resolveAudioInputId(rxId, inputs, id) && !id.empty())
+        for (const AudioInputDevice& d : inputs) if (d.id == id) { want = d.name; break; }
+    if (!want.empty() && std::find(outputs.begin(), outputs.end(), want) != outputs.end()) { out = want; return true; }
+    err = "RF painting needs the rig's own sound card, and no sound output has exactly its name, so nothing was transmitted. You can send to Sound card instead, choose the card there and key the rig by VOX.";
+    return false;
 }
 
 #ifndef DECT2_HAVE_HAMLIB

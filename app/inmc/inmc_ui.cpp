@@ -155,7 +155,7 @@ void messageView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Priority")); ImGui::TableSetupColumn(tr("Service")); ImGui::TableSetupColumn(tr("Area")); ImGui::TableSetupColumn(tr("Ch"));
         ImGui::TableSetupColumn(tr("No.")); ImGui::TableSetupColumn(tr("Pkts")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         if (on) {
             for (const auto& m : t.messages) {
@@ -274,7 +274,7 @@ void channelView(App& a) {
     if (t.channels.size() > 1 && ImGui::BeginTable("##inmch", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min(avail * 0.4f, (float)(t.channels.size() + 1) * ImGui::GetTextLineHeightWithSpacing())))) {
         ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn("Eb/N0");
         ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Msgs")); ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.channels) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", c.index);
@@ -292,7 +292,7 @@ void channelView(App& a) {
     if (ImGui::BeginTable("##inmpk", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Descriptor")); ImGui::TableSetupColumn(tr("Meaning"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Good")); ImGui::TableSetupColumn(tr("Failed"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int d = 0; d < 256; d++) {
             if (!t.pktOk[d] && !t.pktBad[d]) continue;
             ImGui::TableNextRow();
@@ -375,7 +375,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##inml", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Prio")); ImGui::TableSetupColumn(tr("Service"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& m : t.messages) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(m.rxTime.substr(0, 8).c_str());

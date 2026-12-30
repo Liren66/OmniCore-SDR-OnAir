@@ -664,7 +664,7 @@ void kiwiFindWindow(App& a) {
         ImGui::TableSetupColumn(tr("SNR"), ImGuiTableColumnFlags_None, 0.7f);
         ImGui::TableSetupColumn(tr("Distance"), ImGuiTableColumnFlags_None, 1.f);
         ImGui::TableSetupColumn("##add", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         for (size_t i = 0; i < a.kiwiList.size() && shown < 400; i++) {
             const KiwiServer& k = a.kiwiList[i];

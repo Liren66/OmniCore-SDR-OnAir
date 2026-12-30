@@ -122,7 +122,7 @@ void dabFicTab(App& a) {
         if (ImGui::BeginTable("ficstat", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("FIG", ImGuiTableColumnFlags_WidthFixed, 56 * gUi); ImGui::TableSetupColumn(tr("Content"));
             ImGui::TableSetupColumn(tr("Received")); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Share"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const DabFicStat& s : fic.stats) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::Text("%d/%d", s.type, s.ext);

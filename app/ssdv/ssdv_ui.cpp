@@ -139,7 +139,7 @@ void packetsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Picture")); ImGui::TableSetupColumn(tr("Packet"));
     ImGui::TableSetupColumn(tr("Baud")); ImGui::TableSetupColumn(tr("Fixed")); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& p : pk) {
         ImGui::TableNextRow();

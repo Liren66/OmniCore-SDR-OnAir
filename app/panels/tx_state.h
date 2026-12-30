@@ -11,6 +11,9 @@
 #include "dect2/tx/tx_netsink.h"
 #include "dect2/tx/tx_control.h"
 #include "dect2/tx/tx_params.h"
+#include "dect2/tx/tx_paint.h"
+#include "dect2/tx/tx_dpd.h"
+#include "dect2/tx/tx_dpd_obs.h"
 #include <memory>
 #include <atomic>
 #include <future>
@@ -28,8 +31,33 @@ using namespace dect2;
 // the Advanced rows in their groups. A text row edits the TxUi buffer of its field (callsign, text, ...), a number row s.pv[key].
 using PDef = TxParamDef;
 
+// The DPD block of the transmit panel (tx_dpd_ui.cpp, docs/TX-DPD.md): the settings, saved as tx.dpd.*, and what the monitor keeps between frames.
+struct DpdUi {
+    bool loaded = false, enabled = false, askNotice = false;
+    int source = 0;                          // the observation: 0 a second radio, 1 the transmit radio's own receiver (full duplex), 2 simulated amplifier (no hardware)
+    std::string obsKey;                      // the second radio (deviceClaimKey)
+    double obsRateMsps = 2.4, obsGainDb = 20, obsCenterMhz = 0, obsOffsetHz = 0;   // centre 0: the transmit frequency
+    int lna = 16, vga = 20;
+    bool amp = false, bias = false, sharedClock = false;
+    int algo = 0, adapt = 0, maxOrder = 5, memory = 3;   // Algo, Adapt (0 burst, 1 continuous), highest order (3, 5, 7), taps
+    double burstSec = 20, bwKhz = 0;         // 0: the signal's own width
+    double simSat = 0.6;                     // simulated amplifier: saturation amplitude
+    bool showX = true, showV = true, showY = true, showBase = true;   // traces
+    // the monitor
+    std::vector<float> dbX, dbV, dbY, dbB;   // smoothed spectra (dB per bin, DC in the middle)
+    double rateHz = 0;
+    uint64_t shownPass = 0;
+    dpd::Monitor mon;
+    bool haveMon = false;
+    dpd::TraceStats tsX, tsV, tsY, tsB;
+    double acprYLo = 0, acprYHi = 0, acprBLo = 0, acprBHi = 0, acprXLo = 0, acprXHi = 0;
+    bool acprValid = false;
+    double lastUpdate = 0;
+};
+
 struct TxUi {
     TxSession session;
+    DpdUi dpd;
     std::string modeId, radioKey;            // the transmitter's own mode and radio
     int family = -1;                         // mode-list family (same numbers as RX); -1: follow the receiver once
     char subId[32] = {};
@@ -113,6 +141,8 @@ struct TxUi {
     // full control (docs/TX-CONTROL-3.8.md): the radio's analogue filter (0 = automatic), the typed gain stages of a SoapySDR radio, the schedule
     double filterKhz = 0;
     char stageGains[128] = {};
+    std::map<std::string, std::string> txSettings;   // the chosen radio's typed driver TX settings and gain stages (DeviceInfo::txSettings), saved per radio
+    std::string txSettingsFor;                        // the radioKey txSettings was loaded for
     char schedAt[12] = {};                   // "HH:MM[:SS]" UTC of the first start; empty: when Start is pressed
     double schedEverySec = 0;                // then again every so many seconds (0: once)
     int schedCount = 0;                      // in all (0: until cancelled)
@@ -174,6 +204,7 @@ struct TxUi {
     std::string kawsSaved;
     int kappProfile = 2, kappPasses = 2;
     char kappFile[512] = {};
+    char paintFile[512] = {};                // RF painting: the picture its editor wrote (tx_paint_editor_ui.cpp), kept apart from the file other modes share
     bool kappLoaded = false;
     std::string kappSaved;
     // KAFT: the profile (0 .. 9), the width (0 1 MHz, 1 500 kHz, 2 200 kHz), the passes, and the file to send
@@ -204,6 +235,7 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier);
 // the advanced parameters (tx_params.cpp)
 const std::vector<PDef>& paramsFor(TxUi& s, const TxModeSpec& m);
 void paramsEnter(TxUi& s, const TxModeSpec& m);        // the mode was chosen: defaults, then the values it had last time
+void paramsSet(TxUi& s, const std::vector<std::pair<const char*, double>>& values);   // these rows get these values (a choice in a mode's own panel); saved as the last ones
 void paramsApply(const TxUi& s, TxRequest& r);         // the values into the request
 void advancedPanel(TxUi& s, const TxModeSpec& mode, bool running);
 void audioSourceRow(TxUi& s, bool running);            // the audio input: microphone, WAV / MP3 file, tone, silence (tx_payload_ui.cpp)
@@ -230,8 +262,28 @@ void kappPanel(TxUi& s, bool running);                // KAPP: callsign, message
 void kaftPanel(TxUi& s, bool running);                // KAFT: callsign, file, width, profile, passes (kaft_ui.cpp)
 void kaalPanel(TxUi& s, bool running);                // KAAL: callsign, grid, position, power, bio text, beacon (kaal_tx_ui.cpp)
 void sstvEditorPanel(TxUi& s, bool running);          // SSTV picture editor under "Picture editor" (sstv_editor_ui.cpp)
+void paintSetRadio(const DeviceInfo* radio);          // the transmit radio chosen now (nullptr: none), told to RF painting before the rows are drawn
+// the waterfall a receiver draws of the picture RF painting last showed in its panel: brightness 0 .. 1, row 0 the first line received,
+// from lowHz to highHz off the tuned frequency, a line every rowSec and pauseSec of silence after a picture; nullptr when there is none
+const PaintImage* paintShown(double& lowHz, double& highHz, double& rowSec, double& pauseSec);
+// RF painting's picture editor (tx_paint_editor_ui.cpp): tools, canvas, the chosen item's settings and the stack of items, for a canvas of
+// w x h points; it writes the picture file that is sent
+void paintEditor(TxUi& s, bool running, int w, int h);
+bool paintWriteFailed(const std::string& file);       // `file` is the editor's and its last drawing could not be written: it is not what the screen shows
+const PaintImage* paintEditorImage(int& rev);         // that picture as last drawn and a count of its drawings; nullptr before the first
+void paintEditorPictures();                           // inside a popup: a new picture, the picture as PNG, the pictures kept by name
+std::string paintEditorJson();                        // the picture's items, for a project file
+bool paintEditorLoadJson(const std::string& json, std::string& err);   // and back; false and a reason when it is not one
+void paintPanel(TxUi& s, bool running);               // RF painting: the kind of transmitter, the picture editor, the waterfall a receiver shows, and the file (tx_paint_ui.cpp)
 void kaitPanel(TxUi& s, bool running);                // KAIT: callsign, picture file, profile (app/kait/kait_ui.cpp)
 std::string kaitPictureFile(const std::string& path); // the file the KAIT generator reads: PNG / PPM as they are, other pictures converted to a PPM
+// the DPD block (tx_dpd_ui.cpp)
+void dpdLoadPrefs(TxUi& s);
+void dpdSettingsPanel(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, bool running);   // Advanced > Predistortion
+bool dpdPrepare(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec& mode, std::string& err);       // before the session starts: hands the setup to it
+bool dpdNoticeNeeded(TxUi& s);   // a real observation receiver that the attenuator notice was not confirmed for yet
+void dpdNoticePopup(TxUi& s);
+void dpdMonitorPanel(App& a, TxUi& s, bool running);   // the preview block: spectra, MER, levels, PAPR, alignment, controls
 void txNoticePopup(TxUi& s);                           // the one-time notice before the first transmission
 
 // the panel (tx_panel.cpp): the top bar is txTopBar (app.h); the body has the signal list, the Basic block with Advanced folded, and the preview
@@ -244,9 +296,10 @@ void stepSettings(App& a, TxUi& s, const DeviceInfo* radio, int conflict, const 
 TxCalibration calibrationFor(const std::string& radioKey);                          // this radio's TX calibration (empty when none was saved)
 void saveCalibration(const std::string& radioKey, const TxCalibration& c);
 void controlApply(const TxUi& s, TxRequest& r);                                       // filter, gain stages, calibration of the chosen radio into a request
+std::string pinnedStages(TxUi& s, const DeviceInfo* radio);                           // "PAD=40, IAMP=0": the gain stages that do not follow the level ("" = none)
 void loadControlPrefs(TxUi& s);                                                       // filter, stages, schedule from the settings (once)
 void resetControl(TxUi& s);                                                           // the radio and timing choices back to automatic (not the calibration)
-void radioControlPanel(TxUi& s, const DeviceInfo* radio, bool running);              // Advanced > Radio: filter, gain stages
+void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running);      // Advanced > Radio: filter, driver TX settings and gain stages
 void schedulePanel(TxUi& s, bool running);                                            // Advanced > Timing: start at, repeat every, times
 void calibrationPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running);      // Advanced > Calibration of this radio
 void powerReadout(TxUi& s, const DeviceInfo* radio);                                  // the predicted output power and "Set the level for"

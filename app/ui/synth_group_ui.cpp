@@ -48,7 +48,7 @@ void runningStatus(App& a, const std::string& name) {
         ImGui::TableSetupColumn(tr("Drift ppm"));
         ImGui::TableSetupColumn(tr("Delivered"));
         ImGui::TableSetupColumn(tr("Dropouts"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < (int)st.members.size(); i++) {
             const SynthMemberStatus& m = st.members[(size_t)i];
             ImGui::TableNextRow();
@@ -80,7 +80,7 @@ void runningStatus(App& a, const std::string& name) {
         ImGui::TableSetupColumn(tr("Gain dB"));
         ImGui::TableSetupColumn(tr("Coherence"));
         ImGui::TableSetupColumn(tr("Phase track"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int p = 0; p < (int)st.seams.size(); p++) {
             const synthwide::PairStatus& s = st.seams[(size_t)p];
             ImGui::TableNextRow();

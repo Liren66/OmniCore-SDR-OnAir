@@ -34,6 +34,7 @@ struct AudioIfState {
     uint64_t frames = 0;     // frames seen
     uint64_t clipFrame = 0;  // the last frame at which a sample reached full scale (0: none yet)
     double sLL = 0, sRR = 0, sLR = 0;   // running power of each channel and their product (decays over about a second): are L and R the same signal?
+    uint64_t monoRun = 0;                // frames in a row read as an I/Q pair while both channels were the same signal
 };
 
 // n stereo frames in (interleaved L,R), n complex samples out at cfg.rate
@@ -43,6 +44,8 @@ void audioIfProcess(const float* stereo, int n, const AudioIfConfig& cfg, cf32* 
 bool audioSourceClipping();
 // 0 unknown / silent, 1 left and right are the same signal (an audio feed on both channels: pick a Real mode), 2 left and right differ (a stereo I/Q pair or two different signals)
 int audioSourceLayoutHint();
+// read as an I/Q pair, both channels have carried the same signal for 3 s: a receiver's sound, which as I/Q lies on top of its own mirror image (#1059). Once per find.
+bool audioSourceIsMono();
 // The input level of the running sound-card source, 0..1 (1 = full scale; >0.95 clips): for the meter. 0 when none runs.
 float audioSourceLevel();
 // Where the audio spectrum's centre lies, as a frequency from the dial, when a Real mode shows the card's whole 0..Nyquist range

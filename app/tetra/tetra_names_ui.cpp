@@ -178,7 +178,7 @@ void view(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tetraIdKindName(k)); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Notes"));
     ImGui::TableSetupColumn(tr("Network")); ImGui::TableSetupColumn(tr("CC")); ImGui::TableSetupColumn(tr("Site")); ImGui::TableSetupColumn(""); ImGui::TableSetupColumn("");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& r : rows) {
         ImGui::PushID((int)(r.id * 31u) + r.mcc * 7 + r.mnc);
         ImGui::TableNextRow();

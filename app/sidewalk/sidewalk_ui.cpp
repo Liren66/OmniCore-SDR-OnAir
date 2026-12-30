@@ -53,7 +53,7 @@ void packetsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Kind"));
     ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Sequence and length"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& p : pk) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(p.utc).c_str());
@@ -84,7 +84,7 @@ void beaconsView(App& a) {
     if (!ImGui::BeginTable("##swb", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Gateway")); ImGui::TableSetupColumn(tr("Network")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Beacons heard"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& b : bs) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(b.utc).c_str());
@@ -102,7 +102,7 @@ void eventsView(App& a) {
     if (!ImGui::BeginTable("##swe", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Event"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : ev) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(e.utc).c_str());

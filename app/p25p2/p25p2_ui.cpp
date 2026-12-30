@@ -139,7 +139,7 @@ void callsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time UTC")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Slot")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
     ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     auto row = [&](const dect2::P25p2Call& e, bool on) {
         ImGui::TableNextRow();
         const ImVec4 c = on ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text);
@@ -180,7 +180,7 @@ void trunkingView(App& a) {
     if (t.adjacent.empty()) ImGui::TextDisabled(tr("  none heard"));
     else if (ImGui::BeginTable("##p2adj", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("System")); ImGui::TableSetupColumn(tr("RFSS / site")); ImGui::TableSetupColumn(tr("Control channel"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& j : t.adjacent) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%03X", j.sysId);
@@ -208,7 +208,7 @@ void talkgroupsView(App& a) {
     if (!ImGui::BeginTable("##p2tg", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Grants")); ImGui::TableSetupColumn(tr("Last unit")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Flags"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& g : tgs) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(g.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%d", g.tg); ImGui::PopFont();

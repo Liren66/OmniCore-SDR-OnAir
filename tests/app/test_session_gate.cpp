@@ -44,6 +44,10 @@ int main() {
     CHECK(r.away(20.5) && !r.away(20 + sessgate::Gate::kSettle + 0.01) && r.moved(), "a reconnect settles like an unlock; the mark stays");
     r.settled();
     CHECK(!r.moved(), "until the graphics layer has dealt with it");
+    r.unsettled();
+    CHECK(r.moved(), "no working context yet: nothing may be drawn, the graphics layer tries again");
+    r.settled();
+    CHECK(!r.moved(), "drawn again once it has one");
     r.event(Event::Connect, 40);   // the session taken over by another computer without a disconnect seen
     CHECK(r.moved() && !r.away(40), "a connect alone marks it too");
 

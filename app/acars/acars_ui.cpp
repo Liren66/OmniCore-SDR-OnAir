@@ -265,7 +265,7 @@ void messageView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Flight"));
         ImGui::TableSetupColumn(tr("Label")); ImGui::TableSetupColumn(tr("Meaning")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         if (on) {
             for (const auto& m : t.messages) {
@@ -545,7 +545,7 @@ void aircraftView(const App& a) {
     ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Level dB")); ImGui::TableSetupColumn(tr("Last heard"));
     ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Alt ft"));
     ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn("V/S");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (const auto& c : t.aircraft) {
             ImGui::TableNextRow();
@@ -625,7 +625,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##acl_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn(tr("Blocks"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : t.aircraft) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(c.reg.c_str());

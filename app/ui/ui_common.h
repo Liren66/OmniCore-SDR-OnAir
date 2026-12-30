@@ -4,6 +4,7 @@
 // Small helpers that several screens repeated line for line: a UTC clock text, a "key value" row, the IQ lamp and
 // "State" text of a mode's status line, the zoom buttons of a mode map, and a tooltip with wrapped text.
 #pragma once
+#include "table_widths.h"
 #include "../app.h"
 #include "../adsb/adsb_map.h"
 

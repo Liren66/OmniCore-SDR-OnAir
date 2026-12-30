@@ -154,7 +154,7 @@ void heardList() {
         ImGui::TableSetupColumn(tr("last heard"));
         ImGui::TableSetupColumn(tr("beacons"));
         ImGui::TableSetupColumn(tr("best SNR"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::KaalHeard& h : gHeard.entries()) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(h.callsign.c_str());

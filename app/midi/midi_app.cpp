@@ -6,6 +6,7 @@
 // of each knob (-1: none), and the number of the antenna power button (a controller or a note). The button's light follows the antenna power. Touching a knob turns Auto gain off, as moving the slider does.
 #include "../app.h"
 #include "midi_in.h"
+#include "dect2/source/autogain.h"
 #include <cmath>
 
 namespace {
@@ -92,7 +93,7 @@ void midiTick(App& a) {
         } else if (t == midi::Gain && dev.isGeneric()) {
             const double hi = std::max(dev.gainMaxDb, dev.gainMinDb + 1.0);
             const double v = std::round(dev.gainMinDb + pos * (hi - dev.gainMinDb));
-            if (v != a.tune.gainDb) { a.tune.gainDb = v; changed = true; }
+            if (v != a.tune.gainDb) { a.tune.gainDb = v; dect2::ag::overallTakesOver(dect2::ag::radioProfileFor(dev), a.tune); changed = true; }
         }
     }
     if (changed || biasChanged) {

@@ -561,7 +561,7 @@ void body(App& a) {
         ImGui::TableSetupColumn(tr("SNR dB"), 0, 50 * gUi); ImGui::TableSetupColumn(tr("Best"), 0, 45 * gUi); ImGui::TableSetupColumn(tr("First seen"), 0, 75 * gUi);
         ImGui::TableSetupColumn(tr("Last seen"), 0, 75 * gUi); ImGui::TableSetupColumn(tr("Hits"), 0, 40 * gUi); ImGui::TableSetupColumn(tr("State"), 0, 70 * gUi);
         ImGui::TableSetupColumn(tr(""), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         std::vector<const Hit*> order;
         for (const Hit& h : S.hits) if (shown(h.id)) order.push_back(&h);
         std::sort(order.begin(), order.end(), [](const Hit* x, const Hit* y) { return x->active != y->active ? x->active : x->lastSeen > y->lastSeen; });

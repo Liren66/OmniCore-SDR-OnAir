@@ -1645,7 +1645,7 @@ void passTable(double now) {
     ImGui::TableSetupColumn(tr("Quality"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
     ImGui::TableSetupColumn(tr("Downlink"), ImGuiTableColumnFlags_WidthFixed, 130 * gUi);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 112 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int nextIdx = -1;   // the first listed pass still to come or under way: highlighted, with a countdown
     for (size_t n = 0; n < S.visible.size() && nextIdx < 0; n++) if (S.rows[S.visible[n]].p.los > now) nextIdx = (int)n;
     ImGuiListClipper clip;

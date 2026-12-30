@@ -443,7 +443,7 @@ void wideView(App& a, float h) {
     else if (t.datv.empty()) ImGui::TextDisabled(tr("no DATV carrier seen"));
     else if (ImGui::BeginTable("##qodt", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Downlink")); ImGui::TableSetupColumn(tr("Symbol rate")); ImGui::TableSetupColumn("Es/N0"); ImGui::TableSetupColumn(tr("Quality")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int i = 0;
         for (const auto& d : t.datv) {
             ImGui::PushID(i++);
@@ -640,7 +640,7 @@ void autoView(App& a, float h) {
     ImGui::TextDisabled("%s", tr("Signals found"));
     if (ImGui::BeginTable("##qotrk", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Downlink MHz")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Decoding"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int i = 0;
         for (const auto& k : ad.tracks) {
             ImGui::PushID(i++);
@@ -678,7 +678,7 @@ void autoView(App& a, float h) {
         ImGui::TableSetupColumn("UTC", ImGuiTableColumnFlags_WidthFixed, 62 * gUi); ImGui::TableSetupColumn(tr("Mode"), ImGuiTableColumnFlags_WidthFixed, 46 * gUi);
         ImGui::TableSetupColumn(tr("Downlink MHz"), ImGuiTableColumnFlags_WidthFixed, 86 * gUi); ImGui::TableSetupColumn("dB", ImGuiTableColumnFlags_WidthFixed, 32 * gUi);
         ImGui::TableSetupColumn(tr("Message"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = ad.decodes.size(); i-- > 0;) {
             const auto& d = ad.decodes[i];
             ImGui::TableNextRow();
@@ -754,7 +754,7 @@ void convView(App& a, float h) {
         ImGui::TableSetupColumn(tr("Start (UTC)")); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Dial MHz")); ImGui::TableSetupColumn("dB");
         ImGui::TableSetupColumn(tr("Drift")); ImGui::TableSetupColumn(tr("Stations")); ImGui::TableSetupColumn(tr("Heard"));
         ImGui::TableSetupColumn(tr("Listen")); ImGui::TableSetupColumn(tr("Record"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : ad.convs) {
             ImGui::PushID(c.id);
             ImGui::TableNextRow();

@@ -312,7 +312,7 @@ void messageView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("bit/s"); ImGui::TableSetupColumn(tr("GS"));
         ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         if (on) {
             for (const auto& m : t.messages) {
@@ -556,7 +556,7 @@ void aircraftView(const App& a) {
     ImGui::TableSetupColumn(tr("Msgs")); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Position"));
     ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track"));
     ImGui::TableSetupColumn(tr("Range"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (live(a))
         for (const auto& c : t.aircraft) {
             if (S.onlyPos && !c.hasPos) continue;
@@ -583,7 +583,7 @@ void stationView(const App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Status")); ImGui::TableSetupColumn("Squitters"); ImGui::TableSetupColumn(tr("Heard on"));
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Frame")); ImGui::TableSetupColumn(tr("In use (kHz)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const std::vector<dect2::HfdlFreqLearner::Row> learnRows = dect2::HfdlFreqLearner::global().rows();
     for (const auto& s : dect2::hfdlStations()) {
         const dect2::HfdlGroundStation* g = nullptr;
@@ -675,7 +675,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##hfl_s", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn(tr("Msgs"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : t.aircraft) {
         if (S.onlyPos && !c.hasPos) continue;
         ImGui::TableNextRow();

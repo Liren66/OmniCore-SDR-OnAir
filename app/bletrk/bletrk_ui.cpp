@@ -87,7 +87,7 @@ void trackersView(App& a) {
     ImGui::TableSetupColumn(tr("Tracker")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Stays")); ImGui::TableSetupColumn(tr("Near"));
     ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Trend")); ImGui::TableSetupColumn(tr("Addresses")); ImGui::TableSetupColumn(tr("Last seen"));
     ImGui::TableSetupColumn("##mine", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& d : t.trackers) {
         ImGui::TableNextRow();
         ImGui::PushID((int)d.id);
@@ -124,7 +124,7 @@ void alertsView(App& a) {
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Alert"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& al : t.alerts) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(al.wallTime).c_str());

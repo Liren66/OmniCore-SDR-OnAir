@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The Ham view's logbook, awards and contest screens: see ham_ops_ui.h.
+#include "../ui/table_widths.h"
 #include "dect2/common/incognito.h"
 #include "ham_ops_ui.h"
 #include "ham_station_ui.h"
@@ -428,7 +429,7 @@ void hamLogTab(App& a) {
         ImGui::TableSetupScrollFreeze(1, 1);
         const char* cols[] = {"UTC", "Call", "Band", "Mode", "MHz", "Sent", "Rcvd", "Grid", "Country", "Name", "QSL", "Exch", "Comment"};
         for (int i = 0; i < 13; i++) ImGui::TableSetupColumn(cols[i], i == 12 ? ImGuiTableColumnFlags_WidthStretch : 0);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGuiListClipper clip;
         clip.Begin((int)L.rows.size());
         long long editId = 0, delId = 0;
@@ -543,7 +544,7 @@ void hamAwardsTab(App& a) {
         ImGui::TableSetupColumn(tr("Any"));
         for (const auto& b : t.bands) ImGui::TableSetupColumn(b.c_str());
         ImGui::TableSetupColumn("CW"); ImGui::TableSetupColumn(tr("PHONE")); ImGui::TableSetupColumn("DIGI");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         // the totals per band
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", tr("total W / C"));
@@ -617,7 +618,7 @@ void hamContestTab(App& a) {
         for (const auto& kv : sheet) { cols.push_back(&kv); rows = std::max(rows, kv.second.size()); }
         std::sort(cols.begin(), cols.end(), [](auto* x, auto* y) { return ham::bandOrder(x->first) < ham::bandOrder(y->first); });
         for (auto* c : cols) ImGui::TableSetupColumn(c->first.c_str());
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t r = 0; r < rows; r++) {
             ImGui::TableNextRow();
             for (auto* c : cols) { ImGui::TableNextColumn(); if (r < c->second.size()) ImGui::TextUnformatted(c->second[r].c_str()); }

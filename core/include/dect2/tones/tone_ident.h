@@ -55,6 +55,7 @@ inline std::vector<ToneSystemGuess> identifyToneSystem(const std::vector<HeardTo
                 for (const auto& x : s) {
                     bool m = std::fabs(x.hz - kSeqSets[k].rep) <= tolHz;
                     for (int d = 0; d < 10 && !m; d++) m = std::fabs(x.hz - kSeqSets[k].digit[d]) <= tolHz;
+                    for (int d = 0; d < 4 && !m; d++) m = std::fabs(x.hz - kSeqSets[k].group[d]) <= tolHz;
                     if (m) { hit++; lenErr += std::fabs(x.lenMs - kSeqSets[k].toneMs) / std::max(1.0, kSeqSets[k].toneMs); }
                 }
                 if (hit < (int)s.size()) continue;   // every tone must belong to the plan

@@ -26,7 +26,8 @@ int main() {
     CHECK(chooseRate({}, 1e6).hz == 1e6);
     CHECK(chooseBandwidth({{1.75e6, 1.75e6, 0}, {5e6, 5e6, 0}}, 4e6) == 5e6);
     CHECK(stageName("LNA").label == "Low-noise amplifier (LNA)");
-    CHECK(stageName("weird").label == "Gain stage weird" && stageName("x").unit == "dB");
+    CHECK(stageName("LNA").labelKey == "Low-noise amplifier" && stageName("LNA").labelSuffix == " (LNA)");
+    CHECK(stageName("weird").label == "Gain stage weird" && stageName("weird").labelKey == "Gain stage" && stageName("weird").labelSuffix == " weird" && stageName("x").unit == "dB");
     CHECK(stageMemoryKey("S1", "fm", "VGA") == "soapy/S1/fm/gain.VGA");
     CHECK(stageMemoryKey("", "fm", "VGA") != stageMemoryKey("S1", "fm", "VGA"));
     const auto a = parseArgs("driver=remote,remote=tcp://h:55132,remote:driver=rtlsdr,serial=00001");

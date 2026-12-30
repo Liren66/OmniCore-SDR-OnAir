@@ -162,6 +162,7 @@ static bool minimisedFrame(GLFWwindow* window, App& app, const DevOpts& o, int& 
     hotreload::tick();   // development: changed interface code goes into the running program (ui_live.sh)
     if (!o.shotPath && !uidrive::active() && ::power::sessionAway()) { receiversBackground(app); glfwWaitEventsTimeout(0.25); return true; }
     if (gGfx) gGfx->recover();   // back from a Remote Desktop disconnect: the context and its pictures are made again (#783)
+    if (::power::displayMoved()) { receiversBackground(app); glfwWaitEventsTimeout(0.25); return true; }   // no working context yet: recover() tries again
     const bool skipDraw = !o.shotPath && !uidrive::active() && !gNoOsWindows && app.reduceCpuHidden && !glfwGetWindowAttrib(window, GLFW_VISIBLE);
                 if (skipDraw || w == 0 || h == 0 || glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
                     // minimised: nothing to draw in the main window, but the pop-out video window stays and keeps playing
@@ -414,6 +415,7 @@ static void frame(void* p) {
 #ifndef __EMSCRIPTEN__
     discordTick(app);
 #endif
+    audioLayoutTick(app);   // a sound card with a receiver's sound: read as audio, not as I/Q (#1059)
     savePrefsTick();   // a deferred tuning save (savePrefsSoon), once the tuning has been still
     ext::tick(app);
     {
@@ -597,7 +599,7 @@ static int appMain(int argc, char** argv) {
 
     ImGui_ImplGlfw_InitForOther(window, true);
     webUiInit(window);   // the browser build: canvas, clipboard, keys (empty elsewhere)
-    glfwSetDropCallback(window, [](GLFWwindow*, int n, const char** paths) { if (n > 0 && !sstvEditorQueueDrop(n, paths) && !vgQueueDrop(n, paths)) wbQueueDrop(paths[0]); });   // a recording dropped on the window: the Signal workbench opens it
+    glfwSetDropCallback(window, [](GLFWwindow*, int n, const char** paths) { if (n > 0 && !sstvEditorQueueDrop(n, paths) && !paintEditorQueueDrop(n, paths) && !vgQueueDrop(n, paths)) wbQueueDrop(paths[0]); });   // a recording dropped on the window: the Signal workbench opens it
 #ifndef __EMSCRIPTEN__
     watchMonitors();
 #endif

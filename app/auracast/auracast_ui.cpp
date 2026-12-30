@@ -97,7 +97,7 @@ void tab(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Language")); ImGui::TableSetupColumn(tr("Program"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Access")); ImGui::TableSetupColumn(tr("Codec")); ImGui::TableSetupColumn(tr("Streams")); ImGui::TableSetupColumn("RSSI");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < bc.size(); i++) {
             const auto& b = bc[i];
             ImGui::TableNextRow();

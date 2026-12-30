@@ -148,7 +148,7 @@ void censusTable(App& a) {
     ImGui::TextDisabled("%s", tr("Beacons in the band"));
     if (!ImGui::BeginTable("##ndbc", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable)) return;
     ImGui::TableSetupColumn(tr("kHz")); ImGui::TableSetupColumn(tr("Ident")); ImGui::TableSetupColumn(tr("Tone")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("WPM"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& r : t.census) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%.1f", a.freqMhz * 1000.0 + r.offsetHz / 1000.0);

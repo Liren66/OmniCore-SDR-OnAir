@@ -33,6 +33,7 @@
 #include "dect2/marine/marine_rx.h"
 #include "dect2/sonde/sonde_rx.h"
 #include "dect2/tx/tx.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -42,6 +43,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 using namespace dect2;
@@ -890,6 +892,64 @@ static void soapyChecks(const std::string& moduleDir) {
     CHECK(getenv("ONAIR_TEST_TXGAIN_PAD") && std::fabs(atof(getenv("ONAIR_TEST_TXGAIN_PAD")) - 7) < 1e-9, "an unlisted stage is asked as typed: %s", getenv("ONAIR_TEST_TXGAIN_PAD") ? getenv("ONAIR_TEST_TXGAIN_PAD") : "-");
     CHECK(getenv("ONAIR_TEST_TXACTIVE") && std::string(getenv("ONAIR_TEST_TXACTIVE")) == "0", "the TX stream is deactivated at the end");
     CHECK(std::fabs(st.rateHz - 64e6 / 7) < 1, "this radio only runs 64/7 Msps; the generator followed: %.0f", st.rateHz);
+    {   // every TX setting and gain stage the driver exports is learned with the type of its field
+        DeviceInfo learned = radio;
+        soapyLearnRanges(learned);
+        auto setting = [&](std::string_view k) -> const RadioSetting* {
+            const auto it = std::ranges::find_if(learned.txSettings, [&](const RadioSetting& s) { return s.key == k; });
+            return it == learned.txSettings.end() ? nullptr : &*it;
+        };
+        const RadioSetting* ant = setting("txant");
+        CHECK(ant && ant->type == RadioSetting::Choice && ant->values.size() == 3 && ant->names == ant->values
+            && ant->values[0] == "VGA_R" && ant->values[1] == "VGA_RGB" && ant->values[2] == "VGA_RG_DIFF" && ant->def == "VGA_R", "TX antenna choice");
+        CHECK(ant && ant->label == "Antenna" && ant->labelKey == "Antenna"
+            && ant->helpFmt == "The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune."
+            && ant->help == ant->helpFmt, "TX antenna label and help");
+        const RadioSetting* amp = setting("txset.tx_amp");
+        CHECK(amp && amp->type == RadioSetting::Bool && amp->def == "0" && amp->label == "TX amplifier", "bool TX setting");
+        CHECK(amp && amp->help == "Turn the transmit amplifier on (SoapySDR driver setting tx_amp, transmit)"
+            && amp->helpFmt == "%s (SoapySDR driver setting %s, transmit)" && amp->helpArgs.size() == 2, "TX setting help template");
+        const RadioSetting* band = setting("txset.tx_band");
+        CHECK(band && band->type == RadioSetting::Choice && band->values.size() == 2 && band->names.size() == 2 && band->def == "low" && band->names[1] == "High band", "choice TX setting");
+        CHECK(band && band->help == "A transmit setting of the radio's SoapySDR driver (tx_band)."
+            && band->helpFmt == "A transmit setting of the radio's SoapySDR driver (%s)." && band->helpArgs.size() == 1 && band->helpArgs[0] == "tx_band", "TX setting help fallback template");
+        const RadioSetting* lvl = setting("txset.tx_level");
+        CHECK(lvl && lvl->type == RadioSetting::Number && lvl->minV == 0 && lvl->maxV == 30 && lvl->step == 2 && lvl->def == "10", "numbered TX setting");
+        const RadioSetting* note = setting("txset.tx_note");
+        CHECK(note && note->type == RadioSetting::Text && note->def.empty() && !note->secret, "free-text TX setting");
+        CHECK(!setting("txgain.TOTAL"), "the only gain stage is the output level itself, not a setting of its own");
+        // settings the driver lists only device-wide (as the FL2K does) are transmit settings too
+        const RadioSetting* ds = setting("txset.direct_samp");
+        CHECK(ds && ds->type == RadioSetting::Choice && ds->values.size() == 3 && ds->names.size() == 3 && ds->names[1] == "I-ADC" && ds->def == "0", "device-wide choice TX setting");
+        CHECK(ds && ds->helpFmt == "%s (SoapySDR driver setting %s, device-wide)" && ds->helpArgs.size() == 2 && ds->helpArgs[1] == "direct_samp", "device-wide TX setting help template");
+        const RadioSetting* tm = setting("txset.testmode");
+        CHECK(tm && tm->type == RadioSetting::Bool && tm->def == "0", "device-wide bool TX setting uses the value the radio has");
+        const RadioSetting* bt = setting("txset.biastee");
+        CHECK(bt && bt->type == RadioSetting::Bool && bt->def == "0", "device-wide bool TX setting");
+        const RadioSetting* lbl = setting("txset.label");
+        CHECK(lbl && lbl->type == RadioSetting::Text, "device-wide text TX setting");
+        CHECK(learned.txSettings.size() == 9, "the antenna and eight TX settings listed (%zu)", learned.txSettings.size());
+    }
+    {   // a transmitter with two gain stages offers each of them
+        setenv("ONAIR_TEST_TX_STAGES", "2", 1);
+        const auto sink = makeTxSink(radio);
+        CHECK(sink && sink->open(r.tune, err), "open with two gain stages: %s", err.c_str());
+        if (sink) sink->close();
+        unsetenv("ONAIR_TEST_TX_STAGES");
+        DeviceInfo learned = radio;
+        soapyLearnRanges(learned);
+        auto setting = [&](std::string_view k) -> const RadioSetting* {
+            const auto it = std::ranges::find_if(learned.txSettings, [&](const RadioSetting& s) { return s.key == k; });
+            return it == learned.txSettings.end() ? nullptr : &*it;
+        };
+        const RadioSetting* stage = setting("txgain.TOTAL");
+        CHECK(stage && stage->type == RadioSetting::Number && stage->minV == 0 && stage->maxV == 60 && stage->step == 1 && stage->def == "0", "TX gain stage setting");
+        CHECK(stage && stage->label == "Gain stage TOTAL" && stage->labelKey == "Gain stage" && stage->labelSuffix == " TOTAL", "TX gain stage label key and suffix");
+        CHECK(stage && stage->help.find("One transmit gain element of the radio's driver (TOTAL), in dB.") == 0
+            && stage->helpFmt.find("One transmit gain element of the radio's driver (%s), in dB.") == 0 && stage->helpArgs.size() == 1 && stage->helpArgs[0] == "TOTAL", "TX gain stage help template");
+        CHECK(setting("txgain.PAD"), "the second gain stage is listed");
+        CHECK(learned.txSettings.size() == 11, "the antenna, eight TX settings and two gain stages listed (%zu)", learned.txSettings.size());
+    }
     // what writeStream received decodes
     {
         std::ifstream in(file, std::ios::binary | std::ios::ate);
@@ -950,6 +1010,61 @@ static void soapyChecks(const std::string& moduleDir) {
         sp.stop();
         const TxModeSpec* km = txModeById("kaal");
         CHECK(km && txModeTuneOffsetHz(*km) == 0, "KAAL keeps its own frequency plan");
+    }
+    {   // the driver's own TX settings: written as typed (a bool as true/false), unchanged ones skipped on retune, a refusal is a note
+        setenv("ONAIR_TEST_TX_FILE", "/dev/null", 1);
+        unsetenv("ONAIR_TEST_TXSET_REFUSE");
+        unsetenv("ONAIR_TEST_TXSET_tx_amp"); unsetenv("ONAIR_TEST_TXSET_tx_band"); unsetenv("ONAIR_TEST_TXSET_tx_level"); unsetenv("ONAIR_TEST_TXSET_tx_note");
+        unsetenv("ONAIR_TEST_SET_testmode"); unsetenv("ONAIR_TEST_TXSET_testmode");
+        unsetenv("ONAIR_TEST_TXANTENNA"); unsetenv("ONAIR_TEST_TXANTCH"); unsetenv("ONAIR_TEST_TXANT_N");
+        TxRequest rs = r; rs.loop = true;
+        rs.tune.radio["txant"] = "VGA_RG_DIFF";
+        rs.tune.radio["txset.tx_amp"] = "1";
+        rs.tune.radio["txset.tx_band"] = "high";
+        rs.tune.radio["txset.tx_level"] = "22";
+        rs.tune.radio["txset.tx_note"] = "hello";
+        rs.tune.radio["txset.testmode"] = "1";   // listed device-wide: written with the device-level call
+        TxSession ss;
+        CHECK(ss.start(makeTxSink(radio), rs, {}, err), "TX settings start: %s", err.c_str());
+        CHECK(getenv("ONAIR_TEST_TXSETCH") && std::string(getenv("ONAIR_TEST_TXSETCH")) == "0", "TX settings are written on the streaming output: %s", getenv("ONAIR_TEST_TXSETCH") ? getenv("ONAIR_TEST_TXSETCH") : "-");
+        CHECK(getenv("ONAIR_TEST_TXANTENNA") && std::string(getenv("ONAIR_TEST_TXANTENNA")) == "VGA_RG_DIFF", "the chosen TX antenna is selected: %s", getenv("ONAIR_TEST_TXANTENNA") ? getenv("ONAIR_TEST_TXANTENNA") : "-");
+        CHECK(getenv("ONAIR_TEST_TXANTCH") && std::string(getenv("ONAIR_TEST_TXANTCH")) == "0", "the TX antenna is selected on the streaming output: %s", getenv("ONAIR_TEST_TXANTCH") ? getenv("ONAIR_TEST_TXANTCH") : "-");
+        CHECK(getenv("ONAIR_TEST_TXSET_tx_amp") && std::string(getenv("ONAIR_TEST_TXSET_tx_amp")) == "true", "a bool TX setting is written as true/false: %s", getenv("ONAIR_TEST_TXSET_tx_amp") ? getenv("ONAIR_TEST_TXSET_tx_amp") : "-");
+        CHECK(getenv("ONAIR_TEST_TXSET_tx_band") && std::string(getenv("ONAIR_TEST_TXSET_tx_band")) == "high", "a choice TX setting: %s", getenv("ONAIR_TEST_TXSET_tx_band") ? getenv("ONAIR_TEST_TXSET_tx_band") : "-");
+        CHECK(getenv("ONAIR_TEST_TXSET_tx_level") && std::string(getenv("ONAIR_TEST_TXSET_tx_level")) == "22", "a numbered TX setting: %s", getenv("ONAIR_TEST_TXSET_tx_level") ? getenv("ONAIR_TEST_TXSET_tx_level") : "-");
+        CHECK(getenv("ONAIR_TEST_TXSET_tx_note") && std::string(getenv("ONAIR_TEST_TXSET_tx_note")) == "hello", "a free-text TX setting: %s", getenv("ONAIR_TEST_TXSET_tx_note") ? getenv("ONAIR_TEST_TXSET_tx_note") : "-");
+        CHECK(getenv("ONAIR_TEST_SET_testmode") && std::string(getenv("ONAIR_TEST_SET_testmode")) == "true", "a device-wide bool TX setting is written device-wide as true/false: %s", getenv("ONAIR_TEST_SET_testmode") ? getenv("ONAIR_TEST_SET_testmode") : "-");
+        CHECK(!getenv("ONAIR_TEST_TXSET_testmode"), "a device-wide TX setting is not sent to the transmit-channel setting call");
+        const std::string n0 = getenv("ONAIR_TEST_TXSET_N_tx_band") ? getenv("ONAIR_TEST_TXSET_N_tx_band") : "";
+        const std::string a0 = getenv("ONAIR_TEST_TXANT_N") ? getenv("ONAIR_TEST_TXANT_N") : "";
+        CHECK(!n0.empty() && atoi(n0.c_str()) >= 1, "the TX setting was written: %s", n0.c_str());
+        CHECK(a0 == "1", "the TX antenna was selected once: %s", a0.c_str());
+        std::string e2;
+        CHECK(ss.retune(rs.tune, e2), "retune with the same TX settings: %s", e2.c_str());
+        const std::string n1 = getenv("ONAIR_TEST_TXSET_N_tx_band") ? getenv("ONAIR_TEST_TXSET_N_tx_band") : "";
+        const std::string a1 = getenv("ONAIR_TEST_TXANT_N") ? getenv("ONAIR_TEST_TXANT_N") : "";
+        CHECK(n1 == n0, "an unchanged TX setting is not written again on retune (%s -> %s)", n0.c_str(), n1.c_str());
+        CHECK(a1 == a0, "an unchanged TX antenna is not selected again on retune (%s -> %s)", a0.c_str(), a1.c_str());
+        rs.tune.radio["txset.tx_band"] = "low";
+        rs.tune.radio["txant"] = "VGA_RGB";
+        CHECK(ss.retune(rs.tune, e2), "retune changing a TX setting and the antenna: %s", e2.c_str());
+        const std::string n2 = getenv("ONAIR_TEST_TXSET_N_tx_band") ? getenv("ONAIR_TEST_TXSET_N_tx_band") : "";
+        const std::string a2 = getenv("ONAIR_TEST_TXANT_N") ? getenv("ONAIR_TEST_TXANT_N") : "";
+        CHECK(!n2.empty() && n0 != n2 && getenv("ONAIR_TEST_TXSET_tx_band") && std::string(getenv("ONAIR_TEST_TXSET_tx_band")) == "low", "a changed TX setting is written on retune: %s", n2.c_str());
+        CHECK(a2 != a0 && getenv("ONAIR_TEST_TXANTENNA") && std::string(getenv("ONAIR_TEST_TXANTENNA")) == "VGA_RGB", "a changed TX antenna is selected on retune: %s (%s)", a2.c_str(), getenv("ONAIR_TEST_TXANTENNA") ? getenv("ONAIR_TEST_TXANTENNA") : "-");
+        ss.stop();
+        // a driver that refuses one setting: the rest is applied and the transmission goes on
+        unsetenv("ONAIR_TEST_TXSET_tx_zz");
+        setenv("ONAIR_TEST_TXSET_REFUSE", "tx_note", 1);
+        TxRequest rr = r; rr.loop = true;
+        rr.tune.radio["txset.tx_note"] = "refused";
+        rr.tune.radio["txset.tx_zz"] = "after";
+        TxSession sr;
+        CHECK(sr.start(makeTxSink(radio), rr, {}, err), "start with a refused TX setting: %s", err.c_str());
+        CHECK(sr.running(), "the transmitter keeps running when a TX setting is refused");
+        CHECK(getenv("ONAIR_TEST_TXSET_tx_zz") && std::string(getenv("ONAIR_TEST_TXSET_tx_zz")) == "after", "the settings after a refused one are still written: %s", getenv("ONAIR_TEST_TXSET_tx_zz") ? getenv("ONAIR_TEST_TXSET_tx_zz") : "-");
+        unsetenv("ONAIR_TEST_TXSET_REFUSE");
+        sr.stop();
     }
     {   // a radio that takes no samples: the session fails with words instead of hanging
         setenv("ONAIR_TEST_TX_STALL", "1", 1);
@@ -1014,7 +1129,7 @@ static TxPayloadKind expectedKind(const std::string& id) {
     if (id == "meshcore") return TxPayloadKind::Keyboard;
     if (id == "vdl4" || id == "uat" || id == "wisun" || id == "zwave") return TxPayloadKind::SatScene;
     // modes that were once refused: a generic test scene, no custom message
-    static const char* scene[] = {"sigfox", "espnow", "nrf24", "ssdv", "atis", "vdl3", "argos", "bgan", "cdma", "fbr", "btc", "ebicab", "pactor", "roshf", "rpr", "gnss", "ism", "cell", "gsmr", "specx", "specan", "astro", "ble", "iono", "wifi", "general", "rid", "nr", "timesig", "nbiot", "halow", "codar", "datawell", "multitone", "ant", "tetrapol", "ndb", "elektro", "lbj", "eczas", "fpv", "wmbus", "mt63", "fsq", "ifkp", "mscatter", "ardop", "goesdcs", "modeac", "bletracker", "satbeacon", "nfc", "adsl", "winlinkpkt", "winlinkardop"};   // nfc: the fixed reader command script (no message to type)
+    static const char* scene[] = {"paint", "sigfox", "espnow", "nrf24", "ssdv", "atis", "vdl3", "argos", "bgan", "cdma", "fbr", "btc", "ebicab", "pactor", "roshf", "rpr", "gnss", "ism", "cell", "gsmr", "specx", "specan", "astro", "ble", "iono", "wifi", "general", "rid", "nr", "timesig", "nbiot", "halow", "codar", "datawell", "multitone", "ant", "tetrapol", "ndb", "elektro", "lbj", "eczas", "fpv", "wmbus", "mt63", "fsq", "ifkp", "mscatter", "ardop", "goesdcs", "modeac", "bletracker", "satbeacon", "nfc", "adsl", "winlinkpkt", "winlinkardop"};   // nfc: the fixed reader command script (no message to type)
     for (const char* w : scene) if (id == w) return TxPayloadKind::SatScene;
     return (TxPayloadKind)(-1);
 }

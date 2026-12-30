@@ -194,7 +194,7 @@ void payloadTable(App& a, bool compact) {
     if (!compact) ImGui::TableSetupColumn(tr("kHz"));
     else ImGui::TableSetupColumn(tr("SNR dB"));
     ImGui::TableSetupColumn(tr("Heard"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         const HorusPayload* sel = selected(t);
         for (size_t i = 0; i < t.payloads.size(); i++) {
@@ -278,7 +278,7 @@ void packetLog(App& a) {
     if (!ImGui::BeginTable("##hr_log", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("SNR dB")); ImGui::TableSetupColumn(tr("kHz")); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Sentence"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (live(a)) for (const auto& k : t.packets) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(kindName(k.kind));
@@ -353,7 +353,7 @@ void receiver(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("kHz")); ImGui::TableSetupColumn(tr("Decoding")); ImGui::TableSetupColumn(tr("Tones Hz"));
         ImGui::TableSetupColumn(tr("SNR dB")); ImGui::TableSetupColumn(tr("Packets / syncs"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < t.channels.size(); i++) {
             const auto& c = t.channels[i];
             ImGui::TableNextRow();

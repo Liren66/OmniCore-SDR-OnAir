@@ -141,7 +141,7 @@ void details(App& a, const SameAlert& al) {
         ImGui::TextDisabled(tr("Locations (%zu)"), m.locs.size());
         if (ImGui::BeginTable("##same_loc", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
             ImGui::TableSetupColumn(tr("Code")); ImGui::TableSetupColumn(tr("Part")); ImGui::TableSetupColumn(tr("Area"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& l0 : m.locs) {
                 const dect2::same::Location l = dect2::same::locate(l0.code, (dect2::same::Country)S.country);
                 ImGui::TableNextRow();
@@ -169,7 +169,7 @@ void alertsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Event"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("Areas"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Valid")); ImGui::TableSetupColumn(tr("Repeats"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const SameAlert* sel = selected(t);
         for (const SameAlert& al : t.alerts) {
             ImGui::TableNextRow();
@@ -293,7 +293,7 @@ void rawView(App& a) {
     ImGui::BeginChild("##same_raw", ImVec2(0, 0), ImGuiChildFlags_Borders);
     if (ImGui::BeginTable("##same_rt", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Repeats")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (const SameAlert& al : t.alerts) {
             ImGui::TableNextRow();
@@ -401,7 +401,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##same_l", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Event"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("UTC");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const SameAlert* sel = selected(a.rx.same);
     for (const SameAlert& al : a.rx.same.alerts) {
         ImGui::TableNextRow();

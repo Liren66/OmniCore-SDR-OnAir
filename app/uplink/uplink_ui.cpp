@@ -68,7 +68,7 @@ void interrogatorsView(App& a) {
     if (!ImGui::BeginTable("##upi", 9, kTf, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* c : {"Code", "Group", "Heard", "Rate", "Rotation", "Level", "Last", "All-call / roll-call", "Mode A / C, sidelobe"}) ImGui::TableSetupColumn(c);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& i : t.interrogators) {
         ImGui::TableNextRow();
         ImGui::PushFont(a.mono, 0);
@@ -92,7 +92,7 @@ void aircraftView(App& a) {
     if (!ImGui::BeginTable("##upa", 6, kTf, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* c : {"Address", "Interrogations", "Formats", "Registers", "By", "Last"}) ImGui::TableSetupColumn(c);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& x : t.aircraft) {
         ImGui::TableNextRow();
         ImGui::PushFont(a.mono, 0);
@@ -121,7 +121,7 @@ void tcasView(App& a) {
     if (!ImGui::BeginTable("##upt", 3, kTf, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Format")); ImGui::TableSetupColumn(tr("What"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = t.tcas.rbegin(); it != t.tcas.rend(); ++it) {
         ImGui::TableNextRow();
         ImGui::PushFont(a.mono, 0);
@@ -140,7 +140,7 @@ void logView(App& a) {
     if (!ImGui::BeginTable("##upl", 4, kTf, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Interrogation"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = t.log.rbegin(); it != t.log.rend(); ++it) {
         ImGui::TableNextRow();
         ImGui::PushFont(a.mono, 0);

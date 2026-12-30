@@ -189,7 +189,7 @@ void signalTable(App& a, float h) {
     if (!ImGui::BeginTable("##cwsig", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("WPM"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Call and country")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& s : t.signals) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

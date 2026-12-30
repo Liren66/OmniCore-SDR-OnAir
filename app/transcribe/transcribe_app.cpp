@@ -1254,7 +1254,7 @@ void windowPanel(App& a) {
         const char* names[] = {tr("Time (UTC)"), tr("Time (local)"), tr("Channel"), tr("Frequency"), tr("Text"), tr("Aircraft"), tr("Confidence")};
         for (int i = 0; i < 7; ++i) if (C.columns & (1 << i))
             ImGui::TableSetupColumn(names[i], i == 4 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed, (i <= 1 ? 120.f : i == 2 ? 150.f : i == 3 ? 95.f : i == 5 ? 90.f : 44.f) * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const size_t shown = std::min<size_t>(U.rows.size(), 600);
         for (size_t j = 0; j < shown; ++j) {
             const auto& e = U.rows[j];

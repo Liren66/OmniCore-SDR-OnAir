@@ -81,7 +81,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("Locomotive"));
         ImGui::TableSetupColumn(tr("Route"));
         ImGui::TableSetupColumn(tr("Level"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < t.messages.size(); i++) {
             const auto& m = t.messages[i];
             ImGui::TableNextRow();

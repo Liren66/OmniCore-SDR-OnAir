@@ -128,7 +128,7 @@ struct PacketReceiver::Impl {
         // the 1200 baud demodulators get a narrower channel of their own (threshold about 2 dB lower); the 9600 baud ones keep the wide one
         fe.chanPass2 = narrow ? 0.0 : 4500.0; fe.chanStop2 = fe.chanPass2 * 1.8;
         if (!fe.configure(fs, wideInput ? 192000.0 : packetTuning().minSampleRate)) return;
-        audio8.design(dmr::lowpassTaps(3200.0, 800.0, 48000.0, 50, 9), 6);
+        audio8.design(dmr::lowpassTaps(3200.0, 4800.0, 48000.0, 50, 9), 6);
         audio48.design(dmr::lowpassTaps(3300.0, 8000.0, kMidRate, 50, 9), 2);
         lp9600[0].design(dmr::lowpassTaps(5200.0, 11000.0, kMidRate, 40, 9), 1);
         lp9600[1].design(dmr::lowpassTaps(4000.0, 9000.0, kMidRate, 40, 9), 1);

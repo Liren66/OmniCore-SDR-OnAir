@@ -86,7 +86,9 @@ public:
 private:
     void traceback(int emit, bool all);
     alignas(16) int16_t m_[64];
-    uint8_t dec_[160][64];   // the survivor decision (0 / 1) of each state at each step
+    int16_t dec_[160][32];   // the survivor decisions of each step, see dsp/viterbi27_step.h
+    uint8_t path_[160];      // the states of the last traceback, the first traced_ steps of the buffer
+    int traced_ = 0;
     int n_ = 0, sinceNorm_ = 0;
     std::vector<uint8_t> out_;
 };

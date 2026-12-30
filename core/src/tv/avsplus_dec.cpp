@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // AVS+ video through the user's FFmpeg add-on (avsplus_dec.h). Same loading model as core/src/audio/ac4_dec.cpp.
+#include "dect2/common/win_library.h"
 #include "dect2/tv/avsplus_dec.h"
 #include "../source/native_common.h"
 #include <algorithm>
@@ -31,7 +32,7 @@ namespace {
 
 #if defined(_WIN32)
 using LibHandle = HMODULE;
-LibHandle openLib(const std::string& p) { return LoadLibraryExA(p.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH); }
+LibHandle openLib(const std::string& p) { return loadLibraryU8(p); }
 void* symOf(LibHandle h, const char* n) { return (void*)GetProcAddress(h, n); }
 void closeLib(LibHandle h) { FreeLibrary(h); }
 #else

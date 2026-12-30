@@ -346,7 +346,7 @@ template <int P> void list(App& a) {
     const Fy3Telemetry& t = tel(a, P);
     if (!ImGui::BeginTable(P ? "##fy3ml" : "##fy3al", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
     ImGui::TableSetupColumn(tr("Instrument"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Rows / packets"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& st : t.inst) {
         ImGui::TableNextRow(); ImGui::TableNextColumn();
         ImGui::TextUnformatted(dect2::fy3::instName(st.inst));

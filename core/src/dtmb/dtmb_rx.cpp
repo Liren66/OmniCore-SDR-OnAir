@@ -5,6 +5,8 @@
 // tracking (timing, carrier offset, channel from the headers), header leakage removal and equalisation of the OFDM body, system information,
 // then the channel decoder. See docs/modes/dtmb.md.
 #include "dect2/dtmb/dtmb_rx.h"
+#include "dect2/common/platform.h"
+#include "dect2/common/stage_pipeline.h"
 #include "dect2/common/stage_prof.h"
 #include "dect2/channels/chan_locate.h"
 #include "dect2/dtmb/dtmb_chain.h"
@@ -59,6 +61,7 @@ struct Prof {
 
 // System information of one hypothesis of the carrier mode: the correlation of the 36 symbols with the 22 words, accumulated over frames
 struct SiTracker {
+    static constexpr int kChangeRun = 40;   // frames in a row before another word replaces the one in use; the count stops there
     float acc[22] = {};
     int count = 0, cand = -1, run = 0;
     float score = 0;
@@ -78,7 +81,7 @@ struct SiTracker {
         score = acc[best] / std::max(norm, 0.3f);
         const float margin = (acc[best] - acc[second]) / std::max(norm, 0.3f);
         if (score > 0.45f && margin > 0.35f) {
-            if (best == cand) run = std::min(run + 1, 3); else { cand = best; run = 1; }
+            if (best == cand) run = std::min(run + 1, kChangeRun); else { cand = best; run = 1; }
         } else run = 0;
         return run >= 3 ? best + 3 : -1;
     }
@@ -192,7 +195,9 @@ struct DtmbReceiver::Impl {
     double inSamples = 0;
     DtmbTelemetry tel;
     uint64_t seq = 0;
-    std::vector<cf32> cells;
+    struct BodyView { std::vector<cf32> cells; double mer = 0; float siScore = 0; };
+    BodyView view;             // what the display shows of the body; guarded by bodyMu
+    std::mutex bodyMu;
     std::vector<float> cir;
     int cirFirst = 0;
 
@@ -201,6 +206,8 @@ struct DtmbReceiver::Impl {
     void resetSi() {
         siOk = false; siIndex = 0; carriers = 3780; siLost = 0;
         for (Body& b : body) { b.tracker.reset(); b.gain.reset(); }
+        std::lock_guard<std::mutex> lk(bodyMu);
+        view.siScore = 0;
     }
 
     // ------------------------------------------------------------------ plumbing
@@ -267,6 +274,7 @@ struct DtmbReceiver::Impl {
         hyp = 0; sinceAttempt = 1 << 30;
         state = 0; haveA = false; haveWide = false; frames = 0; lostRun = 0; silentRun = 0; lossAvg = 0;
         snrInit = false; timeInt = 0; timeJumpRun = 0;
+        dropBodies();
         resetSi();
         if (chain) chain->reset();
         chain.reset();
@@ -274,7 +282,7 @@ struct DtmbReceiver::Impl {
         fecRecheckAt = 0;
         pktTotal = 0;
         lastGoodAt = (std::numeric_limits<int64_t>::min() / 2);
-        cells.clear(); cir.clear();
+        view = BodyView(); cir.clear();
     }
 
     // ------------------------------------------------------------------ search
@@ -378,6 +386,7 @@ struct DtmbReceiver::Impl {
         log(std::string("frame lock lost: ") + why);
         state = 0; haveA = false;
         fecRecheckAt = 0;
+        dropBodies();
         resetSi();
         if (chain) chain->reset();
         chain.reset();
@@ -446,7 +455,7 @@ struct DtmbReceiver::Impl {
         // without counting it towards losing the lock; a fixed-phase header could not count the frames again after a relock (#435).
         if (!goodB && silentAt(S2, Lh) && silentRun < kMaxSilentFrames) {
             silentRun++;
-            if (chain && siOk) chain->skipFrame();
+            if (chain && siOk) eraseFrame();
             haveA = false;
             S += Lf; fnum++;
             return true;
@@ -456,7 +465,7 @@ struct DtmbReceiver::Impl {
         if (!goodB) {
             // no header where it should be: coast on the old timing
             lostRun++;
-            if (chain && siOk) chain->skipFrame();
+            if (chain && siOk) eraseFrame();
             if (lostRun >= kLostFrames) { loseLock("no PN header"); return true; }
             haveA = false;
             S += Lf; fnum++;
@@ -509,47 +518,18 @@ struct DtmbReceiver::Impl {
             pendingJump = j;
             peakOffUs = (float)(e / (symRate / 1e6));
         }
-        // ---- the body. Select the carrier mode from system information, independently of the PN header.
-        int8_t chipsA[945], chipsB[945];
-        pnHeader(hdr, phA, chipsA); pnHeader(hdr, phB, chipsB);
-        const int8_t* ca = chipsA; const int8_t* cb = chipsB;
+        // ---- the body: here while the system information is looked for, on a thread of its own once it is known
         // a header that is not usable stands in for its neighbour
         const Taps& ha = goodA ? cleanA : cleanB;
-        const double hAmp = std::sqrt(hi.powerRatio / 2.0);
-        const bool tryOfdm = !siOk || carriers == 3780;
-        const bool trySingle = !siOk || carriers == 1;
-        if (tryOfdm) {
-            Prof::Scope pe(prof, 2);
-            eq.run(at(S + Lh), ha, ca, cleanB, cb, Lh, hAmp, bins.data(), var.data());
-            Body& b = body[0];
-            const int16_t* sb = siBins(); const int16_t* db = dataBins();
-            for (int i = 0; i < kSiSymbols; i++) { b.si[(size_t)i] = bins[(size_t)sb[i]]; b.sivar[(size_t)i] = var[(size_t)sb[i]]; }
-            for (int i = 0; i < kDataSymbols; i++) { b.data[(size_t)i] = bins[(size_t)db[i]]; b.dvar[(size_t)i] = var[(size_t)db[i]]; }
-            normalise(b);
-        }
-        if (trySingle) {
-            Prof::Scope pe(prof, 2);
-            eq1.run(at(S + Lh), ha, ca, cleanB, cb, Lh, hAmp, sym1.data(), var1.data());
-            Body& b = body[1];
-            for (int i = 0; i < kSiSymbols; i++) { b.si[(size_t)i] = sym1[(size_t)i]; b.sivar[(size_t)i] = var1[(size_t)i]; }
-            for (int i = 0; i < kDataSymbols; i++) { b.data[(size_t)i] = sym1[(size_t)(kSiSymbols + i)]; b.dvar[(size_t)i] = var1[(size_t)(kSiSymbols + i)]; }
-            normalise(b);
-        }
-        Body& act = body[siOk && carriers == 1 ? 1 : 0];   // the one that carries the signal (before the system information is known: the multi-carrier one, for the display)
-        // The noise estimate comes from the headers; whatever hits the body alone (an impulse, a level step, interference that comes and goes) is not in it.
-        // The decision error of the frame is: when it is clearly larger than the estimate, the whole frame gets the larger variance, so that the decoder
-        // treats it as the poor frame it is instead of trusting garbage (the interleaver spreads one such frame over about 170 frames of codewords).
-        if (siOk) {
-            frameErr = decisionError(profile.map, act.data.data(), kDataSymbols, 3);
-            double vm = 0;
-            for (int i = 0; i < kDataSymbols; i++) vm += act.dvar[(size_t)i];
-            vm /= kDataSymbols;
-            const double ratio = frameErr / std::max(vm, 1e-9);
-            if (ratio > 1.5) {
-                const float sc = (float)ratio;
-                for (int i = 0; i < kDataSymbols; i++) act.dvar[(size_t)i] *= sc;
-            }
-        }
+        const bool skipBody = timeJumpRun > 0 && pendingJump == 0;   // (see bodyToChain)
+        const bool apart = useBodyThread();
+        if (apart) {
+            BodyJob j;
+            j.r.assign(at(S + Lh - ha.pre), at(S + Lh - ha.pre) + kBody + ha.pre + ha.post);
+            j.ha = ha; j.hb = cleanB; j.phA = phA; j.phB = phB;
+            j.erase = skipBody;
+            bodyPipe->push(std::move(j));
+        } else equalise(at(S + Lh), ha, cleanB, phA, phB);
         // ---- statistics: C/N from the header fit (the channel energy against the noise left by the fit), MER from decisions below
         {
             const double noise = 0.5 * (rawA.noise + rawB.noise);
@@ -557,7 +537,7 @@ struct DtmbReceiver::Impl {
             const double cn = noise > 0 ? 10.0 * std::log10(std::max(1e-6, chanEnergy / noise)) : 99.0;
             if (!snrInit) { snrPn = cn; snrInit = true; } else snrPn += 0.2 * (cn - snrPn);
         }
-        { Prof::Scope pi(prof, 3); updateSi(tryOfdm, trySingle); }
+        if (!apart) { Prof::Scope pi(prof, 3); updateSi(false); }
         // a lock that never produces system information: too weak to use, or the header fit is wrong (a bad carrier offset); look again
         if (!siOk && frames >= 200 && snrPn < -15.0) { loseLock("signal too weak"); return true; }
         // (a lock with a good header fit stays, whatever the body is: a signal this receiver does not know shows its constellation and C/N)
@@ -565,14 +545,11 @@ struct DtmbReceiver::Impl {
         // A clean header fit but no system information after 0.4 s: I and Q may be swapped (the PN header survives a mirrored spectrum, the
         // body does not). Try the other orientation, a few times at most.
         if (!siOk && snrPn >= 6.0 && flips < 4 && frames > (uint64_t)(0.4 * symRate / (double)Lf)) { flipReq = true; return false; }
-        if (siOk) {
-            merAvg += 0.3 * (10.0 * std::log10(1.0 / std::max(frameErr, 1e-9)) - merAvg);
-            if (!chain) makeChain();
-            // a frame whose grid is several symbols off and waiting to move (the body taken at the wrong place) is erased, not decoded as garbage
-            if (timeJumpRun > 0 && pendingJump == 0) chain->skipFrame();
-            else { Prof::Scope pp(prof, 4); chain->pushFrame(act.data.data(), act.dvar.data()); }
+        if (!apart) {
+            if (siOk) { if (!chain) makeChain(); bodyToChain(skipBody); }
+            Prof::Scope pd(prof, 7); updateCells();
         }
-        { Prof::Scope pd(prof, 7); updateCells(); updateCir(); }
+        { Prof::Scope pd(prof, 7); updateCir(); }
         // ---- carrier offset: the phase of the channel from one header to the next (only when the two estimates agree in shape: a header that an
         // impulse or a level step hit gives a random phase)
         {
@@ -737,7 +714,8 @@ struct DtmbReceiver::Impl {
         if (newS == S2 && bestM == 0) return false;   // the header is where it should be, only weak: not a gap
         // erase the frame that held the gap and the frames lost with it
         if (chain && siOk) {
-            for (int k = 0; k <= bestM; k++) chain->skipFrame();
+            for (int k = 0; k <= bestM; k++) eraseFrame();
+            if (!rotates && bodyPipe) bodyPipe->flush();   // aligned() below
             // Fixed PN cannot reveal a whole-frame loss. Give the damaged symbols time to
             // clear the deinterleaver before checking the existing two-frame alignment.
             if (!rotates && chain->aligned() && framesPerGroup(profile.map) == 2 && !fecRecheckAt)
@@ -769,7 +747,10 @@ struct DtmbReceiver::Impl {
     }
 
     // ------------------------------------------------------------------ system information
-    void updateSi(bool tryOfdm, bool trySingle) {
+    // onThread: the body thread asks. It never changes the mode or drops the decoder; it notes that there is something to change, and the next frame
+    // is taken on the receiver thread again, which does it.
+    void updateSi(bool onThread) {
+        const bool tryOfdm = !siOk || carriers == 3780, trySingle = !siOk || carriers == 1;
         const int idx0 = tryOfdm ? body[0].tracker.update(body[0].si.data(), body[0].sivar.data()) : -1;
         const int idx1 = trySingle ? body[1].tracker.update(body[1].si.data(), body[1].sivar.data()) : -1;
         // when both hypotheses produce a word the better fitting one wins
@@ -780,8 +761,9 @@ struct DtmbReceiver::Impl {
             const int idx = k == 0 ? idx0 : idx1, mode = k == 0 ? 3780 : 1;
             Profile p;
             // a decoder that runs is not thrown away for a word that won a few frames hit by a gap or an impulse
-            const bool change = !siOk || ((siIndex != idx || carriers != mode) && body[k].tracker.run >= 40);
-            if (change && profileFromSi(idx, p)) {
+            const bool change = !siOk || ((siIndex != idx || carriers != mode) && body[k].tracker.run >= SiTracker::kChangeRun);
+            if (change && onThread) siChange = true;
+            else if (change && profileFromSi(idx, p)) {
                 siOk = true; siIndex = idx; profile = p; carriers = mode; siLost = 0;
                 chain.reset();
                 fecRecheckAt = 0;
@@ -793,13 +775,95 @@ struct DtmbReceiver::Impl {
         // a signal that has changed under the lock (another mode, or the system information is gone): look again
         if (siOk) {
             if (body[carriers == 1 ? 1 : 0].tracker.score < 0.25f) siLost++; else siLost = 0;
-            if (siLost >= 400) {
+            if (siLost >= 400 && onThread) siChange = true;
+            else if (siLost >= 400) {
                 log("system information lost");
                 siOk = false; siLost = 0; carriers = 3780;
                 for (Body& b : body) b.tracker.reset();
                 chain.reset();
             }
         }
+    }
+
+    // ------------------------------------------------------------------ the body of a frame
+    // The body under the carrier modes that are possible, its gain taken out. r: its first symbol, readable from -ha.pre to kBody + ha.post - 1.
+    void equalise(const cf32* r, const Taps& ha, const Taps& hb, int phA, int phB) {
+        const HeaderInfo& hi = headerInfo(hdr);
+        const int Lh = hi.length;
+        int8_t ca[945], cb[945];
+        pnHeader(hdr, phA, ca); pnHeader(hdr, phB, cb);
+        const double hAmp = std::sqrt(hi.powerRatio / 2.0);
+        // the carrier mode comes from the system information, independently of the PN header
+        if (!siOk || carriers == 3780) {
+            Prof::Scope pe(prof, 2);
+            eq.run(r, ha, ca, hb, cb, Lh, hAmp, bins.data(), var.data());
+            Body& b = body[0];
+            const int16_t* sb = siBins(); const int16_t* db = dataBins();
+            for (int i = 0; i < kSiSymbols; i++) { b.si[(size_t)i] = bins[(size_t)sb[i]]; b.sivar[(size_t)i] = var[(size_t)sb[i]]; }
+            for (int i = 0; i < kDataSymbols; i++) { b.data[(size_t)i] = bins[(size_t)db[i]]; b.dvar[(size_t)i] = var[(size_t)db[i]]; }
+            normalise(b);
+        }
+        if (!siOk || carriers == 1) {
+            Prof::Scope pe(prof, 2);
+            eq1.run(r, ha, ca, hb, cb, Lh, hAmp, sym1.data(), var1.data());
+            Body& b = body[1];
+            for (int i = 0; i < kSiSymbols; i++) { b.si[(size_t)i] = sym1[(size_t)i]; b.sivar[(size_t)i] = var1[(size_t)i]; }
+            for (int i = 0; i < kDataSymbols; i++) { b.data[(size_t)i] = sym1[(size_t)(kSiSymbols + i)]; b.dvar[(size_t)i] = var1[(size_t)(kSiSymbols + i)]; }
+            normalise(b);
+        }
+        // The noise estimate comes from the headers; whatever hits the body alone (an impulse, a level step, interference that comes and goes) is not in it.
+        // The decision error of the frame is: when it is clearly larger than the estimate, the whole frame gets the larger variance, so that the decoder
+        // treats it as the poor frame it is instead of trusting garbage (the interleaver spreads one such frame over about 170 frames of codewords).
+        if (siOk) {
+            Body& act = body[carriers == 1 ? 1 : 0];
+            frameErr = decisionError(profile.map, act.data.data(), kDataSymbols, 3);
+            double vm = 0;
+            for (int i = 0; i < kDataSymbols; i++) vm += act.dvar[(size_t)i];
+            vm /= kDataSymbols;
+            const double ratio = frameErr / std::max(vm, 1e-9);
+            if (ratio > 1.5) {
+                const float sc = (float)ratio;
+                for (int i = 0; i < kDataSymbols; i++) act.dvar[(size_t)i] *= sc;
+            }
+        }
+    }
+
+    // erase: a frame whose grid is several symbols off and waiting to move (the body taken at the wrong place) is erased, not decoded as garbage
+    void bodyToChain(bool erase) {
+        merAvg += 0.3 * (10.0 * std::log10(1.0 / std::max(frameErr, 1e-9)) - merAvg);
+        if (erase) { chain->skipFrame(); return; }
+        Prof::Scope pp(prof, 4);
+        const Body& act = body[carriers == 1 ? 1 : 0];
+        chain->pushFrame(act.data.data(), act.dvar.data());
+    }
+
+    // The body thread: about 60 % of the work of the receiver, so that a computer whose single core is too slow for all of it keeps up (#1004).
+    // It has the bodies, the system information trackers and the input side of the decoder to itself while frames are queued; the receiver thread
+    // touches those only after flush() or reset(). Every frame goes through in order and none is dropped: the de-interleaver counts them.
+    struct BodyJob { std::vector<cf32> r; Taps ha, hb; int phA = 0, phB = 0; bool erase = false; };   // r empty: a frame that was lost
+    bool useBodyThread() {
+        if (siChange.load()) { bodyPipe->flush(); siChange = false; return false; }   // this frame decides about the change
+        if (!siOk || !chain || decThreads.load() < 1) { if (bodyPipe) bodyPipe->flush(); return false; }
+        if (!bodyPipe) bodyPipe = std::make_unique<StagePipeline<BodyJob>>("onair-dtmb-b", [this](BodyJob&& j) { runBody(j); }, 8, QueuePolicy::Block);
+        return true;
+    }
+    void runBody(BodyJob& j) {
+        static thread_local const bool raised = (fecWorkerPriority(), true);
+        (void)raised;
+        if (j.r.empty()) { chain->skipFrame(); return; }
+        equalise(j.r.data() + j.ha.pre, j.ha, j.hb, j.phA, j.phB);
+        { Prof::Scope pi(prof, 3); updateSi(true); }
+        bodyToChain(j.erase);
+        Prof::Scope pd(prof, 7);
+        updateCells();
+    }
+    void eraseFrame() {
+        if (bodyPipe) bodyPipe->push(BodyJob());
+        else chain->skipFrame();
+    }
+    void dropBodies() {
+        if (bodyPipe) bodyPipe->reset();
+        siChange = false;
     }
 
     void makeChain() {
@@ -811,9 +875,12 @@ struct DtmbReceiver::Impl {
 
     // ------------------------------------------------------------------ displays
     void updateCells() {
-        cells.clear();
         const Body& b = body[siOk && carriers == 1 ? 1 : 0];
-        for (int i = 0; i < kDataSymbols; i += 2) cells.push_back(b.data[(size_t)i]);
+        std::lock_guard<std::mutex> lk(bodyMu);
+        view.cells.clear();
+        for (int i = 0; i < kDataSymbols; i += 2) view.cells.push_back(b.data[(size_t)i]);
+        view.mer = merAvg;
+        view.siScore = siOk ? b.tracker.score : std::max(body[0].tracker.score, body[1].tracker.score);
     }
 
     // The impulse response of the display: the widest estimate the header allows (every 32 frames), else the tracking window
@@ -853,6 +920,7 @@ struct DtmbReceiver::Impl {
         if (fecRecheckAt && produced() >= fecRecheckAt) {
             fecRecheckAt = 0;
             if (produced() - lastGoodAt >= (int64_t)(symRate * 0.125)) {
+                if (bodyPipe) bodyPipe->flush();
                 chain->reset();
                 lastGoodAt = std::numeric_limits<int64_t>::min() / 2;
                 log("DTMB: reacquiring FEC alignment after lost samples");
@@ -875,18 +943,20 @@ struct DtmbReceiver::Impl {
         t.header = state == 0 ? -1 : (int)hdr;
         t.phaseRotates = rotates;
         t.siOk = siOk; t.siIndex = siOk ? siIndex : 0;
-        t.siScore = siOk ? body[carriers == 1 ? 1 : 0].tracker.score : std::max(body[0].tracker.score, body[1].tracker.score);
+        BodyView v;
+        { std::lock_guard<std::mutex> lk(bodyMu); v = view; }
+        t.siScore = v.siScore;
         t.carriers = siOk ? carriers : 0;
         if (siOk) { t.mapping = (int)profile.map; t.rate = (int)profile.rate; t.interleaver = profile.mode2 ? 2 : 1; t.netMbps = (float)(netBitrate(hdr, profile, symRate) / 1e6); }
         t.snrPnDb = state == 0 ? 0.f : (float)snrPn;
-        t.snrDb = siOk && merAvg > 8.0 && merAvg < snrPn ? (float)merAvg : t.snrPnDb;
-        t.merDb = siOk ? (float)merAvg : 0.f;
+        t.snrDb = siOk && v.mer > 8.0 && v.mer < snrPn ? (float)v.mer : t.snrPnDb;
+        t.merDb = siOk ? (float)v.mer : 0.f;
         t.clockPpm = front.spacing() * 1e6;
         t.echoSpanUs = echoSpanUs; t.peakOffsetUs = peakOffUs;
         t.levelDbfs = levelDb;
         t.frames = frames;
         t.frameLossPct = (float)(100.0 * lossAvg);
-        if (state != 0) { t.cells = cells; t.cirDb = cir; t.cirFirst = cirFirst; }
+        if (state != 0) { t.cells = std::move(v.cells); t.cirDb = cir; t.cirFirst = cirFirst; }
         if (chain) {
             const ChainStats st = chain->stats();
             t.blocksOk = st.cwOk; t.blocksBad = st.cwBad;
@@ -909,6 +979,8 @@ struct DtmbReceiver::Impl {
         return true;
     }
     ChainStats statsKeep;
+    std::atomic<bool> siChange{false};                     // set by the body thread: the system information says something else now
+    std::unique_ptr<StagePipeline<BodyJob>> bodyPipe;      // last: its thread uses everything above
 };
 
 // ---------------------------------------------------------------- public interface
@@ -919,6 +991,7 @@ DtmbReceiver::DtmbReceiver() : p_(std::make_unique<Impl>()) {
 }
 DtmbReceiver::~DtmbReceiver() {
     Impl& s = *p_;
+    s.bodyPipe.reset();
     if (!s.prof.on) return;
     const double real = s.inRate > 0 ? s.inSamples / s.inRate : 0;
     fprintf(stderr, "DTMB_PROFILE: %.2f s of signal, feed() %.2f s (%.0f%% of real time)\n", real, s.prof.sec[6], real > 0 ? 100 * s.prof.sec[6] / real : 0);
@@ -1072,6 +1145,7 @@ void DtmbReceiver::setDecoderThreads(int n) { p_->decThreads = std::max(0, std::
 
 void DtmbReceiver::flush() {
     Impl& s = *p_;
+    if (s.bodyPipe) s.bodyPipe->flush();
     if (!s.chain) return;
     s.chain->flush([&s](const uint8_t* p, size_t n, double secs) {
         s.pktTotal += n;

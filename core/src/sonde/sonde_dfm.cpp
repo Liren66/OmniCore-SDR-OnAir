@@ -529,6 +529,8 @@ bool DfmDecoder::makeFix(double timeSec, SondeFix& fx) {
     if (std::fabs(s.lat) <= 90 && std::fabs(s.lon) <= 180 && !(s.lat == 0 && s.lon == 0) && s.alt > -1000 && s.alt < 100000) {
         fx.hasPos = true; fx.lat = s.lat; fx.lon = s.lon;
         fx.altM = s.alt + ((s.posmode <= 2 && s.haveDmsl) ? s.dmsl : 0.0);       // mode 2 sends the ellipsoid height and the geoid difference
+        fx.altRef = s.posmode <= 2 ? 1 : 2;
+        fx.geoidM = s.posmode <= 2 && s.haveDmsl ? -s.dmsl : 0.0;
         fx.hasVel = true; fx.hSpeed = s.horiV; fx.headingDeg = s.dir; fx.vSpeed = s.vertV;
         fx.sats = s.nsv;
     }

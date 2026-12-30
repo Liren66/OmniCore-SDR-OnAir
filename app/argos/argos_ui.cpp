@@ -111,7 +111,7 @@ void burstsView(App& a) {
         ImGui::TableSetupColumn(tr("Offset"));
         ImGui::TableSetupColumn(tr("Level"));
         ImGui::TableSetupColumn(tr("SNR"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < t.log.size(); i++) {
             const auto& e = t.log[i];
             ImGui::TableNextRow();
@@ -170,7 +170,7 @@ void platformsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Platform ID")); ImGui::TableSetupColumn(tr("Bursts")); ImGui::TableSetupColumn(tr("Last"));
         ImGui::TableSetupColumn(tr("Drift")); ImGui::TableSetupColumn(tr("Last data"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < t.ptts.size(); i++) {
             const auto& p = t.ptts[i];
             ImGui::TableNextRow();
@@ -228,7 +228,7 @@ void downlinkView(App& a) {
     if (!ImGui::BeginTable("##argdl", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Seen")); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn("FCS"); ImGui::TableSetupColumn(tr("Frame"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& f : t.frames) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(f.wallTime).c_str());
@@ -310,7 +310,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##arg_l", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Platform ID"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("n");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& p : t.ptts) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(p.idHex.c_str()); ImGui::PopFont();

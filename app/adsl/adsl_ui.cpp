@@ -138,7 +138,7 @@ void tableView(App&, const std::vector<Row>& v) {
         ImGui::TableSetupColumn(tr("ID")); ImGui::TableSetupColumn(tr("Source")); ImGui::TableSetupColumn(tr("Category"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Altitude")); ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn(tr("Climb"));
         ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Packets"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const Row& r : v) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

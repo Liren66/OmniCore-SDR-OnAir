@@ -151,7 +151,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("file"));
         ImGui::TableSetupColumn(tr("size"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
         ImGui::TableSetupColumn(tr("status"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::KaftFile& f : t.files) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(f.name.c_str());

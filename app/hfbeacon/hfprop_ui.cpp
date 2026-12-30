@@ -3,6 +3,7 @@
 
 // HF propagation dashboard: which bands are open now (from what this receiver heard in the last 30 minutes), a 24 hour history per band and the
 // band to try now. See hfprop_ui.h.
+#include "../ui/table_widths.h"
 #include "dect2/common/incognito.h"
 #include "dect2/common/timecompat.h"
 #include "hfprop_ui.h"
@@ -128,7 +129,7 @@ void view(App& a) {
         ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Stations"));
         ImGui::TableSetupColumn(tr("Best SNR")); ImGui::TableSetupColumn(tr("Farthest"));
         ImGui::TableSetupColumn(tr("Heard from"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : v) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(hfp::bandName(r.band));

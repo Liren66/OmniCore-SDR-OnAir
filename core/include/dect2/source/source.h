@@ -76,6 +76,10 @@ struct RadioSetting {
     enum Type { Bool, Choice, Number, Text } type = Bool;   // Text: free text (a host, a port typed as text, a password)
     std::string key;                       // the key in TuneSettings::radio
     std::string label, help;               // what the app shows, and its tooltip
+    // OnAir's own texts when label/help is generated rather than taken verbatim from a driver: the app translates labelKey and appends
+    // labelSuffix, and translates helpFmt ("%s" filled from helpArgs). Empty: label/help is plain text.
+    std::string labelKey, labelSuffix, helpFmt;
+    std::vector<std::string> helpArgs;
     std::vector<std::string> values;       // Choice: the values the driver understands ...
     std::vector<std::string> names;        // ... and what the app shows for each
     double minV = 0, maxV = 0, step = 0;   // Number
@@ -187,6 +191,9 @@ struct DeviceInfo {
     std::string txName;                    // the name the TX window lists the radio under when one device has several receive entries (a USRP's inputs); "" = name
     std::string txGainNote;               // what the TX gain number means on this radio ("HackRF: 0-47 dB TX VGA, +14 dB with the amplifier")
     std::vector<RadioSetting> settings;    // the radio's own settings the app offers (TuneSettings::radio); empty for files and the test signal
+    // The radio's own transmit settings, gain stages and antenna output (SoapySDR drivers that list them), applied by the TX sink
+    // as TxTune::radio keys "txset.<driver key>", "txgain.<element>" and "txant"; empty for radios without them or before the radio has been opened once.
+    std::vector<RadioSetting> txSettings;
     bool isRadio() const { return kind == HackRF || kind == Soapy || kind == Native || kind == Hamlib || kind == Group; }
     bool isGeneric() const { return kind == Soapy || kind == Native || kind == Group; }   // one overall gain, a sample-rate range reported by the radio
     // A generic radio whose one gain runs from negative (attenuation) up to 0 only, or from negative through positive (attenuation, then its LNA)
@@ -207,6 +214,9 @@ struct DeviceInfo {
     // up to its end (seen: 111 dB on the server's radio, and its decoder stopped). The slider's value is what goes to the server.
     bool noAutoGain() const { return gainIsDigital() || (kind == Native && (board == "signalhound" || board == "onair-server")); }
     bool network = false;                  // reached over a network link, not USB (set where the name does not say "(network)": a Pluto found by mDNS)
+    // A free radio the program may move to by itself when the selected one cannot do a mode. Never a network address: it may be switched off or
+    // somebody else's, and waiting for it stood still for a minute (#1036). Never an IQ stream either: its range is no promise (#798).
+    bool autoPickable() const { return !tunesAtDial() && !isNetwork(); }
     bool isNetwork() const { return network || name.find(" (network") != std::string::npos; }   // rtl_tcp, SpyServer, KiwiSDR, a Pluto by IP, ...
 };
 
@@ -259,6 +269,7 @@ public:
     virtual bool sendsPackets() const { return false; }
     virtual void setPacketSink(std::function<void(const uint8_t*, size_t, double)>) {}
     virtual bool tvChip(TvChipStatus&) const { return false; }
+    virtual uint64_t driverOverflows() const { return 0; }   // times the driver said it lost samples: a gap in the stream that the ring does not see
 };
 
 // ---- transmit ---------------------------------------------------------------------------------------------------------------------------
@@ -271,6 +282,7 @@ struct TxTune {
     double gainDb = 0;           // the radio's TX gain scale (DeviceInfo::txGainMinDb .. txGainMaxDb)
     double bandwidthHz = 0;      // analogue filter, 0 = automatic
     bool ampOn = false;          // HackRF: the +14 dB amplifier
+    bool rigAudio = false;       // a Hamlib rig: also play the signal into the rig's sound card (RF painting). false: the rig is only keyed
     int channel = 0;             // which transmit output (0 = TX1). A radio with one output refuses any other
     std::map<std::string, std::string> radio;   // the radio's own settings (TuneSettings::radio), e.g. "ppm"
 };
@@ -291,6 +303,13 @@ public:
     virtual double sampleRate() const = 0;     // the rate the radio runs at after open()
     virtual bool realtime() const { return true; }   // true: write() is paced by the hardware, so an empty queue is an underrun (zeros are sent); false: recording sinks (the queue waits)
     virtual bool fullDuplex() const { return false; }
+    // DPD feedback through the transmitting radio's own receive channel (tx_dpd.h, docs/TX-DPD.md): opens the receive side of the SAME open radio at
+    // rateHz (0: the transmit rate), centred on the transmit LO plus offsetHz, and streams it into `ring` until closeObservation(). The receive side is then
+    // used for nothing else. False with err: this sink has no such path (a half-duplex radio, a file, a network sink).
+    virtual bool openObservation(const TxTune& /*tx*/, double /*rateHz*/, double /*gainDb*/, double /*offsetHz*/, IqRing& /*ring*/, double& /*actualRate*/, std::string& err)
+        { err = "this radio cannot receive through the transmitter's own open"; return false; }
+    virtual void closeObservation() {}
+    virtual uint64_t observationOverflows() const { return 0; }
     virtual std::string name() const { return "radio"; }
     virtual bool basebandOnly() const { return false; }   // true: a sound card, an IQ file or the network takes the signal as made, so the mode needs only its own bandwidth as a sample rate, not a radio's minimum
     virtual bool anyRate() const { return false; }   // true: the other end runs at whatever rate its user set (SimTX), so no mode minimum applies: below its working rate the signal is made there and resampled down

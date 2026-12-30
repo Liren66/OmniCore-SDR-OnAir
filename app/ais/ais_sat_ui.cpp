@@ -222,7 +222,7 @@ void passesView(App& a) {
     if (ImGui::BeginTable("##aispasses", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("AOS (UTC)", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("LOS"); ImGui::TableSetupColumn(tr("max el")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::Pass& p : S.passes) {
             if (p.los < now) continue;
             ImGui::TableNextRow();
@@ -255,7 +255,7 @@ void statsView() {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Pass (UTC)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("msgs")); ImGui::TableSetupColumn("27");
         ImGui::TableSetupColumn(tr("ships")); ImGui::TableSetupColumn(tr("new")); ImGui::TableSetupColumn("SNR");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = (int)st.passes().size() - 1; i >= 0; i--) {
             const dect2::AisSatPass& p = st.passes()[(size_t)i];
             ImGui::TableNextRow();
@@ -275,7 +275,7 @@ void statsView() {
     if (ImGui::BeginTable("##aisst_m", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Month"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("passes")); ImGui::TableSetupColumn(tr("ships"));
         ImGui::TableSetupColumn(tr("new-type")); ImGui::TableSetupColumn("P(detect)");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::AisMonthStat& m : S.months) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%04d-%02d", m.year, m.month);
@@ -294,7 +294,7 @@ void statsView() {
     uint64_t tot = 0; for (uint64_t v : mix) tot += v;
     if (ImGui::BeginTable("##aisst_t", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit, ImVec2(0, 0))) {
         ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("count")); ImGui::TableSetupColumn(tr("share"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int k = 1; k <= 28; k++) {
             const int ti = k == 28 ? 0 : k;
             if (!mix[(size_t)ti]) continue;
@@ -338,7 +338,7 @@ void vesselsView() {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("MMSI"); ImGui::TableSetupColumn(tr("Last seen (UTC)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("msgs"));
         ImGui::TableSetupColumn("27"); ImGui::TableSetupColumn(tr("passes")); ImGui::TableSetupColumn(tr("Pos")); ImGui::TableSetupColumn("SNR");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto* v : rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%09u", v->mmsi);

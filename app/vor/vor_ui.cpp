@@ -359,7 +359,7 @@ void stationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Ident")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn("");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::string q(S.search);
     for (auto& c : q) c = (char)toupper((unsigned char)c);
     int shown = 0;
@@ -489,7 +489,7 @@ void navCheckView(App& a) {
     ImGui::Text("%s: %s", dect2::navFunctionName(r.function), r.summary.c_str());
     if (r.items.empty() || !ImGui::BeginTable("##navck", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
     ImGui::TableSetupColumn(tr("Figure")); ImGui::TableSetupColumn(tr("Measured")); ImGui::TableSetupColumn(tr("Limits")); ImGui::TableSetupColumn(tr("Verdict"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& it : r.items) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(it.name.c_str());

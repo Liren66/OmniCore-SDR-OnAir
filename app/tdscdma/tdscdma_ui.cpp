@@ -20,7 +20,7 @@ void tab(App& a) {
     if (ImGui::BeginTable("##tdscells", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
         ImGui::TableSetupColumn("SYNC-DL"); ImGui::TableSetupColumn(tr("Cell parameter")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("SNR");
         ImGui::TableSetupColumn(tr("Carrier offset")); ImGui::TableSetupColumn(tr("P-CCPCH quadruples")); ImGui::TableSetupColumn(tr("Blocks"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto& c : t.cells) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", c.syncDl);

@@ -188,7 +188,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("power"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn("P / SNR", ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
         ImGui::TableSetupColumn(tr("text / position"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::KawsBeaconEntry& e : t.beaconList) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(hms(e.utc).c_str());

@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include <direct.h>
 #endif
+#include "ui/table_widths.h"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "gfx/plot.h"
@@ -17,6 +18,7 @@
 #include "i18n/i18n.h"
 #include "ui/mode_groups.h"
 #include "state/fm_saved.h"
+#include "state/radio_gain.h"
 #include "state/recdir.h"
 
 #define GLFW_INCLUDE_NONE
@@ -629,6 +631,7 @@ struct App {
     double scanHarvestT = 0;
     bool agcOn = false;
     std::string gainDev;   // the radio a.tune.gainDb was set for (board:serial); another radio starts at its own sensible gain
+    radiogain::Tracker gainTrack;   // each radio's own gain (state/radio_gain.h)
     double autoBwMhz = 0;       // the mode's own (standard) bandwidth, set by applyBandwidth() before a custom one is applied
     double autoRateHz = 0;      // the mode's own radio rate ("Auto" of the sample-rate control), set by applyBandwidth()
     double chosenRateHz = 0;    // the rate chosen for this mode on this radio and applied by applyBandwidth() (0 = Auto)
@@ -815,6 +818,7 @@ void propagationWindow(App& a);                     // prop_ui.cpp: Analyse > Pr
 void menuAccelOpen(int menu, const char* popupId);  // ui2_shell.cpp: call just before BeginMenu: opens that top-level menu when its Alt+letter (menugroups::TopMenu) was pressed this frame (#596)
 void mapSendServerMenu(App& a, bool menuOpen);      // map_send.cpp: Tools > Server (opt-in public map); menuOpen false: only its pop-ups
 void antennaDesignerWindow(App& a);                 // antd_ui.cpp: Analyse > Antenna designer (a.antdOpen): templates, wires, SWR, pattern, optimiser
+void audioLayoutTick(App& a);   // toolbar_source.cpp, once a frame: a sound-card source with the same sound left and right is read as audio (#1059)
 void mapSendTick(App& a, bool popups = true);       // POST current decoded positions when opted in; popups false: outside a drawn frame, its dialogs wait
 bool mapPauseForTransmit(App& a);                   // turn the map connection off before the radio is keyed; true if it was on
 void mapTransmitAbort(App& a);                      // the radio did not start: put the connection back if it was on
@@ -969,6 +973,7 @@ std::string streamSavePath(const std::string& stem);
 // "Listen" for a decoder mode that is silent by default (HF digital, PSK, JS8Call): the switch, remembered under prefKey
 // (widgets.cpp); the volume is in the top bar. True when the switch changed.
 bool listenControls(App& a, bool& on, const char* prefKey, const char* id, const char* tip);
+void drmMdiLeave(App& a);        // drm_ui.cpp: stops the playback of an MDI file when a receiver starts or the one it plays in leaves DRM (every frame)
 void horusListenLeave(App& a);   // horus_ui.cpp: drops the Horus window's listening row when another mode is chosen (every frame)
 int hfDemodLoad(const char* prefKey);                                         // the remembered HfDemod choice (default Auto)
 bool hfDemodControl(App& a, int& choice, const char* prefKey, const char* id, bool sidebandOnly = false);   // the ham front end's demodulator combo; saves on change
@@ -1050,6 +1055,7 @@ std::string modeAntennaHint(const App& a);    // ui/mode_hints.cpp: the antenna 
 std::string modeGeoNote(const ModeDef& m);   // ui/mode_hints.cpp: non-blocking "below your horizon" note for the mode browser
 void navaidFetchTick(App& a);                // ui/mode_hints.cpp: VOR: the public navaid list is fetched once and becomes the station list
 void modeActionBar(App& a);                  // ui/kit/mode_actions.cpp: above the tabs: the Undo of "Reset this mode" and what the first start did, while there is something to say
+void resetThisMode(App& a);                  // what that button and its key do; nothing without a radio
 void modeResetButton(App& a);                // "Reset this mode": frequency, bandwidth and sample rate back to the mode's defaults
 bool captureRowShown(const App& a);           // the Advanced row is drawn for a radio or the test signal (not a recording or a sound card)
 double savedSampleRate(const App& a);
@@ -1072,6 +1078,7 @@ void saveBiasTee(const App& a);   // toolbar_source.cpp: the "Sample rate" contr
 // The radio's own settings (DeviceInfo::settings, TuneSettings::radio), saved per radio: the key a radio is saved under, loading the
 // selected radio's values into a.tune.radio when another radio was chosen, saving them after a change
 std::string radioKeyOf(const DeviceInfo& d);
+void followRadioGain(App& a);   // each radio keeps its own gain: saves the one it had, brings the new one's back (state/radio_gain.h)
 void syncRadioSettings(App& a);
 std::map<std::string, std::string> savedRadioSettings(const std::string& key);   // of any radio of the list, by radioKeyOf()
 void saveRadioSettings(const App& a);
@@ -1150,6 +1157,7 @@ bool customModeSink(const float* iq, size_t nComplex, double rate);   // modebui
 void txStudioWindow(App& a);   // tx_studio.cpp: Advanced > Signal generators > TX studio (a.txStudioOpen); no radio, nothing is transmitted
 bool sstvEditorQueueDrop(int n, const char** paths);   // sstv_editor_ui.cpp: a picture dropped while the SSTV picture editor is on screen
 bool vgQueueDrop(int n, const char** paths);   // videogen_ui.cpp: files dropped on the window; true when the Digital video generator is open and took them
+bool paintEditorQueueDrop(int n, const char** paths);   // tx_paint_editor_ui.cpp: a picture dropped on the window; true when RF painting's canvas is on screen and took it
 void videoGenWindow(App& a);   // videogen_ui.cpp: stands alone, no link to receiver or transmitter
 void pluginRegister(App& a);       // plugin/plugin_app.cpp: discovery and the tunings of the plugin rows; first thing in the frame
 void pluginFrame(App& a);          // plugin/plugin_app.cpp, every frame: discovery at the first call, starts and stops the running plugin mode, ticks the host
@@ -1355,6 +1363,8 @@ void autodetTick(App& a);                        // every frame
 void autodetStatus(App& a);                      // its line at the top of the status bar
 void marineVhfJump(App& a, int channel, char suffix = 0);   // marinevhf_ui.cpp: open the Marine VHF mode on this channel (the DSC screen names one in a call)
 bool modeSelected(const App& a, const ModeDef& m);    // the row of the current mode
+int modeKeyIndex(const App& a, int k);                // the row the mode key k (0 .. 8: the keys 1 to 9) picks, -1: none (mode_select.cpp, rules in ui/input_map.h)
+bool modeKeyMenu(const App& a, const ModeDef& m, bool hovered);   // right click on a mode of a list: "Put on key"; true while the menu is open
 const char* modeSearchBox();                          // a search box at the top of a mode drop-down (mode_select.cpp); returns the query
 bool modeMatches(const ModeDef& m, const char* query); // the search box: name, subtitle, description and keywords
 // Modes shown (mode_visibility.cpp, rules in mode_visibility.h): what the lists leave out. --mode, --pick, deep links and the remote API ignore it.
@@ -1587,6 +1597,8 @@ void timeMachineTick(App& a);       // every frame: the squelch trigger, the end
 bool timeMachineSaveNow(App& a, double postSeconds, std::string& note);   // an automation rule's "Save the rewind"
 void tvRecTick(App& a);             // every frame: the recorder's clock, the schedule, the guide cache
 void tvRecOverrideTs(App& a);       // while a recording plays, a.ts is that stream's service list
+bool tvRecCarouselFiles(std::map<int, std::vector<dect2::DsmccFile>>& out);
+size_t tvRecSaveCarouselFiles(const std::string& dir, bool& active);
 void tvRecShutdown(App& a);         // before the engine goes: finishes the recordings that run
 void playerTab(App& a);
 void rightPanel(App& a);

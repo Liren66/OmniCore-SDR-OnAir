@@ -170,7 +170,7 @@ void stationTable(App& a, bool compact) {
     if (wide && !compact) ImGui::TableSetupColumn(tr("Frequency MHz"));
     ImGui::TableSetupColumn(tr("Last heard"));
     if (!compact) { ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Comment"), ImGuiTableColumnFlags_WidthStretch); }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const PacketStation& s : t.stations) {      // newest first, as the receiver orders them
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -203,7 +203,7 @@ void digiTable(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Digipeater")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Stations")); ImGui::TableSetupColumn(tr("Range km"));
     ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Repeats")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const dect2::PacketDigi& d : t.digis) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(d.call.c_str());
@@ -375,7 +375,7 @@ void packetLog(App& a) {
         ImGui::TableSetupColumn(tr("Time"));
         ImGui::TableSetupColumn(tr("From > To,Path"));
         ImGui::TableSetupColumn(tr("Info"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& f : t.frames) {
             ImGui::TableNextRow();
@@ -517,7 +517,7 @@ void channelUse(App& a) {
     if (u.stations.empty() || !ImGui::BeginTable("##pk_cu", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Median gap s")); ImGui::TableSetupColumn(tr("Shortest s"));
     ImGui::TableSetupColumn(tr("Airtime %")); ImGui::TableSetupColumn(tr("Same text")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < u.stations.size() && i < 12; i++) {
         const auto& s = u.stations[i];
         ImGui::TableNextRow();

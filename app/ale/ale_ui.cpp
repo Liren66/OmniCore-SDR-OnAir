@@ -77,7 +77,7 @@ void channelEditor() {
     if (ImGui::BeginTable("##alech", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("On")); ImGui::TableSetupColumn(tr("kHz")); ImGui::TableSetupColumn(tr("Label"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Order")); ImGui::TableSetupColumn(tr("Remove"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < S.chans.size(); i++) {
             dect2::AleChannel& c = S.chans[i];
             ImGui::PushID((int)i);
@@ -191,7 +191,7 @@ void eventsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Type"));
     ImGui::TableSetupColumn("BER"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("AMD / commands"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& e : ev) {
@@ -223,7 +223,7 @@ void stationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Count")); ImGui::TableSetupColumn("dB");
     ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& s : st) {
@@ -245,7 +245,7 @@ void wordsView(App& a) {
     if (!ImGui::BeginTable("##alew", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Text")); ImGui::TableSetupColumn(tr("Vote")); ImGui::TableSetupColumn("Golay", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& x : w) {
@@ -302,7 +302,7 @@ void lqaView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Best now (MHz)")); ImGui::TableSetupColumn(tr("Score")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("Heard"));
         ImGui::TableSetupColumn(tr("Why"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : best) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

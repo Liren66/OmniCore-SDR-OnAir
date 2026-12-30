@@ -7285,3 +7285,29 @@ File to send	Файл для передачи
 Pre-emphasis	Предыскажения (Pre-emphasis)
 Base stations	Базовые станции
 Share my radio	Поделиться приёмником
+Driver transmit settings	Настройки передачи драйвера
+Loading driver settings...	Загрузка настроек драйвера...
+This driver lists no transmit settings of its own.	У этого драйвера нет собственных настроек передачи.
+The driver's own transmit settings show up here once this radio has been opened once.	Собственные настройки передачи драйвера появятся здесь после того, как это радио будет открыто один раз.
+A transmit setting of the radio's SoapySDR driver (%s).	Настройка передачи драйвера SoapySDR радио (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (настройка драйвера SoapySDR %s, для всего устройства)
+%s (SoapySDR driver setting %s, transmit)	%s (настройка драйвера SoapySDR %s, передача)
+Low-noise amplifier	Малошумящий усилитель
+Variable-gain amplifier	Усилитель с переменным усилением
+Transimpedance amplifier	Трансимпедансный усилитель
+Programmable-gain amplifier	Усилитель с программируемым усилением
+RF amplifier	ВЧ-усилитель
+RF gain	ВЧ-усиление
+IF gain	ПЧ-усиление
+Baseband gain	Усиление основной полосы
+Mixer gain	Усиление смесителя
+Attenuator	Аттенюатор
+IF gain reduction	Снижение ПЧ-усиления
+RF gain reduction (LNA state)	Снижение ВЧ-усиления (состояние LNA)
+LNA gain	Усиление LNA
+Tuner gain	Усиление тюнера
+Output pad	Выходной аттенюатор
+Intermediate amplifier	Промежуточный усилитель
+Gain stage	Ступень усиления
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Один элемент усиления передачи драйвера радио (%s), в дБ. При ручной установке записывается после общего усиления, переопределяя то, что общее усиление даёт этой ступени; остальные ступени по-прежнему следуют общему усилению. Отправляется драйверу при запуске и перестройке.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	Выход передающей антенны радио, как его перечисляет драйвер SoapySDR. Передаётся драйверу при запуске и при перенастройке.

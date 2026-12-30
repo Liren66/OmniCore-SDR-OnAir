@@ -52,15 +52,21 @@ fire); hover it to see which. The left and right buttons, Esc, Ctrl+K and Ctrl+S
 |---|---|
 | Start or stop the receiver | Space |
 | Mode 1 to 9 of the list | 1 to 9 |
+| Reset this mode | Ctrl+R (Cmd+R on macOS) |
 | Spectrum range up / down 5 dB, wider, narrower, default | Ctrl+Up, Ctrl+Down, Ctrl+Shift+Up, Ctrl+Shift+Down, Ctrl+Home (spectrum hovered) |
+| Reset spectrum (the button in the Display panel) | Ctrl+E (Cmd+E on macOS) |
 | View one width up / down in frequency | Ctrl+Page Up, Ctrl+Page Down |
 | Tune up / down by the step, zoom in / out, show the whole band, pan left / right, larger / smaller step, pause the waterfall (mouse over the plots), mute | not bound |
+
+**The mode on each number key.** The rows of the mode keys have a list: leave it on "Mode 3 of the list" (the key follows the mode list, as
+always) or choose a mode. A right click on a mode, in the mode list or in the Modes section on the left, has the same choice as **Put on key**.
+A mode this version does not have is passed over: the key follows the mode list until the mode is there again.
 
 A key is ignored while you type in a text field. Modifiers must match exactly: Ctrl+Up does not fire when Shift is held too.
 
 ## Where it is saved
 
-In the preferences (`ctlKeys`, `ctlWhSpec`, `ctlWhWf`, `ctlStep`, `ctlNotch`), shared by all receivers, and included in Decode > Data and backup > Backup and restore. Only
+In the preferences (`ctlKeys`, `ctlModeKeys`, `ctlWhSpec`, `ctlWhWf`, `ctlStep`, `ctlNotch`), shared by all receivers, and included in Decode > Data and backup > Backup and restore. Only
 what differs from the defaults is written. The web client (OnAir Web) has its own input handling and is not affected.
 
 ## For developers

@@ -180,7 +180,10 @@ std::string telemetryJson(const SondeHubConfig& c, const SondeHubStation& st, co
     // seconds, so s.sondeAheadS (GPS - UTC) is added back to our UTC value; sondes that send UTC or their own leap seconds have 0
     o += ",\"datetime\":\"" + isoTime(s.unixTime + s.sondeAheadS) + "\"";
     o += std::string(",\"ref_datetime\":\"") + (s.sondeAheadS != 0 ? "GPS" : "UTC") + "\"";   // what that time is (RS41 0x7C frames: GPS)
-    o += ",\"lat\":" + num(s.lat, 6) + ",\"lon\":" + num(s.lon, 6) + ",\"alt\":" + num(s.altM, 1);
+    o += ",\"lat\":" + num(s.lat, 6) + ",\"lon\":" + num(s.lon, 6) + ",\"alt\":" + num(s.altM + s.geoidM, 1);
+    // SondeHub wants the height as the sonde sent it, like its other decoders give it, and the difference to sea level on its own (#526)
+    if (s.altRef) o += std::string(",\"ref_position\":\"") + (s.altRef == 1 ? "GPS" : "MSL") + "\"";
+    if (s.altRef == 1 && s.geoidM != 0 && finite(s.geoidM)) o += ",\"diff_GPS_MSL\":" + num(s.geoidM, 2);
     if (s.hasTemp && finite(s.tempC) && s.tempC > -273) o += ",\"temp\":" + num(s.tempC, 1);
     if (s.hasHumidity && finite(s.humidity) && s.humidity >= 0) o += ",\"humidity\":" + num(s.humidity, 1);
     if (s.hasPressure && finite(s.pressureHpa) && s.pressureHpa >= 0) o += ",\"pressure\":" + num(s.pressureHpa, 2);

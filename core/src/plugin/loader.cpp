@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/win_library.h"
 #include "loader.h"
 #include <cstring>
 #include <map>
@@ -57,7 +58,7 @@ bool loadLibrary(const std::string& path, const Manifest& m, Lib& out, std::stri
     if (it != gLibs.end()) lib = it->second;
     else {
 #if defined(_WIN32)
-        void* h = (void*)LoadLibraryA(path.c_str());
+        void* h = (void*)loadLibraryU8(path);
         if (!h) { err = "cannot load the library (error " + std::to_string(GetLastError()) + ")"; return false; }
         auto fn = (onair_plugin_entry_fn)GetProcAddress((HMODULE)h, "onair_plugin_entry");
 #elif defined(__EMSCRIPTEN__)

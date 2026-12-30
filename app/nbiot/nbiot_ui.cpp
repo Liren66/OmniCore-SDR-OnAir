@@ -120,7 +120,7 @@ void cellTable(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wide) for (const char* h : {"Operator", "Band", "EARFCN", "MHz", "PCI", "Mode", "eNB / sector", "TAC", "Level", "SNR", "Seen"}) ImGui::TableSetupColumn(h);
     else for (const char* h : {"Operator", "Band", "EARFCN", "PCI", "Mode", "eNB / sector", "Level"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < t.cells.size(); i++) {
         const auto& c = t.cells[i];
         ImGui::TableNextRow();

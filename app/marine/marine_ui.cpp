@@ -372,7 +372,7 @@ void importUi() {
             ImGui::TextDisabled("%s: %s   %s   %d %s", tr("separator"), dn, pv.header ? tr("header row found") : tr("no header row"), pv.records, tr("stations"));
             if (ImGui::BeginTable("##impt", (int)std::max<size_t>(1, pv.columns.size()), ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, 180 * gUi))) {
                 for (const auto& c : pv.columns) ImGui::TableSetupColumn(c.empty() ? "-" : c.c_str());
-                ImGui::TableHeadersRow();
+                tablew::headersRow();
                 for (const auto& r : pv.rows) {
                     ImGui::TableNextRow();
                     for (size_t i = 0; i < pv.columns.size(); i++) { ImGui::TableNextColumn(); ImGui::TextUnformatted(i < r.size() ? r[i].c_str() : ""); }
@@ -564,7 +564,7 @@ void dscView(App& a) {
         ImGui::TableSetupColumn(tr("To"));
         ImGui::TableSetupColumn(tr("Position"));
         ImGui::TableSetupColumn(tr("Check"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = t.dsc.size(); i-- > 0;) {    // newest first
             const DscCall& c = t.dsc[i];
             if (!dscMatches(c, needle)) continue;
@@ -1199,7 +1199,7 @@ void bandsView(App& a) {
         ImGui::TableSetupColumn(tr("Use"));
         ImGui::TableSetupColumn(tr("Protocols"));
         ImGui::TableSetupColumn(tr("Notes"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int fam = -2; double hz = 0; const char* sub = nullptr;
         int i = 0;
         for (const auto& b : dect2::marine::marineBands()) {
@@ -1438,7 +1438,7 @@ void mapView(App& a) {
     if (ImGui::BeginTable("##dscmapt", 7, fl, ImVec2(0, std::max(60.f * gUi, ImGui::GetContentRegionAvail().y)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         for (const char* h : {"MMSI", "Name", "Country", "Type", "Last heard", "Calls", "Position"}) ImGui::TableSetupColumn(tr(h));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGuiListClipper clip;
         clip.Begin((int)rows.size());
         while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {

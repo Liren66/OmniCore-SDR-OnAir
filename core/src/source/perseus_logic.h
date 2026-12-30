@@ -18,6 +18,10 @@ namespace native {
 constexpr uint32_t kPerseusMaxBulkBytes = 16320;
 constexpr uint32_t kPerseusBufTries[] = {16320, 8160, 4080};
 
+// The highest centre frequency the library takes ("center_freq not in the range [0..40000000]")
+constexpr double kPerseusTopHz = 40e6;
+inline bool perseusCanTune(double hz) { return hz <= kPerseusTopHz; }
+
 // The Perseus delivers 24-bit signed samples, little-endian: 3 bytes I then 3 bytes Q for each complex sample. Output: float I/Q pairs
 // scaled so that full scale of the 24-bit value is 1.0. Returns the number of complex samples written (a partial sample at the end is dropped).
 inline size_t perseusConvert(const uint8_t* in, size_t bytes, float* out) {

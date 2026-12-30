@@ -86,7 +86,7 @@ void tableView(const dect2::P3iTelemetry& t) {
     ImGui::TableSetupColumn(tr("ICAO")); ImGui::TableSetupColumn(tr("Type code")); ImGui::TableSetupColumn(tr("Altitude")); ImGui::TableSetupColumn(tr("Speed"));
     ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Distance"));
     ImGui::TableSetupColumn(tr("Packets"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& ac : t.aircraft) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

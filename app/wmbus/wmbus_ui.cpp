@@ -48,7 +48,7 @@ void metersView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Maker")); ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Type"));
         ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Last reading"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : t.devices) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -104,7 +104,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Meter"));
     ImGui::TableSetupColumn(tr("Result"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Frame"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& l : t.log) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(l.wallTime).c_str());
@@ -125,7 +125,7 @@ void signalView(App& a) {
     const dect2::WmbusTelemetry& t = a.rx.wmbus;
     if (ImGui::BeginTable("##wmch", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("CRC failures"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.channels) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(c.name.c_str());

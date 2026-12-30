@@ -138,7 +138,7 @@ void framesView(App& a) {
     if (!ImGui::BeginTable("##dwfr", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("CRC attempt")); ImGui::TableSetupColumn(tr("Frame (hex)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& f : t.frames) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(f.wall).c_str());
@@ -247,7 +247,7 @@ void seaView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("PSD m2/Hz"); ImGui::TableSetupColumn(tr("Direction")); ImGui::TableSetupColumn(tr("Spread")); ImGui::TableSetupColumn("m2");
     ImGui::TableSetupColumn("n2"); ImGui::TableSetupColumn("K"); ImGui::TableSetupColumn(tr("Relative"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (int i = 0; i < 64; i++) {
         const dect2::DwSpec& p = t.spec[i];
         if (!p.valid) continue;

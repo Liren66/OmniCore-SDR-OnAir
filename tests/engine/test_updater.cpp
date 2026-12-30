@@ -27,6 +27,18 @@ static std::string slurp(const std::string& p) { std::ifstream f(p, std::ios::bi
 static void put(const std::string& p, const std::string& s) { fs::create_directories(fs::path(p).parent_path()); std::ofstream(p, std::ios::binary) << s; }
 
 int main() {
+    {   // what closing the program installs (#1054)
+        Updater::Status s;
+        CHECK(!Updater::installsOnExit(s), "on exit: nothing downloaded, nothing installed");
+        s.phase = Updater::Phase::Ready;
+        CHECK(Updater::installsOnExit(s), "on exit: a downloaded and checked update is installed");
+        s.release.fromMirror = true;
+        CHECK(!Updater::installsOnExit(s), "on exit: not one that only the mirror vouches for");
+        s.release.officialVerified = true;
+        CHECK(Updater::installsOnExit(s), "on exit: a mirror download that GitHub confirmed");
+        s.manualInstall = true;
+        CHECK(!Updater::installsOnExit(s), "on exit: a .deb is installed by the user");
+    }
     CHECK(compareVersions("0.1.3", "0.1.2") > 0 && compareVersions("v0.2.0", "0.1.9") > 0 && compareVersions("0.1.3", "v0.1.3") == 0 && compareVersions("0.1", "0.1.0") == 0 && compareVersions("1.0.0-rc1", "0.9.9") > 0 && compareVersions("0.10.0", "0.9.0") > 0, "version comparison");
     // 3.0 follows 0.2.9 (numeric, not text: "3.0" > "0.2.9" and "0.10" > "0.9"), then 3.1, 3.2 ... 3.10
     CHECK(compareVersions("3.0", "0.2.9") > 0 && compareVersions("v3.0.0", "0.2.9") > 0 && compareVersions("3.0", "3.0.0") == 0 && compareVersions("3.1", "3.0") > 0 &&

@@ -19,7 +19,7 @@ void tab(App& a) {
     ImGui::Text("%s  (%s: PRN %d)", dect2::navicSummary(t).c_str(), tr("searching"), t.searchPrn);
     if (!ImGui::BeginTable("##nv", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) return;
     ImGui::TableSetupColumn("PRN"); ImGui::TableSetupColumn("C/N0"); ImGui::TableSetupColumn(tr("Doppler")); ImGui::TableSetupColumn(tr("Subframes")); ImGui::TableSetupColumn(tr("Time of week")); ImGui::TableSetupColumn(tr("Week")); ImGui::TableSetupColumn(tr("Alert"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& s : t.sats) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%d", s.prn);

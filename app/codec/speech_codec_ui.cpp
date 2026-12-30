@@ -354,7 +354,7 @@ static void codecSetupAssistant() {
     ImGui::PopTextWrapPos();
     if (ImGui::BeginTable("##csetup", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Codec")); ImGui::TableSetupColumn(tr("File OnAir SDR looks for")); ImGui::TableSetupColumn(tr("Status"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& it : items) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%s", it.name.c_str()); ImGui::TextDisabled("%s", it.modes.c_str());
@@ -490,7 +490,7 @@ void voiceCodecsWindow(App& a) {
     namespace cd = dect2::codec;
     if (ImGui::BeginTable("##vcodecs", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupColumn(tr("Codec")); ImGui::TableSetupColumn(tr("Modes")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Status"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int row = 0;
         for (const auto& ci : cd::codecTable()) {
             ImGui::PushID(row++);

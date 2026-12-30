@@ -102,7 +102,7 @@ void channelsView(App& a) {
     if (ImGui::BeginTable("##fbrch", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(t.framed ? tr("Ch") : tr("Col")); ImGui::TableSetupColumn(tr("Looks like"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Changes")); ImGui::TableSetupColumn(tr("Ones")); ImGui::TableSetupColumn(tr("Last 64 bits (hex)"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int c = 0; c < dect2::kFbrChannels; c++) {
             const dect2::FbrChannel& ch = t.ch[c];
             ImGui::TableNextRow();

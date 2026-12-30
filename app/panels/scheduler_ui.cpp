@@ -534,7 +534,7 @@ void drawJobs(App& a) {
         ImGui::TableSetupColumn(tr("Does"));
         ImGui::TableSetupColumn(tr("Pri"), ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int del = -1;
         for (size_t i = 0; i < S.sc.jobs.size(); i++) {
             sd::Job& j = S.sc.jobs[i];
@@ -585,7 +585,7 @@ void drawUpcoming() {
     if (S.upcoming.empty()) { ImGui::TextDisabled("%s", "Nothing is planned for the next 24 hours."); return; }
     if (ImGui::BeginTable("##up", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 140 * gUi))) {
         ImGui::TableSetupColumn(tr("Starts")); ImGui::TableSetupColumn(tr("Ends")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Note"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const sd::PlannedRun& r : S.upcoming) {
             std::string nm = r.jobId;
             for (const sd::Job& j : S.sc.jobs) if (j.id == r.jobId) nm = j.name;
@@ -609,7 +609,7 @@ void drawHistory() {
         ImGui::TableSetupColumn(tr("When")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Result"));
         ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Size")); ImGui::TableSetupColumn(tr("Files / error"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t n = S.sc.history.size(); n-- > 0;) {
             const sd::RunRecord& r = S.sc.history[n];
             ImGui::PushID((int)n);
@@ -727,7 +727,7 @@ void drawServer(App& a, dect2::OnAirClient& rc) {
         ImGui::TableSetupColumn(tr("When"));
         ImGui::TableSetupColumn(tr("Next run"));
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < SV.jobs.size(); i++) {
             sd::Job& j = SV.jobs[i];
             ImGui::PushID((int)i);
@@ -762,7 +762,7 @@ void drawServer(App& a, dect2::OnAirClient& rc) {
         ImGui::TableSetupColumn(tr("When")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Result"));
         ImGui::TableSetupColumn(tr("Size")); ImGui::TableSetupColumn(tr("Files on the server / error"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t n = SV.hist.size(); n-- > 0;) {
             const sd::RunRecord& r = SV.hist[n];
             ImGui::PushID((int)n);

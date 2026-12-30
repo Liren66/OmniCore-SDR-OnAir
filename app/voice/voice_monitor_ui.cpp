@@ -297,7 +297,7 @@ void callsTab(vm::Monitor& m, const vm::Settings& s) {
     ImGui::TableSetupColumn(tr("Err %"), ImGuiTableColumnFlags_WidthFixed, 44 * gUi);
     ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 96 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : calls) {
         ImGui::PushID((int)e.id);
         ImGui::TableNextRow();
@@ -367,7 +367,7 @@ void channelsTab(vm::Monitor& m, vm::Settings s) {
     ImGui::TableSetupColumn(tr("Mute"), ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
     ImGui::TableSetupColumn(tr("Solo"), ImGuiTableColumnFlags_WidthFixed, 48 * gUi);
     ImGui::TableSetupColumn(tr("Priority"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     bool ch = false;
     for (size_t i = 0; i < rows.size(); i++) {
         Row& r = rows[i];
@@ -404,7 +404,7 @@ void historyTab(vm::Monitor& m, Bufs& b) {
     ImGui::TableSetupColumn("s", ImGuiTableColumnFlags_WidthFixed, 40 * gUi);
     ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
     ImGui::TableSetupColumn(tr("Recording"), ImGuiTableColumnFlags_WidthStretch, 0.7f);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : h) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(e.wallStart).c_str());
@@ -450,7 +450,7 @@ void heardTab(vm::Monitor& m) {
     ImGui::TableSetupColumn(tr("Calls"), ImGuiTableColumnFlags_WidthFixed, 44 * gUi);
     ImGui::TableSetupColumn(tr("Airtime s"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
     ImGui::TableSetupColumn(tr("Errors"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : h) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(e.lastWall).c_str());
@@ -557,7 +557,7 @@ void conversationsTab(vm::Monitor& m) {
     ImGui::TableSetupColumn(tr("Talkers"), ImGuiTableColumnFlags_WidthStretch, 1.f);
     ImGui::TableSetupColumn(tr("Signal"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
     ImGui::TableSetupColumn(tr("Audio"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int row = 0;
     for (const auto& v : conv) {
         ImGui::PushID(row++);

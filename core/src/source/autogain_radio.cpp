@@ -545,6 +545,14 @@ bool manualStageValue(const RadioProfile& r, int stage, const TuneSettings& tune
 void resetManualStages(const RadioProfile& r, TuneSettings& tune) {
     for (int i : manualStages(r)) tune.radio[r.stages[(size_t)i].manualKey] = kManualFollow;
 }
+bool overallTakesOver(const RadioProfile& r, TuneSettings& tune) {
+    const std::vector<int> all = manualStages(r);
+    if (all.empty() || r.id.compare(0, 3, "rtl") == 0) return false;
+    double d;
+    for (int i : all) if (!manualStageValue(r, i, tune, d)) return false;
+    resetManualStages(r, tune);
+    return true;
+}
 bool anyManualStage(const RadioProfile& r, const TuneSettings& tune) {
     double d;
     for (int i : manualStages(r)) if (manualStageValue(r, i, tune, d)) return true;

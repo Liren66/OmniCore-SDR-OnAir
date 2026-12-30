@@ -5,6 +5,7 @@
 // directions of frequency and mode, polling, a rig that disappears and comes back, repeated and concurrent start/stop, mode names, and a
 // check that receiving never keys the transmitter. rigctld missing: the network tests are skipped with a note.
 #include "dect2/audio/audioin.h"
+#include "dect2/audio/audioout.h"
 #include "dect2/source/hamlib_link.h"
 #include "dect2/source/hamlib_rig.h"
 #include "dect2/source/rig_setup.h"
@@ -376,9 +377,48 @@ static void testSoundCardName() {
     id = "keep"; CHECK(!resolveAudioInputId("Scarlett 2i2", devs, id) && id == "keep", "an unknown card is not replaced");
 }
 
+// PR #1062: the sound card RF painting is played into is the rig's own, found by its whole name, or none
+static void testTxSoundCard() {
+    const std::vector<AudioInputDevice> in = {{"", "Default input"}, {"ca:AppleUSBAudioEngine:Burr-Brown:USB Audio CODEC:1", "USB Audio CODEC"}, {"ca:mic", "Mic"}};
+    const std::vector<std::string> outs = {"Speakers", "USB Audio CODEC", "USB Audio CODEC 2"};
+    std::string o, e;
+    CHECK(hamlibTxSoundCard("", in[1].id, in, outs, o, e) && o == "USB Audio CODEC", "the output with the receive card's name");
+    o.clear(); CHECK(hamlibTxSoundCard("USB Audio CODEC 2", in[1].id, in, outs, o, e) && o == "USB Audio CODEC 2", "the paired output comes first");
+    o.clear(); CHECK(!hamlibTxSoundCard("USB Audio", in[1].id, in, outs, o, e) && o.empty() && !e.empty(), "a paired output that is not there is refused, nothing takes its place");
+    e.clear(); CHECK(!hamlibTxSoundCard("", in[1].id, in, {"Speakers", "USB Audio CODEC 2"}, o, e) && o.empty() && !e.empty(), "a part of a name is not a match");
+    e.clear(); CHECK(!hamlibTxSoundCard("", in[2].id, in, outs, o, e) && o.empty() && !e.empty(), "a card without an output");
+    CHECK(!hamlibTxSoundCard("", "", in, outs, o, e) && !hamlibTxSoundCard("", "default", in, outs, o, e) && o.empty(), "no card, or the default input, never means the default output");
+}
+
+#ifdef DECT2_HAVE_HAMLIB
+// PR #1062: only RF painting (TxTune::rigAudio) is played into the rig's sound card; any other mode keys the rig and stays silent, as before
+static void testTxAudioOnlyForPaint() {
+    HamlibRig r; r.model = 1; r.path = "dummy"; r.audioId = "no such card"; r.audioOutId = "no such output";
+    setHamlibRigs({r});
+    const DeviceInfo d = hamlibRigDevices({r})[0];
+    TxTune t; t.centerHz = 14.2e6; t.sampleRate = 48000;
+    const std::vector<cf32> x(4800, cf32(0.f, 0.f));
+    std::string e;
+    auto other = makeTxSink(d);
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(other && other->open(t, e), "another mode starts without a sound card");
+    CHECK(other->write(x.data(), x.size(), e), "and sends");
+    CHECK(AudioOut::msSinceModeWrite() > 60000, "nothing was played on a sound card");
+    CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() >= 0.09, "paced by the clock");
+    other->close();
+    t.rigAudio = true;
+    e.clear();
+    auto paint = makeTxSink(d);
+    CHECK(!paint->open(t, e) && e.find("sound card") != std::string::npos, "RF painting without the rig's sound card does not start");
+    CHECK(AudioOut::msSinceModeWrite() > 60000, "nor does it play on the default output");
+    setHamlibRigs({});
+}
+#endif
+
 int main() {
     testPure();
     testSoundCardName();
+    testTxSoundCard();
 #ifdef DECT2_HAVE_HAMLIB
 #ifdef DECT2_HAMLIB_DYNAMIC
     {   // #495: the library is loaded at run time (the Windows packages); without it the rig entry still shows and says what is missing
@@ -402,6 +442,7 @@ int main() {
     testModes();
     testDummy();
     testSourceDummy();
+    testTxAudioOnlyForPaint();
 #if !defined(_WIN32)
     const char* td = getenv("TMPDIR");
     std::string tmp = td && *td ? td : "/tmp";

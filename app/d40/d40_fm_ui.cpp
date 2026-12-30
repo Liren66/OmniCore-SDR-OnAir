@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // FM: station auto-naming from the census (one named list, PI on two frequencies = one station) and the DX opening alarm. docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "d40_ui.h"
 #include "../smart5/smart5_ui.h"
 #include "../ui/typography.h"
@@ -75,7 +76,7 @@ void d40FmCard(App& a) {
     else if (ImGui::BeginTable("##d40fmn", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY, ImVec2(0, 160 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Also on")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& s : st) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.1f", s.mhz);

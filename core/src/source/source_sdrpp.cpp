@@ -719,6 +719,7 @@ protected:
         link_.expectStream(false);
         link_.close();
     }
+    bool overNetwork() const override { return true; }
     bool restartForRate() const override { return false; }   // configure() stops and starts the server's stream itself
     void streamLoop() override {
         // no packet for kStallMs while the server is meant to stream: its radio stopped (unplugged at the server) or the network is gone.

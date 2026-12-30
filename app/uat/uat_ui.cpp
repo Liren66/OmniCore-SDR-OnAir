@@ -70,7 +70,7 @@ void aircraftTable(const dect2::UatTelemetry& t) {
         ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Alt ft"));
         ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Hdg")); ImGui::TableSetupColumn(tr("Range"));
         ImGui::TableSetupColumn(tr("Src")); ImGui::TableSetupColumn(tr("Age"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& ac : t.aircraft) {
             ImGui::TableNextRow();
             char id[16]; snprintf(id, sizeof id, "%06X", ac.icao & 0xFFFFFF);

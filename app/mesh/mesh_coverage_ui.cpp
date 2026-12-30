@@ -38,7 +38,7 @@ void meshCoverageCard() {
     std::sort(cells.begin(), cells.end(), [](const dect2::CoverageCell& a, const dect2::CoverageCell& b) { return a.km > b.km; });
     if (!ImGui::BeginTable("##meshcov", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, std::max(80.f, ImGui::GetContentRegionAvail().y)))) return;
     ImGui::TableSetupColumn(tr("km")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("SNR median / best")); ImGui::TableSetupColumn(tr("Margin"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : cells) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); if (c.km >= 0) ImGui::Text("%.1f", c.km); else ImGui::Text("%.3f %.3f", c.lat, c.lon);

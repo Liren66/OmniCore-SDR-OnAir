@@ -1383,7 +1383,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
             tried[SyncDpmr] = true;
             const int* fs4[3] = {dpmr::kFs1, dpmr::kFs3, dpmr::kFs4};
             for (const int* p : fs4) sync[SyncDpmr] += countSync(s, p, dpmr::kFsLong, 0.88);
-            sync[SyncDpmr] += countSync(s, dpmr::kFs2, dpmr::kFsShort, 0.92, 2 * dpmr::kFrameSym);   // frames 0 and 2 of a superframe
+            for (const int* p : {dpmr::kFs2, dpmr::kFs2Etsi}) sync[SyncDpmr] += countSync(s, p, dpmr::kFsShort, 0.92, 2 * dpmr::kFrameSym);   // frames 0 and 2 of a superframe
         }
     }
     if ((f.mod == ModFsk2 || f.mod == ModGmsk) && !syms.empty()) {

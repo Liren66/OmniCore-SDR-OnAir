@@ -83,7 +83,7 @@ private:
     uint64_t frames_ = 0, primed_ = 0;
     bool aligned_ = false;
     int searchWait_ = 0;                         // frames until the next alignment attempt
-    int failRun_ = 0;                            // consecutive failed codewords (receiver thread only)
+    std::atomic<int> failRun_{0};                // consecutive failed codewords: counted by poll(), read where the words are cut (another thread)
     std::vector<float> llr_;                     // LLRs of the stream, valid from llr0_
     size_t llr0_ = 0;
     uint64_t cwIndex_ = 0;

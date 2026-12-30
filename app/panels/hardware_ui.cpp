@@ -365,7 +365,7 @@ void sectionRequirements(const State& s) {
         ImGui::TableSetupColumn(tr("Minimum"));
         ImGui::TableSetupColumn(tr("Recommended"));
         ImGui::TableSetupColumn(tr("This computer"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const Check& c : s.checks) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
@@ -397,7 +397,7 @@ void sectionMedia(const State& s) {
     ImGui::TableSetupColumn(tr("FFmpeg name"));
     ImGui::TableSetupColumn(tr("Used for"));
     ImGui::TableSetupColumn(tr("Status"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     bool first = true;
     MediaKind prev = MediaKind::VideoEncoder;
     int id = 0;
@@ -445,7 +445,7 @@ void sectionUsb(State& s) {
     ImGui::TableSetupColumn(tr("Driver or radio"));
     ImGui::TableSetupColumn(tr("Used for"));
     ImGui::TableSetupColumn(tr("Status"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int id = 0;
     for (UsbGroup g : {UsbGroup::System, UsbGroup::Library, UsbGroup::Radio}) {
         ImGui::TableNextRow();

@@ -21,6 +21,7 @@
 #include "dect2/dsp/baseband_filter.h"
 #include "dect2/source/hamlib_link.h"
 #include "dect2/source/iq_file.h"
+#include "dect2/source/autogain.h"
 #include <algorithm>
 #include <cctype>
 #include <memory>
@@ -261,7 +262,10 @@ static void toolbarGain(App& a, bool vertical, bool running, bool& retune) {
         ImGui::SliderFloat("##gain", &gdb, (float)curDev.gainMinDb, (float)(curDev.gainMaxDb > curDev.gainMinDb ? curDev.gainMaxDb : 200.0), "%.0f dB");
         a.tune.gainDb = std::round(gdb);
         if (!curDev.gainNote.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", curDev.gainNote.c_str());
-        if (a.tune.gainDb != gWas && ImGui::IsItemEdited()) retune = true, a.agcOn = false;   // live, while the slider moves: the tuning thread takes the newest value
+        if (a.tune.gainDb != gWas && ImGui::IsItemEdited()) {   // live, while the slider moves: the tuning thread takes the newest value
+            retune = true; a.agcOn = false;
+            if (dect2::ag::overallTakesOver(dect2::ag::radioProfileFor(curDev), a.tune)) saveRadioSettings(a);   // #614
+        }
         if (!vertical) flowNext();
         if (manualStageControls(a, vertical)) retune = true, a.agcOn = false;   // the stages of the chain (Airspy, USRP, E4000), where the driver has them
     } else {

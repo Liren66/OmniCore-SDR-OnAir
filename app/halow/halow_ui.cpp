@@ -245,7 +245,7 @@ void networksView(App& a) {
     ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn("MCS"); ImGui::TableSetupColumn("NSS"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Security"));
     ImGui::TableSetupColumn(tr("Beacon")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Beacons"));
     ImGui::TableSetupColumn(tr("Country")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int shown = 0;
     for (const auto& n : t.nets) {
         if (!passes(n)) continue;
@@ -316,7 +316,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr(dect2::timefmt::headTime())); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn("MCS"); ImGui::TableSetupColumn("NSS"); ImGui::TableSetupColumn(tr("Preamble"));
     ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn("BSSID"); ImGui::TableSetupColumn(tr("Len")); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
     while (clip.Step())
@@ -347,7 +347,7 @@ void statsView(App& a) {
     const double fs = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate;
     if (ImGui::BeginTable("##hlst", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("SIG fields read")); ImGui::TableSetupColumn(tr("Radio rate needed")); ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int w = 0; w < dect2::halow::kNumWidths; w++) {
             ImGui::TableNextRow();
             const bool tried = (t.widthMask >> w & 1) && fs >= dect2::halow::minRateHz(w) - 1;

@@ -380,6 +380,7 @@ protected:
         closeWs(ws_);
         noteStatus(addr_, [](KiwiStatus& st) { st.connected = false; });
     }
+    bool overNetwork() const override { return true; }
     bool restartForRate() const override { return false; }
     bool wideSpectrum(size_t bins, WideLine& out) override {
         if (!wfOn_ || rate_ <= 0) return false;

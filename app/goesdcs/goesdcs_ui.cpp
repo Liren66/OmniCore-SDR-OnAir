@@ -179,7 +179,7 @@ void reportsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time (UTC)")); ImGui::TableSetupColumn(tr("Platform")); ImGui::TableSetupColumn(tr("Channel"));
         ImGui::TableSetupColumn(gHr ? tr("Sequence") : tr("Rate")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Data"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& m : t.messages) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -237,7 +237,7 @@ void platformsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Platform")); ImGui::TableSetupColumn(tr("Reports")); ImGui::TableSetupColumn(tr("Last (UTC)")); ImGui::TableSetupColumn(tr("Channel"));
         ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Latest data"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& p : t.platforms) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(platLabel(p.address).c_str()); ImGui::PopFont();

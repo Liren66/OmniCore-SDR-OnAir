@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // "My ionosphere": see iono_obs_ui.h. The maths is in core/src/iono/iono_obs.cpp (unit tested); this file keeps the local log and draws it.
+#include "../ui/table_widths.h"
 #include "dect2/common/incognito.h"
 #include "dect2/common/timecompat.h"
 #include "iono_obs_ui.h"
@@ -225,7 +226,7 @@ void view(App& a) {
     ImGui::TextDisabled("%s", tr("MUF estimate per distance = the highest band with decodes there (an observation, not a model), and the model's MUF now"));
     if (ImGui::BeginTable("##iomuf", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn(tr("distance")); ImGui::TableSetupColumn(tr("observed MUF")); ImGui::TableSetupColumn(tr("model MUF now")); ImGui::TableSetupColumn(tr("bands heard"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int d = 0; d < io::kDistBins; d++) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(io::distBinName(d));
@@ -243,7 +244,7 @@ void view(App& a) {
     if (ImGui::BeginTable("##iopo", io::kDistBins + 1, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Borders)) {
         ImGui::TableSetupColumn("");
         for (int d = 0; d < io::kDistBins; d++) ImGui::TableSetupColumn(io::distBinName(d));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int b = io::kBands - 1; b >= 0; b--) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(io::bandName(b));

@@ -65,6 +65,7 @@ bool decodeSlideImage(const uint8_t* data, size_t n, int subtype, int& w, int& h
     AVPacket* pkt = av_packet_alloc();
     AVFrame* fr = av_frame_alloc();
     bool ok = false;
+    if (ctx) ctx->max_pixels = 4096 * 4096;   // the size a picture claims comes off the air: refused before memory is taken for it
     if (ctx && pkt && fr && avcodec_open2(ctx, codec, nullptr) >= 0 && av_new_packet(pkt, (int)n) >= 0) {
         std::memcpy(pkt->data, data, n);
         int r = avcodec_send_packet(ctx, pkt);

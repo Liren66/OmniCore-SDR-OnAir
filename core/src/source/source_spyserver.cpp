@@ -277,6 +277,7 @@ protected:
         }
         sock_ = kBadSock;
     }
+    bool overNetwork() const override { return true; }
     bool restartForRate() const override { return false; }   // the server changes the decimation while streaming
     void streamLoop() override {
         std::vector<unsigned char> body;

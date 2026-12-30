@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/win_library.h"
 #include "dect2/audio/ac4_dec.h"
 #include "../source/native_common.h"
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <mutex>
 
+#include "dect2/common/abort_guard.h"
 #include "dect2/common/str.h"
 
 extern "C" {
@@ -202,7 +204,7 @@ namespace {
 
 #if defined(_WIN32)
 using LibHandle = HMODULE;
-LibHandle openLib(const std::string& p) { return LoadLibraryExA(p.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH); }
+LibHandle openLib(const std::string& p) { return loadLibraryU8(p); }
 void* symOf(LibHandle h, const char* n) { return (void*)GetProcAddress(h, n); }
 void closeLib(LibHandle h) { FreeLibrary(h); }
 #else
@@ -476,7 +478,30 @@ struct Ac4Decoder::Impl {
     int wantCh = 0;
     bool gated = false;         // FFmpeg's "ac4" decoder: frames go through the gate
     Ac4StartGate gate;
+    int aborts = 0;             // times in a row the library called abort() before it gave any sound
     std::string err;
+
+    // The library called abort() on this frame (#650, a failed assertion inside its decoder). What it holds is in an unknown state: it is given up, and
+    // a fresh decoder starts on the next I-frame. After kMaxAborts without a sound in between the decoder stays closed: this sound is beyond it.
+    static constexpr int kMaxAborts = 8;
+    int gaveUp(const uint8_t* data, size_t size, const Ac4Toc& t) {
+        ctx = nullptr; pkt = nullptr; frame = nullptr;
+        gate.reset();
+        aborts++;
+        std::string hex;
+        for (size_t i = 0; i < size && i < 24; i++) { char b[4]; snprintf(b, sizeof b, "%02x", data[i]); hex += b; }
+        fprintf(stderr, "AC-4: the decoder library stopped on a frame (%d in a row; version %d, sequence %d, %s, %zu bytes: %s)\n", aborts, t.bitstreamVersion, t.sequence,
+                t.iframe ? "I-frame" : "no I-frame", size, hex.c_str());
+        fflush(stderr);
+        if (aborts >= kMaxAborts) { err = "the installed AC-4 decoder library cannot decode this sound"; return -1; }
+        const AVCodec* c = L->find_decoder_by_name("ac4");
+        AVCodecContext* fresh = c ? L->alloc_context3(c) : nullptr;
+        if (fresh && L->open2(fresh, c, nullptr) < 0) L->free_context(&fresh);
+        pkt = L->packet_alloc(); frame = L->frame_alloc();
+        ctx = pkt && frame ? fresh : nullptr;
+        err = ctx ? "the installed AC-4 decoder library failed on a frame" : "the AC-4 decoder would not open again";
+        return -1;
+    }
     int channels = 0, rate = 0;
 
     bool openA4() {
@@ -560,8 +585,9 @@ int Ac4Decoder::decode(const uint8_t* data, size_t size, std::vector<float>& pcm
     }
     if (!p_->ctx || !data || size == 0 || size > (1u << 24)) return -1;
     const Lib& L = *p_->L;
+    const Ac4Toc toc = p_->gated ? ac4Toc(data, size) : Ac4Toc();
     if (p_->gated) {
-        const Ac4StartGate::Do what = p_->gate.next(ac4Toc(data, size));
+        const Ac4StartGate::Do what = p_->gate.next(toc);
         if (what == Ac4StartGate::Do::Skip) return 0;
         if (what == Ac4StartGate::Do::Restart) {
             const AVCodec* c = L.find_decoder_by_name("ac4");
@@ -573,12 +599,16 @@ int Ac4Decoder::decode(const uint8_t* data, size_t size, std::vector<float>& pcm
     L.packet_unref(p_->pkt);
     if (L.new_packet(p_->pkt, (int)size) < 0) return -1;
     memcpy(p_->pkt->data, data, size);
-    int r = L.send_packet(p_->ctx, p_->pkt);
+    int r = 0;
+    Impl* const I = p_.get();
+    auto send = [I, &L, &r] { r = L.send_packet(I->ctx, I->pkt); };
+    auto receive = [I, &L, &r] { r = L.receive_frame(I->ctx, I->frame); };
+    if (!runGuarded(send)) return p_->gaveUp(data, size, toc);
     L.packet_unref(p_->pkt);
     if (r < 0 && r != AVERROR(EAGAIN)) { p_->err = "the AC-4 decoder rejected the data"; return -1; }
     int total = 0;
     for (;;) {
-        r = L.receive_frame(p_->ctx, p_->frame);
+        if (!runGuarded(receive)) { pcm.clear(); return p_->gaveUp(data, size, toc); }
         if (r < 0) break;   // EAGAIN: nothing more
         AVFrame* f = p_->frame;
         int64_t ar = 0;
@@ -621,6 +651,7 @@ int Ac4Decoder::decode(const uint8_t* data, size_t size, std::vector<float>& pcm
         if (!ok) { pcm.resize(base); p_->err = "the AC-4 decoder gave an unsupported sample format"; return -1; }
         channels = ch; sampleRate = (int)ar;
         p_->channels = ch; p_->rate = (int)ar;
+        p_->aborts = 0;
         total += n;
     }
     return total;

@@ -28,6 +28,7 @@
 #include "dect2/common/diag.h"
 #include <algorithm>
 #include <atomic>
+#include <ctime>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -76,6 +77,9 @@ struct DrmReceiver::Impl {
     DrmBackend be;
     std::function<void(const std::string&)> logCb;
     std::function<void(int, const uint8_t*, int, int, const DrmTelemetry&)> streamCb;
+    std::mutex mdiCbMu;
+    std::atomic<bool> hasMdiCb{false};
+    std::function<void(const MdiFrame&)> mdiCb;
     // Journaline data service (TS 102 979 clause 8.2): packet mode stream, DAB domain, user application 0x44a
     JournalineDecoder jl;
     DrmPacketDemux jlDemux;
@@ -273,6 +277,11 @@ struct DrmReceiver::Impl {
     std::string textMsgs[4];
     int textSel = 0;
     std::string textMsg;
+    mutable std::mutex textMu;
+    DrmTextHistory textHist;
+    int textActiveShort = -1;
+    bool textAudioPresent[4] = {};
+    bool textEnabled[4] = {};
     drm::AudioDecoder adec;
     size_t adecKey = 0;                 // identifies the audio description the decoder was set up for (0: none)
     int adecShort = -1;                 // short id of the service that plays
@@ -358,6 +367,13 @@ struct DrmReceiver::Impl {
         mode = -1;
         audioOk = audioBad = 0;
         for (auto& d : textDecs) d.reset(); for (auto& m : textMsgs) m.clear(); textMsg.clear();
+        {
+            std::lock_guard<std::mutex> lk(textMu);
+            textHist.clearAll();
+            textActiveShort = -1;
+            for (bool& present : textAudioPresent) present = false;
+            for (bool& enabled : textEnabled) enabled = false;
+        }
         { std::lock_guard<std::mutex> lk(dataMu); dsvc.clear(); }
         jl.reset(); jlDemux = DrmPacketDemux(); jlKey = -1; jlStream = -1;
         adec.reset(); adecKey = 0; adecShort = -1; adecOkSeen = adecBadSeen = 0; audioInfoText.clear(); audioStateNow = 0;
@@ -1593,8 +1609,34 @@ struct DrmReceiver::Impl {
         journaline(f, sd);
         dataServices(f, sd);
         { const int tl = f.lenA + f.lenB;
-          for (int i = 0; i < 4; i++) { const SdcAudio& x = sd.audio[i]; if (x.present && x.text && x.streamId == f.stream && tl > 4 && textDecs[i].feed(f.data + tl - 4)) textMsgs[i] = textDecs[i].text(); } }
+          for (int i = 0; i < 4; i++) {
+              const FacService* fs = be.facService(i);
+              const bool enabled = sd.audio[i].present && sd.audio[i].text;
+              bool resetSlot = false;
+              {
+                  std::lock_guard<std::mutex> lk(textMu);
+                  textAudioPresent[i] = sd.audio[i].present;
+                  textEnabled[i] = enabled;
+                  if (fs) resetSlot = textHist.syncServiceId(i, fs->id);
+                  if (!enabled) textHist.clearSlot(i);
+              }
+              if (resetSlot || !enabled) {
+                  textDecs[i].reset();
+                  textMsgs[i].clear();
+                  if (textSel == i) textMsg.clear();
+              }
+              const SdcAudio& x = sd.audio[i];
+              if (enabled && x.streamId == f.stream && tl > 4 && textDecs[i].feed(f.data + tl - 4)) {
+                  textMsgs[i] = textDecs[i].text();
+                  std::lock_guard<std::mutex> lk(textMu);
+                  textHist.record(i, textMsgs[i], (int64_t)std::time(nullptr));
+              }
+          } }
         const SdcAudio* au = chooseAudio(sd);
+        {
+            std::lock_guard<std::mutex> lk(textMu);
+            textActiveShort = au ? (au->shortId & 3) : -1;
+        }
         if (!au || au->streamId != f.stream) return;
         textSel = au->shortId & 3; textMsg = textMsgs[textSel];
         const int len = f.lenA + f.lenB;
@@ -1898,13 +1940,38 @@ struct DrmReceiver::Impl {
             for (int i = 0; i < sd.mux.nStreams && i < 4; i++) { t.streamLenA[i] = sd.mux.stream[i].lenA; t.streamLenB[i] = sd.mux.stream[i].lenB; }
         }
         // services
+        {
+            const SdcAudio* au = chooseAudio(sd);
+            std::lock_guard<std::mutex> lk(textMu);
+            textActiveShort = au ? (au->shortId & 3) : -1;
+            for (int i = 0; i < 4; i++) {
+                textAudioPresent[i] = sd.audio[i].present;
+                textEnabled[i] = sd.audio[i].present && sd.audio[i].text;
+                if (!textEnabled[i]) textHist.clearSlot(i);
+            }
+        }
         t.services.clear();
         for (int i = 0; i < 4; i++) {
             const FacService* fs = be.facService(i);
+            if (!(sd.audio[i].present && sd.audio[i].text)) {
+                textDecs[i].reset();
+                textMsgs[i].clear();
+                if (textSel == i) textMsg.clear();
+            }
             if (!fs && !(sd.audio[i].present || sd.label[i].present || sd.app[i].present)) continue;
             DrmService s;
             s.shortId = i;
             if (fs) {
+                bool resetSlot = false;
+                {
+                    std::lock_guard<std::mutex> lk(textMu);
+                    resetSlot = textHist.syncServiceId(i, fs->id);
+                }
+                if (resetSlot) {
+                    textDecs[i].reset();
+                    textMsgs[i].clear();
+                    if (textSel == i) textMsg.clear();
+                }
                 s.id = fs->id; s.audio = !fs->data; s.language = fs->language; s.languageName = languageName(fs->language);
                 s.programmeType = fs->descriptor; s.programmeName = fs->data ? "" : (fs->descriptor < 30 ? programmeTypeName(fs->descriptor) : fs->descriptor == 30 ? "alarm announcement" : "");
                 s.conditionalAccess = fs->audioCa || fs->dataCa; s.audioCa = fs->audioCa; s.dataCa = fs->dataCa; s.alarm = !fs->data && fs->descriptor == 30;
@@ -2009,7 +2076,15 @@ struct DrmReceiver::Impl {
     }
 };
 
-DrmReceiver::DrmReceiver() : p_(std::make_unique<Impl>()) {}
+DrmReceiver::DrmReceiver() : p_(std::make_unique<Impl>()) {
+    // Install a single stable backend callback so setMdiCallback() never races with decodeMux().
+    p_->be.onMdiEnabled = &p_->hasMdiCb;
+    p_->be.onMdi = [this](const MdiFrame& mf) {
+        std::function<void(const MdiFrame&)> fn;
+        { std::lock_guard<std::mutex> lk(p_->mdiCbMu); fn = p_->mdiCb; }
+        if (fn) fn(mf);
+    };
+}
 DrmReceiver::~DrmReceiver() = default;
 
 void DrmReceiver::configure(double inputRateHz) { p_->configure(inputRateHz); }
@@ -2089,6 +2164,20 @@ bool DrmReceiver::epgView(int shortId, uint32_t serviceId, DrmEpgView& out) cons
     }
     return announced;
 }
+bool DrmReceiver::textHistory(int shortId, uint32_t serviceId, DrmTextHistoryView& out) const {
+    std::lock_guard<std::mutex> lk(p_->textMu);
+    int slot = shortId;
+    if (slot < 0) {
+        const int wanted = p_->selected.load();
+        if (wanted >= 0 && wanted < 4 && p_->textAudioPresent[wanted]) slot = wanted;
+        else slot = p_->textActiveShort;
+    }
+    if (slot < 0 || slot >= 4 || !p_->textEnabled[slot]) {
+        out = {};
+        return false;
+    }
+    return p_->textHist.view(slot, serviceId, out);
+}
 bool DrmReceiver::takeSlide(int& shortId, DrmSlide& out) {
     std::lock_guard<std::mutex> lk(p_->dataMu);
     for (auto& kv : p_->dsvc) if (kv.second.takeSlide(out)) { shortId = Impl::keyService(kv.first); return true; }
@@ -2096,5 +2185,44 @@ bool DrmReceiver::takeSlide(int& shortId, DrmSlide& out) {
 }
 bool DrmReceiver::hasJournaline() const { return p_->jlStream.load() >= 0; }
 void DrmReceiver::setStreamCallback(std::function<void(int, const uint8_t*, int, int, const DrmTelemetry&)> cb) { p_->streamCb = std::move(cb); }
+void DrmReceiver::setMdiCallback(std::function<void(const drm::MdiFrame&)> cb) {
+    std::lock_guard<std::mutex> lk(p_->mdiCbMu);
+    p_->mdiCb = std::move(cb);
+    p_->hasMdiCb.store(p_->mdiCb != nullptr, std::memory_order_release);
+}
+bool DrmReceiver::feedMdi(const drm::MdiFrame& frame, bool advanceAudio) {
+    if (!p_->ready) p_->configure(48000.0);
+    const bool ok = p_->be.feedMdi(frame);
+    if (!ok) return false;
+    p_->phase = Impl::kTrack;
+    p_->frameSync = true;
+    p_->mode = p_->be.mode();
+    p_->sigma2 = 0;
+    p_->cpRho = 1.0;
+    const uint64_t step = (uint64_t)(p_->mode == kModeE ? p_->inRate * 0.1 : p_->inRate * 0.4);
+    p_->total += step;
+    p_->lastOkSamples = p_->total;
+    if (advanceAudio) {
+        p_->inCount += step;
+        p_->playAudio();
+    }
+    p_->publish();
+    return true;
+}
+void DrmReceiver::advanceMdiAudio(double seconds) {
+    if (!p_->ready || seconds <= 0) return;
+    const uint64_t step = (uint64_t)(p_->inRate * seconds);
+    p_->inCount += step;
+    p_->sincePub += step;
+    p_->playAudio();
+    if (p_->sincePub >= (uint64_t)(p_->inRate * 0.25)) p_->publish();   // as often as on the air
+}
+void DrmReceiver::releaseAudio() {
+    if (p_->audioOut) {
+        p_->audioOut->flush();
+        p_->audioOut.reset();
+    }
+}
+uint64_t DrmReceiver::mdiSourceId() const { return p_->be.sourceId(); }
 
 } // namespace dect2

@@ -521,7 +521,7 @@ void dmrTable(App& a) {
     ImGui::TableSetupColumn(tr("Heading"), ImGuiTableColumnFlags_WidthFixed, 78 * gUi);
     ImGui::TableSetupColumn(tr("Age"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
     ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = t.locations.size(); i-- > 0;) {
         const DmrLocation& loc = t.locations[i];
         if (!pass(loc, now)) continue;

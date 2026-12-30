@@ -145,7 +145,7 @@ void networksView(App& a) {
     ImGui::TableSetupColumn("PAN ID"); ImGui::TableSetupColumn(tr("Network name")); ImGui::TableSetupColumn(tr("Border router")); ImGui::TableSetupColumn(tr("Size"));
     ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Last seen"));
     ImGui::TableSetupColumn(tr("Schedule"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& p : t.pans) {
         ImGui::TableNextRow();
         ImGui::PushID((int)p.pan);
@@ -206,7 +206,7 @@ void nodesView(App& a) {
     ImGui::TableSetupColumn("EUI-64"); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn(tr("Role")); ImGui::TableSetupColumn("PAN"); ImGui::TableSetupColumn(tr("Cost"));
     ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Channels")); ImGui::TableSetupColumn(tr("Last seen"));
     ImGui::TableSetupColumn(tr("Frame types / last frame"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int shown = 0;
     for (const auto& d : t.nodes) {
         if (!passes(d)) continue;
@@ -268,7 +268,7 @@ void linksView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Acks"));
     ImGui::TableSetupColumn("RSL"); ImGui::TableSetupColumn(tr("Level here")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& l : t.links) {
         if (!S.sel.empty() && l.src != S.sel && l.dst != S.sel) continue;
         ImGui::TableNextRow();
@@ -322,7 +322,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("kbit/s"); ImGui::TableSetupColumn(tr("Type"));
     ImGui::TableSetupColumn(tr("Source > destination")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
     while (clip.Step())

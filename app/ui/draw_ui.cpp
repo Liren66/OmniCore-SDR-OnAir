@@ -47,6 +47,7 @@ static void tickReceiver(App& a) {
     modeSettingsFrame(a);
     sondePredict40FeedFollow();   // in every mode: the radiosonde network feed drops at once when Offline or its switch goes off
     horusListenLeave(a);
+    drmMdiLeave(a);
     syncAdsbReference(a);
     wideSync(a);
     a.engine.monitor().setMasterVolume(a.volume);

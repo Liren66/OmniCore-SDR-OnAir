@@ -192,7 +192,7 @@ void scanTabCommon(App& a) {
         ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
         ImGui::TableSetupColumn("PLP", ImGuiTableColumnFlags_WidthFixed, 180 * gUi);
         ImGui::TableSetupColumn(tr("services"), ImGuiTableColumnFlags_WidthFixed, 320 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const ScanRow& w : shown) {
             const ScanResult& r = w.result;
             const bool done = w.state == ScanState::Final;

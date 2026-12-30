@@ -41,18 +41,21 @@ constexpr int kDtmfRows[4] = {697, 770, 852, 941};
 constexpr int kDtmfCols[4] = {1209, 1336, 1477, 1633};
 constexpr char kDtmfKeys[16] = {'1', '2', '3', 'A', '4', '5', '6', 'B', '7', '8', '9', 'C', '*', '0', '#', 'D'};
 
-// ---- five-tone sequential calling: digits 0 .. 9 and the repeat tone "E"
+// ---- five-tone sequential calling: digits 0 .. 9, the group tones A .. D and the repeat tone "E"
 struct SeqSet {
     const char* id;
     const char* name;
     double digit[10];
     double rep;
     double toneMs;                        // the usual tone length (a hint: lengths are vendor specific)
+    double group[4];                      // A B C D: group call and special function tones
 };
 extern const SeqSet kSeqSets[];
 extern const int kSeqSetN;
 // every distinct tone of all sets, ascending
 const std::vector<double>& seqPool();
+// "0" .. "9", "A" .. "D" or "E" (repeat) -> Hz, 0 for anything else
+double seqToneHz(const SeqSet& s, char sym);
 
 // ---- SELCAL (aviation): 16 tones (ARINC 714), two pairs of two tones, each pair 1 s, 0.2 s apart. SELCAL 32 adds 16 tones T .. 9 (329.2 - 1557.8 Hz)
 // that sit half a step between the 16: idx 0 .. 15 are the letters A B C D E F G H J K L M P Q R S, idx 16 .. 31 are T U V W X Y Z 1 2 3 4 5 6 7 8 9
