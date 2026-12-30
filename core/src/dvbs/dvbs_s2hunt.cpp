@@ -152,7 +152,7 @@ double refineG(const cf32* v, const HdrFit& f, double step) {
 
 } // namespace
 
-S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots) {
+S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots, bool vlSnr) {
     g_sfPilots = sfPilots;
     S2HuntResult best;
     if (n < 4000) return best;
@@ -323,7 +323,7 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots) {
         if (c.pos.size() < 2 && !(c.first.rho >= 0.8f && c.first.snrDb > 6.f)) continue;
         if (bi < 0 || c.score > chains[(size_t)bi].score) bi = (int)i;
     }
-    if (bi < 0) { S2HuntResult v; if (vlHunt(z, n, v)) return v; return best; }
+    if (bi < 0) { S2HuntResult v; if (vlSnr && vlHunt(z, n, v)) return v; return best; }
     const Chain& c = chains[(size_t)bi];
     // A chain of two headers at a negative Es/N0 is what noise gives as well (a false 64APSK header, then "frame synchronisation lost", again and again),
     // and a VL-SNR signal at -5 dB looks like it: its 990 known symbols are far more reliable than two 90 symbol headers, so they are asked first
@@ -337,7 +337,7 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots) {
             s2PlsSplit(code, mc, sh, pl);
             if (s2ModcodSplit(mc, md, rt) && s2QefEsN0(md, rt, sh) < c.first.snrDb + 5.f) possible = true;
         }
-        if (c.pos.size() <= 2 || !possible) { S2HuntResult v; if (vlHunt(z, n, v, true)) return v; }
+        if (c.pos.size() <= 2 || !possible) { S2HuntResult v; if (vlHunt(z, n, v)) return v; }
         if (!possible) return best;
     }
     // the start: the first header that is a data frame (not a dummy), with another header exactly one frame later
