@@ -6,6 +6,7 @@
 // libraries to do and how it converts the samples), not the real libraries.
 #include <algorithm>
 #include <atomic>
+#include <cstdarg>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -367,12 +368,45 @@ namespace sp = dect2::sdrplay;
 namespace fakesdrplay {
 static sp::DevParamsT devParams;
 static sp::RxChannelParamsT chA;
+static sp::RxChannelParamsT chB;   // the RSPduo's second channel, in dual tuner mode only
 static sp::DeviceParamsT params{&devParams, &chA, nullptr};
 static sp::TunerSelectT selectedTuner = sp::Tuner_A;
 static unsigned char selectedModel = sp::kRsp1B;
-static int handle = 1;
+static bool dual = false;            // selected in RspDuoMode_Dual_Tuner
+static double duoFs = 0;             // DeviceT.rspDuoSampleFreq of that selection
+// Every selection gives a new handle: a call with one that was released (or before any selection) is a violation, as is a second selection in the
+// process, and two threads inside calls for the handle at once ("sdrplay.violations", with the reason on stderr).
+static char handles[4096];
+static std::atomic<int> handleNo{0};
+static std::atomic<bool> chosen{false};
+static std::atomic<int> inside{0};
+static void* current() { return &handles[handleNo % 4096]; }
+static void violation(const char* why) { fprintf(stderr, "fake SDRplay API: %s\n", why); rec("sdrplay.violations", std::max(0.0, fake_state("sdrplay.violations")) + 1); }
+struct HandleCall {   // one entry into the library for the selected radio
+    bool ok;
+    explicit HandleCall(void* dev, const char* what) : ok(chosen && dev == current()) {
+        if (!ok) violation((std::string(what) + " with a handle that is not selected").c_str());
+        if (inside.fetch_add(1) > 0) violation((std::string(what) + " while another call for the radio is running").c_str());
+    }
+    ~HandleCall() { inside--; }
+};
+// The calls in order, as text (fake_log): the overload acknowledgement, which comes from the API's own thread at any moment, is left out
+static std::mutex logMu;
+static std::string callLog;
+static void note(const char* fmt, ...) {
+    char b[400]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    std::lock_guard<std::mutex> lk(logMu); callLog += b; callLog += '\n';
+}
+static void noteChannel(const char* what, const sp::RxChannelParamsT& c) {
+    note("%s fs%.0f ppm%.2f bw%d if%d rf%.0f lna%d gr%d agc%d dec%d/%d port%d notch%d%d%d bias%d", what, devParams.fsFreq.fsHz, devParams.ppm, (int)c.tunerParams.bwType, (int)c.tunerParams.ifType,
+         c.tunerParams.rfFreq.rfHz, c.tunerParams.gain.LNAstate, c.tunerParams.gain.gRdB, (int)c.ctrlParams.agc.enable, c.ctrlParams.decimation.enable, c.ctrlParams.decimation.decimationFactor,
+         (int)c.rspDuoTunerParams.tuner1AmPortSel, c.rspDuoTunerParams.rfNotchEnable, c.rspDuoTunerParams.rfDabNotchEnable, c.rspDuoTunerParams.tuner1AmNotchEnable, c.rspDuoTunerParams.biasTEnable);
+}
+// What the stream thread sends for each tuner in dual tuner mode, taken over at Init and Update as the real API does
+static std::atomic<double> airRf[2], airRate[2];
 static std::atomic<bool> run{false};
 static std::atomic<bool> locked{false};
+static std::mutex deviceApi;         // sdrplay_api_LockDeviceApi
 static std::thread th;
 static int inits = 0, acks = 0;
 static void defaults() {   // the API's documented defaults
@@ -383,6 +417,7 @@ static void defaults() {   // the API's documented defaults
     chA.tunerParams.gain.gRdB = 50; chA.tunerParams.gain.minGr = sp::NORMAL_MIN_GR; chA.tunerParams.rfFreq.rfHz = 200e6;
     chA.ctrlParams.dcOffset.DCenable = 1; chA.ctrlParams.dcOffset.IQenable = 1; chA.ctrlParams.decimation.decimationFactor = 1;
     chA.ctrlParams.agc.enable = sp::AGC_50HZ;
+    chB = chA;
 }
 static void record() {
     rec("sdrplay.fs", devParams.fsFreq.fsHz);
@@ -405,30 +440,87 @@ static void record() {
     rec("sdrplay.rfNotchDx", devParams.rspDxParams.rfNotchEnable); rec("sdrplay.dabNotchDx", devParams.rspDxParams.rfDabNotchEnable);
     rec("sdrplay.hdr", devParams.rspDxParams.hdrEnable);
     rec("sdrplay.biasDuo", chA.rspDuoTunerParams.biasTEnable);
+    if (!dual) return;   // tuner 2 of the dual tuner mode, under its own names
+    rec("sdrplayB.rf", chB.tunerParams.rfFreq.rfHz); rec("sdrplayB.bw", chB.tunerParams.bwType); rec("sdrplayB.if", chB.tunerParams.ifType);
+    rec("sdrplayB.lna", chB.tunerParams.gain.LNAstate); rec("sdrplayB.grdb", chB.tunerParams.gain.gRdB); rec("sdrplayB.agc", chB.ctrlParams.agc.enable);
+    rec("sdrplayB.decim", chB.ctrlParams.decimation.enable ? chB.ctrlParams.decimation.decimationFactor : 0);
+    rec("sdrplayB.bias", chB.rspDuoTunerParams.biasTEnable); rec("sdrplayB.rfNotch", chB.rspDuoTunerParams.rfNotchEnable);
+    for (int i = 0; i < 2; i++) {
+        const auto& c = i ? chB : chA;
+        airRf[i] = c.tunerParams.rfFreq.rfHz;
+        airRate[i] = 2e6 / (c.ctrlParams.decimation.enable ? c.ctrlParams.decimation.decimationFactor : 1);
+    }
+}
+static bool validChannel(const sp::RxChannelParamsT& c, sp::TunerSelectT tuner) {
+    const auto& d = c.rspDuoTunerParams;
+    const int states = d.tuner1AmPortSel == sp::RspDuo_AMPORT_1 ? 5 :
+        c.tunerParams.rfFreq.rfHz < 60e6 ? 7 : c.tunerParams.rfFreq.rfHz < 1e9 ? 10 : 9;
+    return c.tunerParams.gain.LNAstate < states && (tuner == sp::Tuner_B || !d.biasTEnable);
 }
 static bool validDuo() {
     if (selectedModel != sp::kRspDuo) return true;
-    const auto& d = chA.rspDuoTunerParams;
-    const int states = d.tuner1AmPortSel == sp::RspDuo_AMPORT_1 ? 5 :
-        chA.tunerParams.rfFreq.rfHz < 60e6 ? 7 : chA.tunerParams.rfFreq.rfHz < 1e9 ? 10 : 9;
-    return chA.tunerParams.gain.LNAstate < states && (selectedTuner == sp::Tuner_B || !d.biasTEnable);
+    if (!dual) return validChannel(chA, selectedTuner);
+    // dual tuner mode: the low IF that belongs to the sample rate of the selection, that rate, and filters up to 1.536 MHz, on both tuners
+    for (const auto* c : {&chA, &chB}) {
+        const int dec = c->ctrlParams.decimation.enable ? c->ctrlParams.decimation.decimationFactor : 1;
+        if (c->tunerParams.ifType != (duoFs == 8e6 ? sp::IF_2_048 : sp::IF_1_620) || c->tunerParams.bwType > sp::BW_1_536 || devParams.fsFreq.fsHz != duoFs) return false;
+        if (dec != 1 && dec != 2 && dec != 4 && dec != 8 && dec != 16 && dec != 32) return false;
+        if (!validChannel(*c, c == &chA ? sp::Tuner_A : sp::Tuner_B)) return false;
+    }
+    return true;
+}
+// The dual tuner stream: each callback gets its own tuner's samples at 2 MS/s divided by its decimation, in real time. I is 0.5 on tuner 1 and
+// -0.5 on tuner 2; Q tells the frequency the tuner is on (rf / 4 GHz).
+static void dualStream(sp::CallbackFnsT fns, void* ctx) {
+    sp::EventParamsT ev;
+    memset(&ev, 0, sizeof ev);
+    ev.powerOverloadParams.powerOverloadChangeType = sp::Overload_Detected;
+    fns.EventCbFn(sp::PowerOverloadChange, sp::Tuner_B, &ev, ctx);
+    const auto t0 = std::chrono::steady_clock::now();
+    double sent[2] = {0, 0}, last = 0;
+    std::vector<short> xi, xq;
+    sp::StreamCbParamsT p;
+    memset(&p, 0, sizeof p);
+    while (run) {
+        if (fake_state("sdrplay.remove") == 1) { rec("sdrplay.remove", 0); fns.EventCbFn(sp::DeviceRemoved, sp::Tuner_Both, &ev, ctx); break; }
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        for (int i = 0; i < 2 && run; i++) {
+            sent[i] += (now - last) * airRate[i];
+            const unsigned n = (unsigned)std::min(sent[i], 200000.0);
+            sent[i] -= n;
+            if (!n) continue;
+            xi.assign(n, (short)(i ? -16384 : 16384)); xq.assign(n, (short)lround(airRf[i] / 4e9 * 32768));
+            p.numSamples = n;
+            (i ? fns.StreamBCbFn : fns.StreamACbFn)(xi.data(), xq.data(), &p, n, 0, ctx);
+        }
+        last = now;
+        pace();
+    }
 }
 }   // namespace fakesdrplay
 EXPORT sp::ErrT sdrplay_api_Open(void) { fakesdrplay::defaults(); rec("sdrplay.open", 1); return sp::Success; }
 EXPORT sp::ErrT sdrplay_api_Close(void) { rec("sdrplay.open", 0); return sp::Success; }
 EXPORT sp::ErrT sdrplay_api_ApiVersion(float* v) { *v = 3.15f; return sp::Success; }
-EXPORT sp::ErrT sdrplay_api_LockDeviceApi(void) { fakesdrplay::locked = true; return sp::Success; }
-EXPORT sp::ErrT sdrplay_api_UnlockDeviceApi(void) { fakesdrplay::locked = false; return sp::Success; }
+EXPORT sp::ErrT sdrplay_api_LockDeviceApi(void) { fakesdrplay::deviceApi.lock(); fakesdrplay::locked = true; return sp::Success; }
+EXPORT sp::ErrT sdrplay_api_UnlockDeviceApi(void) { fakesdrplay::locked = false; fakesdrplay::deviceApi.unlock(); return sp::Success; }
+EXPORT const char* fake_log(int clear) {   // the SDRplay calls so far, one per line
+    static std::string out;
+    std::lock_guard<std::mutex> lk(fakesdrplay::logMu);
+    out = fakesdrplay::callLog;
+    if (clear) fakesdrplay::callLog.clear();
+    return out.c_str();
+}
 EXPORT const char* sdrplay_api_GetErrorString(sp::ErrT) { return "fake error"; }
 EXPORT sp::ErrorInfoT* sdrplay_api_GetLastError(sp::DeviceT* dev) {
     static sp::ErrorInfoT info;
-    if (!dev || dev->dev != &fakesdrplay::handle || fake_state("sdrplay.errorDetail") == 2) return nullptr;
+    if (!dev || dev->dev != fakesdrplay::current() || fake_state("sdrplay.errorDetail") == 2) return nullptr;
     memset(&info, 0, sizeof info);
     if (fake_state("sdrplay.errorDetail") == 1) snprintf(info.message, sizeof info.message, "%s", "vendor detail: sample rate rejected");
     return &info;
 }
 EXPORT sp::ErrT sdrplay_api_GetDevices(sp::DeviceT* d, unsigned int* n, unsigned int max) {
     rec("sdrplay.listLocked", fakesdrplay::locked ? 1 : 0);
+    fakesdrplay::note("GetDevices");
     *n = 0;
     if (fake_state("sdrplay.selected") == 1 || fake_state("sdrplay.absent") == 1 || max < 1) return sp::Success;
     memset(d, 0, sizeof *d);
@@ -437,6 +529,7 @@ EXPORT sp::ErrT sdrplay_api_GetDevices(sp::DeviceT* d, unsigned int* n, unsigned
     d->hwVer = model > 0 ? (unsigned char)model : sp::kRsp1B; d->tuner = sp::Tuner_A; d->rspDuoMode = d->hwVer == sp::kRspDuo ? sp::RspDuoMode_Single_Tuner : sp::RspDuoMode_Unknown; d->valid = 1;
     if (d->hwVer == sp::kRspDuo) {
         d->tuner = sp::Tuner_Both;
+        d->rspDuoMode = (sp::RspDuoModeT)(sp::RspDuoMode_Single_Tuner | sp::RspDuoMode_Dual_Tuner | sp::RspDuoMode_Master);   // a free one
         if (fake_state("sdrplay.slaveOnly") == 1) d->rspDuoMode = sp::RspDuoMode_Slave;
     }
     *n = 1;
@@ -444,12 +537,21 @@ EXPORT sp::ErrT sdrplay_api_GetDevices(sp::DeviceT* d, unsigned int* n, unsigned
 }
 EXPORT sp::ErrT sdrplay_api_SelectDevice(sp::DeviceT* d) {
     if (strcmp(d->SerNo, "2305012345") != 0 || !fakesdrplay::locked) return sp::Fail;
-    d->dev = &fakesdrplay::handle;
+    if (fakesdrplay::chosen) { fakesdrplay::violation("SelectDevice while the process has the radio already"); return sp::Fail; }
+    const bool duo = d->hwVer == sp::kRspDuo, dual = duo && d->rspDuoMode == sp::RspDuoMode_Dual_Tuner;
+    if (duo && !dual && (d->rspDuoMode != sp::RspDuoMode_Single_Tuner || (d->tuner != sp::Tuner_A && d->tuner != sp::Tuner_B))) return sp::InvalidMode;
+    if (dual && (d->tuner != sp::Tuner_Both || (d->rspDuoSampleFreq != 6e6 && d->rspDuoSampleFreq != 8e6))) return sp::InvalidMode;
+    if (dual && fake_state("sdrplay.dualFail") == 1) return sp::Fail;
+    fakesdrplay::note("SelectDevice tuner%d mode%d fs%.0f", duo ? (int)d->tuner : 0, (int)d->rspDuoMode, d->rspDuoSampleFreq);
+    fakesdrplay::handleNo++;
+    fakesdrplay::chosen = true;
+    fakesdrplay::dual = dual; fakesdrplay::duoFs = d->rspDuoSampleFreq;
+    d->dev = fakesdrplay::current();
     fakesdrplay::defaults();   // a radio is selected with the API's defaults
     fakesdrplay::selectedTuner = d->tuner;
     fakesdrplay::selectedModel = d->hwVer;
     fakesdrplay::params.rxChannelA = d->tuner == sp::Tuner_B ? nullptr : &fakesdrplay::chA;
-    fakesdrplay::params.rxChannelB = d->tuner == sp::Tuner_B ? &fakesdrplay::chA : nullptr;
+    fakesdrplay::params.rxChannelB = d->tuner == sp::Tuner_B ? &fakesdrplay::chA : dual ? &fakesdrplay::chB : nullptr;
     rec("sdrplay.tuner", d->tuner);
     rec("sdrplay.mode", d->rspDuoMode);
     rec("sdrplay.selected", 1);
@@ -457,27 +559,38 @@ EXPORT sp::ErrT sdrplay_api_SelectDevice(sp::DeviceT* d) {
 }
 EXPORT sp::ErrT sdrplay_api_ReleaseDevice(sp::DeviceT* d) {
     if (const double ms = fake_state("sdrplay.releaseDelayMs"); ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds((int)ms));   // a service that is stuck
-    rec("sdrplay.selected", d->dev == &fakesdrplay::handle ? 0 : -1); return sp::Success;
+    fakesdrplay::HandleCall in(d->dev, "ReleaseDevice");
+    if (!in.ok) { rec("sdrplay.selected", -1); return sp::Fail; }
+    if (fakesdrplay::run) fakesdrplay::violation("ReleaseDevice before Uninit");
+    fakesdrplay::note("ReleaseDevice");
+    fakesdrplay::chosen = false;
+    rec("sdrplay.selected", 0); return sp::Success;
 }
 EXPORT sp::ErrT sdrplay_api_GetDeviceParams(void* dev, sp::DeviceParamsT** p) {
-    if (dev != &fakesdrplay::handle) return sp::NotInitialised;
+    fakesdrplay::HandleCall in(dev, "GetDeviceParams");
+    if (!in.ok) return sp::NotInitialised;
+    fakesdrplay::note("GetDeviceParams");
     if (fake_state("sdrplay.missingB") == 1) { fakesdrplay::params.rxChannelB = nullptr; fakesdrplay::params.rxChannelA = &fakesdrplay::chA; }
     *p = &fakesdrplay::params;
     return sp::Success;
 }
 EXPORT sp::ErrT sdrplay_api_Init(void* dev, sp::CallbackFnsT* cb, void* ctx) {
     using namespace fakesdrplay;
-    if (dev != &handle || !cb || !cb->StreamACbFn || !cb->EventCbFn) return sp::InvalidParam;
+    HandleCall in(dev, "Init");
+    if (!in.ok || !cb || !cb->StreamACbFn || !cb->EventCbFn || (dual && !cb->StreamBCbFn)) return sp::InvalidParam;
     if (run) return sp::AlreadyInitialised;
     if (const double delay = fake_state("sdrplay.initDelayMs"); delay > 0)
         std::this_thread::sleep_for(std::chrono::milliseconds((int)delay));
-    if (fake_state("sdrplay.initFail") == 1 || !validDuo()) return sp::InvalidParam;
+    if (fake_state("sdrplay.initFail") == 1 || (dual && fake_state("sdrplay.dualInitFail") == 1) || !validDuo()) return sp::InvalidParam;
     if (devParams.fsFreq.fsHz < 2e6 || devParams.fsFreq.fsHz > 10e6) return sp::OutOfRange;
     record();
+    noteChannel("Init", chA);
+    if (dual) noteChannel("Init B", chB);
     rec("sdrplay.inits", ++inits);
     rec("sdrplay.init", 1);
     run = true;
     const sp::CallbackFnsT fns = *cb;
+    if (dual) { th = std::thread(dualStream, fns, ctx); return sp::Success; }
     th = std::thread([fns, ctx] {
         sp::EventParamsT ev;
         memset(&ev, 0, sizeof ev);
@@ -507,7 +620,9 @@ EXPORT sp::ErrT sdrplay_api_Init(void* dev, sp::CallbackFnsT* cb, void* ctx) {
 }
 EXPORT sp::ErrT sdrplay_api_Uninit(void* dev) {
     using namespace fakesdrplay;
-    if (dev != &handle) return sp::NotInitialised;
+    HandleCall in(dev, "Uninit");
+    if (!in.ok || !run) return sp::NotInitialised;
+    note("Uninit");
     run = false;
     if (th.joinable()) th.join();
     rec("sdrplay.init", 0);
@@ -515,9 +630,13 @@ EXPORT sp::ErrT sdrplay_api_Uninit(void* dev) {
 }
 EXPORT sp::ErrT sdrplay_api_Update(void* dev, sp::TunerSelectT tuner, sp::ReasonForUpdateT why, sp::ReasonForUpdateExtension1T why1) {
     using namespace fakesdrplay;
-    if (dev != &handle) return sp::NotInitialised;
-    if (!run) return sp::NotInitialised;
-    if (tuner != selectedTuner || !validDuo()) return sp::InvalidParam;
+    HandleCall in(dev, "Update");
+    if (!in.ok || !run) return sp::NotInitialised;
+    if ((dual ? tuner != sp::Tuner_A && tuner != sp::Tuner_B : tuner != selectedTuner) || !validDuo()) return sp::InvalidParam;
+    if ((why & ~(unsigned)sp::Update_Ctrl_OverloadMsgAck) || why1) {
+        note("Update tuner%d %08x %08x", (int)tuner, (unsigned)why, (unsigned)why1);
+        noteChannel(" ", dual && tuner == sp::Tuner_B ? chB : chA);
+    }
     rec("sdrplay.updTuner", tuner);
     if (why & sp::Update_Ctrl_OverloadMsgAck) rec("sdrplay.overloadAcks", ++acks);
     if (why & ~(unsigned)sp::Update_Ctrl_OverloadMsgAck) { rec("sdrplay.reasons", (double)why); record(); }
