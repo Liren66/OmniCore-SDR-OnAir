@@ -2,13 +2,15 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The SoapySDR transmitter on the fake radio (soapy_testdriver.cpp, linked into this program): what a stop puts back, a transmit antenna the driver
-// refuses, and which gain stages are offered.
+// refuses, which gain stages are offered, and the receive side of the same radio (the observation of the predistortion).
 #include "dect2/source/source.h"
 #include <SoapySDR/Device.hpp>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <string>
+#include <thread>
 using namespace dect2;
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
@@ -146,6 +148,61 @@ void gainStages() {
     CHECK(two == "txgain.TOTAL txgain.PAD ", "each of two gain stages is offered: %s", two.c_str());
     unsetenv("ONAIR_TEST_TX_STAGES");
 }
+
+// The receive side of the transmitting radio, for the predistortion
+void observation() {
+    std::string err;
+    double rate = 0;
+    IqRing ring(1u << 20);
+    {
+        const auto s = makeTxSink(radio());
+        CHECK(s->open(tune(), err) && !s->fullDuplex(), "a driver that says it is half duplex is taken at its word");
+        s->close();
+        CHECK(!s->fullDuplex(), "a closed radio offers no observation");
+    }
+    setenv("ONAIR_TEST_FULL_DUPLEX", "1", 1);
+    {
+        const auto s = makeTxSink(radio());
+        CHECK(s->open(tune(), err) && s->fullDuplex(), "a full-duplex driver offers the observation: %s", err.c_str());
+        CHECK(s->openObservation(tune(), 4e6, 10, 0, ring, rate, err) && rate == 4e6, "two clocks: another observation rate is fine: %s", err.c_str());
+        for (int i = 0; i < 200 && ring.available() < 10000; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(ring.available() >= 10000 && s->observationOverflows() == 0, "the observation delivers samples");
+        setenv("ONAIR_TEST_RX_OVERFLOW", "1", 1);
+        for (int i = 0; i < 200 && s->observationOverflows() == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(s->observationOverflows() > 0, "the overflows of the driver are counted");
+        s->close();
+        const auto rx = makeSource(radio());   // a second radio as the observation receiver
+        TuneSettings t;
+        t.sampleRate = 4e6;
+        CHECK(rx->start(t, ring, err), "receive: %s", err.c_str());
+        for (int i = 0; i < 200 && rx->driverOverflows() == 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(rx->driverOverflows() > 0, "a receiver reports the overflows of its driver");
+        rx->stop();
+        unsetenv("ONAIR_TEST_RX_OVERFLOW");
+    }
+    setenv("ONAIR_TEST_SHARED_CLOCK", "1", 1);
+    {
+        const auto s = makeTxSink(radio());
+        CHECK(s->open(tune(), err), "open: %s", err.c_str());
+        err.clear();
+        CHECK(!s->openObservation(tune(), 4e6, 10, 0, ring, rate, err), "one clock: an observation rate that moves the transmitter is given up");
+        CHECK(err.find("one sample clock") != std::string::npos && err.find("2.000 to 4.000") != std::string::npos, "and the reason is told: %s", err.c_str());
+        CHECK(env("ONAIR_TEST_TXRATE") == "2000000" , "the transmitter is back at its own rate: %s", env("ONAIR_TEST_TXRATE").c_str());
+        err.clear();
+        CHECK(s->openObservation(tune(), 0, 10, 0, ring, rate, err) && rate == 2e6, "one clock: the transmit rate itself works: %s", err.c_str());
+        // the driver hangs in a read: the transmission still ends, first, and close() returns
+        setenv("ONAIR_TEST_RX_HANG", "1", 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        const auto t0 = std::chrono::steady_clock::now();
+        s->close();
+        const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        CHECK(dt < 2.0, "close took %.1f s with a hanging receiver", dt);
+        unsetenv("ONAIR_TEST_RX_HANG");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+    unsetenv("ONAIR_TEST_SHARED_CLOCK");
+    unsetenv("ONAIR_TEST_FULL_DUPLEX");
+}
 }
 
 int main() {
@@ -156,6 +213,7 @@ int main() {
     stopRestoresSilentDriver();
     refusedAntenna();
     gainStages();
+    observation();
     printf(fails ? "soapy transmit tests FAILED\n" : "soapy transmit tests passed\n");
     return fails ? 1 : 0;
 }
