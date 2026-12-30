@@ -408,7 +408,7 @@ double bandsTogether(const cf32* x, size_t n, double fs, size_t Nf, Span a, Span
     PowerFft F(L);
     std::vector<float> p(L), u(rows), v(rows);
     auto sum = [&](Span f) {
-        const long lo = f.lo * (long)L / (long)Nf, hi = std::max(lo, f.hi * (long)L / (long)Nf);
+        const long per = (long)(Nf / L), lo = f.lo / per, hi = std::max(lo, f.hi / per);   // both powers of two (and no product: long has 32 bits on Windows)
         float c = 0;
         for (long i = lo; i <= hi; i++) c += p[(size_t)i];
         return c;
@@ -599,7 +599,7 @@ void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double gr
 
 std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double strongDb) {
     std::vector<Region> out;
-    if (!x || n < 4096 || fs <= 0) return out;
+    if (!x || n < 4096 || !(fs > 0 && fs < 1e12)) return out;
     n = std::min<size_t>(n, (size_t)4 << 20);
     size_t N = std::max<size_t>(4096, std::min<size_t>(pow2At((size_t)std::ceil(fs / 2000.0)), 65536));   // the channel resolution
     while (N > 1024 && N * 8 > n) N >>= 1;

@@ -122,6 +122,16 @@ int main() {
         CHECK(r.size() == 2 && s.size() == 1, "%.0f Hz wide, %.0f Hz from one %.0f dB stronger: %zu regions, %zu on it", c.width, c.at, c.stronger, r.size(), s.size());
         if (s.size() == 1) CHECK(std::fabs(s[0].centreHz - 87e3 - c.at) < 100 && s[0].bwHz < c.width + 200, "%.0f Hz wide, %.0f Hz from one %.0f dB stronger: found at %.0f, %.0f wide", c.width, c.at, c.stronger, s[0].centreHz - 87e3, s[0].bwHz);
     }
+    {   // and high up in a wide span, where the numbers of the fine spectrum's lines are large
+        const double wide = 5e6;
+        const size_t m = (size_t)std::min(wide * captureSeconds(wide), 4.19e6);
+        Samples x = noise(m, 45);
+        addBand(x, wide, 2e6, 300, 38, 0, m, 46);
+        addBand(x, wide, 2e6 + 1800, 400, 20, 0, m, 47);
+        const std::vector<Region> r = findRegions(x.data(), m, wide);
+        CHECK(on(r, 2e6 - 200, 2e6 + 200).size() == 1, "two narrow signals 2 MHz up in 5 MHz: %zu regions", r.size());
+        CHECK(findRegions(x.data(), m, INFINITY).empty() && findRegions(x.data(), m, NAN).empty(), "a sample rate that is no number");
+    }
     {   // but the weak sidebands of a tone-modulated carrier stay with it
         Samples x = noise(n, 43);
         for (size_t i = 0; i < n; i++) x[i] += std::polar((float)(0.5 * (1 + 0.06 * std::cos(2 * 3.14159265358979 * 1700 / fs * (double)i))), (float)std::fmod(2 * 3.14159265358979 * 0.087 * (double)i, 2 * 3.14159265358979));

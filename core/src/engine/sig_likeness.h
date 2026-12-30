@@ -20,7 +20,7 @@ struct Likeness {
     float mid[kLikeFeatures], spread[kLikeFeatures];
     float mods[16];                  // how often each modulation class is reported, percent
 };
-extern const Likeness kLikeness[];   // up to eight rows a mode, next to each other
+extern const Likeness kLikeness[];   // up to 25 rows a mode (five kinds of station, each at up to five levels), next to each other
 extern const int kLikenessCount;
 extern const float kLikeRange[kLikeFeatures];
 // what each feature counts: its being there or not, and its value; learned from the test signals, so that the likelihood is that of a right answer

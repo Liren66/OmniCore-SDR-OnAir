@@ -887,6 +887,8 @@ constexpr double kLikelyFrom = 0.60;     // and a runner-up under half as likely
 // the rules alone (published widths, rates and deviations: they hold for any transmitter). The surer one decides. The rules alone make a name
 // likely, never sure, unless a frame sync was found.
 constexpr double kR0 = -3.42, kR1 = 3.23, kR3 = 7.64, kRulesAtMost = 0.75;
+constexpr double kRNoClock = 1.0;         // a mode with a symbol clock, a strong signal without one: width and envelope alone (noise of some width has them too) hardly name it
+constexpr double kClockShows = 15;        // dB: from here on a clock that is there is found
 static void judge(Result& R, double b0, double b1, double b3, double near, double tiedFrom);
 static void calibrate(Result& R, double good, const std::vector<double>& rules) {
     Result L = R;
@@ -897,12 +899,12 @@ static void calibrate(Result& R, double good, const std::vector<double>& rules) 
     for (Candidate& c : R.cands) if (c.sig >= 0 && c.source != 2) c.score = std::min(100.0, rules[(size_t)c.sig] + 0.03 * c.score);   // the likeness orders what the rules leave open
     std::stable_sort(R.cands.begin(), R.cands.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
     if (R.cands.size() > 6) R.cands.resize(6);
-    judge(R, kR0, kR1, kR3, 3, 0.55);
+    judge(R, kR0 - (!R.cands.empty() && R.cands[0].clockMissing ? kRNoClock : 0), kR1, kR3, 3, 0.55);
     for (Candidate& c : R.cands) if (c.syncHits < 2) c.confidence = std::min(c.confidence, kRulesAtMost);
     if (R.verdict != VerdictUnknown && L.verdict == VerdictUnknown && !L.cands.empty() && R.cands[0].confidence < kUnknownBelow) {   // the rules only narrow it down to a few that tie: the likeness orders them
         L.verdict = VerdictAmbiguous;
         R = std::move(L);
-    } else if (R.verdict == VerdictUnknown || (L.verdict != VerdictUnknown && L.cands[0].confidence >= R.cands[0].confidence)) R = std::move(L);
+    } else if ((R.verdict == VerdictUnknown && !L.cands.empty()) || (L.verdict != VerdictUnknown && L.cands[0].confidence >= R.cands[0].confidence)) R = std::move(L);
     if (R.cands.size() > 6) R.cands.resize(6);
 }
 static void judge(Result& R, double b0, double b1, double b3, double near, double tiedFrom) {
@@ -1524,7 +1526,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
                     if (e < 0.02) rule(25, 25, F("symbol rate %.0f Bd matches", f.symRate));
                     else if (e < 0.06) rule(12, 25, F("symbol rate %.0f Bd is close", f.symRate));
                     else rule(-15, 25, F("symbol rate %.0f Bd does not match", f.symRate));
-                } else rule(0, 25, F("no symbol rate found, one was expected", 0));
+                } else { rule(0, 25, F("no symbol rate found, one was expected", 0)); c.clockMissing = f.snrDb >= kClockShows; }
             }
             if (k.bw[0] > 0 && f.obwHz > 0) {
                 const bool analog = k.rates[0] <= 0 && (k.mod == ModAm || k.mod == ModFm || k.mod == ModCarrier);   // the audio sets the width: a limit

@@ -107,6 +107,7 @@ struct Candidate {
     std::vector<std::string> evidence;   // one line per rule that moved the score: "symbol rate 4800 Bd within 0.4 % (+25)"
     int syncHits = 0;              // frame syncs found (0 not looked for or none)
     bool syncTried = false;
+    bool clockMissing = false;     // it has a symbol clock, and none was found in a signal strong enough to show it
     std::string why;               // what matched: "4FSK 4800 Bd, +-1944 Hz, 12.5 kHz"
     int verify = VerifyNotTried;   // the verify step (Options::verify): the mode's own detectors on the samples
     std::vector<std::string> verifyNotes;   // what each detector found: "symbol clock locks at 4800 Bd (+0.02 %, 23 dB)"
