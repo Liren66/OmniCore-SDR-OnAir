@@ -62,6 +62,18 @@ int main() {
             if (sf == 7) CHECK(packets(x, 4096) == a && packets(x, x.size()) == a, "blocks of 4096 samples and of everything at once give the same packets");
         }
     }
+    for (const double rate : {2.4e6, 10e6}) {   // 2.4 and 2.5 samples per chip: the chips are made between the samples
+        gFs = rate;
+        for (int sf = 6; sf <= 9; sf += 3) {
+            const double gap = lora::airSeconds(params(sf), 8) + 0.0021;
+            std::vector<cf32> x((size_t)((12 * gap + 0.004) * gFs), cf32(0, 0));
+            for (int i = 0; i < 12; i++) add(x, i, sf, 0.001 + i * gap + i * 37e-6, 5 + i % 3, (i % 3 - 1) * 60e3, sf == 6 ? -2 : -11, i % 4 > 1);
+            addNoise(x, unit, 13);
+            const int n = heard(packets(x, 65536), 0, 12);
+            CHECK(n >= 11, "SF%d at %.1f Msps: %d of 12 packets", sf, gFs / 1e6, n);
+        }
+        gFs = 8e6;
+    }
     {   // the shortest preamble at its threshold, on the channel and 100 kHz beside it
         const double gap = lora::airSeconds(params(6), 8) + 0.0021;
         std::vector<cf32> x((size_t)((60 * gap + 0.004) * gFs), cf32(0, 0));
