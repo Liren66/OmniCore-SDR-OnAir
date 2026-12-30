@@ -56,7 +56,9 @@ struct Link final : rs::RtlTransport {
     }
     // 0, or a libusb error. The stick with that serial at the listed position, else the first with that serial.
     int open(uint32_t index, const std::string& serial) {
+#ifndef __FreeBSD__   // (its own libusb does not have the call)
         if (usbFdPlatform()) libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY);
+#endif
         if (const int r = libusb_init(&ctx); r != 0) { ctx = nullptr; return r; }
         if (usbFdPlatform()) {
 #if defined(LIBUSB_API_VERSION) && LIBUSB_API_VERSION >= 0x01000107

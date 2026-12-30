@@ -144,7 +144,7 @@ void Engine::rxPipeRun(RxBlock&& b) {
     }
     const uint64_t c0 = cpu::threadNs();
     if (b.raw) hwtime::board().consumed(&ring_, b.raw);
-    if (!b.x.empty()) feedReceiver(b.mode, b.x.data(), b.x.size());
+    if (!b.x.empty()) feedRx(b.mode, b.x.data(), b.x.size());
     rxPipeCpuNs_.fetch_add(cpu::threadNs() - c0, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(rxFreeMu_);
     if (rxFree_.size() < 8) rxFree_.push_back(std::move(b.x));
@@ -179,6 +179,7 @@ void Engine::analysisLoop() {
             applyReset(); rxSeq = 0;
             for (auto& q : modeSeq_) q = 0;   // a reset receiver starts its report numbers again from 0: without this its reports would be ignored until it passed the old number (a retune froze TETRAPOL)
         }
+        if (syncOnlyTuned()) { rxSeq = 0; for (auto& q : modeSeq_) q = 0; }   // as after a reset
         size_t n;
         catchUp();
         {   // the fast scan's pre-roll goes into the receiver first

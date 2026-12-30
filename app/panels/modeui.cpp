@@ -518,7 +518,10 @@ void setWideFam(App& a, int f, bool on) {
     if (on) m |= 1ull << (f & 63); else m &= ~(1ull << (f & 63));
 }
 
+bool onlyTunedHere(const App& a) { return a.engine.onlyTuned() && !a.engine.remote() && Engine::onlyTunedSupported(engineStd(a)); }
+
 bool wideActive(const App& a) {
+    if (onlyTunedHere(a)) return false;
     if (a.engine.remote()) return false;   // an OnAir server decodes the tuned channel only: no carriers, no Frequency column of "-"
     return (a.wideDecode || a.wideFollow) && wideHere(a) && a.engine.running() &&
            Engine::wideSupported(a.family + 1) && a.rx.standard == a.family + 1;
@@ -532,7 +535,7 @@ void wideSync(App& a) {
         a.wideSel = 0; lastSel = -1;
         if (a.wideFollow) { a.wideFollow = false; a.engine.setWideFollow(false, {}); }   // the follower belongs to the mode that was left
     }
-    const bool on = (a.wideDecode || a.wideFollow) && wideHere(a) && Engine::wideSupported(a.family + 1);
+    const bool on = (a.wideDecode || a.wideFollow) && wideHere(a) && !onlyTunedHere(a) && Engine::wideSupported(a.family + 1);
     if (a.wideTuningDirty) { a.engine.setWideTuning(a.wideTuning); a.wideTuningDirty = false; }
     if (on != lastOn) { a.engine.setWideVoice(on); lastOn = on; a.wideSel = 0; lastSel = -1; }
     if (!on) return;

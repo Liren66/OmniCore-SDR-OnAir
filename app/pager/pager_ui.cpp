@@ -824,7 +824,7 @@ void findPagersRow(App& a) {
     const bool wideRadio = a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[a.devIdx].isRadio() && a.devices[a.devIdx].maxRateHz >= 8e6;
     if (msgs != F.seen || !live(a)) { F.seen = msgs; F.noDecodeSince = ImGui::GetTime(); }
     if (F.noDecodeSince < 0) F.noDecodeSince = ImGui::GetTime();
-    if (wideRadio && !wideActive(a) && modeSupportsWide(a.family) && !F.h && !p.has("pagerWideOffered") && ImGui::GetTime() - F.noDecodeSince > 30.0 && msgs == 0) {
+    if (wideRadio && !wideActive(a) && !onlyTunedHere(a) && modeSupportsWide(a.family) && !F.h && !p.has("pagerWideOffered") && ImGui::GetTime() - F.noDecodeSince > 30.0 && msgs == 0) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("%s", tr("Nothing heard yet. Your radio is wide enough to decode every pager carrier in its band at once."));
         ImGui::PopTextWrapPos();

@@ -221,6 +221,7 @@ class ReceiverViewModel(app: Application) : AndroidViewModel(app) {
     fun setRate(hz: Double) = repo.setRate(hz)
     fun setGain(db: Double, agc: Boolean) = repo.setGain(db, agc)
     fun setBiasTee(on: Boolean) = repo.setBiasTee(on)
+    fun setOnlyTuned(on: Boolean) = repo.setOnlyTuned(on)
     fun setRadioSetting(key: String, value: String) = repo.setRadioSetting(key, value)
 
     /** Use a saved network radio: its kind becomes the source and its address the endpoint. */

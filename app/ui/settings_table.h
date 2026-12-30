@@ -136,6 +136,7 @@ inline const std::vector<Info>& table() {
         {"iqCorrect", kRadio, N_("Correct IQ imbalance"), N_("Removes the mirror image a radio's IQ imbalance makes."), "iq imbalance image mirror", K::Bool, 0},
         {"offsetTune", kRadio, N_("Tune off-centre by itself"), N_("Keeps the wanted signal away from the radio's centre spike."), "offset tuning dc lo", K::Bool, 0, 0, 0, nullptr, nullptr, "", true},
         {"spurNotch", kRadio, N_("Notch fixed spurs"), N_("Finds carriers that never move (the radio's own) and removes them."), "spur birdie notch", K::Bool, 0, 0, 0, nullptr, nullptr, "", true},
+        {"onlyTuned", kRadio, N_("Tuned channel only"), N_("Decodes only the channel at the dial and ignores every other signal the radio picks up. Whole span rests while this is on."), "single channel dial whole span conventional radio", K::Bool, 0, 0, 0, nullptr, nullptr, "", true},
         {"nbOn", kRadio, N_("Noise blanker"), N_("Cuts short pulses (ignition, power lines)."), "noise blanker impulse nb", K::Bool, 0},
         {"nbThr", kRadio, N_("Noise blanker threshold"), N_("Times the mean level that counts as a pulse. Lower cuts more."), "noise blanker", K::Float, 8, 2, 40, nullptr, nullptr, "", true, false, "%.1f"},
         {"nbWidthUs", kRadio, N_("Noise blanker width (us)"), N_("How long each cut is."), "noise blanker", K::Float, 20, 2, 2000, nullptr, nullptr, "", true, false, "%.0f"},

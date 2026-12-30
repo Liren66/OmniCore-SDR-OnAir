@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <sstream>
 using namespace dect2;
 static int fails = 0;
@@ -46,6 +47,19 @@ int main() {
     CHECK(m.valid && m.obw99Hz > 0 && m.obw99Hz < s.rateHz && m.paprDb >= 0 && m.peakDb <= 0.01, "measure: obw %.0f papr %.1f peak %.2f", m.obw99Hz, m.paprDb, m.peakDb);
     StudioSignal bad;
     CHECK(!studioGenerate(*cw, q, 0, 0, bad, err) || bad.iq.size() > 0, "zero length still behaves");
+
+    // "Run decoder check": on a thread like the app's (512 KB of stack on macOS, which the receiver nearly filled when it was a local variable)
+    {
+        const TxModeSpec* ads = txModeById("adsb");
+        TxRequest aq;
+        aq.synth.modeOpt[0] = 12;
+        StudioSignal as;
+        CHECK(ads && studioGenerate(*ads, aq, 2.4e6, 1.0, as, err), "generate adsb: %s", err.c_str());
+        if (ads && !as.iq.empty()) {
+            const StudioLoopback lb = std::async(std::launch::async, [&] { return studioLoopback(*ads, as, 60, nullptr); }).get();
+            CHECK(lb.ran && lb.locked, "decoder check: %s", lb.summary.c_str());
+        }
+    }
 
     const fs::path dir = fs::temp_directory_path() / ("onair_txstudio_test_" + std::to_string((long long)fs::file_time_type::clock::now().time_since_epoch().count()));
     fs::create_directories(dir);

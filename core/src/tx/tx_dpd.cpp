@@ -1070,8 +1070,7 @@ void Engine::loop() {
         trainReq_ = false;
         forcedPass_ = forced;
         if (settle_.exchange(false)) {   // the drive just changed: samples from before it are still on their way through the receiver
-            std::unique_lock<std::mutex> lk(cvMu_);
-            cv_.wait_for(lk, std::chrono::milliseconds(300), [&] { return stop_.load() || settle_.load(); });
+            waitSettled();
             if (settle_) continue;       // it changed again (and asked for training again)
             if (stop_) break;
         }
@@ -1083,6 +1082,21 @@ void Engine::loop() {
         const double wait = adapt_.load() == Adapt::Continuous ? cfg_.pauseSec : cfg_.burstIntervalSec;
         next = clk::now() + std::chrono::milliseconds((int64_t)(std::max(0.05, wait) * 1000.0));
         setState(adapt_.load() == Adapt::Frozen ? "frozen" : "idle");
+    }
+}
+
+// After a change of the drive: until everything sent before it has come back from the receiver. Counted in samples of the transmission, which can run
+// slower than the clock, over the measured delay (0.3 s at least), and by the clock as well: a queue can be filled in a burst. At most 5 s, for a transmission that stands still.
+void Engine::waitSettled() {
+    using clk = std::chrono::steady_clock;
+    double sec = 0.3;
+    { std::lock_guard<std::mutex> lk(stMu_); sec = std::max(sec, st_.latencyMs * 1e-3 + 0.1); }
+    auto made = [&] { std::lock_guard<std::mutex> lk(histMu_); return written_; };
+    const uint64_t target = made() + (uint64_t)(sec * txRate_);
+    const auto t0 = clk::now(), least = t0 + std::chrono::milliseconds(300), deadline = t0 + std::chrono::seconds(5);
+    while (!stop_ && !settle_ && (clk::now() < least || made() < target) && clk::now() < deadline) {
+        std::unique_lock<std::mutex> lk(cvMu_);
+        cv_.wait_for(lk, std::chrono::milliseconds(5), [&] { return stop_.load() || settle_.load(); });
     }
 }
 

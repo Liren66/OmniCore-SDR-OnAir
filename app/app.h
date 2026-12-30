@@ -1435,6 +1435,7 @@ struct ChanWidth { double mhz = 0; bool settable = false, hasAuto = false, manua
 ChanWidth channelWidth(const App& a);
 inline double boxCentre(const App& a, const ChanWidth& cw) { return a.freqMhz + cw.centreMhz; }   // where the box sits (the dial for centred modes)
 std::string widthText(double mhz);   // "7 MHz", "1.536 MHz", "12.5 kHz"
+bool onlyTunedHere(const App& a);     // "Tuned channel only" (#1061) is on and this mode has a channel to keep to
 void channelWidthPopup(App& a);      // automatic or manual where the mode allows, otherwise what fixes the width
 void panoramaStrip(App& a);                      // panorama_ui.cpp: the 5/10/20 MHz overview strip above the spectrum (#658), when it is on
 void panoramaButton(App& a, ImVec2 p, float w);  // panorama_ui.cpp: the one button that turns it on (a radio below 10 Msps only)

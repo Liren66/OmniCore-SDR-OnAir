@@ -50,6 +50,7 @@ void Engine::onPlp(const PlpResult& r) {
     if (getenv("DECT2_FRAMESTATS")) fprintf(stderr, "[frame] t2 %d: blocks %d ok %d bad %d MER %.1f preBER %.3f iters %.1f\n", r.t2Frame, r.blocks, r.blocksOk, r.bchFailed, r.merDb, r.preBer, r.avgLdpcIters);
     const auto tWait0 = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lk(tsMu_);
+    if (tsClosing_) return;
     gPlpWaitUs += usSince(tWait0);
     struct HoldTimer { std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now(); ~HoldTimer() { gPlpHoldUs += usSince(t0); gPlpFrames++; } } holdTimer;
     if (r.commonPlp) {   // the common PLP of the group: its frame waits for the data PLP's frame of the same T2 frame (annex D)

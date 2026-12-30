@@ -639,6 +639,7 @@ struct Rig {   // an engine, a signal, an amplifier behind an adjustable gain, a
     Engine eng;
     NoiseGen gen;
     float drive = 1.f;
+    double speed = 2;   // of the transmission, in times real time
     bool deliver = true, losing = false;
     std::vector<cf> x = std::vector<cf>(16384), v = x;
     static RadioCfg radioCfg() { RadioCfg c; c.latencySec = 0.18; c.delaySec = 0.0123; c.driftPpm = 5; c.cfoHz = 900; return c; }
@@ -656,13 +657,13 @@ struct Rig {   // an engine, a signal, an amplifier behind an adjustable gain, a
         if (losing) obs->over_++;
         radio.push(v.data(), v.size(), [&](const cf* o, size_t n) { if (IqRing* r = obs->ring_.load(); r && deliver) r->write(o, n); });
     }
-    // sends at twice real time until the condition holds; false after `seconds` of wall time
+    // sends at `speed` until the condition holds; false after `seconds` of wall time
     bool until(const std::function<bool()>& f, double seconds = 40) {
         const auto t0 = std::chrono::steady_clock::now();
         for (size_t made = 0; !f(); made += x.size()) {
             if (std::chrono::steady_clock::now() - t0 > std::chrono::duration<double>(seconds)) return false;
             block();
-            std::this_thread::sleep_until(t0 + std::chrono::duration<double>((double)made / rc.ftx / 2.0));
+            std::this_thread::sleep_until(t0 + std::chrono::duration<double>((double)made / rc.ftx / speed));
         }
         return true;
     }
@@ -735,6 +736,15 @@ static void driveChecks() {
     CHECK(rig.until([&] { return stats().accepted >= a0 + 2; }), "no training was accepted at the new drive (%s)", stats().lastNote.c_str());
     CHECK(stats().rollbacks == 0, "%llu rollbacks to the coefficients of the old drive", (unsigned long long)stats().rollbacks);
     printf("  drive change: a new pass after %.2f s, error %.1f dB at the new drive, no rollback\n", dt, stats().errDb);
+    // a transmission slower than real time: what was sent at the old drive is longer on its way than the clock says, and must not be measured either
+    CHECK(rig.until([&] { return stats().errDb < -38; }), "no good training at the new drive (%s)", stats().lastNote.c_str());
+    const uint64_t a1 = stats().accepted;
+    rig.speed = 0.3;
+    rig.drive = 1.f;
+    rig.eng.driveChanged();
+    CHECK(rig.until([&] { return stats().accepted > a1; }), "no training was accepted in the slow transmission (%s)", stats().lastNote.c_str());
+    CHECK(stats().errDb > -36, "the first measurement after the change (%.1f dB) is of the old drive", stats().errDb);
+    printf("  drive change, slow transmission: first error %.1f dB\n", stats().errDb);
 }
 
 static void overflowChecks() {

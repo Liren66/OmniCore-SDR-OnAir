@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Stopping the radio, or changing the mode, does not wait for a test signal that is still being built (ATSC 3.0 took 40 s on a busy machine).
+// And an engine can end while its receiver still hands packets over.
 #include "dect2/engine/engine.h"
 #include "dect2/source/source.h"
 #include <atomic>
@@ -85,6 +86,25 @@ int main() {
             }
         }
         CHECK(caught == 1, "no build in progress was found");
+    }
+    // The engine ends while a receiver with an output thread of its own (ATSC) still has packets to hand over: they are dropped. (Crashed: the packets
+    // went through parts of the engine that were gone already.)
+    for (int i = 0; i < 3; i++) {
+        TuneSettings t;
+        t.sampleRate = 10e6; t.centerHz = 600e6; t.bandwidthMhz = 6;
+        t.synth.atsc = true;
+        auto e = std::make_unique<Engine>();
+        std::atomic<int> bursts{0};
+        e->setPacketTap([&](const uint8_t*, size_t, const TsSnapshot*, double) { bursts++; std::this_thread::sleep_for(std::chrono::milliseconds(150)); });   // slower than the signal: a queue builds up
+        e->setStandard(3);   // ATSC 1.0
+        CHECK(e->start(dev, t, FileOptions{}), "the ATSC test signal does not start");
+        const auto t0 = Clock::now();
+        while (bursts < 6 && since(t0) < 60) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(bursts >= 6, "%d bursts of ATSC packets", bursts.load());
+        e.reset();
+        const int n = bursts;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(bursts == n, "packets after the end of the engine");
     }
     printf(fails ? "quick stop: FAILED\n" : "quick stop: ok\n");
     return fails ? 1 : 0;

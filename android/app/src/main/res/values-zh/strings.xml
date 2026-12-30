@@ -62,6 +62,8 @@
     <string name="gain_db">%1$s dB</string>
     <string name="agc">AGC</string>
     <string name="bias_tee">馈电（天线供电）</string>
+    <string name="only_tuned">仅调谐频道</string>
+    <string name="only_tuned_help">只解码当前调谐频率上的频道，忽略电台收到的其他所有信号。</string>
     <string name="volume">音量</string>
     <string name="mute">静音</string>
     <string name="colours">配色</string>
@@ -402,13 +404,6 @@
     <string name="dab_scrambled">已加扰</string>
     <string name="dab_unsupported">暂不支持 MP2</string>
     <string name="dab_pending">等待服务信息</string>
-    <string name="drm_epg">节目指南</string>
-    <string name="drm_epg_progress">MOT 对象 %1$d/%2$d</string>
-    <string name="drm_epg_waiting">等待节目单</string>
-    <string name="drm_epg_now">正在播出：%1$s</string>
-    <string name="drm_epg_next">接下来：%1$s</string>
-    <string name="drm_epg_show">展开节目单</string>
-    <string name="drm_epg_hide">收起节目单</string>
     <string name="yes">是</string>
     <string name="no">否</string>
     <string name="map_osm_consent">是否使用 OpenStreetMap 瓦片显示地图？瓦片会根据您查看的区域从 tile.openstreetmap.org 下载。</string>
