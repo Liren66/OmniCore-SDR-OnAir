@@ -263,9 +263,15 @@ EXPORT int iio_channel_attr_write_longlong(const void* c, const char* a, long lo
 EXPORT void iio_channel_enable(void* c) { auto* ch = (iio_chan*)c; rec(("pluto." + ch->name + ".enabled").c_str(), 1); }
 EXPORT void iio_channel_disable(void* c) { auto* ch = (iio_chan*)c; rec(("pluto." + ch->name + ".enabled").c_str(), 0); }
 struct iio_buf { std::vector<int16_t> d; std::atomic<bool> cancel{false}; bool tx = false; };
+EXPORT int iio_device_set_kernel_buffers_count(const void* dev, unsigned n) { rec(strcmp((const char*)dev, "tx") == 0 ? "pluto.txKernelBuffers" : "pluto.rxKernelBuffers", n); return 0; }
 EXPORT void* iio_device_create_buffer(const void* dev, size_t n, bool) {
     const bool tx = strcmp((const char*)dev, "tx") == 0;
     if (fake_state(tx ? "pluto.failTxBuffer" : "pluto.failRxBuffer") == 1) return nullptr;
+    if (!tx) {
+        if (fake_state("pluto.rxBufferBusy") == 1) { errno = EBUSY; return nullptr; }
+        const double room = fake_state("pluto.rxMemory");       // samples, for all the buffers together
+        if (room > 0 && (double)n * std::max(1.0, fake_state("pluto.rxKernelBuffers")) > room) { errno = ENOMEM; return nullptr; }
+    }
     auto& active = tx ? iioTxBuffers : iioRxBuffers;
     if (active > 0) { count("pluto.duplicateBuffers"); return nullptr; }
     ++active;

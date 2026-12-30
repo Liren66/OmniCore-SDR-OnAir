@@ -4,6 +4,7 @@
 #pragma once
 #include "dect2/dvbs/dvbs_s2.h"
 #include "dvbs_s2hunt.h"
+#include <algorithm>
 #include <map>
 #include <atomic>
 #include <cstdint>
@@ -57,6 +58,29 @@ struct S2Stats {
     int consecutiveHeaderBad = 0;
 };
 
+// How often a lock that decodes no frame is given up and the carrier searched again: a few times one after the other, and from then on at a long interval, for
+// a wrong frequency would keep the signal out for good. A signal that got stronger gets all of them again. A decoded frame or another signal: a new object.
+class S2Searches {
+public:
+    static constexpr int kSure = 3, kGuess = 8;    // the second for locks on a guessed frequency of a signal that is strong enough
+    static constexpr double kLongRetry = 5;        // seconds
+    // tracking: the lock stands; the frames still in the decoders when a search begins ask for none of their own. over: the strength in dB over the
+    // threshold; sinceLock: seconds
+    bool ask(bool tracking, bool guess, double over, double sinceLock) {
+        if (!tracking) return false;
+        if (over > over_ + 0.7) { sure_ = kSure; guess_ = kGuess; }
+        int& left = guess ? guess_ : sure_;
+        if (left <= 0 && sinceLock < kLongRetry) return false;
+        if (left > 0) left--;
+        over_ = std::max(over_, over);
+        return true;
+    }
+
+private:
+    int sure_ = kSure, guess_ = kGuess;
+    double over_ = -99;                            // the strongest signal that was given up so
+};
+
 class S2Rx {
 public:
     S2Rx();
@@ -82,6 +106,7 @@ public:
     bool lost() const { return lost_.load(); }            // header synchronisation was lost: hunt again
     void drain();                                  // waits until everything pushed so far is decoded and delivered (recordings, tests)
     void stop();                                   // goes back to idle; frames in the decoder threads are finished, symbols still queued are dropped
+    void forgetSearches();                         // stop(), and what is received next is another signal: the searches of the one before do not count
     S2Stats stats() const;
     void cells(std::vector<cf32>& out) const;      // recent data symbols after carrier recovery
     bool carrierLocked() const;
