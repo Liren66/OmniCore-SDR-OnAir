@@ -3,6 +3,7 @@
 
 #include "dect2/muse/muse_dsp.h"
 #include "dect2/muse/muse_proto.h"
+#include "muse_simd.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -13,15 +14,107 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kRoll = 0.1;
 
-// Four-quadrant arctangent from an odd polynomial, good to about 1e-5 rad and free of library calls
-inline float fastAtan2(float y, float x) {
-    const float ax = std::fabs(x), ay = std::fabs(y);
-    const float r = std::min(ax, ay) / (std::max(ax, ay) + 1e-30f), s = r * r;
-    float a = r * (0.99997726f + s * (-0.33262347f + s * (0.19354346f + s * (-0.11643287f + s * (0.05265332f - s * 0.01172120f)))));
-    a = ay > ax ? 1.57079632679f - a : a;
-    a = x < 0 ? 3.14159265359f - a : a;
-    return y < 0 ? -a : a;
+constexpr float kMaxIn = 1e6f;   // a component beyond this (or not a number) is not a signal: the sample counts as zero
+
+// Interleaved samples to two planes, turned by the mixer table when there is one
+DECT2_SIMD_BODY void splitBody(const float* x, const float* wr, const float* wi, float* re, float* im) {
+    for (int k = 0; k < kFrontBlock; k += 8) {
+        float a[8], b[8];
+        for (int j = 0; j < 8; j++) { a[j] = x[2 * (k + j)]; b[j] = x[2 * (k + j) + 1]; }
+        Vec8f u, v, au, av;
+        load8(u, a); load8(v, b);
+        abs8(au, u); abs8(av, v);
+        const Vec8i good = (Vec8i)(au <= kMaxIn) & (Vec8i)(av <= kMaxIn);
+        u = (Vec8f)((Vec8i)u & good); v = (Vec8f)((Vec8i)v & good);
+        if (wr) {
+            Vec8f c, s;
+            load8(c, wr + k); load8(s, wi + k);
+            const Vec8f t = u * c - v * s;
+            v = u * s + v * c;
+            u = t;
+        }
+        store8(re + k, u); store8(im + k, v);
+    }
 }
+DECT2_AVX2_DISPATCH(void, split, (const float* x, const float* wr, const float* wi, float* re, float* im), (x, wr, wi, re, im))
+
+// Symmetric filter: out[i] = h[0] x[i + kSide] + sum of h[k] (x[i + kSide - k] + x[i + kSide + k])
+DECT2_SIMD_BODY void bandFilterBody(const float* h, const float* x, float* out) {
+    x += FmDemod::kSide;
+    for (int i = 0; i < kFrontBlock; i += 16) {
+        Vec8f a, b, u, v, p, q;
+        load8(u, x + i); load8(v, x + i + 8);
+        a = h[0] * u; b = h[0] * v;
+        for (int k = 1; k <= FmDemod::kSide; k++) {
+            load8(u, x + i - k); load8(p, x + i + k);
+            load8(v, x + i + 8 - k); load8(q, x + i + 8 + k);
+            a += h[k] * (u + p); b += h[k] * (v + q);
+        }
+        store8(out + i, a); store8(out + i + 8, b);
+    }
+}
+DECT2_AVX2_DISPATCH(void, bandFilter, (const float* h, const float* x, float* out), (h, x, out))
+
+// The turn from sample i - 1 to sample i, times scale, plus base. Arctangent from an odd polynomial, good to about 1e-5 rad.
+DECT2_SIMD_BODY void turnsBody(const float* re, const float* im, float scale, float base, float* out) {
+    for (int i = 0; i < kFrontBlock; i += 8) {
+        Vec8f a, b, c, d, ax, ay, lo, hi, t;
+        load8(a, re + i); load8(b, im + i); load8(c, re + i - 1); load8(d, im + i - 1);
+        const Vec8f x = a * c + b * d, y = b * c - a * d;
+        abs8(ax, x); abs8(ay, y);
+        const Vec8i steep = (Vec8i)(ay > ax);
+        pick8(lo, steep, ax, ay); pick8(hi, steep, ay, ax);
+        const Vec8f r = lo / (hi + 1e-30f), s = r * r;
+        t = r * (0.99997726f + s * (-0.33262347f + s * (0.19354346f + s * (-0.11643287f + s * (0.05265332f - s * 0.01172120f)))));
+        pick8(t, steep, 1.57079632679f - t, t);
+        pick8(t, (Vec8i)(x < 0.0f), 3.14159265359f - t, t);
+        sign8(t, t, y);
+        store8(out + i, t * scale + base);
+    }
+}
+DECT2_AVX2_DISPATCH(void, turns, (const float* re, const float* im, float scale, float base, float* out), (re, im, scale, base, out))
+
+// Dot products of n rows of the bank with the samples; four at a time, their sums are added side by side
+DECT2_SIMD_BODY void strobesBody(const float* bank, int taps, const float* x, int64_t at, int64_t step, int n, float* out) {
+    constexpr int kFrac = 24;   // 2^32 steps a sample, 2^8 rows
+    typedef float V4f __attribute__((vector_size(16)));
+    at += (int64_t)1 << (kFrac - 1);
+    x -= taps / 2 - 1;
+    for (int i = 0; i < n; i += 4) {
+        const int m = n - i < 4 ? n - i : 4;
+        V4f sum[4] = {};
+        for (int k = 0; k < m; k++, at += step) {
+            const int64_t q = at >> kFrac;
+            const float* h = bank + (size_t)(q & (RxBank::kPhases - 1)) * (size_t)taps;
+            const float* s = x + (q >> 8);
+            Vec8f a = {}, b = {}, u, v, p, w;
+            int j = 0;
+            for (; j + 16 <= taps; j += 16) {
+                load8(u, h + j); load8(v, h + j + 8); load8(p, s + j); load8(w, s + j + 8);
+                a += u * p; b += v * w;
+            }
+            if (j < taps) { load8(u, h + j); load8(p, s + j); a += u * p; }
+            a += b;
+            V4f half[2];
+            std::memcpy(half, &a, sizeof half);
+            sum[k] = half[0] + half[1];
+        }
+#if defined(__x86_64__)
+        __m128 r0, r1, r2, r3;
+        std::memcpy(&r0, &sum[0], 16); std::memcpy(&r1, &sum[1], 16); std::memcpy(&r2, &sum[2], 16); std::memcpy(&r3, &sum[3], 16);
+        _MM_TRANSPOSE4_PS(r0, r1, r2, r3);
+        const __m128 r = _mm_add_ps(_mm_add_ps(r0, r1), _mm_add_ps(r2, r3));
+#elif defined(__aarch64__)
+        const float32x4_t r = vpaddq_f32(vpaddq_f32((float32x4_t)sum[0], (float32x4_t)sum[1]), vpaddq_f32((float32x4_t)sum[2], (float32x4_t)sum[3]));
+#else
+        float r[4];
+        for (int k = 0; k < 4; k++) r[k] = (sum[k][0] + sum[k][1]) + (sum[k][2] + sum[k][3]);
+#endif
+        std::memcpy(out + i, &r, (size_t)m * sizeof(float));
+    }
+}
+DECT2_AVX2_DISPATCH(void, strobes, (const float* bank, int taps, const float* x, int64_t at, int64_t step, int n, float* out),
+                    (bank, taps, x, at, step, n, out))
 
 } // namespace
 
@@ -33,104 +126,97 @@ double rrcPulse(double t) {
     return (std::sin(kPi * t * (1 - b)) + 4 * b * t * std::cos(kPi * t * (1 + b))) / (kPi * t * (1 - 16 * b * b * t * t));
 }
 
-void FmDemod::Fir::set(std::vector<float> t) {
-    taps = std::move(t);
-    buf.assign(taps.size() - 1, 0.0f);
-}
-
-// Symmetric taps; the loop order lets the compiler vectorise over the samples
-void FmDemod::Fir::run(const float* in, size_t n, float* out) {
-    const size_t h = taps.size() - 1;
-    buf.resize(h + n);
-    std::memcpy(buf.data() + h, in, n * sizeof(float));
-    std::fill(out, out + n, 0.0f);
-    for (size_t k = 0; k < taps.size(); k++) {
-        const float c = taps[k];
-        const float* s = buf.data() + k;
-        for (size_t i = 0; i < n; i++) out[i] += c * s[i];
-    }
-    std::memmove(buf.data(), buf.data() + n, h * sizeof(float));
-    buf.resize(h);
-}
-
-void FmDemod::configure(double sampleRate, double deviationHz) {
+void FmDemod::configure(double sampleRate, double deviationHz, double offsetHz) {
     fs_ = sampleRate;
-    scale_ = (float)(112.0 / deviationHz * fs_ / (2 * kPi));
-    ncoPhase_ = 0;
-    lastI_ = lastQ_ = 0;
+    perHz_ = 112.0 / deviationHz;
+    scale_ = (float)(perHz_ * fs_ / (2 * kPi));
 
-    // channel filter: Hamming windowed sinc
+    // band filter: Hamming windowed sinc
     const double fc = std::min(12e6, 0.45 * fs_) / fs_;
-    std::vector<float> lp(41);
-    double sum = 0;
-    for (int i = 0; i < 41; i++) {
-        const int m = i - 20;
+    double lp[kSide + 1], sum = 0;
+    for (int m = 0; m <= kSide; m++) {
         const double s = m ? std::sin(2 * kPi * fc * m) / (kPi * m) : 2 * fc;
-        lp[i] = (float)(s * (0.54 + 0.46 * std::cos(kPi * m / 20.0)));
-        sum += lp[i];
+        lp[m] = s * (0.54 + 0.46 * std::cos(kPi * m / kSide));
+        sum += m ? 2 * lp[m] : lp[m];
     }
-    for (float& v : lp) v = (float)(v / sum);
-    lpI_.set(lp);
-    lpQ_.set(lp);
+    for (int m = 0; m <= kSide; m++) taps_[m] = (float)(lp[m] / sum);
+    setOffset(offsetHz);
+    restart();
+}
 
-    // receive root raised cosine, with the droop of the sample-to-sample phase difference (sinc(f/fs)) taken out
-    const int half = (int)std::ceil(16 * fs_ / kSymRate);
+// The mixer turns a whole number of times in a block, so that one table serves every block. What is left of the offset (at most half of
+// fs / kFrontBlock) is a constant in the demodulated signal and is taken off there.
+void FmDemod::setOffset(double hz) {
+    if (!std::isfinite(hz)) hz = 0;
+    const double turnsPerBlock = std::round(hz / fs_ * kFrontBlock);
+    mix_ = turnsPerBlock != 0;
+    base_ = (float)((turnsPerBlock * fs_ / kFrontBlock - hz) * perHz_);
+    if (!mix_) return;
+    wr_.resize(kFrontBlock);
+    wi_.resize(kFrontBlock);
+    const double turn = std::remainder(turnsPerBlock, (double)kFrontBlock);
+    for (int k = 0; k < kFrontBlock; k++) {
+        const double a = -2 * kPi * std::remainder(turn * k, (double)kFrontBlock) / kFrontBlock;
+        wr_[(size_t)k] = (float)std::cos(a);
+        wi_[(size_t)k] = (float)std::sin(a);
+    }
+}
+
+void FmDemod::restart() {
+    i_.assign(2 * kSide + kFrontBlock, 0.0f);
+    q_ = i_;
+    fi_.assign(1 + kFrontBlock, 0.0f);
+    fq_ = fi_;
+}
+
+void FmDemod::block(const cf32* x, float* out) {
+    split(reinterpret_cast<const float*>(x), mix_ ? wr_.data() : nullptr, wi_.data(), i_.data() + 2 * kSide, q_.data() + 2 * kSide);
+    bandFilter(taps_, i_.data(), fi_.data() + 1);
+    bandFilter(taps_, q_.data(), fq_.data() + 1);
+    turns(fi_.data() + 1, fq_.data() + 1, scale_, base_, out);
+    fi_[0] = fi_[kFrontBlock];
+    fq_[0] = fq_[kFrontBlock];
+    std::memcpy(i_.data(), i_.data() + kFrontBlock, 2 * kSide * sizeof(float));
+    std::memcpy(q_.data(), q_.data() + kFrontBlock, 2 * kSide * sizeof(float));
+}
+
+void RxBank::design(double sampleRate) {
+    if (sampleRate == fs_) return;
+    fs_ = sampleRate;
+    const double half = std::ceil(16 * fs_ / kSymRate);
+    taps_ = ((int)(2 * half) + 7) / 8 * 8;
+    h_.assign((size_t)kPhases * (size_t)taps_, 0.0f);
+
+    // the wanted response, and from it the impulse response at any time u (samples)
     const double f1 = (1 - kRoll) * kSymRate / 2, f2 = (1 + kRoll) * kSymRate / 2;
-    const int steps = 4000;
-    const double df = f2 / steps;
-    std::vector<float> rx(2 * half + 1);
-    sum = 0;
-    for (int m = 0; m <= half; m++) {
-        double acc = 0;
-        for (int j = 0; j < steps; j++) {
-            const double f = (j + 0.5) * df;
-            const double h = f <= f1 ? 1.0 : std::cos(kPi / (2 * kRoll * kSymRate) * (f - f1));
-            const double x = kPi * f / fs_;
-            acc += h * x / std::sin(x) * std::cos(2 * kPi * f * m / fs_);
-        }
-        const double w = 0.5 + 0.5 * std::cos(kPi * m / (half + 1.0));
-        const float v = (float)(acc * 2 * df / fs_ * std::sqrt(w));
-        rx[half + m] = rx[half - m] = v;
+    constexpr int kSteps = 800;
+    const double df = f2 / kSteps;
+    std::vector<double> want(kSteps);
+    for (int j = 0; j < kSteps; j++) {
+        const double f = (j + 0.5) * df, x = kPi * f / fs_;
+        want[(size_t)j] = (f <= f1 ? 1.0 : std::cos(kPi / (2 * kRoll * kSymRate) * (f - f1))) * x / std::sin(x);
     }
-    for (float v : rx) sum += v;
-    for (float& v : rx) v = (float)(v / sum);
-    rx_.set(rx);
+    auto pulse = [&](double u) {
+        if (std::fabs(u) >= half + 1) return 0.0;
+        // cos((j + 1/2) a) by its recurrence
+        const double a = 2 * kPi * df * u / fs_, twice = 2 * std::cos(a);
+        double now = std::cos(a / 2), before = now, acc = 0;
+        for (int j = 0; j < kSteps; j++) {
+            acc += want[(size_t)j] * now;
+            const double next = twice * now - before;
+            before = now;
+            now = next;
+        }
+        return acc * std::sqrt(0.5 + 0.5 * std::cos(kPi * u / (half + 1)));
+    };
+    std::vector<double> row((size_t)taps_);
+    for (int p = 0; p < kPhases; p++) {
+        double sum = 0;
+        for (int k = 0; k < taps_; k++) sum += row[(size_t)k] = pulse(k - taps_ / 2 + 1 - (double)p / kPhases);
+        for (int k = 0; k < taps_; k++) h_[(size_t)p * (size_t)taps_ + (size_t)k] = (float)(row[(size_t)k] / sum);
+    }
 }
 
-void FmDemod::process(const cf32* x, size_t n, std::vector<float>& out) {
-    constexpr size_t kBlock = 4096;
-    while (n) {
-        const size_t m = std::min(n, kBlock);
-        i_.resize(m); q_.resize(m); fi_.resize(m); fq_.resize(m); d_.resize(m);
-        if (offset_ != 0) {
-            const double step = -2 * kPi * offset_ / fs_;
-            double c = std::cos(ncoPhase_), s = std::sin(ncoPhase_);
-            const double cs = std::cos(step), ss = std::sin(step);
-            for (size_t k = 0; k < m; k++) {
-                const float a = x[k].real(), b = x[k].imag();
-                i_[k] = a * (float)c - b * (float)s;
-                q_[k] = a * (float)s + b * (float)c;
-                const double nc = c * cs - s * ss;
-                s = c * ss + s * cs;
-                c = nc;
-            }
-            ncoPhase_ = std::remainder(ncoPhase_ + step * (double)m, 2 * kPi);
-        } else {
-            for (size_t k = 0; k < m; k++) { i_[k] = x[k].real(); q_[k] = x[k].imag(); }
-        }
-        lpI_.run(i_.data(), m, fi_.data());
-        lpQ_.run(q_.data(), m, fq_.data());
-        d_[0] = fastAtan2(fq_[0] * lastI_ - fi_[0] * lastQ_, fi_[0] * lastI_ + fq_[0] * lastQ_) * scale_ + 128;
-        for (size_t k = 1; k < m; k++)
-            d_[k] = fastAtan2(fq_[k] * fi_[k - 1] - fi_[k] * fq_[k - 1], fi_[k] * fi_[k - 1] + fq_[k] * fq_[k - 1]) * scale_ + 128;
-        lastI_ = fi_[m - 1];
-        lastQ_ = fq_[m - 1];
-        const size_t o = out.size();
-        out.resize(o + m);
-        rx_.run(d_.data(), m, out.data() + o);
-        x += m;
-        n -= m;
-    }
-}
+void RxBank::run(const float* x, int64_t at, int64_t step, int n, float* out) const { strobes(h_.data(), taps_, x, at, step, n, out); }
 
 } // namespace dect2::muse
