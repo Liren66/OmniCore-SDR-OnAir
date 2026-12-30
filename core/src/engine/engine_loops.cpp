@@ -172,6 +172,7 @@ void Engine::analysisLoop() {
     SpectrumFrame f;
     uint64_t rxSeq = 0;
     rxStartNs_ = steadyNs();
+    recordingDone_ = false;
     rxPipeStart();
     while (!stopReq_) {
         rxPipeFlush();   // the receiver has had every block before it is reset or read (a no-op when it runs on this thread)
@@ -189,6 +190,7 @@ void Engine::analysisLoop() {
         }
         flushAfterSweepRetune();
         while ((n = ring_.read(buf.data(), buf.size())) > 0) { ingest(buf.data(), n); flushAfterSweepRetune(); if (std::chrono::steady_clock::now() > next + std::chrono::milliseconds(250)) break; } // keep publishing spectrum/telemetry even when the receiver is behind
+        finishRecording();
         // 30 spectrum / telemetry updates a second; half of that in Low power mode, a few a second while the window is hidden and the user chose to save power
         next += std::chrono::milliseconds(power::pauseWhenHidden() ? 200 : power::lowPower() ? 66 : 33);
         rxPipeFlush();   // telemetry, the radio watch and the mode switches below see the receiver as on one thread

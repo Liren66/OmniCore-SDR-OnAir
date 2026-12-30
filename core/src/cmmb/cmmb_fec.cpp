@@ -100,6 +100,41 @@ uint8_t evalPoly(const uint8_t* c, int degree, uint8_t x, const Gf& g) {
     return v;
 }
 
+// The remainder of a codeword divided by g(x), a byte of the word at a time. The remainder sits in W words of 64 bits, its highest coefficient
+// in the top byte of the first; the table holds v * x^nsym mod g(x) for every byte v. The remainder is zero for a codeword and only then.
+template <int W> struct RsRemainder {
+    static constexpr int kSym = 8 * W;
+    uint64_t t[256][W] = {};
+    explicit RsRemainder(const uint8_t* gen) {
+        for (int v = 0; v < 256; v++)
+            for (int i = 0; i < kSym; i++) t[v][i / 8] |= (uint64_t)gf().mul((uint8_t)v, gen[kSym - 1 - i]) << (56 - 8 * (i % 8));
+    }
+    // Writes the remainder into rem (the highest coefficient first); false when it is zero.
+    bool run(const uint8_t* cw, uint8_t* rem) const {
+        uint64_t s[W] = {};
+        for (int i = 0; i < 240 - kSym; i++) {
+            const uint64_t* row = t[(uint8_t)(s[0] >> 56) ^ cw[i]];
+            for (int w = 0; w + 1 < W; w++) s[w] = (s[w] << 8 | s[w + 1] >> 56) ^ row[w];
+            s[W - 1] = s[W - 1] << 8 ^ row[W - 1];
+        }
+        uint8_t any = 0;
+        for (int i = 0; i < kSym; i++) {
+            rem[i] = (uint8_t)(s[i / 8] >> (56 - 8 * (i % 8))) ^ cw[240 - kSym + i];
+            any |= rem[i];
+        }
+        return any != 0;
+    }
+};
+
+bool rsRemainder(RsCode code, const uint8_t* cw, uint8_t* rem) {
+    switch (code) {
+    case RsCode::R240: return false;             // no parity: every word is a codeword
+    case RsCode::R224: { static const RsRemainder<2> r(kGenR224); return r.run(cw, rem); }
+    case RsCode::R192: { static const RsRemainder<6> r(kGenR192); return r.run(cw, rem); }
+    default: { static const RsRemainder<8> r(kGenR176); return r.run(cw, rem); }
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------
@@ -129,33 +164,22 @@ void rsEncode(RsCode code, const uint8_t* info, uint8_t* codeword) {
     std::memcpy(codeword + K, d + K, (size_t)nsym);
 }
 
-// 5.1: the syndromes and a Berlekamp-Massey decoder with a Chien search and Forney's formula.
-// Returns false when the word cannot be brought back to a valid codeword.
-bool rsDecode(RsCode code, const uint8_t* codeword, uint8_t* info) {
-    const int K = rsInfoBytes(code);
-    const int nsym = 240 - K;
-    uint8_t cw[240];
-    std::memcpy(cw, codeword, 240);
-    if (nsym == 0) {                             // RS(240,240): nothing to check
-        if (info) std::memcpy(info, cw, (size_t)K);
-        return true;
-    }
+// 5.1: a word whose remainder is zero is a codeword (nearly all of them behind the LDPC code); the others go through the syndromes and a
+// Berlekamp-Massey decoder with a Chien search and Forney's formula. Corrects cw in place; false when the word cannot be brought back to a
+// valid codeword (cw is then of no use).
+static bool rsCorrect(RsCode code, uint8_t* cw) {
+    uint8_t rem[64];
+    if (!rsRemainder(code, cw, rem)) return true;
 
+    const int nsym = 240 - rsInfoBytes(code);
     const Gf& g = gf();
-    // S_j = C(alpha^(1+j)) for j = 0..nsym-1. The first byte of the codeword is the highest
-    // coefficient, so the Horner rule runs over the codeword in order.
+    // S_j = C(alpha^(1+j)) for j = 0..nsym-1, and the remainder has the same values there: g(x) is zero at these points.
     uint8_t s[64];
-    bool clean = true;
     for (int j = 0; j < nsym; j++) {
         const uint8_t x = g.exp[1 + j];
         uint8_t v = 0;
-        for (int i = 0; i < 240; i++) v = g.mul(v, x) ^ cw[i];
+        for (int i = 0; i < nsym; i++) v = g.mul(v, x) ^ rem[i];
         s[j] = v;
-        if (v) clean = false;
-    }
-    if (clean) {
-        if (info) std::memcpy(info, cw, (size_t)K);
-        return true;
     }
 
     // Berlekamp-Massey: the error locator lambda(x) = prod (1 - X_i x).
@@ -209,15 +233,35 @@ bool rsDecode(RsCode code, const uint8_t* codeword, uint8_t* info) {
     }
     if (found != L) return false;                // the locator and the roots disagree
 
-    // The corrected word has to be a codeword.
-    for (int j = 0; j < nsym; j++) {
-        const uint8_t x = g.exp[1 + j];
-        uint8_t v = 0;
-        for (int i = 0; i < 240; i++) v = g.mul(v, x) ^ cw[i];
-        if (v) return false;
-    }
-    if (info) std::memcpy(info, cw, (size_t)K);
+    return !rsRemainder(code, cw, rem);          // the corrected word has to be a codeword
+}
+
+bool rsDecode(RsCode code, const uint8_t* codeword, uint8_t* info) {
+    uint8_t cw[240];
+    std::memcpy(cw, codeword, 240);
+    if (!rsCorrect(code, cw)) return false;
+    if (info) std::memcpy(info, cw, (size_t)rsInfoBytes(code));
     return true;
+}
+
+int rsDecodeBlock(RsCode code, int mi, const uint8_t* in, uint8_t* info) {
+    if (mi <= 0) return 0;
+    const size_t K = (size_t)rsInfoBytes(code), step = (size_t)mi;
+    // 5.1: the upper layer fills the information region column by column and the interleaver reads it the same way, so the payload of the block
+    // is the start of what was received; only a corrected codeword changes bytes in it
+    std::memcpy(info, in, K * step);
+    if (K == 240) return mi;
+    int good = 0;
+    for (size_t r = 0; r < step; r++) {
+        uint8_t cw[240], rem[64];
+        for (size_t k = 0; k < 240; k++) cw[k] = in[k * step + r];
+        if (rsRemainder(code, cw, rem)) {
+            if (!rsCorrect(code, cw)) continue;
+            for (size_t k = 0; k < K; k++) info[k * step + r] = cw[k];
+        }
+        good++;
+    }
+    return good;
 }
 
 // ---------------------------------------------------------------------------------------------------

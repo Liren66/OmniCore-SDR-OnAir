@@ -858,6 +858,20 @@ void Engine::resetReceiver(int a) {
     visitReceivers(a, [](auto& r) { r.reset(); });
 }
 
+// The end of a recording: what the receiver still holds (a message without its end, the last blocks of a long look) is decoded now, nothing
+// more will come. Once, on the thread that feeds, when the receiver has had every sample.
+void Engine::finishRecording() {
+    if (recordingDone_ || !src_ || !src_->ended() || ring_.available() > 0) return;
+    recordingDone_ = true;
+    rxPipeFlush();
+    const std::vector<cf32> tail((size_t)std::clamp(0.1 * rate_.load(), 0.0, 65536.0));   // a moment of silence brings the last samples through the receiver's filters
+    if (!tail.empty()) feedRx(activeStd_.load(), tail.data(), tail.size());
+    visitReceivers(activeStd_.load(), [](auto& r) {
+        if constexpr (requires { r.flush(true); }) r.flush(true);
+        else if constexpr (requires { r.flush(); }) r.flush();
+    });
+}
+
 // The receivers start() has to set up: only these are configured, placed and reset. There are about 200 in an engine and one (two in automatic
 // DVB) runs; setting all of them up cost memory, start-up time and, on every retune, a stall of the sample path.
 void Engine::wantReceivers() {

@@ -307,6 +307,7 @@ public:
         ring_ = &ring;
         rate_ = effectiveRate(s);
         if (!prepare(s, err)) return false;
+        ended_ = false;
         run_ = true;
         th_ = dect2::namedThread("onair-src", [this] { loop(); });
         return true;
@@ -317,6 +318,7 @@ public:
     }
     bool retune(const TuneSettings&, std::string&) override { return true; }
     double sampleRate() const override { return rate_; }
+    bool ended() const override { return ended_; }
 
 protected:
     virtual double effectiveRate(const TuneSettings& s) { return s.sampleRate; }
@@ -334,7 +336,7 @@ protected:
         uint64_t sent = 0;
         while (run_) {
             size_t n = produce(buf.data(), buf.size());
-            if (n == 0) break;
+            if (n == 0) { ended_ = true; break; }
             // Recordings and the synthetic signal are not live: when the receiver cannot keep up (a slow computer) the source waits for it
             // instead of throwing samples away, so playback just runs slower than real time. (Live radios have to drop.)
             while (run_ && ring_->capacity() - ring_->available() < n) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -352,7 +354,7 @@ protected:
 
     IqRing* ring_ = nullptr;
     double rate_ = 0;
-    std::atomic<bool> run_{false};
+    std::atomic<bool> run_{false}, ended_{false};
     std::thread th_;
 };
 

@@ -29,7 +29,7 @@ static Proposal fromResult(const sigid::Result& r, double rfHz, const sigid::Reg
         const sigid::Candidate& c = r.cands[0];
         p.name = c.name; p.modeId = c.modeId; p.confidence = c.confidence;
         const bool verified = c.verify == sigid::VerifyConfirmed;
-        p.sureness = r.verdict == sigid::VerdictLikely ? (verified || c.confidence >= 0.8 ? SureSure : SureLikely) : SureGuess;
+        p.sureness = r.verdict == sigid::VerdictLikely ? (c.confidence >= (verified ? 0.8 : 0.9) ? SureSure : SureLikely) : SureGuess;
         if (c.verify == sigid::VerifyFailed && p.sureness > SureGuess) p.sureness = SureGuess;
         p.memory = sigid::toMemory(c, r.f);
         p.canOpen = !p.memory.mode.empty();

@@ -59,6 +59,7 @@ struct Dvbc2Telemetry {
     std::vector<float> psdDb;    // spectrum of the input, fft shifted over the input rate
     double psdSpanHz = 0;
     uint64_t dropped = 0;        // input samples lost because the decoder fell behind
+    uint64_t keptInput = 0;      // input samples in memory: the search keeps some, a signal may have begun in them
 };
 
 std::string dvbc2Summary(const Dvbc2Telemetry& t);
@@ -79,7 +80,7 @@ public:
     void setCenterHz(double hz);                         // the tuned frequency (0 = unknown: the absolute carrier index is searched)
     void selectPlp(int sliceId, int plpId);              // -1, -1: the first data slice and its first PLP
     void setBlocking(bool b);                            // recordings and tests: wait for the decoder instead of dropping input
-    void flush();                                        // waits until everything fed so far is decoded
+    void flush(bool end = false);                        // waits until everything fed so far is decoded; end: the recording ends here, a short signal at its end is looked for too
 
     struct Impl;
 private:
