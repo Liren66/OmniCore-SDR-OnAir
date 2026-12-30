@@ -133,9 +133,10 @@ static double timeOf(const Seen& s, const char* what, double after = -1) {
 int main() {
     testjobs::Jobs jobs;
     // a signal after noise, with a steady carrier (their beat is not the symbol rate) and DC
-    for (unsigned seed = 1; seed <= 3; seed++) jobs.add([seed] {
-        const Seen s = run(make({0.3e6, 10e6, s2QefEsN0(0, 3, false) + 0.7, 1.0, 2.5, seed, -10, 0.3, false}), 10e6, 0);
-        CHECK(s.good > 300 && s.bad == 0 && s.lost(0.3e6) < 2.0, "0.3 Msym/s, weak, seed %u: lock after %.2f s, %d good, %d bad", seed, s.lost(0.3e6), (int)s.good, (int)s.bad);
+    // (the later start is in the middle of a look: its spectrum holds a part of the level only, and the rise after it is no reason to begin again)
+    for (double at : {1.0, 1.05}) for (unsigned seed = 1; seed <= 3; seed++) jobs.add([at, seed] {
+        const Seen s = run(make({0.3e6, 10e6, s2QefEsN0(0, 3, false) + 0.7, at, 2.5, seed, -10, 0.3, false}), 10e6, 0);
+        CHECK(s.good > 300 && s.bad == 0 && s.lost(0.3e6) < 2.0, "0.3 Msym/s, weak, from %.2f s, seed %u: lock after %.2f s, %d good, %d bad", at, seed, s.lost(0.3e6), (int)s.good, (int)s.bad);
     });
     jobs.add([] {
         const Seen s = run(make({2e6, 10e6, 13, 4.0, 1.0, 1, -10, 0.3, false}), 10e6, 0);

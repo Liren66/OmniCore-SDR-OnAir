@@ -261,6 +261,8 @@ struct DvbsReceiver::Impl {
     int foundSegs = 0, foundFineSegs = 0;
     bool resting = false, retry = false;
     bool rose = false;                                     // it got stronger during the hunt: its place and rate were measured in more noise than there is now
+    bool huntSpectrum = false;                             // the wide spectrum began after the carrier was found
+    bool rateSure = false;                                 // the symbol rate is from the carrier's cyclic line
     unsigned s2Hunts = 0;                                  // attempts of the DVB-S2 frame search
     int misfits = 0, fineMisfits = 0;                      // looks in a row with something that cannot be received, in the two spectra
     int misfitLooks() const { return restSecs > 0 ? 1 : 3; }   // after a rest one look is enough
@@ -435,6 +437,7 @@ struct DvbsReceiver::Impl {
         const double manual = manualRs.load();
         const bool carrier = specRes.valid && specRes.zscore >= 8.f && specRes.fitRms < 2.5f;
         double rs = manual > 0 ? manual : specRes.rateHz;
+        bool sure = false;
         if (manual <= 0 && carrier) {
             double rc = cyclicRate(raw, fs, specRes.centerHz, rs);
             // No line within 0.6 to 1.25 times the width: the width may be too large (a carrier near the edge of a wide input, its far skirt
@@ -445,6 +448,7 @@ struct DvbsReceiver::Impl {
                 rs = rc;
             }
             lineWanted = rc <= 0;
+            sure = rc > 0;
         }
         const double maxRs = dvbsMaxSymbolRate(fs, rollHint.load() > 0 ? rollHint.load() : 0.05) * 1.02;
         if (!carrier || rs < wideMinSymbolRate(fs) * (manual > 0 ? 0.0 : 1.0) || rs > maxRs) {
@@ -462,7 +466,7 @@ struct DvbsReceiver::Impl {
             searchTries++;
             return;
         }
-        startFront(specRes, rs);
+        startFront(specRes, rs, sure);
     }
 
     // Whether the finer spectrum can find what the wide one does not: not when the user's rate covers 600 of its 4096 bins and more, there even the
@@ -508,22 +512,24 @@ struct DvbsReceiver::Impl {
         const double manual = manualRs.load();
         if (!(r.valid && r.zscore >= 8.f && r.fitRms < 2.5f)) return false;
         double rs = manual > 0 ? manual : r.rateHz;
+        bool sure = false;
         if (manual <= 0) {
             const double rc = cyclicRateNarrow(raw, fs, r.centerHz, rs);
             if (rc > 0) {
                 if (std::fabs(rc / rs - 1) > 0.01) logf("symbol rate %.4f Msym/s from the spectrum's width, %.4f from its cyclic line", rs / 1e6, rc / 1e6);
                 rs = rc;
+                sure = true;
             }
         }
         const double maxRs = dvbsMaxSymbolRate(fs, rollHint.load() > 0 ? rollHint.load() : 0.05) * 1.02;
         if ((manual <= 0 && rs < dvbsMinAutoSymbolRate(fs)) || rs > maxRs) return false;
         specRes = r;
         lineWanted = false;
-        startFront(r, rs);
+        startFront(r, rs, sure);
         return true;
     }
 
-    void startFront(const SpectrumResult& r, double rs) {
+    void startFront(const SpectrumResult& r, double rs, bool sure) {
         double roll = 0.35;
         rollSource = 0;
         if (rollHint.load() > 0) { roll = rollHint.load(); rollSource = 1; }
@@ -546,8 +552,9 @@ struct DvbsReceiver::Impl {
         if (resting) forgetCandidate();         // something new
         foundPsd = spec.averaged(); foundSegs = spec.segments();
         foundFine = nspec.averaged(); foundFineSegs = nspec.segments();
-        spec.setReference(foundPsd, foundSegs);
-        rose = false;
+        spec.setReference({}, 0);
+        rose = huntSpectrum = false;
+        rateSure = sure;
         raw.clear();
         mode = kHunt;
         logf("carrier found: %.3f Msym/s, %+.0f kHz from the centre", rs / 1e6, r.centerHz / 1e3);
@@ -633,6 +640,16 @@ struct DvbsReceiver::Impl {
         }
     }
 
+    // Whether the carrier got stronger since the hunt began. The look it was found in does not tell: a signal that came up in the middle of it is in it
+    // with a part of its level only. A rate from the cyclic line is right whatever the level: that hunt goes on.
+    void huntLook() {
+        const double c = front.config().centerHz;
+        const bool known = spec.hasReference(), up = known && spec.risen(c - 0.5 * rsNominal, c + 0.5 * rsNominal);
+        if (up) huntCycles = 0;                     // the attempts follow each other fast again
+        if (up && !rateSure) rose = true;
+        else if (up || !known) spec.setReference(spec.averaged(), spec.segments());
+    }
+
     void searchAgain() {
         mode = kSearch;
         retry = false;
@@ -662,6 +679,7 @@ struct DvbsReceiver::Impl {
         const double rc = cyclicRateNarrow(raw, fs, centre, rsNominal);
         std::vector<cf32>().swap(raw);
         lineWanted = false;
+        rateSure = rc > 0;
         if (rc <= 0 || std::fabs(rc / rsNominal - 1) < 0.002) return;
         logf("symbol rate %.4f Msym/s from the spectrum's width, %.4f from its cyclic line", rsNominal / 1e6, rc / 1e6);
         rsNominal = rc; ditherIdx = 0;
@@ -1011,12 +1029,8 @@ struct DvbsReceiver::Impl {
         cidFeed(x, n);
         if (inputCount >= reportAt) {
             reportAt = inputCount + (uint64_t)(0.25 * fs);
-            if (mode == kHunt && !rose && spec.segments() >= kLookSegments * 2 / 3) {
-                const double c = front.config().centerHz;
-                rose = spec.risen(c - 0.5 * rsNominal, c + 0.5 * rsNominal);
-                if (rose) huntCycles = 0;           // the attempts follow each other fast again
-            }
-            if (mode != kSearch && spec.segments() >= 8) { measure(); spec.reset(); }
+            if (mode == kHunt && huntSpectrum && !rose && foundSegs + foundFineSegs > 0 && spec.segments() >= kLookSegments * 2 / 3) huntLook();
+            if (mode != kSearch && spec.segments() >= 8) { measure(); spec.reset(); huntSpectrum = true; }
             publish();
         }
     }
