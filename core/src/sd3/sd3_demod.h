@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -101,6 +102,23 @@ public:
     double acqPeak = 0;
     std::function<void(float)> onFsk;   // FSK: the discriminator output, before the matched filter and the clock
 
+    // Rest on noise (canRest, set before configure): the raw samples are only kept, and every kLookEvery of signal the power-law spectrum of the
+    // last few milliseconds is looked at. With a carrier line in it the loops start on the samples kept, so the start of a signal is not lost.
+    static constexpr double kLookEvery = 0.05;
+    // the line against the spectrum next to it, over kLookBlocks transforms: noise shaped by a filter has a hump there, not a line
+    static constexpr double kGatePeak = 7.0;
+    static constexpr double kSameLineRest = 2.0;   // seconds a line that gave no frames is left alone, unless it grows
+    bool canRest = false, resting = false;
+    uint64_t worked = 0;                // input samples that went through the loops
+    std::function<void()> onWake;       // before the first symbol after a rest
+    // no frames from this line: rest again. remember: the same line does not wake the loops for a while
+    void giveUp(bool remember) {
+        resting = true; keep_.clear(); need_ = lookLen_;
+        failLeft_ = remember ? (int64_t)(kSameLineRest * inRate) : 0; failOff_ = cfoCoarse; failPeak_ = linePeak_;
+        cfoCoarse = 0; startLoops();
+        carrierLock = 0; snrDb = 0; cons.clear(); consPos = 0;
+    }
+
     void configure(double rate, double symbolRate, Mod m, double alpha) {
         inRate = rate; sym = symbolRate; mod = m; alpha_ = alpha;
         int ratio = (int)std::floor(rate / (4.0 * sym));
@@ -113,6 +131,8 @@ public:
         // loop bandwidths per symbol
         loopGains(m == Pm ? 0.004 * (spsNom_ / 4.0) : m == Bpsk ? 0.008 : 0.005, 0.707, cA_, cB_);
         tBl_ = m == Fsk ? 0.02 : 0.006;
+        lookLen_ = (size_t)kLookBlocks * kAcq * (size_t)ratio_;
+        roundLen_ = std::max(lookLen_, (size_t)(kLookEvery * inRate));
         resetAll();
     }
     void setOffset(double hz) { offsetHz = hz; updateStep(); }
@@ -121,14 +141,39 @@ public:
         rot_ = 1; for (auto& h : h_) h = 0;
         acquired = (mod == Fsk); acq_.clear(); acq_.reserve(kAcq); cfoCoarse = 0; updateStep();
         prevFsk_ = {1, 0}; fskDc_ = 0; fskAvg_ = 0; prevI_ = 0; oqHave_ = false;
-        phase_ = 0; freq_ = 0; t_ = spsNom_ / 2; strobePh_ = 0; lastStrobe_ = 0; mid_ = 0; sps_ = spsNom_;
-        agc = 0.1f; carrierLock = 0; snrDb = 0; meanAbs_ = 0; varAbs_ = 0;
+        startLoops();
+        resting = canRest; keep_.clear(); need_ = lookLen_; failLeft_ = 0; failOff_ = 0; failPeak_ = linePeak_ = 0; worked = 0;
+        carrierLock = 0; snrDb = 0; meanAbs_ = 0; varAbs_ = 0;
         cons.clear(); consPos = 0;
     }
     void reacquire() { acquired = (mod == Fsk); acq_.clear(); }
     double currentCfo() const { return cfoCoarse + freq_ * decRate / (2 * kPi); }
 
     template<class S> void feed(const cf32* x, size_t n, S&& sink) {
+        while (resting && n > 0) {
+            const size_t k = std::min(n, need_ - keep_.size());
+            keep_.insert(keep_.end(), x, x + k);
+            x += k; n -= k; failLeft_ = std::max<int64_t>(0, failLeft_ - (int64_t)k);
+            if (keep_.size() < need_) return;
+            double off = 0;
+            if (look(keep_.data() + (keep_.size() - lookLen_), off)) {
+                cfoCoarse = off; startLoops();
+                resting = false; acquired = true;
+                if (onWake) onWake();
+                const size_t from = signalStart();
+                run(keep_.data() + from, keep_.size() - from, sink);
+                keep_.clear();
+            } else {   // the end stays: a signal may have begun in it, too short to show
+                keep_.erase(keep_.begin(), keep_.end() - (std::ptrdiff_t)lookLen_);
+                need_ = lookLen_ + roundLen_;
+            }
+        }
+        if (n > 0) run(x, n, sink);
+    }
+
+private:
+    template<class S> void run(const cf32* x, size_t n, S&& sink) {
+        worked += n;
         for (size_t i = 0; i < n; i++) {
             rot_ *= step_;
             if (((++renorm_) & 4095) == 0) rot_ /= std::abs(rot_);
@@ -139,8 +184,12 @@ public:
         }
     }
 
-private:
-    static constexpr int kAcq = 1 << 15;
+    static constexpr int kAcq = 1 << 15, kLookBlocks = 4;
+    std::vector<cf32> keep_;            // the raw samples since the last look, and that look's
+    size_t lookLen_ = 0, roundLen_ = 0, need_ = 0;
+    int64_t failLeft_ = 0;
+    double failOff_ = 0, failPeak_ = 0, linePeak_ = 0;
+    FirDec lookFir_;
     std::vector<cfp> acq_;
     FirDec fir_;
     Rrc rrc_;
@@ -160,6 +209,121 @@ private:
     void updateStep() {
         const double w = -2 * kPi * (offsetHz + cfoCoarse) / inRate;
         step_ = cfp((float)std::cos(w), (float)std::sin(w));
+    }
+
+    void startLoops() {
+        fir_.clear(); rrc_.clear();
+        for (auto& h : h_) h = 0;
+        rot_ = 1; updateStep();
+        phase_ = 0; freq_ = 0; t_ = spsNom_ / 2; strobePh_ = 0; lastStrobe_ = 0; mid_ = 0; sps_ = spsNom_;
+        oqHave_ = false; agc = 0.1f; meanAbs_ = 0; varAbs_ = 0;
+    }
+
+    // Is there a signal in these lookLen_ raw samples? off: its carrier against offsetHz.
+    bool look(const cf32* x, double& off) {
+        std::vector<cfp> y;
+        y.reserve((size_t)kLookBlocks * kAcq);
+        const double w = -2 * kPi * offsetHz / inRate;
+        const cfp st((float)std::cos(w), (float)std::sin(w));
+        cfp rot(1, 0);
+        if (ratio_ > 1) lookFir_ = fir_;   // the same filter; it is clear during a rest
+        for (size_t i = 0; i < lookLen_; i++) {
+            cfp v(x[i].real() * rot.real() - x[i].imag() * rot.imag(), x[i].real() * rot.imag() + x[i].imag() * rot.real());
+            rot = cfp(rot.real() * st.real() - rot.imag() * st.imag(), rot.real() * st.imag() + rot.imag() * st.real());
+            if ((i & 1023) == 1023) rot /= std::abs(rot);
+            if (ratio_ == 1 || lookFir_.push(v, v)) y.push_back(v);
+        }
+        if (powerLine(y, off) < kGatePeak) return false;
+        // a steady carrier has a line in every power: without the carriers the line of a signal is still there
+        dropCarriers(y);
+        const double peak = powerLine(y, off);
+        if (peak < kGatePeak) return false;
+        if (failLeft_ > 0 && std::fabs(off - failOff_) < 2000 && peak < 1.5 * failPeak_) return false;
+        linePeak_ = peak;
+        return true;
+    }
+
+    // Where in keep_ the signal just found begins: the loops wander on the noise before it and then take longer. The line is followed back in
+    // short pieces (1: noise); the start is where the sum of what they have above a quarter of the line is largest. Not clear: everything.
+    size_t signalStart() const {
+        constexpr size_t kPiece = 4096;
+        if (ratio_ > 1) return 0;   // the line is buried in the noise of the whole band there
+        const int mult = mod == Bpsk ? 2 : 4;
+        const double w = -2 * kPi * std::remainder(mult * (offsetHz + cfoCoarse) / inRate, 1.0);
+        const cfp st((float)std::cos(w), (float)std::sin(w));
+        const size_t pieces = keep_.size() / kPiece;
+        std::vector<double> m(pieces);
+        for (size_t p = 0; p < pieces; p++) {
+            cfp rot(1, 0), sum(0, 0);
+            for (size_t i = p * kPiece; i < (p + 1) * kPiece; i++) {
+                cfp v = keep_[i] / std::sqrt(std::norm(keep_[i]) + 1e-20f);
+                for (int k = mult; k > 1; k /= 2) v *= v;
+                sum += v * rot; rot *= st;
+            }
+            m[p] = (double)std::norm(sum) / kPiece;
+        }
+        const size_t inLook = std::min(pieces, lookLen_ / kPiece);
+        double line = 0;
+        for (size_t p = pieces - inLook; p < pieces; p++) line += m[p] / (double)inLook;
+        if (line < 4) return 0;
+        double acc = 0, top = 0;
+        size_t from = pieces;
+        for (size_t p = pieces; p-- > 0;) { acc += std::min(m[p], line) - (1 + (line - 1) / 4); if (acc > top) { top = acc; from = p; } }
+        return from == pieces || from < 2 ? 0 : (from - 1) * kPiece;   // a piece early
+    }
+
+    // The strongest line in the power-law spectrum against the bins next to it
+    double powerLine(const std::vector<cfp>& y, double& off) const {
+        constexpr int N = kAcq, kGuard = 16, kNear = 256;
+        std::vector<float> re((size_t)N), im((size_t)N), pow((size_t)N, 0.f), win((size_t)N);
+        for (int i = 0; i < N; i++) win[(size_t)i] = 0.5f - 0.5f * (float)std::cos(2 * kPi * i / N);
+        const int mult = mod == Pm ? 1 : mod == Bpsk ? 2 : 4;
+        for (size_t at = 0; at + (size_t)N <= y.size(); at += (size_t)N) {
+            const float* v = reinterpret_cast<const float*>(y.data() + at);
+            for (int i = 0; i < N; i++) {
+                float a = v[2 * i], c = v[2 * i + 1];
+                const float g = 1.f / std::sqrt(a * a + c * c + 1e-20f);   // by the amplitude first: the power of a weak input is not lost
+                a *= g; c *= g;
+                for (int m = mult; m > 1; m /= 2) { const float t = a * a - c * c; c = 2 * a * c; a = t; }
+                re[(size_t)i] = a * win[(size_t)i]; im[(size_t)i] = c * win[(size_t)i];
+            }
+            fftSplit(re.data(), im.data(), 15, false);
+            for (int i = 0; i < N; i++) pow[(size_t)i] += re[(size_t)i] * re[(size_t)i] + im[(size_t)i] * im[(size_t)i];
+        }
+        const auto bin = [&](int k) { return pow[(size_t)((k + 2 * N) % N)]; };
+        const int maxBin = (int)(0.45 * N);
+        int best = 0;
+        for (int k = -maxBin; k <= maxBin; k++) if (bin(k) > bin(best)) best = k;
+        double near = 0;
+        for (int d = kGuard + 1; d <= kNear; d++) near += bin(best - d) + bin(best + d);
+        const double l = bin(best - 1), c = bin(best), r = bin(best + 1), d = 2 * c - l - r;
+        off = (best + (d > 0 ? 0.5 * (r - l) / d : 0)) * decRate / N / mult;
+        return c / std::max(1e-9, near / (2 * (kNear - kGuard)));
+    }
+
+    // Bins that stand far above their neighbours are carriers (a modulated signal is flat over so few bins)
+    static void dropCarriers(std::vector<cfp>& y) {
+        constexpr int N = kAcq, kGuard = 16, kNear = 64;
+        std::vector<float> re((size_t)N), im((size_t)N);
+        std::vector<double> sum((size_t)(N + 2 * kNear) + 1);
+        for (size_t at = 0; at + (size_t)N <= y.size(); at += (size_t)N) {
+            for (int i = 0; i < N; i++) {
+                const float g = 0.5f - 0.5f * (float)std::cos(2 * kPi * i / N);
+                re[(size_t)i] = y[at + (size_t)i].real() * g; im[(size_t)i] = y[at + (size_t)i].imag() * g;
+            }
+            fftSplit(re.data(), im.data(), 15, false);
+            const auto p = [&](int k) { const size_t j = (size_t)((k + N) % N); return (double)re[j] * re[j] + (double)im[j] * im[j]; };
+            sum[0] = 0;
+            for (int k = 0; k < N + 2 * kNear; k++) sum[(size_t)k + 1] = sum[(size_t)k] + p(k - kNear);
+            std::vector<int> drop;
+            for (int k = 0; k < N; k++) {   // sum[k + kNear] holds the bins before k
+                const double lo = sum[(size_t)(k + kNear - kGuard)] - sum[(size_t)k], hi = sum[(size_t)(k + 2 * kNear)] - sum[(size_t)(k + kNear + kGuard)];
+                if (p(k) * (2 * (kNear - kGuard)) > 30 * (lo + hi)) drop.push_back(k);
+            }
+            for (int k : drop) re[(size_t)k] = im[(size_t)k] = 0;
+            fftSplit(re.data(), im.data(), 15, true);
+            for (int i = 0; i < N; i++) y[at + (size_t)i] = cfp(re[(size_t)i], im[(size_t)i]);
+        }
     }
 
     void acquire() {

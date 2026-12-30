@@ -244,6 +244,11 @@ struct Sd3Receiver::Impl {
     uint64_t sdScans = 0;
     double lastGood = 0, lastAcq = 0, tStart = 0, statStart = 0;
     int64_t nIn = 0, nextPub = 0;
+    // Rest on noise (sd3_demod.h), in samples of signal: the last good frame and the last wake. kGiveUp seconds without a frame end a wake;
+    // a line that gave none for kForget is then left alone for a while.
+    static constexpr double kGiveUp = 1, kForget = 20;
+    int64_t lastGoodIn = -1, wokeIn = 0;
+    std::atomic<uint64_t> worked{0};
     float levelAcc = 0;
     uint64_t levelN = 0;
 
@@ -341,6 +346,9 @@ struct Sd3Receiver::Impl {
                 dvb->setLogCallback([this](const std::string& s) { say(s); });
             }
         } else if (rate > 0) {
+            dem.canRest = P == kSd3Cdas || P == kSd3GoesSd;
+            dem.onWake = [this]() { wokeIn = nIn; for (auto& d : def) d.reset(); defUse = -1; nrzPrev = 0; };
+            lastGoodIn = -1; lastGood = 0;   // the state shown does not outlive a reset
             dem.configure(rate, link.sym, toMod(link.mod), link.rrc);
             dem.setOffset(offset);
             if (lucky7) {
@@ -409,7 +417,7 @@ struct Sd3Receiver::Impl {
         while (tel.frames.size() > 64) tel.frames.pop_front();
     }
 
-    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; }
+    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = nIn; }
 
     void onFrame(const uint8_t* f) {
         // GVAR: the 64 bit search is only the fallback for a signal in which the long synchronisation code is not found
@@ -716,6 +724,11 @@ struct Sd3Receiver::Impl {
             if (sdDec.locked()) markGood();
         }
         nIn += (int64_t)n;
+        if (dem.canRest) {
+            if (!dem.resting && (double)(nIn - std::max(lastGoodIn, wokeIn)) > kGiveUp * rate)
+                dem.giveUp(lastGoodIn < 0 || (double)(nIn - lastGoodIn) > kForget * rate);
+        }
+        worked.store(dem.worked, std::memory_order_relaxed);
         for (size_t i = 0; i < n; i += std::max<size_t>(1, n / 64)) levelAcc += x[i].real() * x[i].real() + x[i].imag() * x[i].imag(), levelN++;
     }
 
@@ -737,10 +750,10 @@ struct Sd3Receiver::Impl {
             tel.snrDb = dem.snrDb;
             tel.carrierLock = dem.carrierLock;
             tel.constellation = dem.cons;
-            tel.state = (now - lastGood < 3) ? 3 : (tel.asmHits > 0 ? 2 : ((dem.acquired && dem.carrierLock > 0.15f) ? 1 : 0));
+            tel.state = (now - lastGood < 3) ? 3 : (dem.resting ? 0 : tel.asmHits > 0 ? 2 : ((dem.acquired && dem.carrierLock > 0.15f) ? 1 : 0));
             const bool lost = searchLock && now - lastGood > 6;
             if (lost) { searchLock = false; soft.clear(); def[0].reset(); }
-            if (!searchLock && tel.state < 2 && now - lastAcq > 3 && now - statStart > 3) { dem.reacquire(); lastAcq = now; }
+            if (!dem.canRest && !searchLock && tel.state < 2 && now - lastAcq > 3 && now - statStart > 3) { dem.reacquire(); lastAcq = now; }
         } else {
             int ds = 0;
             if (dvb) {
@@ -823,6 +836,7 @@ bool Sd3Receiver::telemetry(Sd3Telemetry& out, uint64_t lastSeq) {
 }
 
 void Sd3Receiver::clearResults() { p_->clearReq.store(true); }
+uint64_t Sd3Receiver::demodulated() const { return p_->worked.load(); }
 void Sd3Receiver::setLink(int index) { p_->linkReq.store(index); }
 int Sd3Receiver::link() const { return p_->linkReq.load(); }
 void Sd3Receiver::setSaveDir(const std::string& dir) { std::lock_guard<std::mutex> lk(p_->dirMu); p_->saveDir = dir; }
