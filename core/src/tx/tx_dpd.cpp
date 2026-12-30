@@ -312,6 +312,41 @@ struct Work {
     double a = 0, b = 0;
 };
 
+inline void demean(std::vector<double>& v) {
+    const double m = std::accumulate(v.begin(), v.end(), 0.0) / (double)v.size();
+    for (auto& x : v) x -= m;
+}
+
+// Where in the envelope er the (shorter) envelope eo fits best: the coarse delay, in bins
+bool coarseMatch(std::vector<double> eo, std::vector<double> er, size_t& Lbest, std::string& why) {
+    demean(eo); demean(er);
+    double no = 0;
+    for (double x : eo) no += x * x;
+    no = std::sqrt(no);
+    if (no < 1e-30) { why = "the observation has no envelope (silence, or the wrong frequency)"; return false; }
+    std::vector<double> pre(er.size() + 1, 0.0);
+    for (size_t i = 0; i < er.size(); i++) pre[i + 1] = pre[i] + er[i] * er[i];
+    std::vector<double> cc = xcorr(eo, er);
+    Lbest = 0;
+    double best = -1e30;
+    for (size_t L = 0; L < cc.size(); L++) {
+        const double e = std::sqrt(std::max(pre[L + eo.size()] - pre[L], 1e-30));
+        cc[L] /= no * e;
+        if (cc[L] > best) { best = cc[L]; Lbest = L; }
+    }
+    double ss = 0;
+    size_t sn = 0;
+    for (size_t L = 0; L < cc.size(); L++) if (L + 3 < Lbest || L > Lbest + 3) { ss += cc[L] * cc[L]; sn++; }
+    const double rms = sn ? std::sqrt(ss / (double)sn) : 0;
+    if (!(best > std::max(0.15, 6.0 * rms))) {
+        char b[200];
+        snprintf(b, sizeof b, "no match between what was sent and what was observed (envelope correlation %.2f): the observation receiver may be on another frequency, have too little signal, or the delay is longer than the history", best);
+        why = b;
+        return false;
+    }
+    return true;
+}
+
 // Alignment of the observation with the reference history (see the header). Fills `w` with the aligned reference on the observation grid.
 bool alignPass(const PassInput& in, const Config& cfg, Alignment& al, Work& w) {
     const double Ftx = in.txRateHz, Frx = in.obsRateHz;
@@ -326,32 +361,8 @@ bool alignPass(const PassInput& in, const Config& cfg, Alignment& al, Work& w) {
     const double Fc = std::min(Frx / std::max(1.0, std::round(Frx / 40e3)), 0.25 * std::min(Ftx, Frx));
     std::vector<double> eo = binPower(in.y, Ny, Frx, Fc), er = binPower(in.v, in.nRef, Ftx, Fc);
     if (eo.size() < 64 || er.size() < eo.size() + 8) { al.why = "not enough data to find the delay"; return false; }
-    auto demean = [](std::vector<double>& v) { const double m = std::accumulate(v.begin(), v.end(), 0.0) / (double)v.size(); for (auto& x : v) x -= m; };
-    demean(eo); demean(er);
-    double no = 0;
-    for (double x : eo) no += x * x;
-    no = std::sqrt(no);
-    if (no < 1e-30) { al.why = "the observation has no envelope (silence, or the wrong frequency)"; return false; }
-    std::vector<double> pre(er.size() + 1, 0.0);
-    for (size_t i = 0; i < er.size(); i++) pre[i + 1] = pre[i] + er[i] * er[i];
-    std::vector<double> cc = xcorr(eo, er);
     size_t Lbest = 0;
-    double best = -1e30;
-    for (size_t L = 0; L < cc.size(); L++) {
-        const double e = std::sqrt(std::max(pre[L + eo.size()] - pre[L], 1e-30));
-        cc[L] /= no * e;
-        if (cc[L] > best) { best = cc[L]; Lbest = L; }
-    }
-    double ss = 0;
-    size_t sn = 0;
-    for (size_t L = 0; L < cc.size(); L++) if (L + 3 < Lbest || L > Lbest + 3) { ss += cc[L] * cc[L]; sn++; }
-    const double rms = sn ? std::sqrt(ss / (double)sn) : 0;
-    if (!(best > std::max(0.15, 6.0 * rms))) {
-        char b[200];
-        snprintf(b, sizeof b, "no match between what was sent and what was observed (envelope correlation %.2f): the observation receiver may be on another frequency, have too little signal, or the delay is longer than the history", best);
-        al.why = b;
-        return false;
-    }
+    if (!coarseMatch(eo, er, Lbest, al.why)) return false;
     double a = (double)Lbest * Ftx / Fc;
 
     // 2. envelope correlation at the observation rate, around the coarse position
@@ -855,19 +866,24 @@ bool Engine::start(const Config& cfg, double txRateHz, double queueSec, std::uni
     bestPeak_ = 1.f;
     bestErr_ = 1e9;
     firstDone_ = false;
-    // No sample rate is refused: a faster one gets a shorter capture and history. The history always spans the transmit queue, some radio latency and the
-    // capture (a shorter one could never contain the samples that are being observed), even when that takes more than maxHistoryBytes.
+    // No sample rate is refused: where the history of the whole search range would not fit the memory, only a stretch around each (shorter) capture is kept
     constexpr size_t kMaxCapture = 1u << 20;   // samples; half of the observation ring
-    const size_t maxCap = cfg_.maxHistoryBytes / (2 * sizeof(cf));
-    size_t cap = (size_t)(((cfg_.historySec > 0 ? cfg_.historySec : queueSec + 0.6) + cfg_.captureSec) * txRate_);
-    if (cap > maxCap) { cap = maxCap; cfg_.captureSec = std::min(cfg_.captureSec, (double)kMaxCapture / txRate_); }
-    cap = std::max(cap, (size_t)((std::max(0.25, queueSec + 0.15) + cfg_.captureSec) * txRate_));
+    const double span = (cfg_.historySec > 0 ? cfg_.historySec : queueSec + 0.6) + cfg_.captureSec;
+    const size_t maxCap = std::max<size_t>(65536, cfg_.maxHistoryBytes / (2 * sizeof(cf)));
     {
         std::lock_guard<std::mutex> lk(histMu_);
-        histCap_ = cap;
-        hx_.assign(cap, cf(0.f, 0.f));
-        hv_.assign(cap, cf(0.f, 0.f));
+        stretch_ = span * txRate_ > (double)maxCap;
+        hist_.reset(stretch_ ? maxCap : (size_t)(span * txRate_));
+        hist_.written = stretch_ ? maxCap : 0;   // (a full stretch: nothing is recorded until a pass asks)
+        recent_.reset(stretch_ ? 32768 : 0);
         written_ = 0;
+        envBin_ = 0; envAcc_ = 0;
+        env_.clear();
+        if (stretch_) {
+            cfg_.captureSec = std::min(cfg_.captureSec, (double)std::min(kMaxCapture, maxCap / 4) / txRate_);
+            envBin_ = (size_t)std::max(4.0, std::ceil(txRate_ / 40e3));
+            env_.assign((size_t)(span * txRate_ / (double)envBin_) + 1, 0.f);
+        }
     }
     ring_ = std::make_unique<IqRing>(1u << 21);
     obs_ = std::move(obs);
@@ -943,17 +959,52 @@ void Engine::process(const cf* x, cf* v, size_t n) {
     if (!running_.load()) return;
     if (feedObs_) feedObs_->feed(v, n);
     std::lock_guard<std::mutex> lk(histMu_);
-    if (!histCap_) return;
-    size_t pos = (size_t)(written_ % histCap_);
-    size_t left = n, done = 0;
-    while (left) {
-        const size_t c = std::min(left, histCap_ - pos);
-        std::memcpy(&hx_[pos], x + done, c * sizeof(cf));
-        std::memcpy(&hv_[pos], v + done, c * sizeof(cf));
-        pos = (pos + c) % histCap_;
-        done += c; left -= c;
+    if (!stretch_) hist_.write(x, v, n);
+    else {
+        hist_.write(x, v, std::min<size_t>(n, hist_.x.size() - (size_t)hist_.written));
+        recent_.write(x, v, n);
+        for (size_t i = 0; i < n;) {
+            const size_t in = (size_t)((written_ + i) % envBin_), c = std::min(n - i, envBin_ - in);
+            float p = 0;
+            for (size_t k = i; k < i + c; k++) p += v[k].real() * v[k].real() + v[k].imag() * v[k].imag();
+            envAcc_ += p;
+            i += c;
+            if (in + c == envBin_) { env_[(size_t)((written_ + i) / envBin_ - 1) % env_.size()] = (float)(envAcc_ / (double)envBin_); envAcc_ = 0; }
+        }
     }
     written_ += n;
+}
+
+void Engine::Pairs::reset(size_t cap) {
+    x.assign(cap, cf(0.f, 0.f)); x.shrink_to_fit();
+    v.assign(cap, cf(0.f, 0.f)); v.shrink_to_fit();
+    written = 0;
+}
+void Engine::Pairs::write(const cf* px, const cf* pv, size_t n) {
+    const size_t cap = x.size();
+    for (size_t done = 0; done < n;) {
+        const size_t pos = (size_t)(written % cap), c = std::min(n - done, cap - pos);
+        std::memcpy(&x[pos], px + done, c * sizeof(cf));
+        std::memcpy(&v[pos], pv + done, c * sizeof(cf));
+        done += c; written += c;
+    }
+}
+size_t Engine::Pairs::last(size_t n, std::vector<cf>& ox, std::vector<cf>& ov) const {
+    const size_t cap = x.size();
+    n = (size_t)std::min<uint64_t>(n, std::min<uint64_t>(written, cap));
+    ox.resize(n); ov.resize(n);
+    for (size_t done = 0; done < n;) {
+        const size_t pos = (size_t)((written - n + done) % cap), c = std::min(n - done, cap - pos);
+        std::memcpy(&ox[done], &x[pos], c * sizeof(cf));
+        std::memcpy(&ov[done], &v[pos], c * sizeof(cf));
+        done += c;
+    }
+    return n;
+}
+
+size_t Engine::historyBytes() const {
+    std::lock_guard<std::mutex> lk(histMu_);
+    return (hist_.x.capacity() + hist_.v.capacity() + recent_.x.capacity() + recent_.v.capacity()) * sizeof(cf) + env_.capacity() * sizeof(float);
 }
 
 void Engine::setAdapt(Adapt a) {
@@ -1035,54 +1086,110 @@ void Engine::loop() {
     }
 }
 
-void Engine::doPass() {
+// One capture of the observation. False: rejected, or stopped or restarted. writtenAt: samples made when it began.
+bool Engine::capture(std::vector<cf>& y, uint64_t& writtenAt) {
     using clk = std::chrono::steady_clock;
-    setState("capturing");
-    { std::lock_guard<std::mutex> lk(stMu_); st_.passes++; }
-    // 1. observation
     ring_->clear();
+    { std::lock_guard<std::mutex> lk(histMu_); writtenAt = written_; }
     const uint64_t d0 = ring_->dropped(), o0 = obs_->overflows();
     const size_t need = (size_t)(cfg_.captureSec * obsRate_);
-    std::vector<cf> y(need);
+    y.resize(need);
     size_t got = 0;
     const auto deadline = clk::now() + std::chrono::milliseconds((int64_t)((cfg_.captureSec + 2.0) * 1000.0));
     while (got < need && !stop_ && !restart_ && clk::now() < deadline) {
         ring_->waitData(1, std::chrono::microseconds(20000));
         got += ring_->read(y.data() + got, need - got);
     }
-    if (stop_ || restart_) return;   // (restart: the coefficients or the drive changed; what was captured no longer counts)
+    if (stop_ || restart_) return false;   // (restart: the coefficients or the drive changed; what was captured no longer counts)
     if (got < need) {
         std::lock_guard<std::mutex> lk(stMu_);
         st_.rejected++;
         st_.lastNote = "the observation receiver delivered no samples (is it running and connected?)";
-        return;
+        return false;
     }
     if (ring_->dropped() != d0 || obs_->overflows() != o0) {   // lost between the ring and here, or in the radio's driver
         std::lock_guard<std::mutex> lk(stMu_);
         st_.rejected++; st_.droppedCaptures++;
         st_.lastNote = "the capture had a gap (the observation samples were not taken fast enough); skipped";
-        return;
+        return false;
     }
-    // 2. the reference history up to now
-    std::vector<cf> hx, hv;
-    uint64_t endIdx;
+    return true;
+}
+
+// The reference would not fit the memory: a first capture against the envelope history tells the delay, then a stretch of the reference is recorded and
+// the capture is taken when the middle of that stretch comes back from the receiver.
+bool Engine::recordStretch(std::vector<cf>& y) {
+    using clk = std::chrono::steady_clock;
+    auto reject = [&](const std::string& why) { std::lock_guard<std::mutex> lk(stMu_); st_.rejected++; st_.lastNote = why; return false; };
+    uint64_t at = 0;
+    if (!capture(y, at)) return false;
+    std::vector<double> er;
+    uint64_t first;
     {
         std::lock_guard<std::mutex> lk(histMu_);
-        endIdx = written_;
-        const size_t len = (size_t)std::min<uint64_t>(written_, histCap_);
-        hx.resize(len); hv.resize(len);
-        size_t pos = (size_t)((written_ - len) % histCap_);
-        size_t done = 0;
-        while (done < len) {
-            const size_t c = std::min(len - done, histCap_ - pos);
-            std::memcpy(&hx[done], &hx_[pos], c * sizeof(cf));
-            std::memcpy(&hv[done], &hv_[pos], c * sizeof(cf));
-            pos = (pos + c) % histCap_; done += c;
+        const uint64_t bins = written_ / envBin_, k = std::min<uint64_t>(bins, env_.size());
+        first = bins - k;
+        for (uint64_t b = first; b < bins; b++) er.push_back(env_[(size_t)(b % env_.size())]);
+    }
+    const std::vector<double> eo = binPower(y.data(), y.size(), obsRate_, txRate_ / (double)envBin_);
+    if (eo.size() < 64 || er.size() < eo.size() + 8) return reject("not enough data to find the delay");
+    size_t L = 0;
+    std::string why;
+    if (!coarseMatch(eo, er, L, why)) return reject(why);
+    const uint64_t pos = (first + L) * envBin_, delay = at > pos ? at - pos : 0;
+    const size_t len = hist_.x.size(), cap = (size_t)(cfg_.captureSec * txRate_);
+    // waits until the generator has made `target` samples; false when it stands still, or on stop and restart
+    auto waitMade = [&](uint64_t target) {
+        uint64_t last = 0;
+        auto moved = clk::now();
+        while (!stop_ && !restart_) {
+            uint64_t w;
+            { std::lock_guard<std::mutex> lk(histMu_); w = written_; }
+            if (w >= target) return true;
+            if (w != last) { last = w; moved = clk::now(); }
+            else if (clk::now() - moved > std::chrono::seconds(2)) return reject("the transmission stands still: nothing to measure");
+            std::unique_lock<std::mutex> lk(cvMu_);
+            cv_.wait_for(lk, std::chrono::milliseconds(2), [&] { return stop_.load() || restart_.load(); });
         }
+        return false;
+    };
+    {
+        std::lock_guard<std::mutex> lk(histMu_);
+        stretchAt_ = written_;
+        hist_.written = 0;
+    }
+    if (!waitMade(stretchAt_ + delay + (len - cap) / 2) || !capture(y, at)) return false;
+    { std::lock_guard<std::mutex> lk(histMu_); captureEnd_ = written_; }
+    return waitMade(stretchAt_ + len);
+}
+
+void Engine::doPass() {
+    using clk = std::chrono::steady_clock;
+    setState("capturing");
+    { std::lock_guard<std::mutex> lk(stMu_); st_.passes++; }
+    // the observation, and the reference that holds what was observed
+    std::vector<cf> y, cx, cv;
+    const cf *hx = nullptr, *hv = nullptr;
+    size_t len = 0;
+    uint64_t refStart = 0, endIdx = 0;                     // endIdx: samples made when the capture ended
+    if (stretch_) {
+        if (!recordStretch(y)) return;
+        std::lock_guard<std::mutex> lk(histMu_);           // (the stretch is full: the generator does not touch it any more)
+        hx = hist_.x.data(); hv = hist_.v.data(); len = hist_.x.size();
+        refStart = stretchAt_;
+        endIdx = captureEnd_;
+    } else {
+        uint64_t at;
+        if (!capture(y, at)) return;
+        std::lock_guard<std::mutex> lk(histMu_);
+        endIdx = written_;
+        len = hist_.last(hist_.x.size(), cx, cv);
+        hx = cx.data(); hv = cv.data();
+        refStart = endIdx - len;
     }
     {   // what the signal is: nothing to predistort in silence or at a constant envelope, and the width when nobody told us
-        const size_t m = std::min<size_t>(hx.size(), 65536);
-        const TraceStats ts = traceStats(hx.data() + (hx.size() - m), m, txRate_);
+        const size_t m = std::min<size_t>(len, 65536);
+        const TraceStats ts = traceStats(hx + (len - m), m, txRate_);
         if (!ts.valid || ts.rmsDb < -70) {
             std::lock_guard<std::mutex> lk(stMu_);
             st_.rejected++; st_.lastNote = "no signal is being sent: nothing to measure"; return;
@@ -1102,9 +1209,9 @@ void Engine::doPass() {
     }
     setState("aligning");
     PassInput in;
-    in.x = hx.data(); in.v = hv.data(); in.nRef = hx.size(); in.txRateHz = txRate_;
+    in.x = hx; in.v = hv; in.nRef = len; in.txRateHz = txRate_;
     in.y = y.data(); in.nObs = y.size(); in.obsRateHz = obsRate_;
-    in.refStart = endIdx - hx.size();
+    in.refStart = refStart;
     setState("fitting");
     const std::vector<cf> active = pd_.coefficients();
     const float activePeak = pd_.trainedPeak();
@@ -1118,7 +1225,7 @@ void Engine::doPass() {
         return;
     }
     const Alignment& al = res.al;
-    st_.latencyMs = 1e3 * ((double)hx.size() - al.posRef - al.refPerObs * (double)in.nObs) / txRate_;   // from the sample being made to the same sample at the observation receiver
+    st_.latencyMs = 1e3 * ((double)(endIdx - refStart) - al.posRef - al.refPerObs * (double)in.nObs) / txRate_;   // from the sample being made to the same sample at the observation receiver
     st_.driftPpm = al.driftPpm; st_.cfoHz = al.cfoHz;
     st_.gainDb = db20(std::abs(std::complex<double>(al.gain.real(), al.gain.imag())));
     st_.correlation = al.correlation; st_.obsSnrDb = al.snrDb; st_.errDb = al.errDb;
@@ -1208,19 +1315,9 @@ bool Engine::monitor(Monitor& out) const {
 }
 
 bool Engine::copyRecent(std::vector<cf>& x, std::vector<cf>& v, size_t n) const {
-    std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(histMu_));
-    if (!histCap_) return false;
-    n = std::min<size_t>(n, (size_t)std::min<uint64_t>(written_, histCap_));
-    if (n == 0) return false;
-    x.resize(n); v.resize(n);
-    size_t pos = (size_t)((written_ - n) % histCap_), done = 0;
-    while (done < n) {
-        const size_t k = std::min(n - done, histCap_ - pos);
-        std::memcpy(&x[done], &hx_[pos], k * sizeof(cf));
-        std::memcpy(&v[done], &hv_[pos], k * sizeof(cf));
-        pos = (pos + k) % histCap_; done += k;
-    }
-    return true;
+    std::lock_guard<std::mutex> lk(histMu_);
+    const Pairs& h = stretch_ ? recent_ : hist_;
+    return !h.x.empty() && h.last(n, x, v) > 0;
 }
 
 TraceStats traceStats(const cf* x, size_t n, double rateHz) {

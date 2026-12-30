@@ -8,16 +8,20 @@
 // sample-clock difference in ppm, a carrier offset of a few kHz, an unknown complex gain, noise (or 8-bit quantisation like an RTL-SDR) and a sample rate
 // that differs from the transmit rate. The tests check the estimated delay, drift, carrier offset and gain against the values put in, and then the only
 // thing that counts: that the signal after the amplifier gets cleaner (error against the wanted signal, adjacent-channel power).
+#include "dect2/tx/tx.h"
 #include "dect2/tx/tx_dpd.h"
 #include "dect2/tx/tx_measure.h"
 #include "dect2/tx/tx_dpd_obs.h"
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <complex>
 #include <deque>
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <thread>
 #include <vector>
@@ -445,11 +449,12 @@ static void engineChecks() {
             std::this_thread::sleep_until(due);
         }
     };
-    run(6.0);
+    run(3.0);   // how many passes fit into a stretch of time depends on the machine: wait for them
+    for (int i = 0; i < 60 && eng.stats().passes < 4; i++) run(1.0);
     Stats s = eng.stats();
     printf("  engine: %llu passes, %llu accepted, %llu rejected, %llu rollbacks; latency %.0f ms, drift %.1f ppm, cfo %.0f Hz, error %.1f dB (best %.1f)\n    note: %s\n",
            (unsigned long long)s.passes, (unsigned long long)s.accepted, (unsigned long long)s.rejected, (unsigned long long)s.rollbacks, s.latencyMs, s.driftPpm, s.cfoHz, s.errDb, s.bestErrDb, s.lastNote.c_str());
-    CHECK(s.passes >= 3, "only %llu passes in 6 s", (unsigned long long)s.passes);
+    CHECK(s.passes >= 3, "only %llu passes in a minute", (unsigned long long)s.passes);
     CHECK(s.accepted >= 1, "no coefficient update was accepted (%s)", s.lastNote.c_str());
     CHECK(s.active, "the predistorter is not active");
     CHECK(std::fabs(s.driftPpm - rc.driftPpm) < 2.0, "drift %.2f ppm, true %.1f", s.driftPpm, rc.driftPpm);
@@ -614,6 +619,274 @@ static void generalChecks() {
     eng.stop();
 }
 
+// ---- 6. the engine under changing conditions -------------------------------------------------------------------------------------------------------
+class CountingObserver : public Observer {   // a receiver whose driver can report lost samples
+public:
+    bool start(IqRing& ring, std::string&) override { ring_ = &ring; return true; }
+    void stop() override { ring_ = nullptr; }
+    double sampleRate() const override { return rate_; }
+    std::string name() const override { return "simulated receiver"; }
+    uint64_t overflows() const override { return over_; }
+    double rate_ = 2.4e6;
+    std::atomic<IqRing*> ring_{nullptr};
+    std::atomic<uint64_t> over_{0};
+};
+
+struct Rig {   // an engine, a signal, an amplifier behind an adjustable gain, and the receiver
+    RadioCfg rc;
+    FakeRadio radio;
+    CountingObserver* obs = nullptr;
+    Engine eng;
+    NoiseGen gen;
+    float drive = 1.f;
+    bool deliver = true, losing = false;
+    std::vector<cf> x = std::vector<cf>(16384), v = x;
+    static RadioCfg radioCfg() { RadioCfg c; c.latencySec = 0.18; c.delaySec = 0.0123; c.driftPpm = 5; c.cfoHz = 900; return c; }
+    explicit Rig(Config cfg, double rms = 0.12) : rc(radioCfg()), radio(rc), gen(rc.ftx, 400e3, 31, rms) {
+        auto o = std::make_unique<CountingObserver>();
+        obs = o.get();
+        cfg.signalBwHz = 400e3;
+        std::string err;
+        CHECK(eng.start(cfg, rc.ftx, 0.25, std::move(o), err), "engine start: %s", err.c_str());
+    }
+    void block() {
+        gen.next(x.data(), x.size());
+        eng.process(x.data(), v.data(), x.size());
+        for (cf& s : v) s = limit09(s) * drive;
+        if (losing) obs->over_++;
+        radio.push(v.data(), v.size(), [&](const cf* o, size_t n) { if (IqRing* r = obs->ring_.load(); r && deliver) r->write(o, n); });
+    }
+    // sends at twice real time until the condition holds; false after `seconds` of wall time
+    bool until(const std::function<bool()>& f, double seconds = 40) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (size_t made = 0; !f(); made += x.size()) {
+            if (std::chrono::steady_clock::now() - t0 > std::chrono::duration<double>(seconds)) return false;
+            block();
+            std::this_thread::sleep_until(t0 + std::chrono::duration<double>((double)made / rc.ftx / 2.0));
+        }
+        return true;
+    }
+};
+
+static double carrierGain(Predistorter& pd, float a) {   // of a steady carrier of this amplitude; the largest output is checked on the way
+    std::vector<cf> in(256, cf(a, 0.f)), out(256);
+    pd.process(in.data(), out.data(), in.size());
+    return std::abs(out.back()) / a;
+}
+
+// The gain stays what it is at the trained peak, and nothing leaves above full scale
+static void noExpansionChecks() {
+    Model m;
+    Predistorter pd;
+    pd.configure(m);
+    std::vector<cf> w(m.terms(), cf(0.f, 0.f));
+    w[0] = 1.f; w[m.memory] = 0.8f;   // 1 + 0.8 |x|^2: ever more gain
+    pd.setCoefficients(w, 0.5f);
+    const double g0 = carrierGain(pd, 0.5f);
+    CHECK(std::fabs(g0 - 1.2) < 1e-4, "gain %.4f at the trained peak", g0);
+    for (float a : {0.55f, 0.7f, 0.82f}) { const double g = carrierGain(pd, a); CHECK(std::fabs(g - g0) < 1e-4, "gain %.4f at %.2f, beyond the trained peak (%.4f there)", g, a, g0); }
+    CHECK(carrierGain(pd, 0.95f) * 0.95 <= 1.0 + 1e-6, "output %.3f, above full scale", carrierGain(pd, 0.95f) * 0.95);
+
+    Config cfg;   // and what a real training leaves behind, with the signal 5 dB up
+    cfg.burstIntervalSec = 0.6;
+    Rig rig(cfg, 0.09);
+    CHECK(rig.until([&] { return rig.eng.stats().accepted >= 1; }), "no training was accepted (%s)", rig.eng.stats().lastNote.c_str());
+    rig.eng.freeze(true);
+    rig.until([&] { const auto s = rig.eng.stats(); return s.state == "frozen"; }, 10);
+    std::vector<cf> x(1 << 17), v(x.size());
+    rig.gen.next(x.data(), x.size());
+    float tp = 0;
+    for (const cf& s : x) tp = std::max(tp, std::abs(s));
+    auto gainAt = [&](float a) { std::vector<cf> in(256, cf(a, 0.f)), out(256); rig.eng.process(in.data(), out.data(), 256); return (double)std::abs(out.back()) / a; };
+    const float up = std::pow(10.f, 5.f / 20.f);
+    const double g1 = gainAt(0.9f * tp), g2 = gainAt(std::min(1.f, tp * up)), g3 = gainAt(std::min(1.f, tp * up * 0.8f));
+    CHECK(std::max(g2, g3) <= g1 * 1.12, "gain %.3f and %.3f beyond the trained peak, %.3f near it", g2, g3, g1);
+    CHECK(std::fabs(g2 - g3) < 1e-4, "the gain still moves beyond the trained peak: %.4f, %.4f", g3, g2);
+    for (cf& s : x) s *= up;
+    rig.eng.process(x.data(), v.data(), x.size());
+    float pk = 0;
+    for (const cf& s : v) pk = std::max(pk, std::abs(s));
+    CHECK(pk <= 1.f + 1e-6f, "output %.3f after 5 dB more drive", pk);
+    printf("  beyond the trained peak: gain %.3f held (%.3f near the peak), output at most %.3f with 5 dB more signal\n", g2, g1, pk);
+}
+
+// A gain change: the running pass, the statistics and the best error of the old drive no longer count
+static void driveChecks() {
+    Config cfg;
+    cfg.burstIntervalSec = 0.6;
+    Rig rig(cfg);
+    auto stats = [&] { return rig.eng.stats(); };
+    CHECK(rig.until([&] { return stats().accepted >= 2 && stats().errDb < -38; }), "no good training (%s)", stats().lastNote.c_str());
+    // while a pass waits for samples
+    rig.deliver = false;
+    const uint64_t p0 = stats().passes, r0 = stats().rejected;
+    CHECK(rig.until([&] { return stats().passes > p0 && stats().state == "capturing"; }, 10), "no pass began");
+    const uint64_t p1 = stats().passes;
+    const auto t0 = std::chrono::steady_clock::now();
+    rig.drive = 1.6f;
+    rig.eng.driveChanged();
+    CHECK(stats().bestErrDb == 0 && !stats().baseValid, "the best error (%.1f) and the measurement without DPD survive a change of the drive", stats().bestErrDb);
+    rig.deliver = true;
+    CHECK(rig.until([&] { return stats().passes > p1; }, 10), "no new training after the drive changed");
+    const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(dt < 1.5 && stats().rejected == r0, "the running pass went on for %.1f s (%llu rejected)", dt, (unsigned long long)(stats().rejected - r0));
+    // the error at the new drive is worse than the old best: that must not bring the old coefficients back
+    const uint64_t a0 = stats().accepted;
+    CHECK(rig.until([&] { return stats().accepted >= a0 + 2; }), "no training was accepted at the new drive (%s)", stats().lastNote.c_str());
+    CHECK(stats().rollbacks == 0, "%llu rollbacks to the coefficients of the old drive", (unsigned long long)stats().rollbacks);
+    printf("  drive change: a new pass after %.2f s, error %.1f dB at the new drive, no rollback\n", dt, stats().errDb);
+}
+
+static void overflowChecks() {
+    Config cfg;
+    cfg.burstIntervalSec = 0.3;
+    Rig rig(cfg);
+    rig.losing = true;
+    CHECK(rig.until([&] { return rig.eng.stats().droppedCaptures >= 2 || rig.eng.stats().accepted > 0; }), "no capture ended");
+    CHECK(rig.eng.stats().accepted == 0 && rig.eng.stats().droppedCaptures >= 2, "captures with lost samples were used (%s)", rig.eng.stats().lastNote.c_str());
+    rig.losing = false;
+    CHECK(rig.until([&] { return rig.eng.stats().accepted > 0; }), "no training once the driver loses nothing (%s)", rig.eng.stats().lastNote.c_str());
+}
+
+// Rates whose history does not fit the memory
+static void highRateChecks() {
+    {
+        Config cfg;   // 61.44 Msps with the default memory
+        ObsSetup os;
+        os.kind = ObsSetup::Simulated;
+        std::string err;
+        Engine eng;
+        CHECK(eng.start(cfg, 61.44e6, 0.25, makeObserverFactory(os)(TxTune{}, 61.44e6, nullptr, err), err), "61.44 Msps: %s", err.c_str());
+        CHECK(eng.historyBytes() < (66u << 20), "61.44 Msps: the history takes %.0f MB", (double)eng.historyBytes() / 1048576.0);
+        printf("  61.44 Msps: history %.1f MB, captures of %.1f ms\n", (double)eng.historyBytes() / 1048576.0, 1e3 * eng.config().captureSec);
+    }
+    Config cfg;       // the same way of working at a rate this test can simulate: 128 ms of history for a delay of 190 ms
+    cfg.maxHistoryBytes = 4u << 20;
+    cfg.burstIntervalSec = 0.5;
+    Rig rig(cfg);
+    CHECK(rig.eng.historyBytes() < (5u << 20), "the history takes %zu bytes of 4 MB", rig.eng.historyBytes());
+    CHECK(rig.until([&] { return rig.eng.stats().accepted >= 2 && rig.eng.stats().errDb < -38; }), "short history: no good training (%s)", rig.eng.stats().lastNote.c_str());
+    const Stats s = rig.eng.stats();
+    CHECK(std::fabs(s.latencyMs - 184) < 30, "short history: latency %.1f ms", s.latencyMs);
+    std::vector<cf> rx, rv;
+    CHECK(rig.eng.copyRecent(rx, rv, 16384) && rx.size() == 16384 && rx.back() == rig.x.back(), "short history: copyRecent does not give the newest samples");
+    printf("  short history: %llu passes, %llu rejected, latency %.0f ms, error %.1f dB\n", (unsigned long long)s.passes, (unsigned long long)s.rejected, s.latencyMs, s.errDb);
+}
+
+// ---- 7. a whole transmission into a sink that records --------------------------------------------------------------------------------------------------
+struct Events {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::vector<std::string> list;
+    std::vector<cf> samples;
+    bool release = false;
+    void add(const char* e) { std::lock_guard<std::mutex> lk(mu); list.push_back(e); }
+};
+class RecordingSink : public TxSink {
+public:
+    explicit RecordingSink(std::shared_ptr<Events> e, bool rt) : e_(std::move(e)), rt_(rt) {}
+    bool open(const TxTune& t, std::string&) override { rate_ = t.sampleRate; return true; }
+    bool write(const cf32* x, size_t n, std::string&) override {
+        { std::lock_guard<std::mutex> lk(e_->mu); if (e_->samples.size() < (1u << 22)) e_->samples.insert(e_->samples.end(), x, x + n); }
+        if (rt_) std::this_thread::sleep_for(std::chrono::duration<double>((double)n / rate_));
+        return true;
+    }
+    bool retune(const TxTune&, std::string&) override { return true; }
+    void close() override { e_->add("sink closed"); }
+    double sampleRate() const override { return rate_; }
+    bool realtime() const override { return rt_; }
+private:
+    std::shared_ptr<Events> e_;
+    bool rt_;
+    double rate_ = 0;
+};
+class HangingObserver : public Observer {   // its driver never returns from stop
+public:
+    explicit HangingObserver(std::shared_ptr<Events> e) : e_(std::move(e)) {}
+    bool start(IqRing&, std::string&) override { return true; }
+    void stop() override {
+        e_->add("receiver stop");
+        std::unique_lock<std::mutex> lk(e_->mu);
+        e_->cv.wait(lk, [&] { return e_->release; });
+        e_->list.push_back("receiver gone");
+        e_->cv.notify_all();
+    }
+    double sampleRate() const override { return 2.4e6; }
+    std::string name() const override { return "hanging receiver"; }
+private:
+    std::shared_ptr<Events> e_;
+};
+
+static TxRequest dabRequest() {
+    TxRequest r;
+    r.modeId = "dab";
+    r.tune.centerHz = 200e6; r.tune.sampleRate = 2.048e6; r.tune.gainDb = 0;
+    return r;
+}
+
+static void stopChecks() {
+    auto e = std::make_shared<Events>();
+    TxSession s;
+    TxDpdSetup ds;
+    ds.cfg.enabled = true;
+    ds.makeObserver = [e](const TxTune&, double, TxSink*, std::string&) { return std::make_unique<HangingObserver>(e); };
+    s.setDpd(ds);
+    std::string err;
+    CHECK(s.start(std::make_unique<RecordingSink>(e, true), dabRequest(), {}, err), "start: %s", err.c_str());
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const auto t0 = std::chrono::steady_clock::now();
+    std::thread rescue([e] {   // a stop that waits for the receiver would never end
+        std::unique_lock<std::mutex> lk(e->mu);
+        if (!e->cv.wait_for(lk, std::chrono::seconds(6), [&] { return e->release; })) { e->release = true; e->cv.notify_all(); }
+    });
+    s.stop([&] { e->add("off air"); });
+    const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(dt < 2.0, "stop took %.1f s with a receiver that never returns", dt);
+    {
+        std::unique_lock<std::mutex> lk(e->mu);
+        std::string l;
+        for (const auto& x : e->list) l += x + "; ";
+        CHECK(l.rfind("sink closed; off air; receiver stop; ", 0) == 0, "order of the stop: %s", l.c_str());
+        printf("  stop: %.2f s; %s\n", dt, l.c_str());
+        e->release = true;
+        e->cv.notify_all();
+        e->cv.wait_for(lk, std::chrono::seconds(5), [&] { return !e->list.empty() && e->list.back() == "receiver gone"; });
+    }
+    rescue.join();
+    CHECK(!s.dpdRunning() && s.dpdStats().state == "stopped", "DPD is reported as %s after the stop", s.dpdStats().state.c_str());
+}
+
+// Without DPD, and with it bypassed, the radio gets exactly the samples of the generator and the output stage
+static void offIsIdentical() {
+    TxRequest r = dabRequest();
+    r.loop = false; r.onceSeconds = 0.5;
+    auto send = [&](bool dpdOn) {
+        auto e = std::make_shared<Events>();
+        TxSession s;
+        TxDpdSetup ds;
+        ds.cfg.enabled = dpdOn; ds.cfg.bypass = true;
+        ds.makeObserver = [](const TxTune&, double, TxSink*, std::string&) { return std::make_unique<FakeObserver>(); };
+        s.setDpd(ds);
+        std::string err;
+        CHECK(s.start(std::make_unique<RecordingSink>(e, false), r, {}, err), "start: %s", err.c_str());
+        for (int i = 0; i < 1000 && s.running(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        s.stop();
+        return e->samples;
+    };
+    const auto off = send(false), byp = send(true);
+    std::string err;
+    std::vector<cf> ref((size_t)(0.5 * 2.048e6));
+    auto g = makeTxGenerator(*txModeById("dab"), r, 2.048e6, err);
+    CHECK(g != nullptr, "generator: %s", err.c_str());
+    if (!g) return;
+    g->generate(ref.data(), ref.size());
+    txOutputStage(r, ref.data(), ref.size(), 0, 2.048e6);
+    txSoftLimit(ref.data(), ref.size(), nullptr);
+    const size_t cmp = ref.size() * 9 / 10;   // (the key-down fade at the end is the session's own)
+    CHECK(off.size() >= ref.size() && std::equal(ref.begin(), ref.begin() + (long)cmp, off.begin()), "DPD off changes the samples (%zu of %zu)", off.size(), ref.size());
+    CHECK(byp.size() == off.size() && byp == off, "DPD bypassed changes the samples");
+}
+
 int main() {
     printf("predistorter\n");
     predistorterChecks();
@@ -676,6 +949,14 @@ int main() {
     generalChecks();
     printf("simulated amplifier\n");
     simulatedChecks();
+    printf("limits, drive changes, lost samples, high rates\n");
+    noExpansionChecks();
+    driveChecks();
+    overflowChecks();
+    highRateChecks();
+    printf("a whole transmission\n");
+    stopChecks();
+    offIsIdentical();
     printf("no observation\n");
     silentReceiver();
     printf("advice\n");

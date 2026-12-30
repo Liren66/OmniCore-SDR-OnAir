@@ -68,7 +68,7 @@ struct Config {
     bool bypass = false;                // send the signal unchanged (the coefficients and the training stay as they are)
     double burstIntervalSec = 20;       // Burst: seconds between captures (thermal drift tracking without a busy CPU)
     double pauseSec = 0.5;              // Continuous: rest between captures
-    double captureSec = 0.06;           // length of one observation capture; 0.04 to 0.1 s is plenty. Shortened by start() at rates where it would not fit the buffers
+    double captureSec = 0.06;           // length of one observation capture; 0.04 to 0.1 s is plenty. Shortened by start() at high rates (see maxHistoryBytes)
     double historySec = 0;              // reference history kept to find the delay; 0 = the transmit queue's length plus 0.6 s
     double lambda = 0.9;                // memory of earlier captures in the normal equations (0: each capture alone); the forgetting factor of Rls
     double lmsStep = 0.5;               // normalised step of Lms (0 to 2)
@@ -80,7 +80,8 @@ struct Config {
     double minCorrelation = 0.85;       // a capture whose aligned correlation is lower is discarded
     double maxExpansionDb = 6;          // a coefficient set that raises the gain of any amplitude up to the signal peak by more than this is discarded
     double rollbackDb = 1.5;            // measured error worse than the best seen by this much: back to the best set
-    size_t maxHistoryBytes = 128u << 20;   // memory for the reference history: at very high transmit rates it (and the capture) is shortened to this, but never below what spans the transmit queue
+    size_t maxHistoryBytes = 64u << 20;    // memory for the reference history. A transmit rate whose history does not fit is not refused: only the stretch
+                                           // around each capture is then kept, after a coarse look at the envelopes has told the delay
     size_t maxTrainSamples = 262144;    // samples of one capture used for the fit (at the transmit rate)
 };
 
@@ -284,6 +285,7 @@ public:
     std::vector<std::complex<float>> coefficients() const { return pd_.coefficients(); }
     Stats stats() const;
     const Config& config() const { return cfg_; }
+    size_t historyBytes() const;                           // memory the reference history takes
     // The panel: the last measured window (see Monitor), and the newest n samples of x and v as they go through (live, every block).
     bool monitor(Monitor& out) const;
     bool copyRecent(std::vector<std::complex<float>>& x, std::vector<std::complex<float>>& v, size_t n) const;
@@ -304,11 +306,25 @@ private:
     std::unique_ptr<Identifier> id_;
     double txRate_ = 0, obsRate_ = 0;
 
-    // reference history: x and v, a circular buffer indexed by the sample counter
-    std::mutex histMu_;
-    std::vector<std::complex<float>> hx_, hv_;
-    uint64_t written_ = 0;
-    size_t histCap_ = 0;
+    struct Pairs {                                         // the newest samples of x and v, circular
+        std::vector<std::complex<float>> x, v;
+        uint64_t written = 0;
+        void reset(size_t cap);
+        void write(const std::complex<float>* px, const std::complex<float>* pv, size_t n);
+        size_t last(size_t n, std::vector<std::complex<float>>& ox, std::vector<std::complex<float>>& ov) const;
+    };
+    bool capture(std::vector<std::complex<float>>& y, uint64_t& writtenAt);
+    bool recordStretch(std::vector<std::complex<float>>& y);
+    // Reference history. Normally the last seconds, always. When that would exceed Config::maxHistoryBytes (stretch_), hist_ is filled once per capture from
+    // sample stretchAt_ on and then stands still; recent_ serves copyRecent() and env_ (the power in bins of envBin_ samples) finds the delay.
+    mutable std::mutex histMu_;
+    Pairs hist_, recent_;
+    uint64_t written_ = 0;                                 // samples made since start()
+    bool stretch_ = false;
+    uint64_t stretchAt_ = 0, captureEnd_ = 0;
+    std::vector<float> env_;                               // circular, bin b at b % size
+    size_t envBin_ = 0;
+    double envAcc_ = 0;
 
     std::thread th_;
     std::atomic<bool> running_{false}, stop_{false}, trainReq_{false}, forcedPass_{false};
