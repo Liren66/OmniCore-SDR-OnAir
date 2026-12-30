@@ -648,6 +648,7 @@ struct P25p2Receiver::Impl : voice::CallAudio {
     }
 
     // The voice monitor is shared by Phase 1 and Phase 2 calls ("p25"): one list, one call played at a time.
+    voice::CallChannel channel;          // setChannelHz
     struct Hint { int src = -1, dst = -1; bool group = true; double carrierHz = 0; };
     Hint hint[2], hintSet[2];               // what the control channel's grant said about the call on each slot
     bool hintReq = false;
@@ -662,7 +663,7 @@ struct P25p2Receiver::Impl : voice::CallAudio {
         info.emergency = c.emergency;
         info.encrypted = encrypted;
         info.slot = ci + 1;
-        info.carrierHz = hint[ci].carrierHz;
+        info.carrierHz = hint[ci].carrierHz > 0 ? hint[ci].carrierHz : channel.at(mon);
         info.codecMissing = !tel.codec;
         if (tel.colorCode > 0) { char a[24]; snprintf(a, sizeof a, "NAC %03X", (unsigned)tel.colorCode); info.access = a; }
         const voice::Verdict v = mon->offer(info);
@@ -869,6 +870,7 @@ void P25p2Receiver::setSystem(int wacn, int sysId, int nac) {
     p_->sysWacn = wacn & 0xFFFFF; p_->sysId = sysId & 0xFFF; p_->sysNac = nac & 0xFFF;
     p_->sysReq = true;
 }
+void P25p2Receiver::setChannelHz(double hz) { p_->channel.set(hz); }
 void P25p2Receiver::setCallHint(int slot, int src, int dst, bool group, double carrierHz) {
     if (slot < 1 || slot > 2) return;
     std::lock_guard<std::mutex> lk(p_->mu);

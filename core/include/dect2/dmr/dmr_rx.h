@@ -46,6 +46,7 @@ public:
     uint64_t encryptedBurstsSkipped() const;             // voice bursts of calls marked encrypted that were not decoded
     void setSilent(bool s);                             // decode but do not open the sound device (tests, command line)
     // The voice monitor that picks the call to play and records it (voice_monitor.h). Default: voice::monitor("dmr") while not silent, none while silent.
+    void setChannelHz(double hz);   // the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)
     void setVoiceMonitor(voice::Monitor* m);
     // asked for every voice burst of a call that is not encrypted: false leaves it undecoded. Set before feed().
     void setVoiceFilter(std::function<bool(const voice::CallInfo&)> cb);

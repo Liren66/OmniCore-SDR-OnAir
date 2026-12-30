@@ -71,7 +71,7 @@ TuneSettings Engine::hwTune(const TuneSettings& t) const {
 // The one place a running receiver learns a new frequency: it goes through placeReceiver(), as start() and a second mode do. A receiver
 // that names or picks channels by frequency needs its setter there (tests/engine/check_retune_placement.py fails otherwise).
 void Engine::followRetune(const TuneSettings& tune, bool moved) {
-    if (lastDev_.kind == DeviceInfo::File) { rxWs_.setDialHz(tune.centerHz); rxZw_.setDialHz(tune.centerHz); return; }   // a recording's centre does not move
+    if (lastDev_.kind == DeviceInfo::File) { rxWs_.setDialHz(tune.centerHz); rxZw_.setDialHz(tune.centerHz); setVoiceChannel(stdMode_.load() == 0 ? activeStd_.load() : activeStdFor(stdMode_.load()), tune.centerHz); return; }   // a recording's centre does not move
     const int m = stdMode_.load();
     const int a = m == 0 ? activeStd_.load() : activeStdFor(m);
     // a retune that does not move (the gain, the AGC) leaves the receiver alone, unless the mode changed since it was last placed

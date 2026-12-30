@@ -51,6 +51,7 @@ public:
     void setVolume(float v);
     void setMuted(bool m);
     void setSilent(bool s);              // decode but never open the sound device
+    void setChannelHz(double hz);   // the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)
     void setVoiceMonitor(voice::Monitor* m);   // the monitor that picks and records the call (voice_monitor.h); default voice::monitor("dstar") while not silent
     void setAudioTap(std::function<void(const float* x, size_t n)> cb);   // tests: the 8 kHz voice (mbelib only)
     void setVoiceTap(std::function<void(const uint8_t bits[72])> cb);      // tests: every voice frame's 72 bits as received

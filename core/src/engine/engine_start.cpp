@@ -318,6 +318,14 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         if (wants(rxVor_)) rxVor_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // VOR, localizer, glide slope or marker by the frequency
         if (wants(rxNdb_)) rxNdb_.setSignalOffset(o);
         if (wants(rxM17_)) rxM17_.setSignalOffset(o);
+        if (wants(rxDmr_)) setVoiceChannel(10, tune.centerHz);   // the calls carry the channel's frequency
+        if (wants(rxM17_)) setVoiceChannel(32, tune.centerHz);
+        if (wants(rxDstar_)) setVoiceChannel(34, tune.centerHz);
+        if (wants(rxNxdn_)) setVoiceChannel(39, tune.centerHz);
+        if (wants(rxDpmr_)) setVoiceChannel(46, tune.centerHz);
+        if (wants(rxP25_)) setVoiceChannel(51, tune.centerHz);
+        if (wants(rxFusion_)) setVoiceChannel(129, tune.centerHz);
+        if (wants(rxP25p2_)) setVoiceChannel(181, tune.centerHz);
         if (wants(rxHfdl_)) rxHfdl_.setSignalOffset(o);
         if (wants(rxHfdl_)) rxHfdl_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : (tune.centerHz >= 2e6 && tune.centerHz <= 30e6 ? tune.centerHz : 0.0));   // the channels are placed from it; a recording: the frequency entered for it (HFDL is HF), else 8.9 MHz
         if (wants(rxCell_)) rxCell_.setSignalOffset(o);

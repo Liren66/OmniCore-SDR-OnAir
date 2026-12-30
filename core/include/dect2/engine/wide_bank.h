@@ -102,6 +102,7 @@ struct WideOps {
     std::function<int(const Tel&)> rowState;                 // optional: the table's state (0 searching, 1 partly locked, 2 locked) when the telemetry's own state is not that scale
     std::function<bool(const Tel&)> voice;                   // optional: a voice call is on this carrier now (the sound goes to a call before a carrier that is only locked)
     bool pinToPrior = false;                                 // the mixer stays on the nearest known channel of the carrier (DRM: on the reference frequency, not the centroid of a one-sided spectrum)
+    std::function<void(Rx&, double absHz)> channel;          // optional: the absolute frequency of the carrier as reported in the table, at the start and when it changes (0: the centre is not known)
     std::function<void(Rx&, double absHz)> bind;             // optional: a receiver was made for a carrier at this absolute frequency (the span's centre set by setCenterHz plus the carrier's offset; the offset alone while no centre is known)
 };
 
@@ -261,6 +262,7 @@ public:
                 s->car = c;
                 const double hz = mixHz(c);
                 if (std::fabs(hz - s->ch.shiftHz()) > follow) { s->ch.setShift(hz); s->recCh.setShift(hz); }
+                tellChannel(*s);
             }
         }
         const auto t0 = std::chrono::steady_clock::now();
@@ -414,6 +416,7 @@ private:
         if (ops_.setup) ops_.setup(*s->rx);
         if (ops_.bind) ops_.bind(*s->rx, center_ + c.hz);
         if (!s->ch.configure(spanRate_, ops_.outRate, mixHz(c), ops_.occupiedHz)) return nullptr;
+        tellChannel(*s);
         if (ops_.audio) ops_.audio(*s->rx, !muted_ && c.id == effSel());
         if (!hist_.empty()) {   // the start of the transmission that made the finder notice the carrier
             const size_t k = std::min(hist_.size(), histCap());
@@ -435,6 +438,7 @@ private:
             live_.erase(live_.begin() + (long)i); seq_++; return;
         }
     }
+    void tellChannel(Slot& s) { if (ops_.channel) ops_.channel(*s.rx, centerSet_ && center_ > 0 ? center_ + hzOf(s) : 0.0); }
     double hzOf(const Slot& s) const {   // the finder's frequency, refined by what the decoder measured on the carrier
         if (ops_.pinToPrior) return s.ch.shiftHz();
         const double c = ops_.freqCorrection ? ops_.freqCorrection(s.tel) : 0.0;

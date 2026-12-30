@@ -50,6 +50,7 @@ std::string printable(const uint8_t* p, size_t n) {
 } // namespace
 
 struct M17Receiver::Impl : voice::CallAudio {
+    voice::CallChannel channel;              // setChannelHz
     Impl() : voice::CallAudio("m17") {}
     std::mutex mu;
     double rateSet = 0, offsetSet = 0;
@@ -433,7 +434,7 @@ struct M17Receiver::Impl : voice::CallAudio {
             const int can = canFilter.load();
             if ((dt == 2 || dt == 3) && (can < 0 || can == m17::typeCan(type))) voice(pl, dt == 3 ? 1600 : 3200, fn);
         } else if (typeKnown && (m17::typeData(type) == 2 || m17::typeData(type) == 3)) {
-            if (voice::Monitor* mon = activeMonitor()) { voice::CallInfo ci = callInfo(); ci.encrypted = true; mon->offer(ci); }   // listed, never decoded
+            if (voice::Monitor* mon = activeMonitor()) { voice::CallInfo ci = callInfo(); ci.carrierHz = channel.at(mon); ci.encrypted = true; mon->offer(ci); }   // listed, never decoded
         }
         lastFnSeen = fn;
         if (fnw & 0x8000) { for (auto& q : paths) q.locked = false; endTx(); }
@@ -480,7 +481,7 @@ struct M17Receiver::Impl : voice::CallAudio {
     void voice(const uint8_t pl[16], int rateBps, int fn) {
         voice::Monitor* mon = activeMonitor();
         if (mon) {   // the voice monitor (voice_monitor.h) lists the call and says whether it is played
-            voice::CallInfo ci = callInfo();
+            voice::CallInfo ci = callInfo(); ci.carrierHz = channel.at(mon);
             ci.codecMissing = !tel.codec2;
             if (mon->offer(ci) != voice::Verdict::Play) { lastFnSeen = -1; return; }
             playing = ci;
@@ -581,6 +582,7 @@ void M17Receiver::setCanFilter(int can) { p_->canFilter = can < 0 ? -1 : std::mi
 void M17Receiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); }
 void M17Receiver::setMuted(bool m) { p_->muted = m; }
 void M17Receiver::setSilent(bool s) { p_->silent = s; }
+void M17Receiver::setChannelHz(double hz) { p_->channel.set(hz); }
 void M17Receiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void M17Receiver::setAudioTap(std::function<void(const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tapSet = std::move(cb); p_->tapReq = true; }
 

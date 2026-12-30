@@ -118,6 +118,7 @@ bool CaptureVoice::openSlice(const TuneRequest& r, int* slice) {
             x.rate = 8000;
             x.p25 = std::make_unique<P25Receiver>();
             x.p25->setSilent(true);
+            x.p25->setChannelHz(r.freqHz);
             if (mon) x.p25->setVoiceMonitor(mon);
             x.p25->configure(nr);
             x.p25->setSignalOffset(0);
@@ -144,6 +145,7 @@ bool CaptureVoice::openSlice(const TuneRequest& r, int* slice) {
             x.rate = 48000;
             x.dmr = std::make_unique<DmrReceiver>();
             x.dmr->setSilent(true);
+            x.dmr->setChannelHz(r.freqHz);
             if (mon) x.dmr->setVoiceMonitor(mon);
             x.dmr->configureChannel(nr);
             const int ls = r.slot >= 0 ? (r.slot & 1) + 1 : 0;
@@ -156,6 +158,7 @@ bool CaptureVoice::openSlice(const TuneRequest& r, int* slice) {
             x.rate = 8000;
             x.nxdn = std::make_unique<NxdnReceiver>();
             x.nxdn->setSilent(true);
+            x.nxdn->setChannelHz(r.freqHz);
             if (mon) x.nxdn->setVoiceMonitor(mon);
             x.nxdn->configure(nr);
             x.nxdn->setSignalOffset(0);
