@@ -337,6 +337,24 @@ static void sbandNeighbour() {
     }
 }
 
+// Impulses of 20 us every 10 ms, 40 dB above the signal, also while it rests: OQPSK is found by lines in a square, where they weigh most
+static void sbandImpulses() {
+    for (const char* id : {"swot_tlm", "uvsqsatng_s_dump_oqpsk3125"}) {
+        const int at = sbandLink(id);
+        const Sd3Link& l = sd3LinkAt(kSd3Sband, at);
+        Bench r(kSd3Sband, at);
+        const double sec = 0.6, frames = sec * l.sym * 2 / (l.conv ? 2 : 1) / l.frameBits;
+        std::vector<cf32> x = recording(r, 0.4, 9, sec, 0);
+        const size_t every = (size_t)(0.01 * r.rate), len = (size_t)(20e-6 * r.rate);
+        for (size_t i = every / 2, k = 0; i + len <= x.size(); i += every, k++)
+            for (size_t j = 0; j < len; j++) x[i + j] += std::polar(40.f, (float)k);
+        feedAll(r.rx, x, kBlock);
+        const uint64_t got = r.now().blocksOk;
+        printf("  %-26s with impulses: %llu of %.0f frames\n", id, (unsigned long long)got, frames);
+        CHECK((double)got > 0.9 * frames - 4, "%s with impulses: %llu of %.0f frames", id, (unsigned long long)got, frames);
+    }
+}
+
 // Two samples a symbol, where the two lines of OQPSK are one: noise does not wake the demodulator, a signal does, whatever its timing. While
 // it rests the offset is changed, and another link is chosen and this one again.
 static void sbandTwoSamples() {
@@ -466,6 +484,7 @@ int main() {
     sbandFades();
     sbandBlocks();
     sbandNeighbour();
+    sbandImpulses();
     sbandTwoSamples();
     sbandRecordings();
     sbandLinks();

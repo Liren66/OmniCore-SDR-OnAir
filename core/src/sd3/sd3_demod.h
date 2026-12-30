@@ -585,6 +585,7 @@ private:
     //   QPSK: the line at four times the carrier, or that of the envelope at the symbol rate, which is there at lower levels.
     //   OQPSK: the square has two lines, a symbol rate above and below twice the carrier.
     double signalLine(std::vector<cfp>& y, double& off) {
+        limitPeaks(y);
         dropCarriers(y);
         carrierSeen_ = true;
         if (mod == Oqpsk) return clockPair(y, off) / kGatePair;
@@ -596,6 +597,27 @@ private:
         if (!known_) return clock_;
         here_ = {clock_, knownOff_};   // nothing tells where it is: there, most likely
         return line;
+    }
+
+    // Impulses: the lines are looked for in squares, where a short one far above the signal would bury them. No sample of a transform stays above
+    // three times the median amplitude (of a thousand of them); noise and signals are above it once in 500 samples.
+    void limitPeaks(std::vector<cfp>& y) const {
+        constexpr size_t kPick = 1024, kPiece = 32;
+        const size_t N = (size_t)1 << lookLog_, by = N / kPick;
+        float m[kPick];
+        for (size_t at = 0; at + N <= y.size(); at += N) {
+            for (size_t i = 0; i < kPick; i++) m[i] = std::norm(y[at + i * by]);
+            std::nth_element(m, m + kPick / 2, m + kPick);
+            const float top = 9 * m[kPick / 2];
+            if (!(top > 0)) continue;   // half of it is silence
+            for (size_t i = at; i < at + N; i += kPiece) {
+                float* v = reinterpret_cast<float*>(y.data() + i);
+                int over = 0;
+                for (size_t k = 0; k < kPiece; k++) over += v[2 * k] * v[2 * k] + v[2 * k + 1] * v[2 * k + 1] > top;
+                if (over == 0) continue;
+                for (size_t k = i; k < i + kPiece; k++) { const float p = std::norm(y[k]); if (p > top) y[k] *= std::sqrt(top / p); }
+            }
+        }
     }
 
     // Spectrum of y^2, or of y times the sample after it: the transforms of a look added up. y has the window of dropCarriers.
