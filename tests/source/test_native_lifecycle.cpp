@@ -30,6 +30,19 @@ protected:
     }
 };
 
+// A network radio that does not open: the message is all the shared part knows, the driver said "try again"
+class AbsentSource final : public native::NativeSource {
+public:
+    std::string message;
+    int opens = 0;
+    ~AbsentSource() override { stop(); }
+protected:
+    bool openDevice(const TuneSettings&, std::string& err) override { ++opens; err = message; openFailure_ = OpenFailure::Retry; return false; }
+    bool configure(const TuneSettings&, std::string&, bool) override { return true; }
+    void closeDevice() override {}
+    void streamLoop() override {}
+};
+
 static bool awaitStreams(const RefusingSource& s, int count) {
     const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (s.streams.load() < count && std::chrono::steady_clock::now() < end)
@@ -63,6 +76,24 @@ int main() {
     CHECK(source.selected && source.running() && source.sampleRate() == 8e6);
     source.stop(); source.stop();
     CHECK(!source.selected && !source.running() && source.releases == 2);
+
+    // #1036: an address that gave no answer within the whole wait is asked once; one that refused at once is tried again
+    {
+        AbsentSource off, busy;
+        off.message = "rtl_tcp: no answer from 192.0.2.1:1234 within 8 s (wrong address, or the radio is off)";
+        busy.message = "rtl_tcp: 192.0.2.1:1234 refused the connection";
+        CHECK(!off.start(t, ring, err) && off.opens == 1 && err == off.message);
+        CHECK(!busy.start(t, ring, err) && busy.opens > 1);
+    }
+    // and a network address is never the radio the program moves to by itself
+    {
+        DeviceInfo usb, net, stream;
+        usb.kind = net.kind = stream.kind = DeviceInfo::Native;
+        usb.board = "rtlsdr"; usb.name = "RTL-SDR";
+        net.board = "rtltcp"; net.name = "rtl_tcp 192.0.2.1:1234 (network)";
+        stream.board = "iqstream"; stream.name = "IQ stream";
+        CHECK(usb.autoPickable() && !net.autoPickable() && !stream.autoPickable());
+    }
     std::cout << "native lifecycle: " << failures << " failure(s)\n";
     return failures ? 1 : 0;
 }

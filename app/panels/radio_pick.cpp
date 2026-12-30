@@ -29,7 +29,7 @@ Set radiosOf(const App& a) {
         st::Radio r;
         r.id = deviceClaimKey(d); if (r.id.empty()) r.id = d.name;
         r.name = d.name; r.minHz = d.minFreqHz; r.maxHz = d.maxFreqHz; r.maxRateHz = rateLimitsOf(d).maxHz;
-        r.autoPick = !d.tunesAtDial();   // #798: an IQ stream says 0 to 281e12 MHz, so it would win every mode
+        r.autoPick = d.autoPickable() || (i == a.devIdx && !d.tunesAtDial());   // the selected radio is judged like any other
         if (i == a.devIdx) s.current = (int)s.radios.size();
         const int h = deviceHolder(d);
         s.radios.push_back(r); s.dev.push_back(i); s.busy.push_back(h != 0 && h != a.rxId);

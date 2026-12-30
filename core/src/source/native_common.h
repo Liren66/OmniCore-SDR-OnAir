@@ -425,6 +425,9 @@ inline std::string usbErrorText(int code, bool windows = kOnWindows) {
 
 // ------------------------------------------------------------------ the common part of every native source
 
+// tcpConnect() gave up after its whole wait (tcp_client.h): the address is wrong or the radio is off, and asking again waits as long again
+inline bool connectTimedOut(const std::string& e) { return e.find("no answer from ") != std::string::npos && e.find(" s (wrong address") != std::string::npos; }
+
 // An open that failed for a reason that may pass by itself (the radio was just closed by us or another program, a libusb handle is still
 // closing, a USB hiccup): worth trying again. Drivers can say so themselves through openFailure_; otherwise their message decides.
 inline bool openErrorLooksTransient(const std::string& e) {
@@ -533,6 +536,7 @@ protected:
     virtual bool resumeAfterConfigureFailure() const { return false; }
     // whether a failed openDevice() is worth trying again (start() only; after an unplug every attempt is)
     virtual bool openRetryable(const std::string& err) const {
+        if (connectTimedOut(err)) return false;   // the wait was long enough: three more of them froze the program for a minute (#1036)
         if (openFailure_ == OpenFailure::Retry) return true;
         if (openFailure_ == OpenFailure::Final) return false;
         return openErrorLooksTransient(err);

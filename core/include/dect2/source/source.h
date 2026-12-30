@@ -207,6 +207,9 @@ struct DeviceInfo {
     // up to its end (seen: 111 dB on the server's radio, and its decoder stopped). The slider's value is what goes to the server.
     bool noAutoGain() const { return gainIsDigital() || (kind == Native && (board == "signalhound" || board == "onair-server")); }
     bool network = false;                  // reached over a network link, not USB (set where the name does not say "(network)": a Pluto found by mDNS)
+    // A free radio the program may move to by itself when the selected one cannot do a mode. Never a network address: it may be switched off or
+    // somebody else's, and waiting for it stood still for a minute (#1036). Never an IQ stream either: its range is no promise (#798).
+    bool autoPickable() const { return !tunesAtDial() && !isNetwork(); }
     bool isNetwork() const { return network || name.find(" (network") != std::string::npos; }   // rtl_tcp, SpyServer, KiwiSDR, a Pluto by IP, ...
 };
 
