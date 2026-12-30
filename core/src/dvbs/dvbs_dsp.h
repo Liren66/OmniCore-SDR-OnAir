@@ -89,6 +89,10 @@ public:
     void setRollOff(double rollOff) { design(rollOff); }
     void reset();
     void setLoop(double bnT, double zeta, bool decimate = false);
+    // Fast carriers: once the loop is narrow (bnT <= 0.005) the instants of eight symbols are taken from one correction, so that their filters do not wait
+    // for each other; every symbol still counts in the timing error. Off (default): one symbol at a time, as weak and slow signals need.
+    void setBlockLoop(bool on) { blockLoop_ = on; }
+    static constexpr int kLoopBlock = 8;
     // consumes all of `in` that can be used, appends symbols to out
     void process(SplitBuf& in, std::vector<cf32>& out);
     void shiftIntegrator(double by) { integ_ -= by; }   // the resampler took `by` of the offset over
@@ -112,7 +116,7 @@ private:
     double integ_ = 0, kp_ = 0, ki_ = 0;
     double zeta_ = 0.7, bnt_ = 0.01;
     float prevRe_ = 0, prevIm_ = 0;
-    bool havePrev_ = false, decimate_ = false;
+    bool havePrev_ = false, decimate_ = false, blockLoop_ = false;
     float power_ = 1, invPower_ = 1, gain_ = 1;
     double corr_ = 0;
     float errRms_ = 0, errMs_ = 0;
