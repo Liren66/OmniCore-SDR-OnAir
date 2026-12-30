@@ -6,6 +6,7 @@
 #include "dect2/engine/sig_ident.h"
 #include "sig_find.h"
 #include "sig_known.h"
+#include "sig_likeness.h"
 #include "dect2/dmr/dmr_proto.h"
 #include "dect2/dpmr/dpmr_proto.h"
 #include "dect2/bandplan/bandplan.h"
@@ -873,7 +874,8 @@ const char* shapeName(int s) {
 //   z = b0 + b1 s/100 - b2 (s1 - s)/100 + b3 (s1 - s2)/100 [best candidate only]      p = 1 / (1 + e^-z)
 // s the candidate's score, s1 the best score, s2 the runner-up's. A high score with a close runner-up is not a confident answer, and a middling
 // score with nothing near it is not either. The reliability table of the test shows whether the numbers are honest (they are, to about 6 points).
-constexpr double kB0 = -3.42, kB1 = 3.23, kB2 = 5.09, kB3 = 7.64;
+constexpr double kB0 = -2.89, kB1 = 1.49, kB2 = 5.09, kB3 = 7.33;
+constexpr double kLikeShare = 0.7;       // the likeness against the rules in the score
 constexpr double kUnknownBelow = 0.30;   // the best candidate is not credible enough: "I do not know" (of the answers given at that level and above, two thirds were right on the test signals)
 constexpr double kLikelyFrom = 0.60;     // and a runner-up under half as likely
 
@@ -895,8 +897,8 @@ static void calibrate(Result& R) {
     // modes that look the same (LoRa and the networks on it, NXDN48 and dPMR without a sync) tie: each is unlikely, the set of them is not,
     // and the answer is "one of these", not "I do not know"
     double tied = 0;
-    for (const Candidate& c : R.cands) if (c.score >= t.score - 3 && c.source != 2) tied += c.confidence;
-    if (t.confidence < kUnknownBelow && tied >= 0.55 && t.score >= 50 && R.cands.size() > 1 && R.cands[1].score >= t.score - 3) { R.verdict = VerdictAmbiguous; return; }
+    for (const Candidate& c : R.cands) if (c.score >= t.score - 8 && c.source != 2) tied += c.confidence;
+    if (t.confidence < kUnknownBelow && tied >= 0.40 && t.score >= 50 && R.cands.size() > 1 && R.cands[1].score >= t.score - 8) { R.verdict = VerdictAmbiguous; return; }
     if (t.confidence < kUnknownBelow) return;
     R.verdict = t.confidence >= kLikelyFrom && p2 < 0.5 * t.confidence ? VerdictLikely : VerdictAmbiguous;
 }
@@ -1042,6 +1044,16 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
     f.centreHz = ms.obwHz > 0 ? ms.obwCentreHz : ms.centreHz;
     f.bw3Hz = ms.bw3Hz; f.bw20Hz = ms.bw20Hz; f.bw26Hz = ms.bw26Hz; f.obwHz = ms.obwHz;
     f.snrDb = ms.snrDb; f.powerDb = ms.powerDb; f.flatTop = ms.flatTop;
+    {   // the shape of the band: 12 slices of it
+        double p[12] = {}, sum = 0; int cnt[12] = {};
+        const double lo = f.centreHz - 0.5 * f.obwHz, nf = lin(ms.floorDb);
+        for (size_t i = 0; i < N; i++) {
+            const double u = (v.f0Hz + (i + 0.5) * v.binHz - lo) / std::max(1.0, f.obwHz) * 12;
+            if (u >= 0 && u < 12) { p[(int)u] += lin(db[i]) - nf; cnt[(int)u]++; }
+        }
+        for (int j = 0; j < 12; j++) { p[j] = cnt[j] ? std::max(0.0, p[j] / cnt[j]) : 0; sum += p[j] / 12; }
+        for (int j = 0; j < 12; j++) f.profile[j] = cnt[j] && sum > 0 ? std::max(-20.0, dB(std::max(1e-9, p[j] / sum))) : 0;
+    }
     // ---- down to the signal: centre at 0, filtered to its width with some room, about 6 samples per half width
     const double sigW = std::max(std::max(ms.obwHz, ms.bw20AtFloor ? 0.0 : ms.bw20Hz), 4 * v.binHz);
     double half = 0.5 * sigW * 1.15 + 2 * v.binHz;
@@ -1120,6 +1132,18 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
     std::vector<float> Pe, Pd;
     featureSpecs(env, dsq, Pe, Pd);
     const Line le = rateLine(Pe, w.fsd, std::max(fmin, 0.25 * sigW), fmax), ld = rateLine(Pd, w.fsd, fmin, fmax);
+    if (le.ok) { f.envLineHz = le.hz; f.envLineDb = le.db; }
+    if (ld.ok) { f.discLineHz = ld.hz; f.discLineDb = ld.db; }
+    if (!Pe.empty()) { const Line s = findLine(Pe, w.fsd, 3, std::max(30.0, std::min(0.2 * sigW, 400.0))); if (s.ok) { f.slowLineHz = s.hz; f.slowLineDb = s.db; } }
+    {   // the discriminator's spread and shape (its clicks cut at the band's edge), and how much the level moves
+        double q2 = 0, q4 = 0; const double lim = 0.75 * std::max(1.0, f.obwHz); size_t k = 0;
+        for (size_t i = 0; i < w.d.size(); i++) if (w.core[i]) { const double u = std::max(-lim, std::min(lim, w.d[i] - dm)), uu = u * u; q2 += uu; q4 += uu * uu; k++; }
+        if (k && q2 > 0) { f.discStd = std::sqrt(q2 / k) / std::max(1.0, f.obwHz); f.discKurt = q4 * k / (q2 * q2); }
+        const size_t blk = std::max<size_t>(8, (size_t)(0.001 * w.fsd)), nb = w.y.size() / blk;
+        std::vector<double> lv(nb); double mean = 0;
+        for (size_t j = 0; j < nb; j++) { for (size_t i = j * blk; i < (j + 1) * blk; i++) lv[j] += std::norm(w.y[i]); mean += lv[j] / nb; }
+        if (nb >= 20 && mean > 0) { f.levelLowDb = std::max(-30.0, dB(std::max(1e-9, quantile(lv, 0.1) / mean))); f.levelHighDb = std::max(-30.0, dB(std::max(1e-9, quantile(lv, 0.9) / mean))); }
+    }
     // The strongest line is not always the symbol rate (a frame structure, a pattern); the rates of the table are looked at one by one, and one of
     // them with a line of its own wins over a stronger line anywhere else. The higher of two rates with about the same line is taken (a line at half the rate is a harmonic of the data).
     auto tableLines = [&]() {
@@ -1152,6 +1176,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
             for (size_t i = 1; i < Nn / 2; i++) pt += P[i];
             for (int j = -3; j <= 3; j++) if (k + j > 0 && k + j < (int)Nn / 2) pl += P[(size_t)(k + j)];
             toneFrac = pt > 0 ? pl / pt : 0;
+            f.toneHz = t.hz; f.toneShare = toneFrac;
         }
         if (sigW > 80e3 && w.fsd > 45e3) { const Line p = findLine(P, w.fsd, 18900, 19100); f.fmPilot = p.ok && p.db > 15; }
     }
@@ -1399,6 +1424,14 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
     }
     sync[SyncSsb] = ssbOk ? 2 : 0; tried[SyncSsb] = true;
     sharedMs = elapsedMs(t0);
+    double likeGood = 0;
+    const std::vector<LikeScore> likes = likeness(featureVector(f), likeGood);
+    if (sync[SyncSsb]) likeGood *= 0.5;   // speech: no test signal is an SSB voice, so a likeness to one of them is worth less
+    auto likeOf = [&](const Known& k) {   // 0 .. 1; -1: no test signal of it was ever measured
+        for (const LikeScore& l : likes) if (!std::strcmp(l.modeId, k.modeId) && !std::strcmp(l.subId, k.subId)) return l.like;
+        return -1.0;
+    };
+    sharedMs = elapsedMs(t0);
     const Result measured = R;
     std::vector<Result> outs;
     outs.reserve(nos);
@@ -1415,7 +1448,10 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
             const Known& k = sigs[i];
             if (k.sync == SyncRos && !sync[SyncRos]) continue;   // only proposed when its tone grid is found: its width alone fits too much
             if (k.sync == SyncSsb && !sync[SyncSsb]) continue;   // only proposed when the envelope is speech-like
-            if (k.source == 2) {   // a mode known by its name and usual frequency only: a candidate there, with little weight
+            double like = likeOf(k);
+            // LoRaWAN is LoRa with a network's data in it: alike in every sample, so the general name stands before it
+            if (!std::strcmp(k.modeId, "loraraw")) for (const Known& l : sigs) if (!std::strcmp(l.subId, "lorawan")) like = std::max(like, likeOf(l));
+            if (k.source == 2 && like < 0) {   // a mode known by its name and usual frequency only: a candidate there, with little weight
                 if (!atUsual(k)) continue;
                 Candidate c;
                 c.name = k.name; c.modeId = k.modeId; c.subId = k.subId; c.why = k.note; c.family = k.family; c.source = 2; c.sig = (int)i;
@@ -1435,6 +1471,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
                 c.evidence.push_back(text + t);
             };
             auto F = [](const char* fmt, double a1 = 0, double a2 = 0) { char u[128]; snprintf(u, sizeof u, fmt, a1, a2); return std::string(u); };
+            if (k.source != 2) {   // (a row of the mode list has nothing for the rules)
             const std::string mn = modName(f.mod);
             const bool primary = f.mod == k.mod, accepted = (k.mods >> f.mod) & 1u;
             if (primary) rule(35, 35, "modulation " + mn + " fits");
@@ -1516,7 +1553,9 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
                 const double q = f.combHz / f.ofdmSpacingHz;
                 if (q > 0.9 && std::fabs(q - std::round(q)) < 0.06) rule(5, 5, F("spectral comb every %.0f carriers (pilots)", std::round(q)));
             }
+            }
             c.name = k.name; c.modeId = k.modeId; c.subId = k.subId; c.why = k.note; c.family = k.family; c.source = k.source; c.sig = (int)i;
+            if (k.source == 2) { c.source = 1; c.why = "measured on its test signal"; }
             if (k.sync == SyncRos) {
                 c.syncTried = true; c.syncHits = sync[k.sync];
                 rule(c.syncHits >= 2 ? 40 : 15, 40, (c.syncHits >= 2 ? "ROS tone grid: " : "ROS tone grid, few symbols: ") + rosDet.why);
@@ -1531,6 +1570,12 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
                 else rule(-10, 40, F("frame sync not found", 0));
             }
             c.score = std::max(0.0, std::min(100.0, 100.0 * sc / std::max(mx, 70.0)));   // a mode with few measurable traits cannot reach the top: little evidence is little evidence
+            if (like >= 0) {   // the rules and the likeness of all features together
+                // a signal like none of the test signals is left to the rules, and a frame sync that was found is not argued with
+                const double share = kLikeShare * likeGood, both = (1 - share) * c.score + share * 100 * like;
+                c.score = c.syncHits >= 2 ? std::max(c.score, both) : both;
+                c.evidence.push_back(F("all measured features together: %.0f %% like its test signals", 100 * like));
+            }
             if (c.score >= 20) R.cands.push_back(c);
         }
         if (o.usePriors && o.rfHz > 0) applyPriors(R, f);
@@ -1726,6 +1771,25 @@ Memory toMemory(const Candidate& c, const Features& f) {
     m.tags = "identified";
     m.notes = "Identified from the signal: " + std::string(c.why);
     return m;
+}
+
+std::vector<float> featureVector(const Features& f) {
+    std::vector<float> v;
+    auto num = [&](bool have, double x) { v.push_back(have && std::isfinite(x) ? (float)x : NAN); };
+    auto log = [&](double x) { num(x > 0, x > 0 ? std::log2(x) : 0); };
+    const double outer = f.fskLevels ? std::max(std::fabs(f.devHz[0]), std::fabs(f.devHz[f.fskLevels - 1])) : 0;
+    log(f.obwHz); log(f.bw3Hz / std::max(1.0, f.obwHz)); log(f.bw20Hz / std::max(1.0, f.obwHz)); log(f.envKurt); log(f.duty);
+    log(f.burstMs); log(f.burstPeriodMs); num(true, f.carrierDb);
+    for (double d : f.lineDb) num(true, d);
+    log(f.symRate); num(f.symRate > 0, f.symLineDb); log(outer); num(true, f.fskLevels); log(f.fskLevels ? f.devSpread / std::max(1.0, f.obwHz) : 0);
+    log(f.ofdmTuSec); num(f.ofdmTgSec > 0, f.ofdmGuard); num(f.ofdmTuSec > 0, f.ofdmCorr); log(f.chirpBwHz); num(f.loraSf > 0, f.loraSf); num(true, f.fmPilot);
+    log(f.tones); log(f.toneSpacingHz); log(f.combHz); num(f.combHz > 0, f.combStrength);
+    for (double c : f.phaseCoh) num(f.constOrder > 0, c);
+    log(f.ampRings);
+    for (double p : f.profile) num(true, p);
+    log(f.discStd); log(f.discKurt); log(f.envLineHz); num(true, f.envLineDb); log(f.discLineHz); num(true, f.discLineDb); log(f.slowLineHz); num(true, f.slowLineDb);
+    log(f.toneHz); num(true, f.toneShare); num(true, f.levelLowDb); num(true, f.levelHighDb); num(true, f.flatTop); num(true, f.mod);
+    return v;
 }
 
 std::vector<std::pair<std::string, std::string>> featureRows(const Features& f) {

@@ -75,8 +75,20 @@ struct Features {
     // constellation (linear modulation with a symbol rate: matched filter, best timing phase, the symbols)
     int constOrder = 0;            // the order the symbols look like: 2, 4, 8 (PSK), 16, 64 (QAM); 0 not measured
     int ampRings = 0;              // amplitude levels of the symbols (1 PSK, 3 for 16-QAM, more for larger QAM)
+    // the look of the signal whatever its class, what a likeness (sig_likeness.h) compares
+    double profile[12] = {};       // the spectrum inside the 99 % band in 12 equal slices, each one's power over their mean, dB (floor -20)
+    double discStd = 0, discKurt = 0;       // instantaneous frequency: rms over the 99 % width, and its kurtosis (1 two tones, 1.5 a sine, 3 Gaussian)
+    double envLineHz = 0, envLineDb = 0;    // the strongest line of |x|^2 (a symbol clock) and of the squared discriminator, whatever the class
+    double discLineHz = 0, discLineDb = 0;
+    double slowLineHz = 0, slowLineDb = 0;  // the strongest line of |x|^2 below the symbol clocks: frames, keying, the tone of an AM carrier
+    double toneHz = 0, toneShare = 0;       // the strongest tone of the discriminator and its share of the discriminator's power
+    double levelLowDb = 0, levelHighDb = 0; // the 10 % and 90 % quantiles of the power of 1 ms blocks over their mean, dB
     double phaseCoh[3] = {0, 0, 0};   // |mean of u^M| at the symbol instants (u = s / |s|) for M = 2, 4, 8: 1 is a clean M-PSK
 };
+
+// The features as one row of numbers (logarithms of frequencies and times, NaN where a feature was not found): what sig_likeness.h compares and
+// what tools/recog_bench.cpp --features writes for tools/fit_likeness.py
+std::vector<float> featureVector(const Features& f);
 
 // one row per measured feature, for the "why" view and the text form: (what, value), English
 std::vector<std::pair<std::string, std::string>> featureRows(const Features& f);

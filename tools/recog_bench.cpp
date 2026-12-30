@@ -6,6 +6,7 @@
 // against the mode that made it. docs/RECOGNITION.md has the results and says how to read them.
 //
 //   recog_bench [--mode a,b] [--shard i/n] [--snr 20,10,5] [--seconds S] [--seed N] [--trials N] [--rf] [--band] [--replace-noise]
+//               [--skip S] [--features f.csv]
 //               [--noise N] [--out cases.csv]        one CSV line per case (stdout, or the file), then the summary of this run
 //   recog_bench --summarise a.csv b.csv ...          one summary (Markdown) of the CSV files of several shards
 //   recog_bench --list                               every mode: its rate, and which layer of the signature table can name it
@@ -14,6 +15,8 @@
 //   --rf             the frequency is known (the mode's usual one); without it only the samples count
 //   --band           skip the search for signals: the identifier is told the signal's true band (what naming alone can do)
 //   --replace-noise  the mode's signal is replaced by white noise of the same power (nothing may be reported right)
+//   --skip S         the capture starts S seconds later in the generator's signal: other data, other bursts
+//   --features F     also write what was measured on every region of the signal (sigid::featureVector), for tools/fit_likeness.py
 //   --noise N        N more captures of nothing but noise, at 48 kHz, 250 kHz, 2.4 MHz and 10 MHz in turn
 //
 // SNR: the power of the signal while it is on, over the noise in the width it occupies. Both come from the clean signal's own spectrum here,
@@ -52,6 +55,8 @@ extern "C" time_t time(time_t* t) __THROW { if (t) *t = (time_t)kPinnedUnix; ret
 #endif
 
 namespace {
+
+double gSkip = 0;   // --skip
 
 struct Mode {
     std::string label, modeId, subId;   // the truth: ModeTuning::id and SubMode::id ("" none)
@@ -116,7 +121,7 @@ bool render(Mode& m, double seconds, std::vector<cf32>& out, std::string& why) {
         auto src = makeSource(DeviceInfo());
         if (!src->start(t, ring, why)) return false;
         if (src->sampleRate() > 0) m.rate = src->sampleRate();
-        skip = (size_t)(m.rate * 0.1);
+        skip = (size_t)(m.rate * (0.1 + gSkip));
         all.resize(skip + samples(m.rate));
         size_t got = 0;
         const auto t0 = std::chrono::steady_clock::now();
@@ -133,7 +138,7 @@ bool render(Mode& m, double seconds, std::vector<cf32>& out, std::string& why) {
         if (m.sub) applySubModeSynth(sc, *m.sub);
         auto g = makeModeSynth(m.std, sc, m.rate);
         if (!g) { why = "no generator"; return false; }
-        skip = (size_t)(m.rate * 0.1);
+        skip = (size_t)(m.rate * (0.1 + gSkip));
         all.resize(skip + samples(m.rate));
         g->generate(all.data(), all.size());
     }
@@ -229,6 +234,18 @@ bool parse(const std::string& line, Row& r) {
 
 bool isTruth(const Mode& m, const sigid::Candidate& c) { return c.modeId == m.modeId && (m.subId.empty() || c.subId == m.subId); }
 
+// one line per region on the signal: mode, sub-mode, SNR, how many regions, overlap with the truth, the names the identifier gave with their scores, the features
+void printFeatures(FILE* f, const Mode& m, double snr, const std::vector<specx::Proposal>& ps, double rf, double lo, double hi) {
+    std::vector<const specx::Proposal*> on;
+    for (const specx::Proposal& p : ps) if (p.rfHz - rf + 0.5 * p.bwHz >= lo && p.rfHz - rf - 0.5 * p.bwHz <= hi) on.push_back(&p);
+    for (const specx::Proposal* p : on) {
+        fprintf(f, "%s,%s,%g,%d,", m.modeId.c_str(), m.subId.c_str(), snr, (int)on.size());
+        for (const sigid::Candidate& c : p->result.cands) fprintf(f, "%s/%s:%.1f;", c.modeId.c_str(), c.subId.c_str(), c.score);
+        for (float v : sigid::featureVector(p->result.f)) fprintf(f, ",%.5g", v);
+        fprintf(f, "\n");
+    }
+}
+
 void score(const Mode& m, const std::vector<specx::Proposal>& ps, double rf, double lo, double hi, Row& r) {
     const specx::Proposal* first = nullptr;   // the answer the user reads first among those that lie on the signal
     for (const specx::Proposal& p : ps) {
@@ -318,6 +335,7 @@ int main(int argc, char** argv) {
     uint32_t seed = 1;
     bool rf = false, band = false, replace = false;
     const char* out = nullptr;
+    const char* features = nullptr;
     std::vector<Row> rows;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -351,11 +369,15 @@ int main(int argc, char** argv) {
             else if (a == "--trials") trials = atoi(v);
             else if (a == "--noise") noise = atoi(v);
             else if (a == "--out") out = v;
+            else if (a == "--skip") gSkip = atof(v);
+            else if (a == "--features") features = v;
             else { fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
         }
     }
     FILE* fo = out ? fopen(out, "w") : stdout;
     if (!fo) { fprintf(stderr, "cannot write %s\n", out); return 2; }
+    FILE* ff = features ? fopen(features, "w") : nullptr;
+    if (features && !ff) { fprintf(stderr, "cannot write %s\n", features); return 2; }
     fprintf(fo, "%s\n", kHeader);
     using Clock = std::chrono::steady_clock;
     auto since = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
@@ -387,9 +409,10 @@ int main(int argc, char** argv) {
                 const auto t0 = Clock::now();
                 std::vector<specx::Proposal> ps;
                 if (band) ps.push_back(specx::proposeOne(x.data(), x.size(), m.rate, lo, hi, centre));
-                else { specx::ScanOptions so; so.rfHz = centre; ps = specx::proposeAll(x.data(), x.size(), m.rate, so); }
+                else { specx::ScanOptions so; so.rfHz = centre; so.keepUnknown |= ff != nullptr; ps = specx::proposeAll(x.data(), x.size(), m.rate, so); }
                 r.ms = since(t0);
                 score(m, ps, centre, lo, hi, r);
+                if (ff) printFeatures(ff, m, snr, ps, centre, lo, hi);
                 print(fo, r);
                 rows.push_back(r);
             }
@@ -413,6 +436,7 @@ int main(int argc, char** argv) {
         rows.push_back(q);
     }
     if (out) fclose(fo);
+    if (ff) fclose(ff);
     if (rows.empty()) { fprintf(stderr, "no case ran\n"); return 1; }
     summarise(rows);
     return 0;
