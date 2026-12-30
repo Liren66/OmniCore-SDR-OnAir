@@ -129,6 +129,49 @@ int main() {
         const BleTelemetry t = run(c, 0.25);
         CHECK(find(t, "C0:FF:EE:12:34:56") && t.blocksOk >= 80, "10 Msps: %llu packets", (unsigned long long)t.blocksOk);
     }
+    // strong packets with the carrier off centre: Bluetooth allows 150 kHz, a receiver 20 ppm off adds 48 kHz; and with 50 kHz of drift in the longest
+    // packet, up in one and down in the next. The access address was once sliced against the noise before the packet: at 150 kHz four of ten were lost.
+    for (const double drift : {0., 50e3})
+        for (const double cfo : {0., 100e3, -100e3, 150e3, -150e3, 190e3, -190e3}) {
+            BleGenConfig c;
+            c.snrDb = drift > 0 ? 13 : 22; c.cfoHz = cfo; c.seed = 11; c.loop = false;
+            genutil::NoiseSource any(3);   // 600 packets of any length and content
+            std::vector<cf32> r0(64 * 600, cf32(0, 0));
+            any.add(r0.data(), r0.size(), 1.f);
+            double secs = c.leadSec + 0.26;   // the report comes every quarter of a second
+            for (int k = 0; k < 600; k++) {
+                std::vector<uint8_t> pay((size_t)(drift > 0 ? 37 : 6 + k % 32)), bits;
+                for (size_t i = 0; i < pay.size(); i++) pay[i] = (uint8_t)(int)std::floor(100 * r0[(size_t)k * 64 + i].real());
+                BleGenPacket p;
+                p.pdu = makePdu(AdvNonconnInd, true, pay);
+                p.channel = 37 + k % 3; p.gapSec = 0.0003;
+                packetBits(p.pdu, p.channel, bits);
+                secs += p.gapSec + (double)(bits.size() + 7) * 1e-6;
+                c.pkts.push_back(std::move(p));
+            }
+            BleGenerator g(c);
+            std::vector<cf32> x((size_t)(secs * c.rate));
+            g.generate(x.data(), x.size());
+            if (drift > 0) {
+                // the packets are all of one length: 382 us and the gap; the carrier goes from half the drift on one side to half on the other in each
+                const size_t lead = (size_t)std::lround(c.leadSec * c.rate), burst = (size_t)(382e-6 * c.rate), period = burst + (size_t)std::lround(0.0003 * c.rate);
+                double ph = 0;
+                for (size_t i = lead; i < x.size(); i++) {
+                    const size_t k = (i - lead) / period, at = std::min((i - lead) % period, burst);
+                    const double f = drift * ((double)at / (double)burst - 0.5) * (k & 1 ? -1 : 1);
+                    ph = std::remainder(ph + 2 * 3.14159265358979 * f / c.rate, 2 * 3.14159265358979);
+                    x[i] *= cf32((float)std::cos(ph), (float)std::sin(ph));
+                }
+            }
+            BleReceiver r;
+            r.configure(c.rate);
+            r.feed(x.data(), x.size());
+            BleTelemetry t;
+            r.telemetry(t, 0);
+            printf("  %+4.0f kHz, %.0f kHz of drift, %.0f dB: %llu of 600 packets, offset %+.1f kHz\n", cfo / 1e3, drift / 1e3, c.snrDb, (unsigned long long)t.blocksOk, t.cfoHz / 1e3);
+            CHECK(t.blocksOk >= (drift > 0 ? 570 : 597), "%+.0f kHz, %.0f kHz of drift: %llu of 600 packets", cfo / 1e3, drift / 1e3, (unsigned long long)t.blocksOk);
+            CHECK(std::fabs(t.cfoHz - cfo) < 20e3 + drift / 2, "%+.0f kHz read as %+.1f kHz", cfo / 1e3, t.cfoHz / 1e3);
+        }
     {   // noise alone: nothing
         BleReceiver r;
         r.configure(4e6);

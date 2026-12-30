@@ -32,7 +32,10 @@ namespace {
 using dect2::math::kPi;
 constexpr double kOut = 4e6;              // demodulator rate: 4 samples per bit
 constexpr int kSps = 4;
-constexpr int kMean = 160;                // the running mean the bits are sliced against: 40 bits (preamble and access address)
+constexpr int kMean = 160;                // the mean the bits are sliced against: 40 bits
+constexpr int kLag = 120;                 // it ends this many samples after the bit, so from the first address bit on it is the packet's own. With the samples
+                                          // before the bit it is the noise before the packet, and an offset of 100 kHz loses the address
+constexpr double kTrack = 1.0 / 256;      // the packet's middle follows the carrier over about this many bits (Bluetooth allows 50 kHz of drift in a packet)
 constexpr int kMaxBytes = ble::kMaxPdu + 3;
 constexpr int kNeed = (kMaxBytes * 8 + 2) * kSps + 8;   // samples after the access address a candidate waits for
 constexpr int kHist = 40 * kSps + 16;     // samples kept before the oldest pending candidate (and at least kMean)
@@ -247,8 +250,8 @@ struct BleReceiver::Impl {
 
     // ---------------------------------------------------------------- demodulator
 
-    // cnt samples (a multiple of 64, at most kBlock) from done on: their frequency, the smoothing, the slicer against the running mean, and the access
-    // address in the hard bits, 64 positions at a time: a counter of the wrong bits that stops at two, as a bit in each of two words
+    // cnt samples (a multiple of 64, at most kBlock) from done on: their frequency, the smoothing, the slicer against a mean around each bit, and the
+    // access address in the hard bits (kLag late), 64 positions at a time
     void search(int cnt) {
         const size_t o = (size_t)(done - base + kHist);
         ble::discriminate(yr.data() + o, yi.data() + o, (float)(kOut / (2 * kPi) / kHzUnit), fz + 3, cnt);
@@ -256,22 +259,14 @@ struct BleReceiver::Impl {
         ble::box(fz + 3, s, cnt);
         std::memmove(fz, fz + cnt, 3 * sizeof fz[0]);
         int32_t cmp[kBlock];                   // below 0: a one
-        int32_t m = mean;
-        for (int j = 0; j < cnt; j++) { m += s[j] - s[j - kMean]; cmp[j] = m - kMean * s[j]; }
-        mean = m;
+        mean = ble::slice(s, kMean, kLag, mean, cmp, cnt);
         for (int j = 0; j < cnt; j += 64) {
             const uint64_t w = ble::signBits64(cmp + j), h1 = hard[1], h0 = hard[0];
             hard[0] = h1; hard[1] = w;
-            uint64_t one = 0, two = 0;
-            for (int k = 31; k >= 0 && ~two; k--) {   // bit k of the access address came 31 - k bits before its end
-                const int sh = kSps * (31 - k);
-                const uint64_t v = sh == 0 ? w : sh < 64 ? w << sh | h1 >> (64 - sh) : sh == 64 ? h1 : h1 << (sh - 64) | h0 >> (128 - sh);
-                const uint64_t e = v ^ (0 - (uint64_t)(~ble::kAdvAccess >> k & 1)) ^ ~0ull;
-                two |= one & e; one |= e;
-            }
-            for (uint64_t hit = ~two; hit; hit &= hit - 1) {
+            uint64_t one = 0;
+            for (uint64_t hit = ble::matchAddress(ble::kAdvAccess, w, h1, h0, one); hit; hit &= hit - 1) {
                 const int b = std::countr_zero(hit);
-                const int64_t at = done + j + b;
+                const int64_t at = done + j + b - kLag;
                 if (at < skipUntil) continue;
                 cands.push_back({at, (int)(one >> b & 1)});
                 skipUntil = at + kSps;
@@ -292,7 +287,7 @@ struct BleReceiver::Impl {
             decode(c);
         }
         // drop what no candidate needs any more
-        const int64_t keepFrom = std::max<int64_t>(0, cands.empty() ? end : cands.front().at);
+        const int64_t keepFrom = std::max<int64_t>(0, cands.empty() ? end - kLag : cands.front().at);
         if (got - base > 2 * kKeep) {
             const size_t drop = (size_t)(keepFrom - base), n = (size_t)(got - keepFrom + kHist);
             std::memmove(yr.data(), yr.data() + drop, n * sizeof(float));
@@ -360,6 +355,7 @@ struct BleReceiver::Impl {
         static thread_local std::vector<uint8_t> dec;
         dec.assign((size_t)(N + 1) * 4, 0);
         double met[4], nm[4];
+        double drift[4] = {}, ne[4] = {};               // how far the carrier has moved since the access address, along each state's path
         for (double& m : met) m = 1e300;
         met[known[38] << 1 | known[39]] = 0;            // state (a(j-1), a(j)) at j = -1: the access address' last two bits
         double lev[8];                                  // the model's level for (a(j-1), a(j), a(j+1))
@@ -372,14 +368,17 @@ struct BleReceiver::Impl {
                 uint8_t* d = &dec[(size_t)(j + 1) * 4];
                 for (int st = 0; st < 4; st++) {
                     if (met[st] >= 1e299) continue;
+                    const double u = v - drift[st];
                     for (int b = 0; b < 2; b++) {
-                        const double e = v - lev[st << 1 | b];
+                        const double e = u - lev[st << 1 | b];
                         const double m = met[st] + e * e;
                         const int ns = (st << 1 | b) & 3;
-                        if (m < nm[ns]) { nm[ns] = m; d[ns] = (uint8_t)st; }
+                        if (m < nm[ns]) { nm[ns] = m; d[ns] = (uint8_t)st; ne[ns] = e; }
                     }
                 }
-                for (int k = 0; k < 4; k++) met[k] = nm[k];
+                double nd[4];
+                for (int k = 0; k < 4; k++) nd[k] = drift[d[k]] + kTrack * std::clamp(ne[k], -dev, dev);
+                for (int k = 0; k < 4; k++) { met[k] = nm[k]; drift[k] = nd[k]; }
             }
         };
         // The first bytes of the PDU from the best path over the steps run so far
@@ -397,17 +396,17 @@ struct BleReceiver::Impl {
         uint8_t head[2] = {};
         int order[3] = {37, 38, 39};
         if (hint) { order[0] = hint; int k = 1; for (int c = 37; c <= 39; c++) if (c != hint) order[k++] = c; }
-        // Only as far as the packet goes: the header, then for each channel's whitening the length it gives, each with some bits after it for the
-        // paths to merge. If none passes the CRC, once more over the longest a packet can be.
+        // Only as far as the packet goes: the header, then for each channel's whitening the length it gives (the tuned channel first, then the shortest),
+        // each with some bits after it for the paths to merge. If none passes the CRC, once more over the longest a packet can be.
         constexpr int kTail = 24;
+        extend(16 + kTail); trace(2); std::memcpy(head, raw, 2);
+        auto lengthOn = [&](int ch) { uint8_t h[2] = {head[0], head[1]}; ble::whiten(h, 2, ch); return (int)h[1]; };
+        std::sort(order + (hint ? 1 : 0), order + 3, [&](int x, int y) { const int lx = lengthOn(x), ly = lengthOn(y); return lx != ly ? lx < ly : x < y; });
         for (int att = 0; att < 6; att++) {
             const int ch = order[att % 3];
             if (att == 3 && run >= N - 1) break;
-            if (att == 0) { extend(16 + kTail); trace(2); std::memcpy(head, raw, 2); }
             if (att < 3) {
-                uint8_t h[2] = {head[0], head[1]};
-                ble::whiten(h, 2, ch);
-                extend(std::min(N, (2 + h[1] + 3) * 8 + kTail));
+                extend(std::min(N, (2 + lengthOn(ch) + 3) * 8 + kTail));
                 trace(kMaxBytes);
             } else if (att == 3) { extend(N); trace(kMaxBytes); }
             uint8_t pdu[kMaxBytes];
@@ -426,8 +425,9 @@ struct BleReceiver::Impl {
             const int64_t pEnd = best + (int64_t)total * 8 * kSps;
             skipUntilPkt = pEnd;
             skipUntil = std::max(skipUntil, pEnd);
-            double pw = 0; int np = 0;
-            for (int64_t k = std::max<int64_t>(0, best - 32 * kSps); k < pEnd; k++) { const size_t q = (size_t)(k - base + kHist); pw += yr[q] * yr[q] + yi[q] * yi[q]; np++; }
+            const int64_t pBeg = std::max<int64_t>(0, best - 32 * kSps);
+            const int np = (int)(pEnd - pBeg);
+            const double pw = (double)ble::energy(yr.data() + (pBeg - base + kHist), np) + (double)ble::energy(yi.data() + (pBeg - base + kHist), np);
             const float rssi = (float)(10 * std::log10(pw / std::max(1, np) + 1e-20));
             const double snr = var > 0 ? 10 * std::log10(dev * dev / var) : 40;
             snrAvg = tel.blocksOk == 0 ? snr : 0.8 * snrAvg + 0.2 * snr;
