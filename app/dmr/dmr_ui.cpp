@@ -156,6 +156,8 @@ static const char* keyNoteText(const char* note) {
         N_("Encrypted: waiting for the key ID, several of your keys fit"),
         N_("Encrypted: OnAir cannot decrypt this method"),
         N_("Encrypted: waiting for the start value of the call"),
+        N_("Encrypted (basic privacy): enter the key number of this system in Voice keys"),
+        N_("Encrypted (basic privacy): several of your keys fit, set the talkgroup of each"),
     };
     for (const char* n : kNotes) if (!std::strcmp(n, note)) return tr(n);
     return note;

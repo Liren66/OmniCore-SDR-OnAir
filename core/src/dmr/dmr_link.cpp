@@ -744,6 +744,7 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
             if (t.inCall && t.call.idsKnown && t.call.src == f.src && t.call.dst == f.dst) { /* repeated header */ }
             else startCall(t, kind, f.src, f.dst, f.svc, false, true);
             if (idsFixed && t.inCall) t.call.idsRepaired = true;
+            t.lcFid = f.fid; t.lcAt = n_;
             t.vpos = -1;
             t.sinceVoice = 0;
         } else {
@@ -1087,13 +1088,16 @@ void Link::miCollect(Track& t, int pos, const Bits& vs, const Bits& emb32) {
     t.miHave |= 1u << pos;
     if (pos != 5) return;
     int alg = 0, key = 0;
-    if (encIdDecode(emb32, alg, key)) {
+    const bool named = encIdDecode(emb32, alg, key);
+    if (named) {
         const int id = key << 3 | alg;
         if (id == t.encPend && t.piAlg < 0) { t.piAlg = alg; t.piKey = key; }
         t.encPend = id;
     }
     uint32_t mi = 0;
     const int fixed = t.miHave == 0x3F ? miDecode(t.miNib, mi) : -1;
+    if (named || fixed >= 0) t.plainSupers = 0;
+    else if (t.miHave == 0x3F) t.plainSupers++;
     t.miHave = 0;
     if (fixed < 0) return;
     // Voice of a clear call passes the check now and then: only an indicator that follows from the one before counts as proof, else the call must
@@ -1119,6 +1123,7 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
         if (!t.inCall && (hadSync || t.voiceRun >= 2)) startCall(t, 0, 0, 0, 0, true, false);
         if (t.inCall) t.call.voiceFrames += 3;
     }
+    if (pos == 0 && hadSync && t.lcAt && std::lround((double)(n_ - t.lcAt) / 2880.0) == 1) t.noPi = true;
     miStep(t, pos);
     Bits vs;
     burstVoicePayload(burst, vs);
@@ -1154,7 +1159,7 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
                 const int kind = f.flco == kFlcoUnitVoice ? 1 : (f.dst >= 0xFFFFF0 ? 2 : 0);
                 // The embedded LC is protected by a 5-bit checksum only: one that passes by chance must not mark a clear call "encrypted" (its voice is
                 // then skipped) or swap its IDs. Privacy and an ID change are believed when two embedded LCs in a row agree; clear and unchanged are taken at once.
-                const uint64_t key = (uint64_t)f.src << 32 | (uint64_t)f.dst << 8 | f.svc;
+                const uint64_t key = (uint64_t)f.fid << 56 | (uint64_t)f.src << 32 | (uint64_t)f.dst << 8 | f.svc;
                 const bool agreed = t.embPendKey == key && t.embPendSet;
                 t.embPendKey = key; t.embPendSet = true;
                 const bool idChange = t.inCall && t.call.idsKnown && (t.call.src != f.src || t.call.dst != f.dst);
@@ -1171,6 +1176,7 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
                 } else if ((f.svc & 0x40) && !t.call.privacy) {
                     t.call.privacy = true;     // confirmed twice
                 }
+                if (agreed) t.lcFid = f.fid;
             } else if (f.flco >= kFlcoTalkerAliasHeader && f.flco <= kFlcoTalkerAliasBlock3) {
                 t.ta.add(f);
                 if (t.ta.complete()) {
@@ -1201,6 +1207,7 @@ void Link::startCall(Track& t, int kind, uint32_t src, uint32_t dst, uint8_t svc
     c.idsKnown = idsKnown;
     c.emergency = svc & 0x80; c.privacy = svc & 0x40;
     c.lateEntry = late;
+    t.lcFid = -1;
     t.alias.clear();
     t.ta.clear();
     t.call = c;

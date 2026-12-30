@@ -16964,3 +16964,7 @@ Hamlib: PTT and frequency only. RF painting is also played into the rig's sound 
 Put on key	放到按键
 The mode this key picks: its place in the mode list, or a mode you choose.	此按键选择的模式：按模式列表中的位置，或你指定的模式。
 This version has no mode called %s, so the key follows the mode list.	此版本没有名为 %s 的模式，因此该按键按模式列表选择。
+Enter the key number of your own radios, as their programming shows it. A call does not say which key it uses: set the talkgroup when you have more than one. The method follows open-source decoders and is not yet checked against a live call.	输入您自己电台的密钥编号，与写频软件中显示的一致。通话不会说明使用哪个密钥：如有多个密钥，请设置通话组。该方法依据开源解码器实现，尚未用实际通话验证。
+Key number (1 to 255)	密钥编号（1 至 255）
+Encrypted (basic privacy): enter the key number of this system in Voice keys	已加密（基本加密）：请在语音密钥中输入此系统的密钥编号
+Encrypted (basic privacy): several of your keys fit, set the talkgroup of each	已加密（基本加密）：您有多个密钥适用，请为每个密钥设置通话组

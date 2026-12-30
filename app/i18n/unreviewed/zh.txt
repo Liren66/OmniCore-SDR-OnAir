@@ -4428,3 +4428,7 @@ Hamlib: PTT and frequency only. RF painting is also played into the rig's sound 
 Put on key
 The mode this key picks: its place in the mode list, or a mode you choose.
 This version has no mode called %s, so the key follows the mode list.
+Enter the key number of your own radios, as their programming shows it. A call does not say which key it uses: set the talkgroup when you have more than one. The method follows open-source decoders and is not yet checked against a live call.
+Key number (1 to 255)
+Encrypted (basic privacy): enter the key number of this system in Voice keys
+Encrypted (basic privacy): several of your keys fit, set the talkgroup of each

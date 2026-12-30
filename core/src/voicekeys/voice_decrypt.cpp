@@ -51,6 +51,9 @@ Decryptor::Decryptor(const VoiceKey& key, int frameBits) : key_(key), frameBits_
             if (!hyt_->ok()) { status_ = DecryptStatus::Unsupported; note_ = alg_ == Algorithm::HyteraBp ? "Hytera-BP needs a 5, 16 or 32 byte key" : "Hytera-Enhanced needs a 5-byte key"; }
             else if (frameBits_ != 49) { status_ = DecryptStatus::Unsupported; note_ = "Hytera privacy works on the 49 vocoder bits of a DMR frame"; }
             break;
+        case Algorithm::MotorolaBp:
+            status_ = DecryptStatus::Unsupported; note_ = "Motorola-BP is applied by the DMR receiver only";
+            break;
         default:
             status_ = DecryptStatus::Unsupported; note_ = "no algorithm";
             break;

@@ -224,12 +224,14 @@ void editDialog() {
     ImGui::TextDisabled("%s", keyswin::lengthRule(alg).c_str());
     if (alg == Algorithm::HyteraBp || alg == Algorithm::HyteraEnhanced)
         ImGui::TextWrapped("%s", tr("Hytera privacy is not an ETSI standard: the method follows the open-source DSD-FME. Enter your own key. It is checked against DSD-FME's algorithm only, not yet against a live Hytera call, and the DMR receiver does not apply it to live audio yet."));
+    if (alg == Algorithm::MotorolaBp)
+        ImGui::TextWrapped("%s", tr("Enter the key number of your own radios, as their programming shows it. A call does not say which key it uses: set the talkgroup when you have more than one. The method follows open-source decoders and is not yet checked against a live call."));
     // the key, hidden unless Reveal is on
     snprintf(buf, sizeof buf, "%s", f.hex.c_str());
     ImGui::SetNextItemWidth(420 * gUi);
     if (ImGui::InputText("##khex", buf, sizeof buf, S.formReveal ? 0 : ImGuiInputTextFlags_Password)) f.hex = buf;
     wipe(buf, sizeof buf);
-    ImGui::SameLine(); ImGui::TextUnformatted(tr("Key (hex)"));
+    ImGui::SameLine(); ImGui::TextUnformatted(alg == Algorithm::MotorolaBp ? tr("Key number (1 to 255)") : tr("Key (hex)"));
     ImGui::Checkbox(tr("Reveal##keyform"), &S.formReveal);
     const std::string counter = keyswin::hexCounter(alg, f.hex);
     if (!counter.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", tr(counter.c_str())); }
