@@ -220,16 +220,18 @@ static void bothTunersAtRandom(const std::vector<DeviceInfo>& devices, int round
     IqRing rings[2] = {IqRing(1 << 18), IqRing(1 << 18)};
     std::unique_ptr<IqSource> src[2] = {native::makeSdrplay(devices[0]), native::makeSdrplay(devices[1])};
     TuneSettings last[2];
+    int started[2] = {0, 0};
     auto play = [&](int i) {
         std::mt19937 rnd((unsigned)(i + 1));
         TuneSettings& t = last[i];
         t.bandwidthMhz = 0.2;
         for (int k = 0; k < rounds; k++) {
             std::string e;
-            t.sampleRate = std::vector<double>{2e6, 1e6, 1.2e6, 250e3, 4e6}[rnd() % (rnd() % 8 ? 4 : 5)];
+            t.sampleRate = std::vector<double>{2e6, 1e6, 1.2e6, 250e3, 1.2e6, 2e6, 500e3, 4e6}[rnd() % 8];
             t.centerHz = 1e6 * (10 + rnd() % 1500);
             t.biasTee = rnd() % 2;
             if (src[i]->start(t, rings[i], e)) {
+                started[i]++;
                 for (unsigned j = rnd() % 4; j > 0; j--) {
                     t.centerHz = 1e6 * (10 + rnd() % 1500); t.gainDb = rnd() % 60; t.radio["ppm"] = std::to_string(rnd() % 3);
                     if (rnd() % 3 == 0) t.sampleRate = rnd() % 2 ? 500e3 : 2e6;
@@ -238,11 +240,13 @@ static void bothTunersAtRandom(const std::vector<DeviceInfo>& devices, int round
                 }
             }
             src[i]->stop();
+            if (rnd() % 2) std::this_thread::sleep_for(std::chrono::milliseconds(rnd() % 150));   // now and then both are stopped, and the next pair changes the radio over again
         }
     };
     std::thread other(play, 1);
     play(0);
     other.join();
+    CHECK(started[0] > rounds / 2 && started[1] > rounds / 2);
     CHECK(fakeState("sdrplay.selected") == 0 && fakeState("sdrplay.init") == 0);
     std::string e;
     for (int i : {0, 1}) { last[i].sampleRate = 1e6; CHECK(src[i]->start(last[i], rings[i], e)); }
