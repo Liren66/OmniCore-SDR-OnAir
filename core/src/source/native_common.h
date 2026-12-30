@@ -519,6 +519,10 @@ public:
     static constexpr int kOpenRetries = 3;
     static constexpr int kOpenRetryMs = 500;
     static constexpr int kReconnectMs = 1000;
+    // A radio that opens but whose stream dies within kShortLifeSec, again and again: its next open waits 1, 2, 4 ... 30 s. Every open sets the
+    // radio up anew, and at two opens a second the relays of a Perseus clicked without end (#746). The first two are tried at once.
+    static constexpr double kShortLifeSec = 3.0;
+    static constexpr int reopenDelayMs(int shortLives) { return shortLives <= 2 ? 0 : shortLives >= 8 ? 30000 : 1000 << (shortLives - 3); }
 
 protected:
     virtual bool openDevice(const TuneSettings& s, std::string& err) = 0;   // open and configure()
@@ -595,12 +599,21 @@ private:
     // The stream thread. When streamLoop() returns while nobody asked it to stop, the radio is gone (unplugged, or its stream died): it is
     // closed, and opened again every second with the settings in use until it is back; then the samples go on into the same ring.
     void streamThread() {
+        int shortLives = 0;
         while (run_) {
-            if (open_) streamLoop();
+            if (open_) {
+                const auto t0 = std::chrono::steady_clock::now();
+                streamLoop();
+                shortLives = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < kShortLifeSec ? shortLives + 1 : 0;
+            }
             if (!run_ || waitStop(std::chrono::milliseconds(100))) return;   // a stop that was already on its way is not a loss
             if (open_) {
                 dect2::diagLog("radio lost: the stream ended (unplugged?); trying to open it again every second");
                 if (!closeWhileRunning()) return;
+            }
+            if (const int ms = reopenDelayMs(shortLives); ms > 0) {
+                dect2::diagLog("the radio opens but its stream ends at once (%d times in a row): the next try is in %d s", shortLives, ms / 1000);
+                if (waitStop(std::chrono::milliseconds(ms))) return;
             }
             while (!reopen()) if (waitStop(std::chrono::milliseconds(kReconnectMs))) return;
             dect2::diagLog("radio reconnected");

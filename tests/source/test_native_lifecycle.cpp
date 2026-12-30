@@ -33,11 +33,11 @@ protected:
 // A network radio that does not open: the message is all the shared part knows, the driver said "try again"
 class AbsentSource final : public native::NativeSource {
 public:
-    std::string message;
-    int opens = 0;
+    std::string message;   // empty: the radio opens
+    std::atomic<int> opens{0};
     ~AbsentSource() override { stop(); }
 protected:
-    bool openDevice(const TuneSettings&, std::string& err) override { ++opens; err = message; openFailure_ = OpenFailure::Retry; return false; }
+    bool openDevice(const TuneSettings&, std::string& err) override { ++opens; err = message; openFailure_ = OpenFailure::Retry; return message.empty(); }
     bool configure(const TuneSettings&, std::string&, bool) override { return true; }
     void closeDevice() override {}
     void streamLoop() override {}
@@ -93,6 +93,19 @@ int main() {
         net.board = "rtltcp"; net.name = "rtl_tcp 192.0.2.1:1234 (network)";
         stream.board = "iqstream"; stream.name = "IQ stream";
         CHECK(usb.autoPickable() && !net.autoPickable() && !stream.autoPickable());
+    }
+    // #746: a radio that opens but whose stream dies at once is not opened many times a second (each open clicks a Perseus's relays), and a
+    // stop during the longer wait does not wait it out
+    {
+        AbsentSource dead;   // no message: it opens, and its stream ends at once
+        CHECK(dead.start(t, ring, err));
+        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        CHECK(dead.opens >= 3 && dead.opens <= 5);
+        const auto t0 = std::chrono::steady_clock::now();
+        dead.stop();
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(900));
+        using N = native::NativeSource;
+        CHECK(N::reopenDelayMs(0) == 0 && N::reopenDelayMs(2) == 0 && N::reopenDelayMs(3) == 1000 && N::reopenDelayMs(7) == 16000 && N::reopenDelayMs(1000) == 30000);
     }
     std::cout << "native lifecycle: " << failures << " failure(s)\n";
     return failures ? 1 : 0;
