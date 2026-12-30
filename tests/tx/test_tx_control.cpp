@@ -7,6 +7,7 @@
 #include "dect2/tx/tx.h"
 #include "dect2/tx/tx_control.h"
 #include "dect2/audio/audio_control.h"
+#include "../../app/panels/setting_value.h"
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -191,6 +192,29 @@ static void plutoUsrpSoapyChecks() {
         const std::map<std::string, std::string> odd = {{"txset.pass", "a;b%c=d"}, {"k=y", "line\n2"}};
         CHECK(txSetFromText(txSetText(odd)) == odd, "tx settings with ; %% = and a line break round trip");
     }
+}
+
+// ---- typed driver settings (app/panels/setting_value.h) --------------------------------------------------------------------------------------
+static void settingValueChecks() {
+    using namespace settingui;
+    CHECK(numberText(2000000) == "2000000" && numberText(-3) == "-3" && numberText(0.1 + 0.2) == "0.3" && numberText(1234567.5) == "1234567.5" && numberText(-0.0) == "0",
+          "numbers in full: %s %s", numberText(2000000).c_str(), numberText(1234567.5).c_str());
+    RadioSetting st;
+    st.type = RadioSetting::Number; st.key = "txgain.PAD"; st.def = "0"; st.minV = 0; st.maxV = 52; st.step = 1; st.unit = "dB";
+    std::string v;
+    CHECK(isTxStage(st) && takeNumber(st, "", 0, v) && v == "0", "0 typed into an unset stage is stored: '%s'", v.c_str());
+    v = "0";
+    CHECK(!takeNumber(st, "0", 0, v) && v == "0", "the same number is no change");
+    CHECK(takeNumber(st, "0", 99, v) && v == "52", "clamped to the driver's scale: %s", v.c_str());
+    v.clear();
+    CHECK(takeStageText(st, "0", v) && v == "0", "0 typed as text sets the stage: '%s'", v.c_str());
+    CHECK(takeStageText(st, " 12.4 dB", v) && v == "12", "the unit may follow: %s", v.c_str());
+    v.clear();
+    for (const char* t : {"", " ", "abc", "5x", "nan"}) CHECK(!takeStageText(st, t, v) && v.empty(), "'%s' leaves the stage following the level", t);
+    v = "0";
+    CHECK(clearIfDefault(st, v, true) && v.empty(), "receive drops the driver's default");
+    st.def.clear(); v = "0";
+    CHECK(clearIfDefault(st, v, true) && v == "0", "an unknown default never equals a typed 0");
 }
 
 // ---- transverter offset --------------------------------------------------------------------------------------------------------------------
@@ -431,6 +455,7 @@ int main() {
     hackrfChecks();
     plutoUsrpSoapyChecks();
     transverterChecks();
+    settingValueChecks();
     calibrationChecks();
     iqChecks();
     timeoutChecks();

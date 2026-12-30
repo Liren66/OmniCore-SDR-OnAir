@@ -114,7 +114,8 @@ std::string settingLabel(const RadioSetting& r) {
 std::string settingHelp(const RadioSetting& r) { return fillTemplate(r.helpFmt.c_str(), r.helpArgs, r.help); }
 
 // One typed driver setting of the radio (a bool, a choice, a number or free text), in the same layout as the other rows of the panel.
-// `v` is the value in TxUi::txSettings: empty means the driver's own default (r.def); true when it changed (the new value in v, "" = default).
+// `v` is the value in TxUi::txSettings: empty means unset (the driver's own default, r.def, is shown); true when it changed (the new value in v).
+// A value equal to the default is kept: the radio may be left at another one, and a gain stage at 0 is not one that follows the level.
 bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) {
     const std::string cur = v.empty() ? r.def : v;
     const std::string editKey = id + "|" + r.key;
@@ -131,14 +132,32 @@ bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) 
         changed = settingui::drawChoice("##txset", r, cur, v);
         break;
     case RadioSetting::Number: {
+        const bool stage = settingui::isTxStage(r);
+        if (stage && v.empty()) {   // a text field: a number field cannot tell a typed 0 from none
+            static std::map<std::string, std::string> typed;
+            rowLabel(label.c_str(), help.c_str());
+            char buf[64];
+            const auto t = typed.find(editKey);
+            snprintf(buf, sizeof buf, "%s", t != typed.end() ? t->second.c_str() : "");
+            if (ImGui::InputTextWithHint("##txstage", tr("follows level"), buf, sizeof buf)) typed[editKey] = buf;
+            std::string text;
+            if (settingui::finishTextEdit(typed, editKey, "", text)) changed = settingui::takeStageText(r, text, v);
+            break;
+        }
         // typed values are taken when the field is left (not at every key); the step buttons take effect at once
         static std::map<std::string, double> editing;
         auto it = editing.find(editKey);
         double val = it != editing.end() ? it->second : atof(cur.c_str());
         rowLabel(label.c_str(), help.c_str());
+        const char* follow = tr("Follow level");
+        if (stage) ImGui::SetNextItemWidth(-(ImGui::CalcTextSize(follow).x + 2 * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x));
         const std::string fmt = settingui::numberFormat(r);
         if (ImGui::InputDouble("##txset", &val, r.step > 0 ? r.step : 0.0, r.step > 0 ? r.step * 10 : 0.0, fmt.c_str())) editing[editKey] = val;
-        changed = settingui::finishNumberEdit(editing, editKey, r, cur, v);
+        changed = settingui::finishNumberEdit(editing, editKey, r, v, v);
+        if (stage) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(follow)) { editing.erase(editKey); v.clear(); changed = true; }
+        }
         break;
     }
     case RadioSetting::Text: {
@@ -155,7 +174,7 @@ bool txSettingRow(const RadioSetting& r, std::string& v, const std::string& id) 
     }
     }
     ImGui::PopID();
-    return settingui::clearIfDefault(r, v, changed);
+    return changed;
 }
 
 TxSchedule scheduleOf(const TxUi& s) {

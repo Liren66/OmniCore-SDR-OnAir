@@ -5,6 +5,7 @@
 // the widgets of a typed driver setting (bool, choice, number, text) and the background probe that learns a SoapySDR radio's ranges.
 #pragma once
 #include "../app.h"
+#include "setting_value.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/source/source.h"
 #include <algorithm>
@@ -18,8 +19,6 @@
 #include <string>
 
 namespace settingui {
-
-inline std::string numberText(double v) { return std::format("{:.6g}", v); }
 
 inline int numberDecimals(const RadioSetting& r) { return r.step >= 1 ? 0 : r.step >= 0.1 ? 1 : r.step >= 0.01 ? 2 : 3; }
 
@@ -48,18 +47,13 @@ inline bool drawChoice(const char* id, const RadioSetting& r, const std::string&
     return changed;
 }
 
-// Typed values are taken when the field is left (not at every key); returns true when the value changed.
+// Typed values are taken when the field is left (not at every key); returns true when the value changed. `cur`: the stored value, "" = unset.
 inline bool finishNumberEdit(std::map<std::string, double>& editing, const std::string& key, const RadioSetting& r, const std::string& cur, std::string& v) {
     auto it = editing.find(key);
     if (it == editing.end() || ImGui::IsItemActive()) return false;
-    double x = it->second;
-    if (r.maxV > r.minV) x = std::min(r.maxV, std::max(r.minV, x));   // clamped only to the driver's own reported scale
-    if (r.step >= 1) x = std::round(x);
+    const double x = it->second;
     editing.erase(it);
-    const std::string nv = numberText(x);
-    if (nv == numberText(atof(cur.c_str()))) return false;
-    v = nv;
-    return true;
+    return takeNumber(r, cur, x, v);
 }
 
 inline bool finishTextEdit(std::map<std::string, std::string>& editing, const std::string& key, const std::string& cur, std::string& v) {
@@ -68,11 +62,6 @@ inline bool finishTextEdit(std::map<std::string, std::string>& editing, const st
     const bool changed = it->second != cur;
     if (changed) v = it->second;
     editing.erase(it);
-    return changed;
-}
-
-inline bool clearIfDefault(const RadioSetting& r, std::string& v, bool changed) {
-    if (changed && (v == r.def || (r.type == RadioSetting::Number && numberText(atof(v.c_str())) == numberText(atof(r.def.c_str()))))) v.clear();
     return changed;
 }
 
