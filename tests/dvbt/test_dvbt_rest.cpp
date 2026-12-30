@@ -32,6 +32,13 @@ static std::vector<cf32> makeSignal(int mode, int guard, double secs) {
     return x;
 }
 
+// impulses of 5 us every 9 ms (in nearly every look), db over a signal of power 1 (every one different noise)
+static void addImpulses(std::vector<cf32>& x, double db) {
+    std::mt19937 r(11); dect2::normal_distribution<float> nd(0, 1);
+    const float g = (float)(std::pow(10, db / 20) * 0.70710678);
+    for (size_t i = 5000; i + 46 < x.size(); i += (size_t)(0.009 * kRate)) for (size_t k = 0; k < 46; k++) { const float a = nd(r), b = nd(r); x[i + k] += cf32(a, b) * g; }
+}
+
 struct Feeder {
     DvbtReceiver rx;
     size_t good = 0, bad = 0, pos = 0;
@@ -112,8 +119,19 @@ int main() {
             const double lead = 1.0 + 0.0217 * i;
             Feeder f; f.feed(nullptr, lead, 16384); f.feed(&sig, 0, blocks[i], i == 1); f.rx.flush();
             printf("%s after %.3f s of noise, blocks of %7zu: %zu good, %zu bad (without: %zu), first packet at %.3f s (%.3f)\n", m ? "8K 1/4 " : "2K 1/32", lead, blocks[i], f.good, f.bad, ref.good, f.firstAt - lead, refAt);
-            CHECK(f.good + 400 >= ref.good && (i == 1 || f.bad == 0), "%zu good, %zu bad after a rest, %zu without", f.good, f.bad, ref.good);
+            CHECK(f.good + 40 >= ref.good && (i == 1 || f.bad == 0), "%zu good, %zu bad after a rest, %zu without", f.good, f.bad, ref.good);
             CHECK(f.firstAt - lead < refAt + 0.12 + (double)blocks[i] / kRate, "first packet %.3f s after the start, %.3f without a rest", f.firstAt - lead, refAt);
+        }
+        // impulses in the noise and in the signal: most of the power, in less than a thousandth of the time
+        for (double db : {45.0, 50.0}) {
+            std::vector<cf32> lead((size_t)(1.0 * kRate)), hit = sig; addImpulses(lead, db); addImpulses(hit, db);
+            Feeder a; a.feed(nullptr, 0.02, 16384); a.feed(&hit, 0, 16384); a.rx.flush();
+            Feeder f; f.feed(&lead, 0, 16384);
+            CHECK(f.rx.detectLevel() == 0, "impulses alone: detect level %d", f.rx.detectLevel());
+            f.feed(&hit, 0, 16384); f.rx.flush();
+            printf("%s with impulses of +%.0f dB: %zu good after a rest, %zu without\n", m ? "8K 1/4 " : "2K 1/32", db, f.good, a.good);
+            // which TPS block is the first with few enough impulses in it depends on where the search began: up to half of these short signals
+            CHECK(a.good > 500 && 2 * f.good >= a.good, "impulses of +%.0f dB: %zu good after a rest, %zu without", db, f.good, a.good);
         }
         // the signal ends (a long fade), comes back; then another channel: nothing of the one before is reported
         Feeder f; f.feed(&sig, 0, 16384); const size_t one = f.good; f.feed(nullptr, 7.5, 16384); f.good = f.bad = 0;

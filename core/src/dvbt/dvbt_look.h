@@ -5,7 +5,8 @@
 // lengths and the four guard intervals the products of the samples one transform apart are added up symbol upon symbol, with their phase (the
 // receiver's own search adds magnitudes, whose noise does not average out), and a guard interval's worth of them is compared with what noise of
 // this spectrum gives. It therefore answers several dB below the level at which that search finds anything. A steady carrier adds the same
-// value to every phase of the symbol, which is taken out.
+// value to every phase of the symbol, which is taken out. Impulses (ignition, switches) are brought down to the level of the rest first: a few
+// samples far above it would be most of the power that the sums are compared with, and hide any prefix.
 #pragma once
 #include "dect2/dvbt/dvbt.h"
 #include "dect2/dsp/fftutil.h"
@@ -24,6 +25,7 @@ public:
 
     Answer look(const std::complex<float>* x, size_t n) {
         Answer best;
+        x = limited(x, n);
         double power = 0;
         for (size_t i = 0; i < n; i++) power += std::norm(x[i]);
         power /= (double)std::max<size_t>(1, n);
@@ -86,9 +88,42 @@ public:
 private:
     static constexpr double kOverNoise = 20.0, kOverMiddle = 6.0;
     std::vector<float> re_, im_, fr_, fi_, mag_, all_;
-    std::vector<std::complex<float>> seg_;
+    std::vector<std::complex<float>> seg_, lim_;
+    std::vector<float> level_, sorted_;
     Fft fft_{kBins};
     static constexpr int kBins = 256;
+
+    // The samples with every short block whose power is far above the usual one (the median of the blocks) scaled down to that; the samples
+    // themselves when there is none. Noise and OFDM never come near the limit in a block of this length. A signal that begins inside the stretch
+    // does, and keeps its prefix: both copies of it are scaled alike.
+    const std::complex<float>* limited(const std::complex<float>* x, size_t n) {
+        constexpr size_t kBlock = 32;   // 3.5 us at 8 MHz
+        constexpr float kFar = 4.f;
+        const size_t blocks = n / kBlock;
+        if (blocks < 8) return x;
+        level_.resize(blocks);
+        const float* f = reinterpret_cast<const float*>(x);
+        float top = 0;
+        for (size_t b = 0; b < blocks; b++) {
+            float s[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+            const float* q = f + 2 * kBlock * b;
+            for (size_t i = 0; i < 2 * kBlock; i += 8) for (size_t l = 0; l < 8; l++) s[l] += q[i + l] * q[i + l];
+            level_[b] = (s[0] + s[1]) + (s[2] + s[3]) + (s[4] + s[5]) + (s[6] + s[7]);
+            top = std::max(top, level_[b]);
+        }
+        sorted_ = level_;
+        std::nth_element(sorted_.begin(), sorted_.begin() + (std::ptrdiff_t)(blocks / 2), sorted_.end());
+        const float usual = sorted_[blocks / 2];
+        if (!(usual > 0) || !(top > kFar * usual)) return x;
+        lim_.assign(x, x + n);
+        for (size_t b = 0; b < blocks; b++) {
+            if (!(level_[b] > kFar * usual)) continue;
+            const float g = std::sqrt(usual / level_[b]);
+            for (size_t i = b * kBlock; i < (b + 1) * kBlock; i++) lim_[i] *= g;
+        }
+        for (size_t i = blocks * kBlock; i < n; i++) lim_[i] = std::complex<float>(0.f, 0.f);   // less than a block
+        return lim_.data();
+    }
 
     // How much more the sums of noise with this spectrum spread than those of white noise: mean of the squared spectrum over the square of its
     // mean. Single carriers are cut off first, they do not spread (see above).
