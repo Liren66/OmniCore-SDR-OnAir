@@ -291,16 +291,15 @@ void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
                 setsCh = true;
             }
         } else if (radio->kind == DeviceInfo::Soapy) {
-            static std::string triedKey;
             settingui::SoapyProbe& probe = settingui::txSoapyProbe();
             const std::string key = s.radioKey.empty() ? radio->name : s.radioKey;
-            if (triedKey != key) {
-                triedKey = key;
-                probe.clearTried();
-            }
             const bool known = probe.known(key);
-            if (!running && !s.dryRun) probe.start(*radio, key);
-            if (!running && !s.dryRun && probe.busy()) ImGui::TextDisabled("%s", tr("Loading driver settings..."));
+            // reading them opens the radio, so only when asked
+            ImGui::BeginDisabled(s.dryRun || probe.busy());
+            if (ImGui::Button(tr("Read settings"))) { probe.clearTried(); probe.start(*radio, key); }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Opens the radio for a moment to read which settings its driver has. Nothing is transmitted."));
+            if (probe.busy()) ImGui::TextDisabled("%s", tr("Loading driver settings..."));
             else if (known) ImGui::TextDisabled("%s", tr("This driver lists no transmit settings of its own."));
             else ImGui::TextDisabled("%s", tr("The driver's own transmit settings show up here once this radio has been opened once."));
         }

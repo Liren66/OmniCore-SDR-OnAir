@@ -16849,3 +16849,5 @@ The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent 
 follows level	跟随电平
 Follow level	跟随电平
 Set by hand in Advanced: %s	在“高级”中手动设置：%s
+Read settings	读取设置
+Opens the radio for a moment to read which settings its driver has. Nothing is transmitted.	短暂打开电台，读取其驱动程序提供的设置。不会发射任何信号。

@@ -4420,3 +4420,5 @@ The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent 
 follows level
 Follow level
 Set by hand in Advanced: %s
+Read settings
+Opens the radio for a moment to read which settings its driver has. Nothing is transmitted.
