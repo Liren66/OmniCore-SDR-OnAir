@@ -37,6 +37,8 @@ constexpr int kSps2 = 2;                         // LE 2M: 2 Msym/s in a 4 Msps 
 constexpr int kStartOff2 = 95;                   // the same for the 2M PHY (16 + 31 bits at 2 samples, plus half a bit)
 constexpr int kStartOff = 158;                   // preamble start to the sample read for the last access address bit (8 + 31 bits at kSps, plus half a bit)
 constexpr int kLostEvents = 150;                 // BIG events without a good PDU before the timing lock is dropped
+constexpr double kAddrSec = 30;                  // a sync address nothing came on for this long, and no announcement named, leaves the search list
+constexpr int kNoInfo = 3, kNoInfoMiss = 8;      // the BIG has ended: periodic packets in a row without its BIGInfo, and events in a row without a PDU
 
 // The bits of a packet after its access address, which gave the frequency of the ones and that of the zeros. Their middle follows the carrier slowly
 // (over about 1 / kTrack bits; Bluetooth allows 50 kHz of drift in a packet); a click of the discriminator counts for no more than a wrong bit.
@@ -51,7 +53,7 @@ struct BitSlicer {
     }
 };
 
-struct SyncAddr { uint32_t aa, crc; int bc; };   // bc: index into the broadcast table (-1 for the advertising address)
+struct SyncAddr { uint32_t aa, crc; int bc; double heard = 0; };   // bc: index into the broadcast table (-1 for the advertising address); heard: when it was last of use
 
 }
 
@@ -63,7 +65,7 @@ struct AuracastReceiver::Impl {
     uint64_t good = 0;
     uint64_t telSeq = 0; double telAt = -1; size_t logged = 0;     // telemetry(): the number of the last one built, when, and the broadcasts already logged
     std::function<void(const std::string&)> logCb;
-    double sec = 0;
+    double sec = 0, swept = 0;           // swept: when the search list was last cleaned
     int64_t nIn = 0;
     // Front end: the input is mixed by the distance of the channels' grid from the centre (one mixer for all) and collected in whole blocks of K samples,
     // whatever the calls bring, so nothing depends on them; auracast_bank.h makes every channel of it.
@@ -89,7 +91,7 @@ struct AuracastReceiver::Impl {
         std::vector<int32_t> sm;         // the frequency summed over a bit
         std::vector<float> pw;           // the power
         int64_t skipUntil = 0, doneUntil = 0;
-        struct Cand { int64_t at; int aa; };
+        struct Cand { int64_t at; uint32_t aa; };
         std::deque<Cand> cands;
         std::vector<float> cos2, sin2;   // the LE 2M filter shifted to the channel (made when first needed)
     };
@@ -106,6 +108,8 @@ struct AuracastReceiver::Impl {
         std::vector<Slot> slots; size_t pos = 0; int missRun = 0;
         std::vector<BisState> bis;
         bool haveKey = false; uint8_t gsk[16] = {};
+        bool micGood = false, micBad = false;    // PDUs whose MIC fitted the key, and that did not
+        int noInfo = 0;                          // periodic packets in a row without its BIGInfo
         // BIG Control PDUs: the last CSSN acted on, and the changes waiting for their instant (16-bit, compared with the event counter)
         int cssn = -1; bool dead = false;
         bool pendMap = false; uint64_t newMap = 0; uint16_t mapInstant = 0;
@@ -138,7 +142,10 @@ struct AuracastReceiver::Impl {
         AudioStream& st = streams[{bc, bis}];
         if (!st.tried || (st.dec.configured() && !(st.dec.config() == cfg))) {
             st.tried = true; std::string why;
-            if (st.dec.configure(cfg, why)) { st.rate = cfg.samplingHz; st.channels = cfg.channels; st.why.clear(); }
+            if (st.dec.configure(cfg, why)) {
+                if (st.rate != cfg.samplingHz || st.channels != cfg.channels) st.pcm.clear();   // sound of another format that nobody took
+                st.rate = cfg.samplingHz; st.channels = cfg.channels; st.why.clear();
+            }
             else st.why = why;
             st.haveLast = false;
         }
@@ -160,7 +167,8 @@ struct AuracastReceiver::Impl {
         bigs.clear();
         for (auto& b : table) b.bigLocked = false;
         for (auto& kv : streams) kv.second.haveLast = false;
-        nIn = 0; sec = 0; telAt = -1;
+        nIn = 0; sec = 0; swept = 0; telAt = -1;
+        for (SyncAddr& a : aas) a.heard = 0;
         if (!(rate >= 7.9e6)) return;
         for (int f = 2402; f <= 2480; f += 2) {   // by frequency: the bank wants them side by side
             const double off = f * 1e6 - offset - centerHz;
@@ -259,6 +267,11 @@ struct AuracastReceiver::Impl {
         sec = (double)nIn / rate;
         for (Chan& c : chans) process(c);
         if (!bigs.empty()) runBigs();
+        if (sec - swept >= 1) {
+            swept = sec;
+            std::lock_guard<std::mutex> lk(mu);
+            aas.erase(std::remove_if(aas.begin(), aas.end(), [&](const SyncAddr& a) { return a.bc >= 0 && sec - a.heard > kAddrSec; }), aas.end());
+        }
         if ((size_t)(nBlock - inBase + K + 2 * L + 32) > hr.size()) {
             const size_t drop = (size_t)(nBlock - inKeep - inBase);
             std::memmove(hr.data(), hr.data() + drop, sizeof(float) * (size_t)inKeep);
@@ -293,7 +306,7 @@ struct AuracastReceiver::Impl {
                     if (hit && std::countr_zero(hit) < first) { first = std::countr_zero(hit); which = (int)a; }
                 }
                 if (which < 0) break;
-                c.cands.push_back({p0 + first, which});
+                c.cands.push_back({p0 + first, aas[(size_t)which].aa});
                 c.skipUntil = p0 + first + kSps;
             }
         }
@@ -309,8 +322,9 @@ struct AuracastReceiver::Impl {
     }
 
     void decode(Chan& c, const Chan::Cand& cd) {
-        if ((size_t)cd.aa >= aas.size()) return;      // the results were cleared since
-        const SyncAddr sa = aas[(size_t)cd.aa];
+        const auto known = std::find_if(aas.begin(), aas.end(), [&](const SyncAddr& a) { return a.aa == cd.aa; });
+        if (known == aas.end()) return;               // it left the list since
+        const SyncAddr sa = *known;
         auto at = [&](int64_t k) { return (float)c.sm[(size_t)(k - base)] * (kHzUnit / kSps); };
         int64_t best = -1; double bestEye = -1e30, m1b = 0, m0b = 0;
         for (int d = -1; d < kSps; d++) {
@@ -381,11 +395,12 @@ struct AuracastReceiver::Impl {
             if (e.hasSync) {
                 b.hasSync = true; b.sync = e.sync;
                 bool known = false;
-                for (auto& a : aas) if (a.aa == e.sync.aa) known = true;
-                if (!known) aas.push_back({e.sync.aa, e.sync.crcInit, bc});
+                for (auto& a : aas) if (a.aa == e.sync.aa) { known = true; if (a.bc == bc) { a.crc = e.sync.crcInit; a.heard = sec; } }
+                if (!known) aas.push_back({e.sync.aa, e.sync.crcInit, bc, sec});
             }
         } else {
             b.periodics++;
+            for (auto& a : aas) if (a.aa == sa.aa) a.heard = sec;
             if (an.hasBase) {
                 b.hasBase = true; b.base = an.base; b.numBis = an.base.numBis(); b.presentationDelayUs = an.base.presentationDelayUs;
                 if (!an.base.subgroups.empty()) {
@@ -399,15 +414,21 @@ struct AuracastReceiver::Impl {
                 b.hasBig = true; b.bigEncrypted = an.bigEncrypted; b.bigInfo = an.bigInfo;
                 auracast::BigInfo bi;
                 if (auracast::parseBigInfo(an.bigInfo.data(), an.bigInfo.size(), bi)) { b.bigPhy = bi.phy; seedBig(bc, bi, pktStart); }
+            } else if (Big* bg = bigOf(bc)) {
+                if (++bg->noInfo >= kNoInfo && (!bg->locked || bg->missRun >= kNoInfoMiss)) {   // the train goes on without the BIG
+                    dropBig(bc);
+                    b.hasBig = false; b.bigInfo.clear(); b.bigTerminated = true;
+                }
             }
         }
         refreshStatus(b);
     }
 
-    static void refreshStatus(AuracastBroadcast& b) {
+    void refreshStatus(AuracastBroadcast& b) {
+        const Big* bg = bigOf((int)(&b - table.data()));
         const bool enc = b.encrypted || b.bigEncrypted;
         if (enc && !b.keyKnown) b.audioStatus = "audio not received (encrypted broadcast: type its Broadcast Code to listen, metadata only until then)";
-        else if (enc && b.bisMicFailures > 0 && b.bisSdus == 0) b.audioStatus = "audio not received (the Broadcast Code does not fit: check it and type it again)";
+        else if (enc && bg && bg->micBad && !bg->micGood) b.audioStatus = "audio not received (the Broadcast Code does not fit: check it and type it again)";
         else if (b.bigTerminated) b.audioStatus = "audio stopped (the broadcaster ended this broadcast)";
         else if (b.bigLocked && b.audioReceived) b.audioStatus = "LC3 sound decoded (" + std::to_string(b.samplingHz) + " Hz)";
         else if (b.bigLocked && b.codingFormat != 0xFF && b.codingFormat != 0x06) b.audioStatus = "audio not received (this broadcast does not use LC3)";
@@ -427,19 +448,48 @@ struct AuracastReceiver::Impl {
         return span + 400 <= b.isoIntervalUs();
     }
 
+    Big* bigOf(int bc) {
+        for (Big& b : bigs) if (b.bc == bc) return &b;
+        return nullptr;
+    }
+    void dropBig(int bc) {
+        bigs.erase(std::remove_if(bigs.begin(), bigs.end(), [&](const Big& b) { return b.bc == bc; }), bigs.end());
+        table[(size_t)bc].bigLocked = false;
+    }
+
+    // What stays the same as long as a BIG lives (the offset, the payload counter and the channel map do not)
+    static bool sameBig(const auracast::BigInfo& a, const auracast::BigInfo& b) {
+        return a.seedAa == b.seedAa && a.baseCrcInit == b.baseCrcInit && a.encrypted == b.encrypted && !memcmp(a.giv, b.giv, sizeof a.giv) && !memcmp(a.gskd, b.gskd, sizeof a.gskd) &&
+               a.isoIntervalUnits == b.isoIntervalUnits && a.numBis == b.numBis && a.nse == b.nse && a.bn == b.bn && a.subInterval == b.subInterval && a.pto == b.pto &&
+               a.bisSpacing == b.bisSpacing && a.irc == b.irc && a.maxPdu == b.maxPdu && a.sduInterval == b.sduInterval && a.maxSdu == b.maxSdu && a.phy == b.phy && a.framed == b.framed;
+    }
+
+    // A BIG heard for the first time, or the one that took the place of the last: nothing of the last is used again, neither its key nor its events nor the sound decoders' past
+    void startBig(Big& bg, int bc, const auracast::BigInfo& bi) {
+        bg = Big(); bg.bc = bc; bg.bi = bi;
+        AuracastBroadcast& tb = table[(size_t)bc];
+        tb.bigLocked = tb.bigTerminated = tb.keyKnown = tb.audioReceived = false; tb.bigTerminateReason = 0;
+        for (auto it = streams.lower_bound({bc, 0}); it != streams.end() && it->first.first == bc;) {
+            if (it->first.second > bi.numBis) { it = streams.erase(it); continue; }
+            it->second.tried = it->second.haveLast = false; ++it;
+        }
+    }
+
     // A BIGInfo heard in the periodic packet that started at pktStart (output samples): the BIG anchor lies offset .. offset + one unit after it
     void seedBig(int bc, const auracast::BigInfo& bi, int64_t pktStart) {
-        if (!bigValid(bi)) return;
-        Big* bg = nullptr;
-        for (Big& b : bigs) if (b.bc == bc) bg = &b;
-        if (!bg) { bigs.emplace_back(); bg = &bigs.back(); bg->bc = bc; }
-        if (bg->locked || bg->dead) return;
-        if (bi.phy == 1) keepInput((int64_t)std::ceil((kKeep + 2 * kBlock) * step) + L2 + L);   // its subevents are demodulated from the input, view2()
+        if (!bigValid(bi)) { dropBig(bc); return; }
         const double unit = bi.offsetUnits300 ? 300.0 : 30.0;
+        const double a0 = (double)pktStart + (bi.offsetUs() + unit / 2) * 4.0;
+        const uint64_t eRef = bi.payloadCount / (uint64_t)bi.bn;
+        Big* bg = bigOf(bc);
+        if (!bg) { bigs.emplace_back(); bg = &bigs.back(); startBig(*bg, bc, bi); }
+        else if (!sameBig(bg->bi, bi) || std::fabs(anchorOf(*bg, eRef) - a0) > bg->nominal / 4) startBig(*bg, bc, bi);   // another BIG, or its counter jumped
+        bg->noInfo = 0;
+        if (bg->locked) return;
+        if (bi.phy == 1) keepInput((int64_t)std::ceil((kKeep + 2 * kBlock) * step) + L2 + L);   // its subevents are demodulated from the input, view2()
         bg->bi = bi;
         bg->nominal = bi.isoIntervalUs() * 4.0; bg->period = bg->nominal;
-        bg->a0 = (double)pktStart + (bi.offsetUs() + unit / 2) * 4.0;
-        bg->eRef = bi.payloadCount / (uint64_t)bi.bn;
+        bg->a0 = a0; bg->eRef = eRef;
         if (bg->bis.size() != (size_t)bi.numBis) {
             bg->bis.assign((size_t)bi.numBis, BisState());
             const int m = std::max(1, (int)std::llround(bi.isoIntervalUs() / std::max(1, bi.sduInterval)));
@@ -616,8 +666,8 @@ struct AuracastReceiver::Impl {
                     }
                     if (!r.data.empty()) {                               // padding PDUs carry no payload and no MIC
                         std::vector<uint8_t> plain;
-                        if (!auracast::bisDecrypt(bg.gsk, b.giv, auracast::bisAccessAddress(b.seedAa, s.bis), s.counter, (uint8_t)r.llid, r.data.data(), r.data.size(), plain)) { if (tb.bisMicFailures++ == 0) refreshStatus(tb); continue; }
-                        r.data.swap(plain);
+                        if (!auracast::bisDecrypt(bg.gsk, b.giv, auracast::bisAccessAddress(b.seedAa, s.bis), s.counter, (uint8_t)r.llid, r.data.data(), r.data.size(), plain)) { tb.bisMicFailures++; if (!bg.micBad) { bg.micBad = true; refreshStatus(tb); } continue; }
+                        r.data.swap(plain); bg.micGood = true;
                     }
                 }
                 BisState& bs = bg.bis[(size_t)s.bis - 1];
@@ -664,11 +714,15 @@ struct AuracastReceiver::Impl {
     void finishEvent(Big& bg, AuracastBroadcast& tb) {
         const auracast::BigInfo& b = bg.bi;
         bg.missRun = bg.gotAny ? 0 : bg.missRun + 1;
-        if (bg.locked && bg.missRun > kLostEvents) { bg.locked = false; tb.bigLocked = false; refreshStatus(tb); }
+        if (bg.locked && bg.missRun > kLostEvents) {   // gone: what is not sent is not lost, and is not concealed when it returns
+            bg.locked = false; tb.bigLocked = false; refreshStatus(tb);
+            for (auto& kv : streams) if (kv.first.first == bg.bc) kv.second.haveLast = false;
+        }
         for (size_t i = 0; i < bg.bis.size(); i++) {
             std::vector<auracast::IsoSdu> out;
             if (!bg.bis[i].iso.started()) continue;
-            tb.bisLostSdus += (uint64_t)bg.bis[i].iso.finalize((bg.ev + 1) * (uint64_t)b.bn, out);
+            const int lost = bg.bis[i].iso.finalize((bg.ev + 1) * (uint64_t)b.bn, out);
+            if (bg.locked) tb.bisLostSdus += (uint64_t)lost;
             for (auracast::IsoSdu& u : out) {
                 AuracastSdu x; x.broadcast = bg.bc; x.bis = (int)i + 1; x.index = u.index; x.counter = u.counter; x.timeOffsetUs = u.timeOffsetUs;
                 x.timeSec = sec; x.data = std::move(u.data);
@@ -698,7 +752,7 @@ bool AuracastReceiver::setBroadcastCode(uint32_t id, const std::string& code) {
     if (code.empty()) p_->codes.erase(id); else p_->codes[id] = k;
     for (auto& g : p_->bigs) {
         AuracastBroadcast& t = p_->table[(size_t)g.bc];
-        if (t.hasId && t.broadcastId == id) { g.haveKey = false; t.keyKnown = false; p_->refreshStatus(t); }
+        if (t.hasId && t.broadcastId == id) { g.haveKey = g.micGood = g.micBad = false; t.keyKnown = false; p_->refreshStatus(t); }
     }
     return true;
 }
