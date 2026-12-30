@@ -11,7 +11,8 @@ OnAir SDR has always done, and a fresh install behaves as before.
 | (none) | zoom the frequency **and** the dB range (the max and min of the vertical axis) around the pointer | zoom the frequency (the vertical axis is time: it only zooms while the waterfall is paused) |
 | Ctrl | zoom the frequency only | zoom the frequency only |
 | Alt | both, as the plain wheel | both |
-| Shift, Ctrl + Shift | nothing (Shift+drag selects a signal and the plot leaves the mouse alone) | nothing |
+| Shift | nothing (Shift+drag selects a signal and the plot leaves the mouse alone) | looks back in time |
+| Ctrl + Shift | nothing | nothing |
 
 Two other places have their own wheel and are not changed by this page: the colour scale on the waterfall (wheel = widen or narrow the
 colour range) and the digits of the frequency box (wheel = step that digit).
@@ -28,7 +29,12 @@ one of:
 * **Zoom the level / time only** (the dB axis of the spectrum, the time axis of a paused waterfall): Alt over the spectrum.
 * **Tune by the step**: a notch tunes up or down by the tuning step (below). Several small trackpad movements add up to a step.
 * **Pan along the frequency**: slides the view sideways by a tenth of its width a notch.
-* **Scroll the waterfall back in time**: pauses the waterfall and scrolls through its rows (resume with the Paused button in the waterfall corner, or the pause key if you bound one).
+* **Scroll the waterfall back in time**: the default for Shift + wheel over the waterfall. The picture stops and scrolls through minutes of
+  rows in full detail and hours in less, while new rows are still recorded. The time scale then shows the clock time of the rows, the bar at
+  the left edge shows where you are (drag it), and the plain wheel zooms the time. The **Live** button beside the Waterfall button, or
+  scrolling past the newest row, goes back to live. Without a wheel: **Look back** in the Waterfall menu. The memory for it is Settings >
+  Display > Waterfall history (128 MB); with 0 this pauses the waterfall instead and scrolls through the rows on the screen (resume with
+  the Paused button in the waterfall corner, or the pause key if you bound one).
 * **Nothing**.
 
 For example, wheel = zoom the frequency only, Shift + wheel = tune, Ctrl + wheel = pan.

@@ -195,7 +195,7 @@ enum class Wheel : uint8_t {
     ZoomLevel,   // level only (on the waterfall: the time axis, when paused)
     Tune,        // tune up or down by the step
     PanFreq,     // slide the view along the frequency axis
-    ScrollTime,  // waterfall: look back through the rows (pauses the waterfall, the picture then scrolls)
+    ScrollTime,  // waterfall: look back through the rows (the long history; with that off it pauses the waterfall, the picture then scrolls)
     Nothing,
     Tune10,      // tune up or down by ten steps (after Nothing, so the saved numbers of older versions stay)
     Count
@@ -228,8 +228,10 @@ inline const char* wheelName(Wheel w) {
 }
 // The defaults. 5.4 (#917): over the spectrum the plain wheel zooms the frequency only, so the dB range the user set stays; Ctrl zooms both
 // axes and Alt the level only. The waterfall keeps what it always did: both axes (frequency, and the time when paused), Ctrl the frequency
-// only. With Shift held the plots take no wheel (Shift+drag selects a signal), so Shift and Ctrl+Shift are "nothing".
+// only. With Shift held the plots take no wheel (Shift+drag selects a signal), so Shift and Ctrl+Shift are "nothing", but for Shift over
+// the waterfall: it looks back in time.
 inline Wheel wheelDefault(Area area, int combo) {
+    if (area == Area::Waterfall && combo == C_Shift) return Wheel::ScrollTime;
     if (combo == C_Shift || combo == C_CtrlShift) return Wheel::Nothing;
     if (area == Area::Spectrum) return combo == C_Ctrl ? Wheel::ZoomBoth : combo == C_Alt ? Wheel::ZoomLevel : Wheel::ZoomFreq;
     return combo == C_Ctrl ? Wheel::ZoomFreq : Wheel::ZoomBoth;

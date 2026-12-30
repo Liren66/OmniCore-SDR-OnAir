@@ -4042,6 +4042,10 @@ Signal density	信号密度
 Colour behind the spectrum line shows how often each level was there over the last moments: short bursts, hopping signals and a weak signal under a strong one stand out.	频谱线后方的颜色表示最近一段时间内各电平出现的频繁程度：短促突发、跳频信号以及强信号下的弱信号会清楚显现。
 Signal density time (seconds)	信号密度时间（秒）
 How long a single hit stays in the signal density.	单次出现在信号密度中保留的时长。
+Live##wfback	返回实时##wfback
+Look back	回看
+Back to the newest rows	返回最新的行
+Stop the picture and scroll through minutes and hours of the waterfall (Shift and the wheel do the same). New rows are still recorded. The memory for it: Settings > Display > Waterfall history.	停住画面，滚动查看数分钟至数小时的瀑布图（按住 Shift 并滚动滚轮效果相同）。新的行仍会继续记录。所用内存：设置 > 显示 > 瀑布图历史。
 Waterfall history (MB of memory)	瀑布图历史（内存 MB）
 Keeps minutes of waterfall in full detail and hours in less. Shift and the wheel over the waterfall look back through it. 0: off.	以完整细节保留数分钟的瀑布图，以较低细节保留数小时。在瀑布图上按住 Shift 并滚动滚轮可回看。0：关闭。
 Station names on the spectrum	频谱上的台名
