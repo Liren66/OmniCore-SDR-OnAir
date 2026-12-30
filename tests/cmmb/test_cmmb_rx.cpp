@@ -90,6 +90,26 @@ int main(int argc, char** argv) {
         expectGood("QPSK 1/2, 30 dB, cfo 3 kHz", r, 0.9, 0.8);
     }
 
+    // ---- the offset the receiver reports is the one of the signal
+    CASE("QPSK reported cfo") {
+        for (double hz : {0.0, 20.0, -20.0, 150.0, -150.0, 300e3, -300e3}) {
+            SignalConfig sc = kit::makeSignal(Modulation::Qpsk, LdpcRate::Half, RsCode::R224, 20);
+            sc.cfoHz = hz;
+            std::vector<cf32> x((size_t)(0.2 * sc.rate));
+            Signal(sc, testPacketSource(1)).generate(x.data(), x.size());
+            CmmbReceiver rx;
+            rx.configure(sc.rate, 8);
+            rx.setConfig(sc.tx);
+            rx.setDecoderThreads(0);
+            rx.setLossless(true);
+            rx.feed(x.data(), x.size());
+            Telemetry t;
+            rx.telemetry(t, 0);
+            std::printf("   cfo %+.0f Hz: reported %+.2f Hz\n", hz, t.cfoHz);
+            CHECK(std::fabs(t.cfoHz - hz) < 2.0, "offset %+.0f Hz reported as %+.2f Hz", hz, t.cfoHz);
+        }
+    }
+
     // ---- the sample clock of a cheap radio, with a carrier offset
     CASE("QPSK clock") {
         for (double ppm : {50.0, -50.0}) {

@@ -534,6 +534,8 @@ void FrontEnd::reset() {
     state_->reset();
 }
 
+double FrontEnd::carrierOffset() const { return state_ ? state_->cfoHz : 0; }
+
 // The scrambler option of 5.6 that the front end divides out. The receiver sets it whenever the
 // configuration changes; option 0 (the control logical channel) is the default.
 void FrontEnd::setScramblerOption(int option) {

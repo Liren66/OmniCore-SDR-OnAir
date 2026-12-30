@@ -49,6 +49,8 @@ public:
     // carriers in the order of 5.5, descrambled, the pilots in place. `symbols` holds 53 * 3076
     // values, `pilotBits` the 16 bits of the transmission indication information of the slot.
     void process(const cf32* samples, size_t count, std::vector<cf32>& symbols, std::vector<uint8_t>& pilotBits);
+    // The carrier offset of the last slot in Hz, as it was taken out of the signal.
+    double carrierOffset() const;
 private:
     // The resampler, the frequency and timing loops, the channel estimate and the slot buffer.
     std::shared_ptr<struct FrontEndState> state_;

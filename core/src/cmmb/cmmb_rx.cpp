@@ -31,32 +31,6 @@ namespace dect2::cmmb {
 
 namespace {
 
-// The carrier offset from the continuous pilots (5.5.1): they carry the same value in every symbol
-// of the slot, so the phase rotation between two symbols is the rotation of the carrier plus the
-// offset. The front end takes the offset out, so this is what is left of it.
-double slotCarrierOffset(const cf32* carriers) {
-    const Geometry& g = geometry();
-    const std::vector<int>& pos = continuousPilotPositions();
-    double acc = 0;
-    int n = 0;
-    for (size_t k = 0; k < pos.size(); k++) {
-        const int i = pos[k];
-        const cf32 a = carriers[(size_t)i];
-        const cf32 b = carriers[(size_t)g.validCarriers + i];
-        if (std::abs(a) < 1e-6f) continue;
-        // the phase of the carrier of this pilot over the step between two symbols
-        const double f = (double)carrierBin(i) * kCarrierSpacing;
-        const double step = 2.0 * 3.14159265358979323846 * f * (double)g.ofdmStep / kSampleRate8M;
-        double d = std::arg(b / a) - step;
-        while (d > 3.14159265358979323846) d -= 2.0 * 3.14159265358979323846;
-        while (d < -3.14159265358979323846) d += 2.0 * 3.14159265358979323846;
-        acc += d;
-        n++;
-    }
-    if (!n) return 0;
-    return acc / (double)n * kSampleRate8M / (2.0 * 3.14159265358979323846 * (double)g.ofdmStep);
-}
-
 // Modulation error ratio / C/N of the equalised data carriers (decision error vs unit-power
 // constellation of 5.4). The front end already divides data by the channel; pilots are left
 // unequalised, so their spread is channel variation across the band — not noise (see cmmb_chain).
@@ -322,7 +296,7 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                 TxInfo info;
                 const bool haveInfo = slotTxInfo(carriers, info);
                 if (haveInfo) s.slotNumber = info.slotNumber;
-                s.cfoHz = slotCarrierOffset(carriers);
+                s.cfoHz = s.front.carrierOffset();
                 // C/N and MER from equalised data (same decision error). Pilot slotNoiseVariance is
                 // channel spread across the band — the chain refuses it for soft bits for that reason.
                 TxConfig slotCfg = s.cfg;
