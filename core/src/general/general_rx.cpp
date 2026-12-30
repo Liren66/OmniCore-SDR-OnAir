@@ -12,6 +12,7 @@
 #include "dect2/voice/voice_monitor.h"
 #include "dect2/tones/tones_proto.h"
 #include "dect2/general/am_proc.h"
+#include "dect2/general/swbc.h"
 #include "dect2/amss/amss.h"
 #include "dect2/dsp/baseband_filter.h"
 #include "dect2/audio/flac_enc.h"
@@ -350,6 +351,8 @@ struct GeneralReceiver::Impl {
         c.detector = cfg.amAuto ? (cfg.amDet > 0 ? cfg.amDet : -1) : cfg.amDet;
         // a channel wider than 20 kHz is a choice of the user: Auto quality (which stops at 10 kHz of sound) then keeps all of it
         c.bandwidthHz = cfg.amAuto && (cfg.amBw > 0 || cfg.width <= 20000) ? cfg.amBw : (int)std::lround(cfg.width / 2);
+        // a channel narrower than the usual one is a choice too: something beside the station is to be cut off, so Auto stays inside it (#1095)
+        c.maxBandwidthHz = cfg.amAuto && cfg.width < kSwAmWidthHz ? (int)std::lround(cfg.width / 2) : 0;
         c.nr = cfg.amAuto ? cfg.amNr : 0;
         c.nbDb = cfg.nbOn ? (int)std::lround(cfg.nbDb) : (cfg.amAuto ? -1 : 0);
         c.notch = cfg.amAuto ? -1 : 0;

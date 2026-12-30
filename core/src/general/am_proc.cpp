@@ -18,7 +18,13 @@ constexpr int kAnaN = 4096;          // spectrum analysis of the derotated signa
 constexpr int kHil = 255;            // Hilbert filter for the sideband split (flat above about 250 Hz)
 constexpr int kLpTaps = 191;         // audio low-pass bank
 constexpr int kBwMin = 2500, kBwMax = 10000, kBwStep = 500;   // what Auto chooses from
-constexpr int kBwFixMax = 22000, kBwN = (kBwFixMax - kBwMin) / kBwStep + 1;   // a bandwidth that is set may be wider
+constexpr int kBwFixMax = 22000;      // a bandwidth that is set may be wider,
+constexpr int kBwFixMin = 500, kBwFineStep = 100, kBwFine = (kBwMin - kBwFixMin) / kBwFineStep;   // or narrower: finer steps
+constexpr int kBwN = kBwFine + (kBwFixMax - kBwMin) / kBwStep + 1;
+constexpr int kLpSteep = 511;         // and a steep filter after the detector: what lies beside a narrow channel must not be heard (#1095)
+int bwIndex(int bw) { return std::clamp(bw < kBwMin ? (bw - kBwFixMin) / kBwFineStep : kBwFine + (bw - kBwMin) / kBwStep, 0, kBwN - 1); }
+int bwOfIndex(int i) { return i < kBwFine ? kBwFixMin + i * kBwFineStep : kBwMin + (i - kBwFine) * kBwStep; }
+int bwNear(double bw) { const int step = bw < kBwMin ? kBwFineStep : kBwStep; return std::clamp((int)std::lround(bw / step) * step, kBwFixMin, kBwFixMax); }
 constexpr int kNrN = 1024, kNrHop = 512;   // 50% overlap with sqrt-Hann windows (75% did not help once the gains are smoothed, and cost tone SINAD)
 constexpr int kNrSub = 12 * 512 / kNrHop;  // frames per minimum-statistics sub-window (the same 128 ms)
 constexpr int kMaxNotch = 6;
@@ -67,9 +73,18 @@ struct Fir {
         pos = (pos + n - 1) % n;
         hist[(size_t)pos] = hist[(size_t)(pos + n)] = x;
         const float* w = &hist[(size_t)pos];
-        float a = 0;
-        for (int k = 0; k < n; k++) a += h[(size_t)k] * w[k];
+        float s[8] = {};   // eight sums side by side: the compiler can use the vector unit
+        const float* t = h.data();
+        int k = 0;
+        for (; k + 8 <= n; k += 8) for (int j = 0; j < 8; j++) s[j] += t[k + j] * w[k + j];
+        float a = (s[0] + s[1]) + (s[2] + s[3]) + (s[4] + s[5]) + (s[6] + s[7]);
+        for (; k < n; k++) a += t[k] * w[k];
         return a;
+    }
+    void takeHistory(const Fir& o) {   // the newest samples of another filter, which may have another length
+        const size_t m = std::min(h.size(), o.h.size()), n = h.size();
+        for (size_t k = 0; k < m; k++) hist[k] = hist[k + n] = o.hist[(size_t)o.pos + k];
+        pos = 0;
     }
     void clear() { std::fill(hist.begin(), hist.end(), 0.f); pos = 0; }
 };
@@ -135,7 +150,7 @@ struct AmProcessor::Impl {
     int det = 0, side = 0;                // side: 0 both, 1 upper, 2 lower
     int sideWant = 0, sideCount = 0;
     // audio low-pass bank, crossfaded
-    std::vector<std::vector<float>> lpBank;
+    std::vector<std::vector<float>> lpBank, envBank;   // after the detector, and the channel filter before the envelope detector (its delay is fixed)
     Fir lpA, lpB;
     int lpCur = -1, lpNext = -1, fadeLeft = 0;
     int bwWant = 4500;
@@ -178,7 +193,11 @@ struct AmProcessor::Impl {
         hil.assign(kHil, 0.f);
         for (int k = 0; k < kHil; k++) { const int n = k - kHil / 2; if (n % 2) hil[(size_t)k] = (float)(2.0 / (kPi * n) * blackman(k, kHil)); }
         lpBank.clear();
-        for (int i = 0; i < kBwN; i++) lpBank.push_back(lowpassTaps(kBwMin + i * kBwStep, fs, kLpTaps));
+        envBank.clear();
+        for (int i = 0; i < kBwN; i++) {
+            envBank.push_back(lowpassTaps(bwOfIndex(i), fs, kLpTaps));
+            lpBank.push_back(i < kBwFine ? lowpassTaps(bwOfIndex(i), fs, kLpSteep) : envBank.back());
+        }
         nrWin.resize(kNrN);
         for (int k = 0; k < kNrN; k++) nrWin[(size_t)k] = (float)std::sqrt(0.5 - 0.5 * std::cos(2 * kPi * (k + 0.5) / kNrN));
         reset();
@@ -350,6 +369,7 @@ struct AmProcessor::Impl {
         if (side == 2) bw = std::min(bw, sL - 100);
         bw = std::max<double>(kBwMin, std::min<double>(kBwMax, bw + 300));
         bwWant = (int)(std::lround(bw / kBwStep) * kBwStep);
+        if (cfg.maxBandwidthHz > 0) bwWant = std::min(bwWant, bwNear(cfg.maxBandwidthHz));
         // SNR of the programme band
         double sig = 0, noi = 0;
         for (int k = kOf(300); k <= kOf(bwWant); k++) { sig += std::max(0.0, pU[(size_t)k] + pL[(size_t)k] - 2 * floorP); noi += 2 * floorP; }
@@ -473,9 +493,9 @@ struct AmProcessor::Impl {
     }
 
     float lpRun(float x) {
-        if (lpCur < 0) { lpCur = (bwWant - kBwMin) / kBwStep; lpA.set(lpBank[(size_t)lpCur]); }
-        const int want = std::max(0, std::min(kBwN - 1, (bwWant - kBwMin) / kBwStep));
-        if (fadeLeft == 0 && want != lpCur) { lpNext = want; lpB.set(lpBank[(size_t)want]); lpB.hist = lpA.hist; lpB.pos = lpA.pos; fadeLeft = 2048; }
+        if (lpCur < 0) { lpCur = bwIndex(bwWant); lpA.set(lpBank[(size_t)lpCur]); }
+        const int want = bwIndex(bwWant);
+        if (fadeLeft == 0 && want != lpCur) { lpNext = want; lpB.set(lpBank[(size_t)want]); lpB.takeHistory(lpA); fadeLeft = 2048; }
         const float a = lpA.run(x);
         if (fadeLeft > 0) {
             const float b = lpB.run(x);
@@ -536,8 +556,8 @@ struct AmProcessor::Impl {
             const int d = useSync ? (cfg.detector > 0 ? cfg.detector : (side == 0 ? 1 : side == 1 ? 2 : 3)) : 0;
             if (d != det) { prevDet = det; det = d; detFade = (int)(0.02 * fs); }
             // the envelope through the channel filter (both paths delayed alike: the filter's centre is near the Hilbert filter's)
-            const int ei = std::max(0, std::min(kBwN - 1, (bwWant - kBwMin) / kBwStep));
-            if (ei != envIdx) { envIdx = ei; envR.set(lpBank[(size_t)ei]); envI.set(lpBank[(size_t)ei]); }
+            const int ei = bwIndex(bwWant);
+            if (ei != envIdx) { envIdx = ei; envR.set(envBank[(size_t)ei]); envI.set(envBank[(size_t)ei]); }
             const float fr_ = envR.run(z.real()), fi_ = envI.run(z.imag());
             auto detOut = [&](int dd) -> double {
                 if (dd == 0) return std::sqrt((double)fr_ * fr_ + (double)fi_ * fi_);
@@ -554,9 +574,10 @@ struct AmProcessor::Impl {
             aud.push_back((float)y);
         }
         // audio: low-pass (the bandwidth), notches, hum
-        const int bwFix = cfg.bandwidthHz > 0 ? std::clamp(cfg.bandwidthHz, kBwMin, kBwFixMax) : 0;
+        const int bwFix = cfg.bandwidthHz > 0 ? bwNear(cfg.bandwidthHz) : 0;
         if (bwFix) bwWant = bwFix;
         else if (!cfg.autoQuality) bwWant = 4500;
+        if (cfg.maxBandwidthHz > 0) bwWant = std::min(bwWant, bwNear(cfg.maxBandwidthHz));   // at once, not at the next analysis
         for (auto& v : aud) {
             double y = lpRun(v);
             for (int k = 0; k < nNotch; k++) y = notch[k].run(y);
