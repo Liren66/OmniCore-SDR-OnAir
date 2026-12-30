@@ -477,5 +477,119 @@ inline void dot2(const float* h, const float* a0, const float* a1, int n, float*
 #endif
 }
 
+// Eight symbols of the matched filtered input (two samples per symbol): out[0], out[1] = the 8-tap interpolation of xr, xi at t + k step (k < 8), out[2],
+// out[3] = the same one sample earlier. bank: `phases` (a power of two) rows of 8 taps; tap 3 of row 0 is the sample at the instant itself. Every variant adds
+// in the same order without a fused step, so they give the same bits.
+struct InterpBlock { float v[4][8]; };
+inline void interpAt(double t, double step, int phases, long* at, int* row) {
+    int shift = 0;
+    while ((1 << shift) < phases) shift++;
+    for (int k = 0; k < 8; k++) {
+        const long q = (long)((t + k * step) * phases + 0.5);
+        row[k] = (int)(q & (phases - 1)) * 8;
+        at[k] = (q >> shift) - 3;
+    }
+}
+inline void interp8Scalar(const float* bank, int phases, const float* xr, const float* xi, double t, double step, InterpBlock& out) {
+    long at[8];
+    int row[8];
+    interpAt(t, step, phases, at, row);
+    for (int k = 0; k < 8; k++) {
+        const float* h = bank + row[k];
+        const float* a[4] = {xr + at[k], xi + at[k], xr + at[k] - 1, xi + at[k] - 1};
+        for (int c = 0; c < 4; c++) {
+            float m[8];
+            for (int i = 0; i < 8; i++) m[i] = h[i] * a[c][i];
+            out.v[c][k] = ((m[0] + m[1]) + (m[2] + m[3])) + ((m[4] + m[5]) + (m[6] + m[7]));
+        }
+    }
+}
+#if defined(DVBS_AVX2_DOT)
+__attribute__((target("avx2"))) inline void interp8Avx2(const float* bank, int phases, const float* xr, const float* xi, double t, double step, InterpBlock& out) {
+    long at[8];
+    int row[8];
+    interpAt(t, step, phases, at, row);
+    for (int g = 0; g < 8; g += 4) {
+        __m128 y[4];
+        for (int k = 0; k < 4; k++) {
+            const __m256 h = _mm256_loadu_ps(bank + row[g + k]);
+            const float* r = xr + at[g + k];
+            const float* i = xi + at[g + k];
+            const __m256 a = _mm256_hadd_ps(_mm256_mul_ps(h, _mm256_loadu_ps(r)), _mm256_mul_ps(h, _mm256_loadu_ps(i)));
+            const __m256 b = _mm256_hadd_ps(_mm256_mul_ps(h, _mm256_loadu_ps(r - 1)), _mm256_mul_ps(h, _mm256_loadu_ps(i - 1)));
+            const __m256 s = _mm256_hadd_ps(a, b);
+            y[k] = _mm_add_ps(_mm256_castps256_ps128(s), _mm256_extractf128_ps(s, 1));
+        }
+        _MM_TRANSPOSE4_PS(y[0], y[1], y[2], y[3]);
+        for (int c = 0; c < 4; c++) _mm_storeu_ps(out.v[c] + g, y[c]);
+    }
+}
+#endif
+inline void interp8(const float* bank, int phases, const float* xr, const float* xi, double t, double step, InterpBlock& out) {
+#if defined(DVBS_NEON) && defined(__aarch64__)
+    long at[8];
+    int row[8];
+    interpAt(t, step, phases, at, row);
+    for (int g = 0; g < 8; g += 4) {
+        float32x4_t y[4];
+        for (int k = 0; k < 4; k++) {
+            const float32x4_t ha = vld1q_f32(bank + row[g + k]), hb = vld1q_f32(bank + row[g + k] + 4);
+            const float* r = xr + at[g + k];
+            const float* i = xi + at[g + k];
+            const float32x4_t a = vpaddq_f32(vmulq_f32(ha, vld1q_f32(r)), vmulq_f32(hb, vld1q_f32(r + 4)));
+            const float32x4_t b = vpaddq_f32(vmulq_f32(ha, vld1q_f32(i)), vmulq_f32(hb, vld1q_f32(i + 4)));
+            const float32x4_t c = vpaddq_f32(vmulq_f32(ha, vld1q_f32(r - 1)), vmulq_f32(hb, vld1q_f32(r + 3)));
+            const float32x4_t d = vpaddq_f32(vmulq_f32(ha, vld1q_f32(i - 1)), vmulq_f32(hb, vld1q_f32(i + 3)));
+            y[k] = vpaddq_f32(vpaddq_f32(a, b), vpaddq_f32(c, d));
+        }
+        const float32x4x2_t p = vtrnq_f32(y[0], y[1]), q = vtrnq_f32(y[2], y[3]);
+        vst1q_f32(out.v[0] + g, vcombine_f32(vget_low_f32(p.val[0]), vget_low_f32(q.val[0])));
+        vst1q_f32(out.v[1] + g, vcombine_f32(vget_low_f32(p.val[1]), vget_low_f32(q.val[1])));
+        vst1q_f32(out.v[2] + g, vcombine_f32(vget_high_f32(p.val[0]), vget_high_f32(q.val[0])));
+        vst1q_f32(out.v[3] + g, vcombine_f32(vget_high_f32(p.val[1]), vget_high_f32(q.val[1])));
+    }
+#else
+    interp8Scalar(bank, phases, xr, xi, t, step, out);
+#endif
+}
+
+// The timing error of the eight symbols in y (Gardner, each clamped to +-2) and their power, summed; the symbols times `gain` go to sy as re, im pairs.
+// prevRe, prevIm: the symbol before the first. Both variants give the same bits.
+struct GardnerSum { float err, power, first; };
+inline GardnerSum gardner8(const InterpBlock& y, float prevRe, float prevIm, float invPow, float gain, float* sy) {
+#if defined(DVBS_NEON) && defined(__aarch64__)
+    const float32x4_t ip = vdupq_n_f32(invPow), g = vdupq_n_f32(gain), top = vdupq_n_f32(2.f), low = vdupq_n_f32(-2.f);
+    float32x4_t pr = vdupq_n_f32(prevRe), pi = vdupq_n_f32(prevIm), e[2], w[2];
+    for (int k = 0; k < 2; k++) {
+        const float32x4_t r = vld1q_f32(y.v[0] + 4 * k), i = vld1q_f32(y.v[1] + 4 * k);
+        const float32x4_t dr = vsubq_f32(r, vextq_f32(pr, r, 3)), di = vsubq_f32(i, vextq_f32(pi, i, 3));
+        const float32x4_t a = vmulq_f32(vld1q_f32(y.v[2] + 4 * k), dr), b = vmulq_f32(vld1q_f32(y.v[3] + 4 * k), di);
+        const float32x4_t v = vmulq_f32(vaddq_f32(a, b), ip);
+        const float32x4_t c = vbslq_f32(vcltq_f32(v, top), v, top);
+        e[k] = vbslq_f32(vcgtq_f32(c, low), c, low);
+        const float32x4_t rr = vmulq_f32(r, r), ii = vmulq_f32(i, i);
+        w[k] = vaddq_f32(rr, ii);
+        vst2q_f32(sy + 8 * k, (float32x4x2_t{{vmulq_f32(r, g), vmulq_f32(i, g)}}));
+        pr = r; pi = i;
+    }
+    return {vaddvq_f32(vaddq_f32(e[0], e[1])), vaddvq_f32(vaddq_f32(w[0], w[1])), vgetq_lane_f32(e[0], 0)};
+#else
+    float e[8], w[8];
+    for (int k = 0; k < 8; k++) {
+        const float dr = y.v[0][k] - (k ? y.v[0][k - 1] : prevRe), di = y.v[1][k] - (k ? y.v[1][k - 1] : prevIm);
+        const float a = y.v[2][k] * dr, b = y.v[3][k] * di;
+        const float v = (a + b) * invPow;
+        const float c = v < 2.f ? v : 2.f;
+        e[k] = c > -2.f ? c : -2.f;
+        const float rr = y.v[0][k] * y.v[0][k], ii = y.v[1][k] * y.v[1][k];
+        w[k] = rr + ii;
+        sy[2 * k] = y.v[0][k] * gain;
+        sy[2 * k + 1] = y.v[1][k] * gain;
+    }
+    auto sum = [](const float* v) { return ((v[0] + v[4]) + (v[1] + v[5])) + ((v[2] + v[6]) + (v[3] + v[7])); };
+    return {sum(e), sum(w), e[0]};
+#endif
+}
+
 } // namespace dvbs
 } // namespace dect2

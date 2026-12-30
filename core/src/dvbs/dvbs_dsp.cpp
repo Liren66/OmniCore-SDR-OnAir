@@ -269,7 +269,27 @@ void PolyResampler::design(double r) {
     }
 }
 
+void PolyResampler::designMatched(double r) {
+    matchedRatio_ = r;
+    const double perSample = 0.5 / r;    // symbols per input sample
+    const int n = taps_;
+    bank_.assign((size_t)phases_ * n, 0.f);
+    for (int p = 0; p < phases_; p++)
+        for (int i = 0; i < n; i++) bank_[(size_t)p * n + i] = (float)(perSample * rrcAt(perSample * ((double)p / phases_ + (n / 2 - 1 - i)), alpha_));
+}
+
+void PolyResampler::configureMatched(double ratio, double rollOff, int halfSpanSymbols, int phases) {
+    matched_ = true;
+    alpha_ = rollOff;
+    phases_ = phases;
+    ratio_ = ratio;
+    taps_ = matchedTaps(ratio, halfSpanSymbols);
+    designMatched(ratio);
+    reset();
+}
+
 void PolyResampler::configure(double ratio, int phases) {
+    matched_ = false;
     phases_ = phases;
     ratio_ = ratio;
     design(ratio);
@@ -449,19 +469,65 @@ void PolyResampler::process(const SplitBuf& in, size_t n, SplitBuf& out) {
 }
 
 // ============================================================================ matched filter and timing loop
+// Interpolator for matched filtered symbols at two samples per symbol: the least mean square error for a raised cosine spectrum, whose
+// autocorrelation is the raised cosine pulse. With 8 taps the error is 54 dB below the signal or less at every roll-off up to 0.35.
+static std::vector<float> matchedInterpolator(double alpha, int phases) {
+    constexpr int n = 8;
+    auto rc = [alpha](double t) {
+        const double q = 2.0 * alpha * t, d = 1.0 - q * q;
+        return dsp::sinc(t) * (std::fabs(d) < 1e-9 ? dect2::math::kPi / 4 : std::cos(dect2::math::kPi * alpha * t) / d);
+    };
+    double l[n][n] = {};                 // Cholesky factor
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j <= i; j++) {
+            double v = rc(0.5 * (i - j)) + (i == j ? 1e-6 : 0.0);
+            for (int k = 0; k < j; k++) v -= l[i][k] * l[j][k];
+            l[i][j] = i == j ? std::sqrt(v) : v / l[j][j];
+        }
+    std::vector<float> bank((size_t)phases * n);
+    for (int p = 0; p < phases; p++) {
+        double y[n];
+        for (int i = 0; i < n; i++) {
+            y[i] = rc(0.5 * ((double)p / phases + (n / 2 - 1 - i)));
+            for (int k = 0; k < i; k++) y[i] -= l[i][k] * y[k];
+            y[i] /= l[i][i];
+        }
+        for (int i = n - 1; i >= 0; i--) {
+            for (int k = i + 1; k < n; k++) y[i] -= l[k][i] * y[k];
+            y[i] /= l[i][i];
+            bank[(size_t)p * n + i] = (float)y[i];
+        }
+    }
+    return bank;
+}
+
 void SymbolTimer::design(double alpha) {
     alpha_ = alpha;
+    kd_ = std::max(3.1 * alpha, 0.15);
+    if (matched_) {
+        m_ = 4;
+        bank_ = matchedInterpolator(alpha, phases_);
+        setLoop(bnt_, zeta_, decimate_);
+        return;
+    }
     m_ = 2 * hs_;
     const int taps = 2 * m_;
     bank_.assign((size_t)phases_ * taps, 0.f);
     for (int p = 0; p < phases_; p++)
         for (int i = 0; i < taps; i++) bank_[(size_t)p * taps + i] = (float)(0.5 * rrcAt(0.5 * ((double)p / phases_ + (m_ - 1 - i)), alpha));
-    kd_ = std::max(3.1 * alpha, 0.15);
     setLoop(bnt_, zeta_, decimate_);
 }
 
 void SymbolTimer::configure(double rollOff, int halfSpanSymbols, int phases) {
+    matched_ = false;
     hs_ = halfSpanSymbols;
+    phases_ = phases;
+    design(rollOff);
+    reset();
+}
+
+void SymbolTimer::configureMatched(double rollOff, int phases) {
+    matched_ = true;
     phases_ = phases;
     design(rollOff);
     reset();
@@ -485,7 +551,7 @@ void SymbolTimer::reset() {
     count_ = 0;
 }
 
-DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<cf32>& out, Dot dot, Dot2 dot2fn) {
+DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<cf32>& out, Dot dot, Dot2 dot2fn, Interp interp) {
     buf_.re.insert(buf_.re.end(), in.re.begin(), in.re.end());
     buf_.im.insert(buf_.im.end(), in.im.begin(), in.im.end());
     in.clear();
@@ -510,41 +576,46 @@ DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<c
     uint64_t count = count_;
     (void)dot2fn;
     const bool blocks = blockLoop_ && bnt_ <= 0.005;
+    // Matched filtered input: one correction for two blocks, for four once the loop is at its narrowest. The short filters take less time than the way from
+    // an error to the next instants, and 16 or 32 symbols are still far below the time constant of the loop.
+    const int run = !matched_ ? 1 : bnt_ <= 0.002 ? 4 : 2, held = run * kLoopBlock;
     while (t < lim) {
-        if (blocks && havePrev && count >= 64 && (count & (kLoopBlock - 1)) == 0) {
+        if (blocks && havePrev && count >= 64 && (count & (uint64_t)(held - 1)) == 0) {
             const double step = 2.0 * (1.0 - corrPrev);
-            if (!(t + (kLoopBlock - 1) * step < lim)) break;   // the rest waits for the next call: how the input is cut into calls changes nothing
-            float y[kLoopBlock][4];
-            for (int k = 0; k < kLoopBlock; k++) {
-                const double tk = t + k * step;
-                const long i0 = (long)tk;
-                int p = (int)((tk - (double)i0) * phases_ + 0.5);
-                long ii = i0;
-                if (p >= phases_) { p = 0; ii++; }
-                const long s0 = ii - m_ + 1;
-                dot(&bank_[(size_t)p * taps], xr + s0, xi + s0, xr + s0 - 1, xi + s0 - 1, taps, y[k]);
+            if (!(t + (held - 1) * step < lim)) break;   // the rest waits for the next call: how the input is cut into calls changes nothing
+            float sumE = 0;
+            for (int b = 0; b < run; b++) {
+                InterpBlock y;
+                if (matched_) {
+                    interp(bank_.data(), phases_, xr, xi, t, step, y);
+                } else {
+                    for (int k = 0; k < kLoopBlock; k++) {
+                        const double tk = t + k * step;
+                        const long i0 = (long)tk;
+                        int p = (int)((tk - (double)i0) * phases_ + 0.5);
+                        long ii = i0;
+                        if (p >= phases_) { p = 0; ii++; }
+                        const long s0 = ii - m_ + 1;
+                        float dv[4];
+                        dot(&bank_[(size_t)p * taps], xr + s0, xi + s0, xr + s0 - 1, xi + s0 - 1, taps, dv);
+                        for (int c = 0; c < 4; c++) y.v[c][k] = dv[c];
+                    }
+                }
+                t += kLoopBlock * step;
+                float sy[2 * kLoopBlock];
+                const GardnerSum g = gardner8(y, prevRe, prevIm, invPow, gain, sy);
+                std::memcpy(static_cast<void*>(o + made), sy, sizeof sy);
+                sumE += g.err;
+                power += (g.power - kLoopBlock * power) * (1.f / 4096.f);
+                if ((count & 63) == 0) { invPow = 1.f / std::max(power, 1e-12f); gain = std::sqrt(invPow); }
+                if ((count & 15) == 0) errMs += (g.first * g.first - errMs) * 0.032f;
+                prevRe = y.v[0][kLoopBlock - 1]; prevIm = y.v[1][kLoopBlock - 1];
+                made += kLoopBlock; count += kLoopBlock;
             }
-            t += kLoopBlock * step;
-            float pw[4] = {0, 0, 0, 0}, es[4] = {0, 0, 0, 0}, e0 = 0;
-            for (int k = 0; k < kLoopBlock; k++) {
-                const float pr = k ? y[k - 1][0] : prevRe, pi = k ? y[k - 1][1] : prevIm;
-                float e = (y[k][2] * (y[k][0] - pr) + y[k][3] * (y[k][1] - pi)) * invPow;
-                e = std::max(-2.f, std::min(2.f, e));
-                if (k == 0) e0 = e;
-                es[k & 3] += e;
-                pw[k & 3] += y[k][0] * y[k][0] + y[k][1] * y[k][1];
-                o[made + (size_t)k] = cf32(y[k][0] * gain, y[k][1] * gain);
-            }
-            const float sumE = (es[0] + es[1]) + (es[2] + es[3]);
-            power += ((pw[0] + pw[1]) + (pw[2] + pw[3]) - kLoopBlock * power) * (1.f / 4096.f);
-            if ((count & 63) == 0) { invPow = 1.f / std::max(power, 1e-12f); gain = std::sqrt(invPow); }
-            if ((count & 15) == 0) errMs += (e0 * e0 - errMs) * 0.032f;
             integ += ki_ * sumE;
-            corrPrev = kp_ * (sumE * (1.f / kLoopBlock)) + integ;   // applied to eight symbols: each error moves the instants as far as in the loop below
+            corrPrev = kp_ * (sumE / (float)held) + integ;   // applied to all of them: each error moves the instants as far as in the loop below
             if (!(std::fabs(corrPrev) < 0.5)) { corrPrev = 0; integ = 0; }
             corrPipe = corrPrev;
-            prevRe = y[kLoopBlock - 1][0]; prevIm = y[kLoopBlock - 1][1];
-            made += kLoopBlock; count += kLoopBlock;
             continue;
         }
         const long i0 = (long)t;
@@ -595,14 +666,14 @@ DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<c
 #if defined(DVBS_AVX2_DOT)
 // Keep the timing filter and feedback rounding: fusing these operations can prevent VL-SNR acquisition.
 DVBS_AVX2_NOFMA_ATTR void SymbolTimer::processAvx2(SplitBuf& in, std::vector<cf32>& out) {
-    processBody(in, out, dot4Avx2, dot2NoFmaAvx2);
+    processBody(in, out, dot4Avx2, dot2NoFmaAvx2, interp8Avx2);
 }
 DVBS_AVX512_NOFMA_ATTR void SymbolTimer::processAvx512(SplitBuf& in, std::vector<cf32>& out) {
-    processBody(in, out, dot4Avx512, dot2NoFmaAvx512);
+    processBody(in, out, dot4Avx512, dot2NoFmaAvx512, interp8Avx2);
 }
 __attribute__((target("avx512f,avx512vl,fma"))) void SymbolTimer::processAvx512Fma(SplitBuf& in, std::vector<cf32>& out) {
-    if (!(decimate_ && bnt_ <= 0.002)) {
-        processBody(in, out, dot4FmaAvx512, dot2NoFmaAvx512);
+    if (matched_ || !(decimate_ && bnt_ <= 0.002)) {
+        processBody(in, out, dot4FmaAvx512, dot2NoFmaAvx512, interp8Avx2);
         return;
     }
     buf_.re.insert(buf_.re.end(), in.re.begin(), in.re.end());
@@ -709,7 +780,7 @@ void SymbolTimer::process(SplitBuf& in, std::vector<cf32>& out) {
     if (dvbsCpuHasAvx512f()) return decimate_ ? processAvx512Fma(in, out) : processAvx512(in, out);
     if (cpuHasAvx2()) return processAvx2(in, out);
 #endif
-    processBody(in, out, dot4, dot2);
+    processBody(in, out, dot4, dot2, interp8);
 }
 
 // ---------- CmaEqualizer ----------
