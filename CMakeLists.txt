@@ -3636,6 +3636,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_memory_bank tests/channels/test_memory_bank.cpp)   # the memory bank: model, JSON / CSV, damaged files, atomic save, recall order
   target_link_libraries(test_memory_bank PRIVATE dect2core)
   add_test(NAME memory_bank COMMAND test_memory_bank)
+  add_executable(test_group_path tests/channels/test_group_path.cpp)   # sub-groups of the memory bank: the paths, the tree, group scan, rename / delete / undo, every file format
+  target_link_libraries(test_group_path PRIVATE dect2core)
+  add_test(NAME group_path COMMAND test_group_path)
   add_executable(test_bookmarks_quick tests/channels/test_bookmarks_quick.cpp)   # the star and the bookmarks list: quick-store name, toggle, group filter (app/memory/bookmarks_logic.h)
   target_link_libraries(test_bookmarks_quick PRIVATE dect2core)
   add_test(NAME bookmarks_quick COMMAND test_bookmarks_quick)

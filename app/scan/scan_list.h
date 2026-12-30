@@ -28,6 +28,7 @@ struct Entry {
     double dwellSec = 2;       // how long it listens for activity
     bool lockout = false;      // skipped
     bool priority = false;     // checked every Machine::prioritySec seconds
+    unsigned long long memory = 0;   // the memory (its id) whose saved settings are applied here, 0: only the mode and the frequency
 };
 
 struct Band { double startMhz = 118, stopMhz = 137, stepKhz = 25; std::string mode = "airband"; double dwellSec = 2; };

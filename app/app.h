@@ -1334,7 +1334,7 @@ void secondModeTabs(App& a);                 // in mainTabs(): the tab "Second: 
 void secondModeControl(App& a, bool vertical);   // the tuner panel: the button and its pop-up (pick a mode and its frequency)
 std::string scanModeKey(const ModeDef& m);         // scanner_ui.cpp: the mode key the scan list and the memories store (the protocol id, the mode's id, or dvb / atsc / ... / fm)
 int scanModeIndex(const std::string& key);         // its index in kModes, -1 when this build has no such mode
-struct ScanSeed { double mhz = 0; std::string mode, name; double dwellSec = 2; bool priority = false, lockout = false; };
+struct ScanSeed { double mhz = 0; std::string mode, name; double dwellSec = 2; bool priority = false, lockout = false; uint64_t memory = 0; };   // memory: its id, when its saved settings go with it
 void scannerLoadList(App& a, const std::vector<ScanSeed>& list);   // scanner_ui.cpp: scans this list and shows the Memories tab of the Scan view
 std::vector<ScanSeed> memoryScanSeeds();          // memory_ui.cpp: the memories marked for the memory scan
 // the scanner machine (scanner_ui.cpp): the Scanner view was removed in 4.9, these stay for the Sweep and classic paths

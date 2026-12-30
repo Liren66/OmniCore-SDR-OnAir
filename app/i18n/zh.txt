@@ -17058,3 +17058,10 @@ Affected stretch	受影响路段
 %d of %d messages on the map	地图上显示 %d / %d 条消息
 Your location table has no coordinates, so there is no map.	您的位置表没有坐标，因此无法显示地图。
 received %d min ago	%d 分钟前收到
+Parent/Child	上级/下级
+Sub-groups	子分组
+A "/" puts a group inside another: Public Safety/City/Fire. With a blank beside it (Fire / EMS) the "/" is part of the name.	“/”把一个分组放进另一个分组：Public Safety/City/Fire。旁边有空格时（Fire / EMS），“/”是名称的一部分。
+Click to fold or open this group, Shift and a click for every group. The right click scans, renames or deletes it. Drag a memory or a group onto it to move it there.	单击可折叠或展开此分组，按住 Shift 单击则作用于所有分组。右键单击可扫描、重命名或删除它。将存储或分组拖到其上即可移入。
+Scan group (%d)	扫描分组 (%d)
+Rename group...	重命名分组...
+Delete group (%d memories)	删除分组（%d 个存储）

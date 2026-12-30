@@ -4523,3 +4523,10 @@ Affected stretch
 %d of %d messages on the map
 Your location table has no coordinates, so there is no map.
 received %d min ago
+Parent/Child
+Sub-groups
+A "/" puts a group inside another: Public Safety/City/Fire. With a blank beside it (Fire / EMS) the "/" is part of the name.
+Click to fold or open this group, Shift and a click for every group. The right click scans, renames or deletes it. Drag a memory or a group onto it to move it there.
+Scan group (%d)
+Rename group...
+Delete group (%d memories)

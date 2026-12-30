@@ -7,6 +7,7 @@
 #include "dect2/common/incognito.h"
 #include "../ui/typography.h"
 #include "memory_ui.h"
+#include "dect2/channels/group_path.h"
 #include "../ui/ui_common.h"
 #include "dect2/channels/memory_formats.h"
 #include "dect2/common/u8file.h"
@@ -32,7 +33,7 @@ struct S {
     int rule = 1;                       // MergeRule order below; default: keep what the bank has
     int exportFmt = 0;
     int builtinSel = 0, regionSel = 0;
-    char renameTo[64] = "";
+    char renameTo[256] = "";
     std::string renaming;
     std::string msg;
     bool msgBad = false;
@@ -87,6 +88,14 @@ const char* ruleName(int i) {
 
 namespace memui {
 
+const dect2::ListSet& memoryLists() { ensure(); return s.lists; }
+void memoryListsPut(const dect2::ListSet& l) { ensure(); s.lists = l; saveLists(); }
+bool memoryListRename(MemoryBank& b, const std::string& from, const std::string& to) {
+    ensure();
+    if (!s.lists.rename(b, from, to)) return false;
+    saveLists();
+    return true;
+}
 bool memoryListEnabled(const std::string& group) { ensure(); return s.lists.enabled(group); }
 
 // the import button: asks for a file and opens the preview
@@ -194,7 +203,11 @@ void listsSection(MemoryBank& b) {
     for (size_t i = 0; i < L.size(); i++) {
         ImGui::PushID((int)i);
         bool on = L[i].enabled;
-        if (ImGui::Checkbox("##on", &on)) { s.lists.setEnabled(L[i].name, on); saveLists(); }
+        if (ImGui::Checkbox("##on", &on)) {   // a parent switches the groups below it too
+            const std::string g = L[i].name;
+            for (const auto& l : L) if (dect2::grouppath::isUnder(l.name, g)) s.lists.setEnabled(l.name, on);
+            saveLists();
+        }
         ImGui::SameLine();
         if (s.renaming == L[i].name) {
             ImGui::SetNextItemWidth(180 * gUi);
@@ -205,7 +218,7 @@ void listsSection(MemoryBank& b) {
             }
         } else {
             int n = 0, st = 0;
-            for (const Memory& m : b.all()) if (m.group == L[i].name) { n++; st += m.favourite; }
+            for (const Memory& m : b.all()) if (dect2::grouppath::isUnder(m.group, L[i].name)) { n++; st += m.favourite; }
             ImGui::Text("%s  (%d)%s", L[i].name.c_str(), n, st ? ("  *" + std::to_string(st)).c_str() : "");
         }
         ImGui::SameLine();
