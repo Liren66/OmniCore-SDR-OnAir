@@ -889,7 +889,7 @@ constexpr double kLikelyFrom = 0.60;     // and a runner-up under half as likely
 constexpr double kR0 = -3.42, kR1 = 3.23, kR3 = 7.64, kRulesAtMost = 0.75;
 constexpr double kRNoClock = 1.0;         // a mode with a symbol clock, a strong signal without one: width and envelope alone (noise of some width has them too) hardly name it
 constexpr double kClockShows = 15;        // dB: from here on a clock that is there is found
-static void judge(Result& R, double b0, double b1, double b3, double near, double tiedFrom);
+static void judge(Result& R, double b0, double b1, double b3, double within, double tiedFrom);
 static void calibrate(Result& R, double good, const std::vector<double>& rules) {
     Result L = R;
     // what only the rules proposed is not the likeness's to weigh: its confidences share a sum of one
@@ -907,7 +907,7 @@ static void calibrate(Result& R, double good, const std::vector<double>& rules) 
     } else if ((R.verdict == VerdictUnknown && !L.cands.empty()) || (L.verdict != VerdictUnknown && L.cands[0].confidence >= R.cands[0].confidence)) R = std::move(L);
     if (R.cands.size() > 6) R.cands.resize(6);
 }
-static void judge(Result& R, double b0, double b1, double b3, double near, double tiedFrom) {
+static void judge(Result& R, double b0, double b1, double b3, double within, double tiedFrom) {
     R.verdict = VerdictUnknown;
     if (R.cands.empty()) return;
     const double s1 = R.cands[0].score, s2 = R.cands.size() > 1 ? R.cands[1].score : 0.0;
@@ -925,8 +925,8 @@ static void judge(Result& R, double b0, double b1, double b3, double near, doubl
     // modes that look the same (LoRa and the networks on it, NXDN48 and dPMR without a sync) tie: each is unlikely, the set of them is not,
     // and the answer is "one of these", not "I do not know"
     double tied = 0;
-    for (const Candidate& c : R.cands) if (c.score >= t.score - near && c.source != 2) tied += c.confidence;
-    if (t.confidence < kUnknownBelow && tied >= tiedFrom && t.score >= 50 && R.cands.size() > 1 && R.cands[1].score >= t.score - near) { R.verdict = VerdictAmbiguous; return; }
+    for (const Candidate& c : R.cands) if (c.score >= t.score - within && c.source != 2) tied += c.confidence;
+    if (t.confidence < kUnknownBelow && tied >= tiedFrom && t.score >= 50 && R.cands.size() > 1 && R.cands[1].score >= t.score - within) { R.verdict = VerdictAmbiguous; return; }
     if (t.confidence < kUnknownBelow) return;
     R.verdict = t.confidence >= kLikelyFrom && p2 < 0.5 * t.confidence ? VerdictLikely : VerdictAmbiguous;
 }

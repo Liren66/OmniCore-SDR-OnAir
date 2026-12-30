@@ -446,8 +446,8 @@ Span partNeighbours(const cf32* x, size_t n, double fs, const std::vector<double
             low = std::min(low, a);
             if (a < rise * low) continue;
             double peak = a;                                        // the hump: up to where the level is back in the valley
-            long far = k;
-            for (long j = k; j != end && sm[(size_t)j] > 2 * low; j += dir) { peak = std::max<double>(peak, sm[(size_t)j]); far = j; }
+            long reach = k;
+            for (long j = k; j != end && sm[(size_t)j] > 2 * low; j += dir) { peak = std::max<double>(peak, sm[(size_t)j]); reach = j; }
             const double level = std::sqrt(low * peak);
             long g0 = k, g1, wide = 0, in = 0;                      // the gap before it, and the widest one within the core
             while (g0 != from && sm[(size_t)g0] > level) g0 -= dir;
@@ -455,15 +455,15 @@ Span partNeighbours(const cf32* x, size_t n, double fs, const std::vector<double
             while (g1 != from && sm[(size_t)g1] <= level) g1 -= dir;
             const long gap = std::labs(g0 - g1);
             for (long j = c0; j <= c1; j++) { in = sm[(size_t)j] <= level ? in + 1 : 0; wide = std::max(wide, in); }
-            const double at = 0.5 * (k + far), half = 0.5 * std::labs(far - k) + 0.1 * std::fabs(at - mid) + 2 * s, m = 2 * mid - at;
+            const double at = 0.5 * (k + reach), half = 0.5 * std::labs(reach - k) + 0.1 * std::fabs(at - mid) + 2 * s, m = 2 * mid - at;
             bool other = false;
             for (long j = std::max(0l, r.lo + (long)(m - half)); j <= std::min(Nf - 1, r.lo + (long)(m + half)); j++) other |= mean(j) * 6 > peak;
-            const Span hump = {r.lo + std::min(k, far), r.lo + std::max(k, far)};
+            const Span hump = {r.lo + std::min(k, reach), r.lo + std::max(k, reach)};
             if (!other && gap > 1.5 * wide && gap >= std::max(3l, (c1 - c0) / 3) && bandsTogether(x, n, fs, (size_t)Nf, {r.lo + c0, r.lo + c1}, hump, gap * fs / Nf) == 0) {
                 (dir < 0 ? out.lo : out.hi) = r.lo + (g0 + g1) / 2;
                 break;
             }
-            k = far; low = sm[(size_t)far];
+            k = reach; low = sm[(size_t)reach];
         }
     }
     return out;
@@ -574,9 +574,9 @@ void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double gr
         for (size_t i = 0; i < p.size() && !again; i++) for (size_t j = 0; j < p.size() && !again; j++) {   // j: the strong one
             if (i == j || p[i].time < 0 || p[j].time < 0 || parted(cuts, p[i], p[j])) continue;
             const Burst &x = bs[(size_t)p[j].time], &y = bs[(size_t)p[i].time];
-            const double far = std::max(p[i].lo - p[j].hi, p[j].lo - p[i].hi), w = std::max((double)(p[j].hi - p[j].lo + 1), grid);
+            const double apart = std::max(p[i].lo - p[j].hi, p[j].lo - p[i].hi), w = std::max((double)(p[j].hi - p[j].lo + 1), grid);
             const double top = *std::max_element(x.a.begin(), x.a.end());
-            if (x.timed && far < 12 * w && top * (x.f.hi - x.f.lo + 1) > 4 * *std::max_element(y.a.begin(), y.a.end()) * (y.f.hi - y.f.lo + 1) && onlyWith(x, y.a) > 4) { p.erase(p.begin() + (long)i); again = true; }
+            if (x.timed && apart < 12 * w && top * (x.f.hi - x.f.lo + 1) > 4 * *std::max_element(y.a.begin(), y.a.end()) * (y.f.hi - y.f.lo + 1) && onlyWith(x, y.a) > 4) { p.erase(p.begin() + (long)i); again = true; }
         }
         for (size_t i = 0; i + 1 < p.size() && !again; i++) {       // a thin weak one at the foot of a wide one: where its skirt meets the floor
             const double wa = p[i].hi - p[i].lo + 1, wb = p[i + 1].hi - p[i + 1].lo + 1, gap = p[i + 1].lo - p[i].hi;
@@ -618,11 +618,11 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
     // width apart, but not two wide ones of the same width with the floor between them: those are two channels
     std::vector<Span> strong;
     for (Span r : strongRuns(v, fl, strongDb)) {
-        const long near = std::max<long>(4, (long)(1500.0 / v.binHz));
+        const long little = std::max<long>(4, (long)(1500.0 / v.binHz));
         bool one = false;
         if (!strong.empty()) {
             Span& p = strong.back();
-            one = r.lo <= p.hi + std::max(near, (p.hi - p.lo) / 8);
+            one = r.lo <= p.hi + std::max(little, (p.hi - p.lo) / 8);
             // the longest stretch at the floor between their middles (the runs have a margin and may overlap)
             long from = 0, len = 0, k0 = -1;
             const long a = (p.lo + p.hi) / 2, b = (r.lo + r.hi) / 2;
@@ -632,7 +632,7 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
             }
             const long wp = from - p.lo, wr = r.hi - (from + len) + 1;
             auto mean = [&](long lo, long hi) { double m = 0; for (long k = lo; k <= hi; k++) m += db[(size_t)k]; return m / std::max(1l, hi - lo + 1); };
-            if (one && len > near && std::min(wp, wr) > 2 * len && (std::min(wp, wr) > 0.7 * std::max(wp, wr) || std::fabs(mean(p.lo + wp / 4, from - 1 - wp / 4) - mean(from + len + wr / 4, r.hi - wr / 4)) < 1)) { one = false; p.hi = from - 1; r.lo = from + len; }
+            if (one && len > little && std::min(wp, wr) > 2 * len && (std::min(wp, wr) > 0.7 * std::max(wp, wr) || std::fabs(mean(p.lo + wp / 4, from - 1 - wp / 4) - mean(from + len + wr / 4, r.hi - wr / 4)) < 1)) { one = false; p.hi = from - 1; r.lo = from + len; }
         }
         if (one) strong.back().hi = std::max(strong.back().hi, r.hi);
         else strong.push_back(r);
