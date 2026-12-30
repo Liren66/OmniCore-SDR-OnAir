@@ -87,6 +87,7 @@ struct RcLinkReceiver::Impl {
     std::vector<LoraChain> chains;                  // Reticulum
     std::unique_ptr<ElrsFront> elrsFront;           // ExpressLRS: all hop channels
     std::vector<double> elrsOffsets;
+    double elrsFrom = 0;                            // stream time at which elrsFront started
     int mask = 0;                                   // the protocols and the radio's centre as rebuild() found them (feed() reads these)
     double centreNow = 0;
     std::map<int, RnodeReassembly> reas;
@@ -218,6 +219,7 @@ struct RcLinkReceiver::Impl {
                 if (std::fabs(off) <= 0.5 * fs - 300e3) elrsOffsets.push_back(off);
             }
             if (!elrsOffsets.empty()) elrsFront = std::make_unique<ElrsFront>(fs, elrsOffsets, 500000, ps);
+            elrsFrom = (double)nIn / fs;
             if (!phrase.empty()) { elrs.known = true; elrs.phrase = true; elrs.uid = elrsUidFromPhrase(phrase); elrs.uid4 = elrs.uid[4]; elrs.uid5 = elrs.uid[5]; }
             else { elrs.phrase = false; }
         }
@@ -426,11 +428,12 @@ struct RcLinkReceiver::Impl {
     void drainElrs() {
         for (const ElrsFront::Found& x : elrsFront->found) {
             const lora::RxFrame& fr = x.frame;
+            const double at = elrsFrom + x.timeSec;
             const Decoded d = elrsParse(fr.payload.data(), fr.payload.size(), elrs);
             if (d.ok) {
-                addFrame(d, centreNow + elrsOffsets[(size_t)x.channel] + fr.cfoHz, (float)fr.snrDb, fr.payload.data(), fr.payload.size(), x.timeSec);
+                addFrame(d, centreNow + elrsOffsets[(size_t)x.channel] + fr.cfoHz, (float)fr.snrDb, fr.payload.data(), fr.payload.size(), at);
                 std::lock_guard<std::mutex> g(m);
-                tel.elrsValid++; elrsRate.count(x.timeSec);
+                tel.elrsValid++; elrsRate.count(at);
             } else { std::lock_guard<std::mutex> g(m); tel.blocksBad++; tel.elrsInvalid++; }
         }
         elrsFront->found.clear();

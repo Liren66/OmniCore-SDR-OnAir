@@ -165,11 +165,11 @@ DECT2_AVX2_DISPATCH(inline void, between8, (const float* a, const float* b, int6
 
 class ElrsFront {
 public:
-    struct Found { int channel; double timeSec; lora::RxFrame frame; };
-    std::vector<Found> found;                 // finished frames, in the order they were found; the owner takes them
+    struct Found { int channel; double timeSec; lora::RxFrame frame; };   // timeSec: its end, seconds of the samples fed since the start
+    std::vector<Found> found;                 // finished frames, those of one segment in the order of their time; the owner takes them
     uint64_t preambles = 0, starts = 0;       // preambles of the demodulators; how often one was started
 
-    ElrsFront(double fs, const std::vector<double>& offsets, double bw, const std::vector<lora::Params>& ps) : offsets_(offsets), ps_(ps) {
+    ElrsFront(double fs, const std::vector<double>& offsets, double bw, const std::vector<lora::Params>& ps) : fs_(fs), offsets_(offsets), ps_(ps) {
         using dect2::math::kPi;
         while (fs / (2.0 * D_) >= 2.0 * bw * (1 - 1e-9)) D_ *= 2;
         out_ = fs / D_; rho_ = out_ / bw;
@@ -247,6 +247,7 @@ public:
         for (const Look& k : looks_) nMax = std::max(nMax, k.N);
         const std::vector<cf32> z((size_t)(M_ + (int)(D_ * (rho_ * 6 * nMax + 128))), cf32(0, 0));
         put(z.data(), z.size());
+        padSec_ += (double)z.size() / fs_;
     }
 
 private:
@@ -257,7 +258,8 @@ private:
         int channel = 0, pol = 0, param = 0;
         int64_t until = 0, have = 0; uint64_t seen = 0;
     };
-    double out_ = 0, rho_ = 0;
+    double fs_ = 0, out_ = 0, rho_ = 0;
+    double padSec_ = 0;                       // the silence flush() has put into the channels' clock
     std::vector<double> offsets_;
     std::vector<lora::Params> ps_;
     int D_ = 1, M_ = 0, O_ = 2, H_ = 0, Mc_ = 0, Ml_ = 0, cnt_ = 0, G_ = 0, lm_ = 0, lc_ = 0, E_ = 0;
@@ -327,12 +329,14 @@ private:
         for (Look& k : looks_)
             while (k.next + 6 * k.N <= cEnd()) { look(k); k.next += k.step; }
         const int64_t end = block_ * (int64_t)cnt_;
+        const size_t had = found.size();
         for (size_t i = 0; i < runs_.size();) {
             Run& r = *runs_[i];
             step(r, end);
             if (!r.dm->busy() && end >= r.until) { free_[(size_t)r.param].push_back(std::move(runs_[i])); runs_.erase(runs_.begin() + (ptrdiff_t)i); }
             else i++;
         }
+        std::stable_sort(found.begin() + (ptrdiff_t)had, found.end(), [](const Found& a, const Found& b) { return a.timeSec < b.timeSec; });
         for (size_t c = 0; c < wide_.size(); c++) {
             Wide& w = wide_[c];
             if (w.to > w.from && std::none_of(runs_.begin(), runs_.end(), [&](const auto& r) { return r->channel == (int)c; })) { w.from = w.to = 0; w.x.clear(); }
@@ -487,7 +491,7 @@ private:
         preambles += r.dm->stats().preambles - r.seen; r.seen = r.dm->stats().preambles;
         for (lora::RxFrame& f : frames_) {
             lastEnd_[last(r.channel, r.pol, r.param)] = (int64_t)f.endSample;
-            found.push_back({r.channel, f.endSample / out_, std::move(f)});
+            found.push_back({r.channel, f.endSample / out_ - padSec_, std::move(f)});
         }
         const int64_t keep = std::min(r.buf.end(), r.dm->oldestNeeded());
         r.buf.trim(keep); r.cs->trimToSample(keep);
