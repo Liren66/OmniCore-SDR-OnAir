@@ -43,6 +43,7 @@ std::atomic<long long> gLastEndMs{-1000000000};
 long long nowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 struct TestStream {
+    unsigned reads = 0;
     IqRing ring{1u << 22};
     std::unique_ptr<IqSource> src;
     bool active = false;
@@ -207,9 +208,13 @@ public:
         note("TXSET_WRITES", std::to_string(++txSetWrites));
     }
     SoapySDR::RangeList getFrequencyRange(const int, const size_t) const override { return {SoapySDR::Range(50e6, 2e9)}; }
-    void setSampleRate(const int dir, const size_t, const double r) override { if (dir == SOAPY_SDR_TX) { note("TXRATE", std::to_string((long long)std::llround(r))); txRate_ = r; return; } rate_ = r; }
+    void setSampleRate(const int dir, const size_t, const double r) override { if (dir == SOAPY_SDR_TX) { note("TXRATE", std::to_string((long long)std::llround(r))); txRate_ = r; return; }
+        rate_ = r;
+        if (getenv("ONAIR_TEST_SHARED_CLOCK")) txRate_ = r;   // one sample clock for both sides, as in many transceiver chips
+    }
+    bool getFullDuplex(const int, const size_t) const override { return getenv("ONAIR_TEST_FULL_DUPLEX") != nullptr; }
     double getSampleRate(const int dir, const size_t) const override { return dir == SOAPY_SDR_TX ? txRate_ : rate_; }
-    SoapySDR::RangeList getSampleRateRange(const int, const size_t) const override { return {SoapySDR::Range(kRate, kRate)}; }
+    SoapySDR::RangeList getSampleRateRange(const int, const size_t) const override { return {getenv("ONAIR_TEST_FULL_DUPLEX") ? SoapySDR::Range(1e6, 20e6) : SoapySDR::Range(kRate, kRate)}; }
     std::vector<std::string> getStreamFormats(const int, const size_t) const override { return {SOAPY_SDR_CF32}; }
     std::string getNativeStreamFormat(const int, const size_t, double& fullScale) const override { fullScale = 1.0; return SOAPY_SDR_CF32; }
 
@@ -274,6 +279,8 @@ public:
         auto* s = reinterpret_cast<TestStream*>(st);
         flags = 0; timeNs = 0;
         const auto t0 = std::chrono::steady_clock::now();
+        while (getenv("ONAIR_TEST_RX_HANG")) std::this_thread::sleep_for(std::chrono::milliseconds(5));   // a driver that does not come back
+        if (getenv("ONAIR_TEST_RX_OVERFLOW") && ++s->reads % 2) return SOAPY_SDR_OVERFLOW;
         for (;;) {
             if (s->ring.available() > 0) return (int)s->ring.read(reinterpret_cast<cf32*>(buffs[0]), n);
             if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(timeoutUs)) return SOAPY_SDR_TIMEOUT;

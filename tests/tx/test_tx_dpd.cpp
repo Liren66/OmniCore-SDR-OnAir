@@ -856,6 +856,25 @@ static void stopChecks() {
     CHECK(!s.dpdRunning() && s.dpdStats().state == "stopped", "DPD is reported as %s after the stop", s.dpdStats().state.c_str());
 }
 
+// The gain of the running transmission reaches the predistorter as a change of the drive
+static void retuneChecks() {
+    TxSession s;
+    TxDpdSetup ds;
+    ObsSetup os;
+    os.kind = ObsSetup::Simulated;
+    ds.cfg.enabled = true;
+    ds.makeObserver = makeObserverFactory(os);
+    s.setDpd(ds);
+    std::string err;
+    TxRequest r = dabRequest();
+    CHECK(s.start(std::make_unique<RecordingSink>(std::make_shared<Events>(), true), r, {}, err), "start: %s", err.c_str());
+    for (int i = 0; i < 3000 && !s.dpdStats().baseValid; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(s.dpdStats().baseValid, "no measurement without DPD (%s)", s.dpdStats().lastNote.c_str());
+    r.tune.gainDb = 5;
+    CHECK(s.retune(r.tune, err) && !s.dpdStats().baseValid, "a gain change keeps the measurements of the old drive");
+    s.stop();
+}
+
 // Without DPD, and with it bypassed, the radio gets exactly the samples of the generator and the output stage
 static void offIsIdentical() {
     TxRequest r = dabRequest();
@@ -956,6 +975,7 @@ int main() {
     highRateChecks();
     printf("a whole transmission\n");
     stopChecks();
+    retuneChecks();
     offIsIdentical();
     printf("no observation\n");
     silentReceiver();
