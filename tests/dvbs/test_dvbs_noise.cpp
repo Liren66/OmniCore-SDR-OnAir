@@ -52,18 +52,20 @@ static std::vector<cf32> make(const Input& in) {
 
 struct Seen {
     uint64_t good = 0, bad = 0, hash = 1469598103934665603ull;
-    double lock = -1;                      // seconds of input until the first good packet
+    uint64_t first = 0;                    // number of the first good packet
+    // Seconds of the signal that went by before it. The time of the callback is no measure: the decoder's thread lags behind the input on a busy machine.
+    double lost(double rs) const { return good ? (double)first * 1504.0 / dvbsNetBitrate(makeRun(2, kQpsk, 3, rs, 2 * rs, 200, 1).sig.tx) : 99; }
     std::vector<std::pair<double, std::string>> log;
 };
 static void watch(DvbsReceiver& rx, Seen& s, const uint64_t& fed, double fs) {
     rx.setLogCallback([&, fs](const std::string& m) { s.log.push_back({(double)fed / fs, m}); });
-    rx.setPacketCallback([&, fs](const uint8_t* p, size_t n, double) {
+    rx.setPacketCallback([&](const uint8_t* p, size_t n, double) {
         for (size_t i = 0; i < n; i++, p += 188) {
             const uint64_t ix = ((uint64_t)p[4] << 24) | (uint64_t)(p[5] << 16) | (uint64_t)(p[6] << 8) | p[7];
             uint8_t e[188];
             testPacket(ix, e);
             if ((p[1] & 0x80) || memcmp(p, e, 188)) { s.bad++; continue; }
-            if (!s.good) s.lock = (double)fed / fs;
+            if (!s.good) s.first = ix;
             s.good++;
             s.hash = (s.hash ^ ix) * 1099511628211ull;
         }
@@ -106,11 +108,11 @@ int main() {
     // a signal after noise, with a steady carrier (their beat is not the symbol rate) and DC
     for (unsigned seed = 1; seed <= 3; seed++) jobs.add([seed] {
         const Seen s = run(make({0.3e6, 10e6, s2QefEsN0(0, 3, false) + 0.7, 1.0, 2.5, seed, -10, 0.3, false}), 10e6, 0);
-        CHECK(s.good > 300 && s.bad == 0 && s.lock - 1.0 < 2.0, "0.3 Msym/s, weak, seed %u: lock after %.2f s, %d good, %d bad", seed, s.lock - 1.0, (int)s.good, (int)s.bad);
+        CHECK(s.good > 300 && s.bad == 0 && s.lost(0.3e6) < 2.0, "0.3 Msym/s, weak, seed %u: lock after %.2f s, %d good, %d bad", seed, s.lost(0.3e6), (int)s.good, (int)s.bad);
     });
     jobs.add([] {
         const Seen s = run(make({2e6, 10e6, 13, 4.0, 1.0, 1, -10, 0.3, false}), 10e6, 0);
-        CHECK(s.good > 900 && s.bad == 0 && s.lock - 4.0 < 0.5, "2 Msym/s, strong: lock after %.2f s, %d good, %d bad", s.lock - 4.0, (int)s.good, (int)s.bad);
+        CHECK(s.good > 900 && s.bad == 0 && s.lost(2e6) < 0.5, "2 Msym/s, strong: lock after %.2f s, %d good, %d bad", s.lost(2e6), (int)s.good, (int)s.bad);
     });
     // a hump of the noise passes for a carrier: without frames it rests, and a signal that comes up there meanwhile is received at once
     jobs.add([] {
@@ -128,8 +130,7 @@ int main() {
         g = std::sqrt(g / h) * 1.45f;
         for (const cf32& z : sig) x.push_back(z * g);
         const Seen s = run(x, fs, rs);
-        const double up = end + 0.1;
-        CHECK(s.good > 200 && s.bad == 0 && s.lock - up < 0.9, "a signal on the resting candidate: lock after %.2f s, %d good, %d bad", s.lock - up, (int)s.good, (int)s.bad);
+        CHECK(s.good > 200 && s.bad == 0 && s.lost(rs) < 0.9, "a signal on the resting candidate: lock after %.2f s, %d good, %d bad", s.lost(rs), (int)s.good, (int)s.bad);
     });
     // the caller's block sizes
     jobs.add([] {
@@ -165,7 +166,7 @@ int main() {
         const float bad[4] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1e18f, -3e7f};
         for (size_t i = 100000, k = 0; i < x.size() * 3 / 4; i += 700001, k++) x[i] = cf32(bad[k % 4], bad[(k + 1) % 4]);
         const Seen s = run(x, 10e6, 0);
-        CHECK(s.good > 1000 && s.lock < 0.9, "broken samples: lock at %.2f s, %d good, %d bad", s.lock, (int)s.good, (int)s.bad);
+        CHECK(s.good > 1000 && s.lost(2e6) < 0.6, "broken samples: lock after %.2f s, %d good, %d bad", s.lost(2e6), (int)s.good, (int)s.bad);
     });
     // The averaged spectrum of 48 segments: the weakest DVB-S2X carrier (Es/N0 -9.9 dB) is found, noise alone is not a carrier
     jobs.add([] {
@@ -182,6 +183,46 @@ int main() {
         }
         CHECK(found == 100, "carrier at -9.9 dB found in %d of 100 looks", found);
         CHECK(high == 0, "a carrier in noise in %d of %d looks", high, none);
+    });
+    // Beside a carrier, nearer the centre: a faint hump of the noise (5 to 10 % over it, the fit of which can end up at any level), and the carrier's own
+    // skirt when an echo has cut its spectrum in two. Neither is the one to receive; a second carrier with a gap between them is.
+    jobs.add([] {
+        std::mt19937_64 g(11);
+        std::gamma_distribution<double> gam(50.0, 1.0 / 50.0);
+        const double fs = 10e6, bin = fs / 131072;
+        int hump = 0;
+        for (int l = 0; l < 40; l++) {
+            std::vector<double> p(131072);
+            for (int k = 0; k < 131072; k++) {
+                const int f = k - 65536;
+                p[(size_t)k] = gam(g) * (std::abs(f - 15727) < 210 ? 4.9 : std::abs(f - 10675) < 830 ? 1.075 : std::abs(f + 7616) < 260 ? 1.10 : 1.0);
+            }
+            hump += std::fabs(analysePsd(p, fs, 50).centerHz - 15727 * bin) > 60 * bin;
+        }
+        CHECK(hump == 0, "a hump of the noise instead of the carrier in %d of 40 looks", hump);
+        const auto pick = [&](bool gap) {
+            std::gamma_distribution<double> g48(48.0, 1.0 / 48.0);
+            std::vector<double> p(4096);
+            for (int k = 0; k < 4096; k++) {
+                const int f = k - 2048;
+                p[(size_t)k] = g48(g) * (f >= 1050 && f < 1600 ? 1.0 : f >= 750 && f < 1050 && !(gap && f >= 1000) ? 0.3 : 0.01);
+            }
+            return analysePsd(p, fs, 48).centerHz / fs * 4096;
+        };
+        const double skirt = pick(false), second = pick(true);
+        CHECK(skirt > 1000, "the carrier's skirt was taken: centre at bin %.0f", skirt);
+        CHECK(second < 1000, "a second carrier beside a stronger one: centre at bin %.0f", second);
+    });
+    // at the lowest sample rate the receiver waits for 20 ms of input at most
+    jobs.add([] {
+        const double fs = 2e6;
+        const std::vector<cf32> x = make({0.5e6, fs, 0, 0.2, 0, 6, 0, 0, false});
+        DvbsReceiver rx;
+        setup(rx, fs, 0);
+        DvbsTelemetry t;
+        size_t fed = 0;
+        while (fed < x.size() && !rx.telemetry(t, 0)) { rx.feed(&x[fed], 1000); fed += 1000; }
+        CHECK((double)fed / fs < 0.022, "the first telemetry after %.3f s", (double)fed / fs);
     });
     jobs.run();
     if (!fails) printf("dvbs noise: all passed\n");

@@ -238,8 +238,7 @@ struct DvbsReceiver::Impl {
     int quietLooks = 0;
     std::vector<cf32> raw;                      // the input before the end of a look while searching, for cyclicRate()
     std::vector<cf32> clean;                    // the input with samples that are none (not finite, huge) replaced
-    size_t block = 65536;                       // the input is worked on in blocks of this many samples, however the caller cuts it
-                                                // (with 16384 a DVB-S carrier 3 MHz off and a 32 ksym/s one were not received)
+    size_t block = 65536;                       // the input is worked on in blocks of this many samples, however the caller cuts it: 20 ms at most
     std::vector<cf32> part;                     // a block being collected
     DvbsFront front;
     std::vector<cf32> sym, y;
@@ -1134,6 +1133,7 @@ void DvbsReceiver::configure(double inputRateHz) {
     p_->spec.configure(inputRateHz, 4096);
     p_->spec.setStride((size_t)std::max(4096.0, inputRateHz * 0.004));
     const int nn = narrowFftSize(inputRateHz);
+    p_->block = (size_t)std::min(65536.0, 0.02 * inputRateHz);   // long blocks are cheaper, but telemetry and packets wait for them
     p_->nspec.configure(inputRateHz, nn);  // every other block (setNarrowRest): 48 segments in about 1.3 s at 10 Msps and 1.6 s at 2 Msps
     p_->resetState();
 }

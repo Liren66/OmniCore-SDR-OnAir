@@ -16,6 +16,7 @@ struct SpectrumResult {
     double rollOff = 0;         // from bw20 and the rate, 0 when unknown
     float plateauDb = -200, floorDb = -200;   // levels in dB (arbitrary reference), plateau of the carrier and noise floor
     float snrDb = 0;            // plateau over floor
+    float levelDb = -200;       // power over the noise floor as measured, not from the fitted model, which can end up far from a faint hump of the noise
     float flatnessDb = 0;       // ripple of the plateau (rms)
     float zscore = 0;           // how far the carrier stands out of the noise, in standard deviations of the averaged spectrum
     float fitRms = 0;           // misfit of the raised cosine model, relative (about 0.1 for a good 64-segment average; 1 or more: not a carrier of this kind)
