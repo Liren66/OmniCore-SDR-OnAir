@@ -131,8 +131,13 @@ struct ReceiverState {
     TxConfig activeCfg;
     double activeNetMbps = -1.0;
     uint64_t slots = 0;
+    uint64_t goodSeen = 0;              // the good codewords of the chain so far
+    double sinceGood = 0;               // the input samples since the last of them
 
     void rebuildChain();
+    void clearSignal();
+    void clearReport();
+    void watchLock(const Chain::Stats& st, size_t n);
     void report(const Chain::Stats& st);
     void log(const std::string& s) { if (logCb) logCb(s); }
 };
@@ -143,6 +148,47 @@ void ReceiverState::rebuildChain() {
     chain->setBlocking(lossless.load());
     if (rawMfsCb) chain->setRawMfsCallback(rawMfsCb);
     chainThreads = n;
+    goodSeen = 0;                       // (the counters of the new chain begin at zero)
+    sinceGood = 0;
+}
+
+// Nothing is known of a signal any more.
+void ReceiverState::clearSignal() {
+    locked = false;
+    slotNumber = -1;
+    cfoHz = snrDb = merDb = 0;
+    cellScratch.clear();
+    std::lock_guard<std::mutex> lk(telMu);
+    tel.cells.clear();
+}
+
+// After a new start, a retune or another configuration: the telemetry says so at once and does not keep the values of before.
+void ReceiverState::clearReport() {
+    clearSignal();
+    activeCfg = cfg;
+    activeNetMbps = -1.0;
+    report(chain->stats());
+}
+
+// The lock is the decoding, not the beacon: a slot of noise is not a signal. It comes with a good codeword and goes when kLockHoldSeconds of
+// input, `n` samples more with every call, brought no other one: longer than a short fade and the search for the beacon behind it.
+void ReceiverState::watchLock(const Chain::Stats& st, size_t n) {
+    constexpr double kLockHoldSeconds = 2.0;
+    sinceGood += (double)n;
+    if (st.codewordsOk > goodSeen) {
+        goodSeen = st.codewordsOk;
+        sinceGood = 0;
+        if (!locked) {
+            char b[128];
+            snprintf(b, sizeof b, "CMMB: locked, slot %d", slotNumber);
+            log(b);
+            locked = true;
+        }
+    } else if (locked && sinceGood > kLockHoldSeconds * inRate) {
+        log("CMMB: no signal any more");
+        clearSignal();
+        report(st);
+    }
 }
 
 void ReceiverState::report(const Chain::Stats& st) {
@@ -152,7 +198,7 @@ void ReceiverState::report(const Chain::Stats& st) {
     tel.state = locked ? (st.packets > 0 ? 2 : 1) : 0;
     tel.cfoHz = cfoHz;
     tel.snrDb = snrDb;
-    tel.dataValid = st.packets > 0;
+    tel.dataValid = locked && st.packets > 0;
     tel.blocksOk = st.codewordsOk;
     tel.blocksBad = st.codewordsBad;
     tel.blocksDropped = st.codewordsDropped;
@@ -183,13 +229,7 @@ void CmmbReceiver::configure(double inputRateHz, double bwMhz) {
     s.rateOk = inputRateHz >= 8e6;
     s.front.configure(inputRateHz);
     s.rebuildChain();
-    s.locked = false;
-    s.slotNumber = -1;
-    s.cfoHz = 0;
-    s.snrDb = 0;
-    s.merDb = 0;
-    s.activeCfg = s.cfg;
-    s.activeNetMbps = -1.0;
+    s.clearReport();
     s.slots = 0;
     s.symbols.clear();
     s.inBuf.clear();
@@ -218,12 +258,7 @@ void CmmbReceiver::setConfig(const TxConfig& cfg) {
     // the front end divides out the scrambler of 5.6, so it needs the option of the configuration
     s.front.setScramblerOption(cfg.scramblerOption);
     s.rebuildChain();
-    s.locked = false;
-    s.slotNumber = -1;
-    s.snrDb = 0;
-    s.merDb = 0;
-    s.activeCfg = s.cfg;
-    s.activeNetMbps = -1.0;
+    s.clearReport();
 }
 
 const TxConfig& CmmbReceiver::config() const {
@@ -235,13 +270,7 @@ void CmmbReceiver::reset() {
     std::lock_guard<std::mutex> lk(s.mu);
     s.front.reset();
     s.rebuildChain();
-    s.locked = false;
-    s.slotNumber = -1;
-    s.cfoHz = 0;
-    s.snrDb = 0;
-    s.merDb = 0;
-    s.activeCfg = s.cfg;
-    s.activeNetMbps = -1.0;
+    s.clearReport();
     s.slots = 0;
     s.symbols.clear();
     s.inBuf.clear();
@@ -309,21 +338,17 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                 chain->pushSlot(carriers, slotCarriers);
                 s.front.process(nullptr, 0, s.symbols, s.pilotBits);   // another whole slot may be waiting
                 const Chain::Stats st = chain->stats();
-                // the lock is the decoding, not the beacon: a slot of noise is not a signal
-                if (st.codewordsOk > 0 && !s.locked) {
-                    char b[128];
-                    snprintf(b, sizeof b, "CMMB: locked, slot %d", s.slotNumber);
-                    s.log(b);
-                    s.locked = true;
-                }
+                s.watchLock(st, 0);
                 s.report(st);
             }
         }
     }
-    if (chain)
-        chain->poll([&](const uint8_t* p, size_t c, double secs) {
-            if (pktCb) pktCb(p, c, secs);
-        });
+    chain->poll([&](const uint8_t* p, size_t c, double secs) {
+        if (pktCb) pktCb(p, c, secs);
+    });
+    // Here and not at the slots: without a signal there are none, and the codewords of this call are counted by now, however many samples it had.
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (chain == s.chain) s.watchLock(chain->stats(), n);
 }
 
 bool CmmbReceiver::telemetry(Telemetry& out, uint64_t lastSeq) {

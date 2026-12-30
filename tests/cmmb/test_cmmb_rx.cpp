@@ -160,6 +160,56 @@ int main(int argc, char** argv) {
         CHECK(slots >= sent - 2, "8 Msps: %d slots went in, %d came out", sent, slots);
     }
 
+    // ---- the signal goes: a fade of 0.9 s keeps the lock, 3 s without a signal end it, and it comes back with the signal
+    CASE("lock and no signal") {
+        for (int quiet = 0; quiet < 2; quiet++) {   // without a signal: noise as strong as the signal was, or nothing at all
+            const SignalConfig sc = kit::makeSignal(Modulation::Qpsk, LdpcRate::Half, RsCode::R224, 25);
+            Signal sig(sc, testPacketSource(1));
+            std::mt19937 rng(3);
+            dect2::normal_distribution<float> nd(0.f, sc.rms / std::sqrt(2.f));
+            CmmbReceiver rx;
+            rx.configure(sc.rate, 8);
+            rx.setConfig(sc.tx);
+            rx.setDecoderThreads(0);
+            rx.setLossless(true);
+            Telemetry t;
+            int without = 0;       // the reports without a lock of the last play()
+            double endedAt = -1;   // the time of its first one
+            const auto play = [&](double seconds, bool on) {
+                without = 0; endedAt = -1;
+                std::vector<cf32> x(20000);
+                for (size_t at = 0; at < (size_t)(seconds * sc.rate); at += x.size()) {
+                    if (on) sig.generate(x.data(), x.size());
+                    else for (auto& v : x) { const float re = quiet ? 0.f : nd(rng), im = quiet ? 0.f : nd(rng); v = cf32(re, im); }
+                    rx.feed(x.data(), x.size());
+                    if (rx.telemetry(t, t.seq) && !t.locked && !without++) endedAt = (double)at / sc.rate;
+                }
+            };
+            const char* name = quiet ? "nothing" : "noise";
+            play(0.3, true);
+            CHECK(t.locked && t.state == 2, "%s: no lock on the signal", name);
+            play(0.9, false);
+            CHECK(without == 0, "%s: the lock went after %.2f s", name, endedAt);
+            play(0.3, true);
+            CHECK(without == 0 && t.merDb > 20, "%s: %d reports without a lock after the fade, MER %.1f dB", name, without, t.merDb);
+            play(3.0, false);
+            printf("  the signal goes, then %-8s the lock ends after %.2f s\n", quiet ? "nothing:" : "noise:", endedAt);
+            CHECK(!t.locked && t.state == 0 && !t.dataValid, "%s: after 3 s locked %d, state %d, data valid %d", name, t.locked, t.state, t.dataValid);
+            CHECK(!quiet || (t.slotNumber == -1 && t.merDb == 0 && t.cells.empty()), "%s: slot %d, MER %.1f dB, %zu cells are left", name, t.slotNumber, t.merDb, t.cells.size());
+            play(0.3, true);
+            CHECK(t.locked && t.state == 2, "%s: the lock does not come back", name);
+            // a reset, another configuration, another rate: at once, before any sample
+            for (int how = 0; how < 3; how++) {
+                if (how == 0) rx.reset(); else if (how == 1) rx.setConfig(sc.tx); else rx.configure(sc.rate, 8);
+                CHECK(rx.telemetry(t, t.seq), "the receiver does not report its new start (%d)", how);
+                CHECK(!t.locked && t.state == 0 && t.blocksOk == 0 && t.packets == 0 && t.merDb == 0 && t.slotNumber == -1 && t.cells.empty(),
+                      "after a new start (%d): locked %d, state %d, %llu blocks, MER %.1f dB, slot %d", how, t.locked, t.state, (unsigned long long)t.blocksOk, t.merDb, t.slotNumber);
+                play(0.2, true);
+                CHECK(t.locked, "no lock after a new start (%d)", how);
+            }
+        }
+    }
+
     // ---- no signal: nothing comes out and the receiver stays unlocked
     CASE("noise only") {
         kit::Scenario o;
