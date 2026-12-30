@@ -90,6 +90,39 @@ int main() {
         }
     }
 
+    // GOES SD near its threshold gives no frames for seconds, but its carrier line is there: the demodulator keeps running, however the signal
+    // begins, and rests once the line is gone. The frames themselves come by chance here, so the samples demodulated are counted.
+    for (double lead : {0.0, 2.0}) for (double snr : {-3.5, -4.5}) {
+        Bench r(kSd3GoesSd);
+        const double sg = r.sigma(snr);
+        r.noise(lead, sg);
+        Sd3Generator g(r.gen(snr, 30000));
+        const uint64_t d0 = r.rx.demodulated();
+        r.signal(g, 5);
+        const uint64_t d1 = r.rx.demodulated();
+        r.noise(4, sg);
+        const double used = (double)(d1 - d0) / (5 * r.rate), after = (double)(r.rx.demodulated() - d1) / r.rate;
+        printf("  goessd %.1f dB after %.0f s: %.0f %% demodulated, %.2f s of the noise after it, %llu frames\n", snr, lead, 100 * used, after, (unsigned long long)r.now().blocksOk);
+        CHECK(used > 0.98, "weak signal at %.1f dB: only %.0f %% demodulated", snr, 100 * used);
+        CHECK(after < 1.5, "%.2f s of noise demodulated after the weak signal", after);
+    }
+
+    // a signal that gave frames, then fades so far that it gives none: not taken for a foreign one when it is strong again
+    {
+        Bench r(kSd3GoesSd);
+        Sd3Generator g(r.gen(0, 30000)), w(r.gen(-5, 30000));
+        r.signal(g, 0.5);
+        const uint64_t d0 = r.rx.demodulated();
+        r.signal(w, 3);
+        const double used = (double)(r.rx.demodulated() - d0) / (3 * r.rate);
+        const uint64_t was = r.now().blocksOk;
+        Sd3Generator h(r.gen(0, 30000));
+        r.signal(h, 0.2);
+        const uint64_t more = r.now().blocksOk - was;
+        printf("  goessd faded for 3 s: %.0f %% demodulated, then %llu frames in 0.2 s\n", 100 * used, (unsigned long long)more);
+        CHECK(used > 0.98 && more > 800, "after a fade: %.0f %% demodulated, %llu frames", 100 * used, (unsigned long long)more);
+    }
+
     // another signal in the channel: its line wakes the demodulator, but not all the time
     {
         Bench r(kSd3Cdas);

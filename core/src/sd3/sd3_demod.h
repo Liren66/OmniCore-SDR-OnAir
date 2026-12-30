@@ -107,15 +107,18 @@ public:
     static constexpr double kLookEvery = 0.05;
     // the line against the spectrum next to it, over kLookBlocks transforms: noise shaped by a filter has a hump there, not a line
     static constexpr double kGatePeak = 7.0;
-    static constexpr double kSameLineRest = 2.0;   // seconds a line that gave no frames is left alone, unless it grows
-    bool canRest = false, resting = false;
+    static constexpr double kSameLineRest = 2.0;   // seconds a line that is not ours is left alone, unless it grows
+    static constexpr double kWatchEvery = 0.25;    // awake without frames (watch): seconds between two looks
+    bool canRest = false, resting = false, watch = false;
+    int gone = 0;                       // looks in a row that found no line while watching
+    double linePeak = 0;                // the line of the last look that found one
     uint64_t worked = 0;                // input samples that went through the loops
     std::function<void()> onWake;       // before the first symbol after a rest
-    // no frames from this line: rest again. remember: the same line does not wake the loops for a while
+    // rest again. remember: the line is not ours, it does not wake the loops for a while
     void giveUp(bool remember) {
         resting = true; keep_.clear(); need_ = lookLen_;
-        failLeft_ = remember ? (int64_t)(kSameLineRest * inRate) : 0; failOff_ = cfoCoarse; failPeak_ = linePeak_;
-        cfoCoarse = 0; startLoops();
+        failLeft_ = remember ? (int64_t)(kSameLineRest * inRate) : 0; failOff_ = lineOff_; failPeak_ = linePeak;
+        cfoCoarse = 0; startLoops(); watch = false; gone = 0;
         carrierLock = 0; snrDb = 0; cons.clear(); consPos = 0;
     }
 
@@ -142,7 +145,7 @@ public:
         acquired = (mod == Fsk); acq_.clear(); acq_.reserve(kAcq); cfoCoarse = 0; updateStep();
         prevFsk_ = {1, 0}; fskDc_ = 0; fskAvg_ = 0; prevI_ = 0; oqHave_ = false;
         startLoops();
-        resting = canRest; keep_.clear(); need_ = lookLen_; failLeft_ = 0; failOff_ = 0; failPeak_ = linePeak_ = 0; worked = 0;
+        resting = canRest; keep_.clear(); need_ = lookLen_; failLeft_ = 0; failOff_ = 0; failPeak_ = linePeak = lineOff_ = 0; worked = 0; watch = false; gone = 0;
         carrierLock = 0; snrDb = 0; meanAbs_ = 0; varAbs_ = 0;
         cons.clear(); consPos = 0;
     }
@@ -156,22 +159,42 @@ public:
             x += k; n -= k; failLeft_ = std::max<int64_t>(0, failLeft_ - (int64_t)k);
             if (keep_.size() < need_) return;
             double off = 0;
-            if (look(keep_.data() + (keep_.size() - lookLen_), off)) {
-                cfoCoarse = off; startLoops();
-                resting = false; acquired = true;
-                if (onWake) onWake();
-                const size_t from = signalStart();
-                run(keep_.data() + from, keep_.size() - from, sink);
-                keep_.clear();
-            } else {   // the end stays: a signal may have begun in it, too short to show
+            const double peak = look(keep_.data() + (keep_.size() - lookLen_), lookLen_, off);
+            const bool ignored = failLeft_ > 0 && std::fabs(off - failOff_) < kSamePlace && peak < 1.5 * failPeak_;
+            if (peak >= kGatePeak && !ignored) wake(off, peak, sink);
+            else {   // the end stays: a signal may have begun in it, too short to show
                 keep_.erase(keep_.begin(), keep_.end() - (std::ptrdiff_t)lookLen_);
                 need_ = lookLen_ + roundLen_;
             }
         }
-        if (n > 0) run(x, n, sink);
+        if (n == 0) return;
+        if (!canRest || !watch) { if (canRest) { keep_.clear(); toWatch_ = 0; gone = 0; } run(x, n, sink); return; }
+        while (n > 0) {
+            size_t k = (size_t)std::min<int64_t>((int64_t)n, toWatch_);
+            if (toWatch_ == 0) { k = std::min(n, lookLen_ - keep_.size()); keep_.insert(keep_.end(), x, x + k); } else toWatch_ -= (int64_t)k;
+            run(x, k, sink);
+            x += k; n -= k;
+            if (keep_.size() < lookLen_) continue;
+            double off = 0;
+            const double peak = look(keep_.data(), lookLen_, off);
+            keep_.clear(); toWatch_ = (int64_t)(kWatchEvery * inRate);
+            if (!(peak >= kGatePeak)) { gone++; continue; }
+            gone = 0; linePeak = peak; lineOff_ = off;
+            if (std::fabs(off - currentCfo()) > 0.005 * sym) { cfoCoarse = off; startLoops(); }   // the loops ran away from the line
+        }
     }
 
 private:
+    static constexpr double kSamePlace = 2000;   // Hz
+    template<class S> void wake(double off, double peak, S&& sink) {
+        cfoCoarse = off; linePeak = peak; lineOff_ = off; startLoops();
+        resting = false; acquired = true;
+        if (onWake) onWake();
+        const size_t from = signalStart();
+        run(keep_.data() + from, keep_.size() - from, sink);
+        keep_.clear(); toWatch_ = 0;
+    }
+
     template<class S> void run(const cf32* x, size_t n, S&& sink) {
         worked += n;
         for (size_t i = 0; i < n; i++) {
@@ -187,8 +210,8 @@ private:
     static constexpr int kAcq = 1 << 15, kLookBlocks = 4;
     std::vector<cf32> keep_;            // the raw samples since the last look, and that look's
     size_t lookLen_ = 0, roundLen_ = 0, need_ = 0;
-    int64_t failLeft_ = 0;
-    double failOff_ = 0, failPeak_ = 0, linePeak_ = 0;
+    int64_t failLeft_ = 0, toWatch_ = 0;
+    double failOff_ = 0, failPeak_ = 0, lineOff_ = 0;
     FirDec lookFir_;
     std::vector<cfp> acq_;
     FirDec fir_;
@@ -219,28 +242,24 @@ private:
         oqHave_ = false; agc = 0.1f; meanAbs_ = 0; varAbs_ = 0;
     }
 
-    // Is there a signal in these lookLen_ raw samples? off: its carrier against offsetHz.
-    bool look(const cf32* x, double& off) {
+    // The line of the signal in these raw samples, against the spectrum next to it (under kGatePeak: none). off: its carrier against offsetHz.
+    double look(const cf32* x, size_t n, double& off) {
         std::vector<cfp> y;
         y.reserve((size_t)kLookBlocks * kAcq);
         const double w = -2 * kPi * offsetHz / inRate;
         const cfp st((float)std::cos(w), (float)std::sin(w));
         cfp rot(1, 0);
         if (ratio_ > 1) lookFir_ = fir_;   // the same filter; it is clear during a rest
-        for (size_t i = 0; i < lookLen_; i++) {
+        for (size_t i = 0; i < n; i++) {
             cfp v(x[i].real() * rot.real() - x[i].imag() * rot.imag(), x[i].real() * rot.imag() + x[i].imag() * rot.real());
             rot = cfp(rot.real() * st.real() - rot.imag() * st.imag(), rot.real() * st.imag() + rot.imag() * st.real());
             if ((i & 1023) == 1023) rot /= std::abs(rot);
             if (ratio_ == 1 || lookFir_.push(v, v)) y.push_back(v);
         }
-        if (powerLine(y, off) < kGatePeak) return false;
+        if (powerLine(y, off) < kGatePeak) return 0;
         // a steady carrier has a line in every power: without the carriers the line of a signal is still there
         dropCarriers(y);
-        const double peak = powerLine(y, off);
-        if (peak < kGatePeak) return false;
-        if (failLeft_ > 0 && std::fabs(off - failOff_) < 2000 && peak < 1.5 * failPeak_) return false;
-        linePeak_ = peak;
-        return true;
+        return powerLine(y, off);
     }
 
     // Where in keep_ the signal just found begins: the loops wander on the noise before it and then take longer. The line is followed back in

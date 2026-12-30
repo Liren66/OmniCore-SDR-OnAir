@@ -244,9 +244,12 @@ struct Sd3Receiver::Impl {
     uint64_t sdScans = 0;
     double lastGood = 0, lastAcq = 0, tStart = 0, statStart = 0;
     int64_t nIn = 0, nextPub = 0;
-    // Rest on noise (sd3_demod.h), in samples of signal: the last good frame and the last wake. kGiveUp seconds without a frame end a wake;
-    // a line that gave none for kForget is then left alone for a while.
-    static constexpr double kGiveUp = 1, kForget = 20;
+    // Rest on noise (sd3_demod.h), in samples of signal: the last good frame and the last wake. After kGiveUp seconds without a
+    // frame a wake ends, but only when the carrier line is gone too: near the threshold a signal gives no frames for seconds. A line with no
+    // frames is not ours, and left alone for a while, when it is stronger than that of a signal received without trouble (GOES SD at 0 dB: 350,
+    // at -5 dB, where no frame comes any more: 34; CDAS at 10 dB: 530, at 7 dB: 92, all at the usual sample rate) or weaker than any we receive.
+    static constexpr double kGiveUp = 1, kOurs = 10000;   // Hz around the last signal
+    double goodOff = 0;
     int64_t lastGoodIn = -1, wokeIn = 0;
     std::atomic<uint64_t> worked{0};
     float levelAcc = 0;
@@ -714,6 +717,12 @@ struct Sd3Receiver::Impl {
         }
     }
 
+    bool notOurs(double peak) const {
+        const bool bpsk = link.mod == kSd3Bpsk;
+        const double k = info.sampleRate / dem.decRate, k2 = k * k;   // a wider band holds more noise: the line is weaker
+        return peak > (bpsk ? 400 : 700) * k2 || peak < (bpsk ? 20 * k2 : 40 * k2 * k2);
+    }
+
     void process(const cf32* x, size_t n) {
         if (rate <= 0) return;
         if (s2) { if (dvb) dvb->feed(x, n); }
@@ -724,9 +733,13 @@ struct Sd3Receiver::Impl {
             if (sdDec.locked()) markGood();
         }
         nIn += (int64_t)n;
-        if (dem.canRest) {
-            if (!dem.resting && (double)(nIn - std::max(lastGoodIn, wokeIn)) > kGiveUp * rate)
-                dem.giveUp(lastGoodIn < 0 || (double)(nIn - lastGoodIn) > kForget * rate);
+        if (dem.canRest && !dem.resting) {
+            const double since = (double)(nIn - std::max(lastGoodIn, wokeIn)) / rate;
+            if (lastGoodIn >= 0 && nIn - lastGoodIn <= (int64_t)n) goodOff = dem.currentCfo();
+            dem.watch = since > kGiveUp / 2;
+            const bool ours = lastGoodIn >= 0 && std::fabs(dem.currentCfo() - goodOff) < kOurs;
+            if (since > kGiveUp && dem.gone >= 2) dem.giveUp(false);
+            else if (since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);
         }
         worked.store(dem.worked, std::memory_order_relaxed);
         for (size_t i = 0; i < n; i += std::max<size_t>(1, n / 64)) levelAcc += x[i].real() * x[i].real() + x[i].imag() * x[i].imag(), levelN++;
