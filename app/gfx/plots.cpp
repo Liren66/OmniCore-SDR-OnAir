@@ -177,6 +177,7 @@ static double gPendSpanMhz = 0, gPendUntil = 0;   // a span a recalled memory as
 static struct { int plot = -1; bool moved = false, centreDefer = false, touch = false; double lastMhz = NAN, pressMhz = NAN; ImVec2 p0; } gDT;
 static int gDTMenu = -1;   // a touch long press let go without a drag: 0 opens the spectrum's menu, -1 none
 static struct { ImVec2 mn, sz; int frame = -100; } gSpecRect, gWaterfallRect;   // plot positions for --drag-selftest
+bool livePlotShown() { return std::max(gSpecRect.frame, gWaterfallRect.frame) >= ImGui::GetFrameCount() - 1; }
 bool specDragTunes(const App& a) { return a.specDrag == dragtune::Tune; }
 // the mode's own channel step in Hz (FM, DMR, the user's snap), 0 when the mode has none (the drag then follows the zoom)
 static double modeChannelStepHz(const App& a) {
@@ -2174,15 +2175,23 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
                 plt::PlotLine("live", ex.data(), ey.data(), (int)ex.size(), ls);
             }
             ghostDraw(a, a.smooth, x0, x0 + fsMhz, vis.X.Min, vis.X.Max, wpx);
-            traceLine(a.smooth, false, passes);
-            if (look) spaint::trace(ex, ey, trc, a.specLine, a.specFill, L.fill ? L.fillTop : 0.30f, L.fill ? L.fillBottom : 0.06f, vis.Y.Min);
+            // between two spectra the drawn line moves from the one to the other; ex and ey stay the newest spectrum for the markers and readouts
+            const bool zTrace = useZ && a.zd.smooth.size() == a.zd.plan.bins;
+            const wfscroll::TraceBlend::Key tk{zTrace ? a.zd.x0Mhz() : x0, zTrace ? a.zd.dxMhz() : dx, (double)(zTrace ? a.zd.smooth.size() : nb), vis.X.Min, vis.X.Max,
+                                               (double)lookPx, (double)wpx, (double)interp, (double)passes, look ? 1.0 : 0.0, a.specPerHz ? 1.0 : 0.0};
+            const uint64_t tseq = zTrace ? a.zd.lastSeq : a.lastSeq;
+            const double tnow = glfwGetTime();
+            if (a.trace.holds(tk, tseq)) { ex = a.trace.x; ey = a.trace.to; }
+            else { traceLine(a.smooth, false, passes); a.trace.take(ex, ey, tk, tseq, tnow); }
+            const std::vector<double>& ty = a.trace.shown(tnow);
+            if (look) spaint::trace(ex, ty, trc, a.specLine, a.specFill, L.fill ? L.fillTop : 0.30f, L.fill ? L.fillBottom : 0.06f, vis.Y.Min);
             else {
                 if (a.specFill && !ex.empty()) {
                     plt::Spec fs; fs.FillColor = ImVec4(trc.x, trc.y, trc.z, 0.18f); fs.FillFade = 0.85f; fs.LineColor = ImVec4(0, 0, 0, 0);
-                    plt::PlotShaded("fill", ex.data(), ey.data(), (int)ex.size(), vis.Y.Min, fs);
+                    plt::PlotShaded("fill", ex.data(), ty.data(), (int)ex.size(), vis.Y.Min, fs);
                 }
                 plt::Spec ss; ss.LineColor = trc; ss.LineWeight = a.specLine;
-                plt::PlotLine("spectrum", ex.data(), ey.data(), (int)ex.size(), ss);
+                plt::PlotLine("spectrum", ex.data(), ty.data(), (int)ex.size(), ss);
             }
             if (a.specNfMarker && ey.size() >= 16) {   // the noise floor of the view: a dashed line with its level at the left
                 static std::vector<float> nf; nf.assign(ey.begin(), ey.end());
@@ -2541,8 +2550,8 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) 
         if (a.wf.back) wfBackTicks(a, avail.y);
         else if (!a.wf.paused) plt::SetupAxisTicks(plt::Y1, sc.pos.data(), (int)sc.pos.size(), sc.cstr.data());
         // rows arrive at the engine's ~30 Hz, the screen draws faster: slide down by the part of a row that is due since the last one,
-        // so the picture moves at an even speed instead of jumping a row at a time
-        const double frac = a.wf.pushT > 0 && !a.wf.paused && !a.wf.fast() ? std::min(1.0, std::max(0.0, (glfwGetTime() - a.wf.pushT) / a.wf.rowDt)) : 0;
+        // so the picture moves at an even speed instead of jumping a row at a time (wf_scroll.h: also when the rows come unevenly)
+        const double frac = a.wf.slidNow(glfwGetTime());
         gWfFrac = frac;
         const double slide = a.wf.slide(frac);   // looking back: the picture stands still while new rows come in above it
         // Drawn from the history made to the size of the plot (wf_view.h): the visible columns onto the pixel columns, the rows in groups
@@ -2597,8 +2606,7 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) 
             if (a.specReadout && curLook(a).tooltipBox && plt::IsPlotHovered() && !ImGui::IsMouseDown(0) && a.wf.rows > 0) {
                 // the level under the cursor from the history: the row (rows ago) and the column of that frequency
                 const plt::Point mp = plt::GetPlotMousePos();
-                const double fracNow = a.wf.pushT > 0 && !a.wf.paused && !a.wf.fast() ? std::min(1.0, std::max(0.0, (glfwGetTime() - a.wf.pushT) / a.wf.rowDt)) : 0;
-                const long long ago = (long long)std::floor(-mp.y - a.wf.slide(fracNow));
+                const long long ago = (long long)std::floor(-mp.y - slide);   // the row as it is drawn
                 const int col = (int)std::floor((mp.x - x0) / fs * a.wf.cols);
                 double db = NAN;
                 if (ago >= 0 && ago < a.wf.filled && col >= 0 && col < a.wf.cols && a.wf.lv.size() == (size_t)a.wf.cols * H) {
