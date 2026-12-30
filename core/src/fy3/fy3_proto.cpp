@@ -4,6 +4,7 @@
 // FY-3 AHRPT / MPT frame layers (see fy3_proto.h). The instrument formats follow SatDump's fengyun3 plug-in (GPL-3.0-or-later, https://github.com/SatDump/SatDump,
 // plugins/fengyun3_support): the frame layouts, sync words and field positions are its findings; the code here is written for OnAir's own chain.
 #include "dect2/fy3/fy3_proto.h"
+#include "dect2/dsp/viterbi27_step.h"
 #include "dect2/meteor/meteor_proto.h"
 #include "dect2/common/bits.h"
 #include <algorithm>
@@ -113,21 +114,6 @@ const char* instChannelName(int inst, int ch) {
 // --- Viterbi -----------------------------------------------------------------------------------------------------------------------------
 namespace {
 constexpr int kTb = 96, kEmit = 64;
-inline int parity7(unsigned v) { return dect2::bits::parity(v & 0xFFu); }
-struct VitTab {
-    int16_t sa[4][32], sb[4][32];   // branch signs, as hrpt_proto.cpp has them (the register's newest bit at the least significant end)
-    VitTab() {
-        for (int j = 0; j < 32; j++)
-            for (int k = 0; k < 4; k++) {
-                const int p = j | ((k & 1) ? 32 : 0), bit = k >> 1;
-                const unsigned r = (unsigned)((p << 1 | bit) & 0x7F);
-                sa[k][j] = parity7(r & 0x4F) ? 1 : -1;
-                sb[k][j] = parity7(r & 0x6D) ? 1 : -1;
-            }
-    }
-};
-const VitTab& vt() { static const VitTab t; return t; }
-typedef int16_t V8 __attribute__((vector_size(16)));
 } // namespace
 
 void RailViterbi::reset() { for (auto& v : m_) v = 0; n_ = 0; sinceNorm_ = 0; stepsTotal_ = 0; acc_ = 0; out_.clear(); }
@@ -135,37 +121,14 @@ void RailViterbi::reset() { for (auto& v : m_) v = 0; n_ = 0; sinceNorm_ = 0; st
 int RailViterbi::best() const { int b = m_[0]; for (int i = 1; i < 64; i++) b = std::max<int>(b, m_[i]); return b; }
 
 void RailViterbi::push(int a, int b) {
-    const VitTab& T = vt();
-    const int16_t A = (int16_t)std::clamp(a, -127, 127), B = (int16_t)std::clamp(b, -127, 127);
-    alignas(16) int16_t ev[32], od[32], s0[32], s1[32];
-    for (int j = 0; j < 32; j += 8) {
-        V8 lo, hi, sa0, sb0, sa1, sb1, sa2, sb2, sa3, sb3;
-        std::memcpy(&lo, m_ + j, 16); std::memcpy(&hi, m_ + j + 32, 16);
-        std::memcpy(&sa0, T.sa[0] + j, 16); std::memcpy(&sb0, T.sb[0] + j, 16);
-        std::memcpy(&sa1, T.sa[1] + j, 16); std::memcpy(&sb1, T.sb[1] + j, 16);
-        std::memcpy(&sa2, T.sa[2] + j, 16); std::memcpy(&sb2, T.sb[2] + j, 16);
-        std::memcpy(&sa3, T.sa[3] + j, 16); std::memcpy(&sb3, T.sb[3] + j, 16);
-        const V8 c0 = lo + sa0 * A + sb0 * B, c1 = hi + sa1 * A + sb1 * B;
-        const V8 c2 = lo + sa2 * A + sb2 * B, c3 = hi + sa3 * A + sb3 * B;
-        const V8 m0 = c1 > c0, m1 = c3 > c2;
-        const V8 e = (m0 & c1) | (~m0 & c0), o = (m1 & c3) | (~m1 & c2);
-        std::memcpy(ev + j, &e, 16); std::memcpy(od + j, &o, 16);
-        std::memcpy(s0 + j, &m0, 16); std::memcpy(s1 + j, &m1, 16);
-    }
-    alignas(16) int16_t nm[64];
-    uint8_t* d = dec_[n_++];
-    for (int j = 0; j < 32; j++) {
-        nm[2 * j] = ev[j]; nm[2 * j + 1] = od[j];
-        d[2 * j] = (uint8_t)(s0[j] & 1); d[2 * j + 1] = (uint8_t)(s1[j] & 1);
-    }
+    vit27::step(vit27::signs(), m_, dec_[n_++], std::clamp(a, -127, 127), std::clamp(b, -127, 127));
     stepsTotal_++;
     if (++sinceNorm_ >= 32) {   // 32 steps grow a metric by at most 32 x 254
         sinceNorm_ = 0;
-        const int16_t base = nm[0];
+        const int16_t base = m_[0];
         acc_ += base;
-        for (int s = 0; s < 64; s++) nm[s] = (int16_t)(nm[s] - base);
+        for (int s = 0; s < 64; s++) m_[s] = (int16_t)(m_[s] - base);
     }
-    for (int s = 0; s < 64; s++) m_[s] = nm[s];
     if (n_ >= kTb + kEmit) traceback(kEmit, false);
 }
 
@@ -175,11 +138,11 @@ void RailViterbi::traceback(int emit, bool all) {
     uint8_t bitsOut[160];
     for (int t = n_ - 1; t >= 0; t--) {
         bitsOut[t] = (uint8_t)(s & 1);
-        s = (s >> 1) | (int)(dec_[t][s] << 5);
+        s = vit27::previous(dec_[t], s);
     }
     const int k = all ? n_ : emit;
     out_.insert(out_.end(), bitsOut, bitsOut + k);
-    for (int i = k; i < n_; i++) std::memcpy(dec_[i - k], dec_[i], 64);
+    for (int i = k; i < n_; i++) std::memcpy(dec_[i - k], dec_[i], sizeof dec_[0]);
     n_ -= k;
 }
 
