@@ -4960,7 +4960,8 @@ if(DECT2_BUILD_TESTS)
   # webapp: beside three heavy tests on Windows ordinary threads wake up to 1.3 s late, those of the sample path 2 ms (run 52424659224), and a
   # status request ran past its 4 s (run 52410510593); beside lighter ones all 410 modes answer. protolab_sweep: one analysis took 23.9 s of
   # its 20 s beside other tests (run 52424663022)
-  foreach(_t sonde_all_rf hfdl_speed specan_stepped spectran specx_idmatrix_quick adsb_rx webapp protolab_sweep)
+  # thuraya_cost: the receiver's processor time as a ratio inside one run
+  foreach(_t sonde_all_rf hfdl_speed thuraya_cost specan_stepped spectran specx_idmatrix_quick adsb_rx webapp protolab_sweep)
     if(TEST ${_t})
       set_property(TEST ${_t} APPEND PROPERTY LABELS timing)
     endif()
