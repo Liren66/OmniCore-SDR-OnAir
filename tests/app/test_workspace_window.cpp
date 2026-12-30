@@ -34,6 +34,18 @@ int main() {
     c = clampToWorkAreas({-3000, 100, 800, 600}, two);
     chk(c.x == 0 && c.y == 100, "monitor gone: pulled into the first");
     chk(clampToWorkAreas({5, 6, 7, 8}, {}).x == 5, "no areas: as is");
+    {   // the pane layout (#1087): with and without a window before it, off, and an older record
+        std::string t;
+        const std::string lay = "workspace My\\sone\nblock 1|2\n";
+        for (const bool win : {true, false}) {
+            WindowState q; q.have = win; q.w = 1000; q.h = 700;
+            const auto r = splitRecord("n|" + encodeWindow(q) + "|" + encodeCanvas(lay));
+            chk(decodeCanvas(r, 1, t) && t == lay, "pane layout round trip");
+            chk(decodeWindow(r, 1).have == win, "the window beside a pane layout");
+            chk(decodeCanvas(splitRecord("n|" + encodeWindow(q) + "|" + encodeCanvas("")), 1, t) && t.empty(), "pane layout off");
+            chk(!decodeCanvas(splitRecord("n|" + encodeWindow(q)), 1, t), "an older record has none");
+        }
+    }
     std::printf(fails ? "workspace_window: %d failed\n" : "workspace_window: ok\n", fails);
     return fails ? 1 : 0;
 }

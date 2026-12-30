@@ -65,6 +65,16 @@ inline WindowState decodeWindow(const std::vector<std::string>& f, size_t first)
     return s;
 }
 
+// The pane layout, the last field: "c:" and the layout's text, or "c:" alone when that layout was off. Its place is not fixed: a record without a
+// window has fewer fields before it, and one saved before 5.9 has none (have = false: the layout is left as it is).
+inline std::string encodeCanvas(const std::string& text) { return "c:" + escapeField(text); }
+inline bool decodeCanvas(const std::vector<std::string>& f, size_t first, std::string& text) {
+    text.clear();
+    if (f.size() <= first || f.back().compare(0, 2, "c:") != 0) return false;
+    text = f.back().substr(2);
+    return true;
+}
+
 // The rectangle to give the window: the work area with the most overlap (the first when none overlaps, e.g. a monitor that is gone),
 // the size cut to fit it, the position moved inside it. No work areas: the rectangle as it is.
 inline Rect clampToWorkAreas(Rect r, const std::vector<Rect>& areas) {

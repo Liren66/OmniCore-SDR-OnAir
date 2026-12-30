@@ -7,6 +7,7 @@
 //   line 2: the record of the session (the same fields as a workspace)
 #include "dect2/common/incognito.h"
 #include "workspace.h"
+#include "../canvas/canvas.h"
 #include "workspace_record.h"
 #include "dect2/engine/retired_modes.h"
 #include "../platform/platform.h"
@@ -36,7 +37,7 @@ std::string encodeRecord(const Workspace& w) {
     snprintf(num, sizeof num, "%.6f|%.0f|%d|%d|%d", w.freqMhz, w.sampleRateHz, w.lnaDb, w.vgaDb, w.ampOn ? 1 : 0);
     return escapeField(w.name) + "|" + escapeField(w.devName) + "|" + std::to_string(w.family) + "|" + escapeField(w.subId) + "|" + num
          + "|" + escapeField(w.panels) + "|" + escapeField(w.modes)
-         + "|" + wsrec::encodeWindow(w.win);
+         + "|" + wsrec::encodeWindow(w.win) + (w.haveCanvas ? "|" + wsrec::encodeCanvas(w.canvas) : std::string());
 }
 
 // name|device|family|sub|freq|rate|lna|vga|amp|panels|modes (the last two may be missing or empty)
@@ -49,6 +50,7 @@ bool decodeRecord(const std::string& line, Workspace& w) {
     w.panels = f.size() > 9 ? f[9] : std::string();
     w.modes = f.size() > 10 ? f[10] : std::string();
     w.win = wsrec::decodeWindow(f, 11);   // missing in a record saved before the window was kept: the window is left as it is
+    w.haveCanvas = wsrec::decodeCanvas(f, 11, w.canvas);
     return !w.name.empty();
 }
 
@@ -116,6 +118,7 @@ Workspace workspaceCapture(const App& a, const std::string& name) {
         if (!w.panels.empty()) w.panels += ',';
         w.panels += p.name;
     }
+    if (!name.empty()) { w.haveCanvas = true; w.canvas = canvas::layoutText(); }   // (without a name: a pane's own radio settings)
     return w;
 }
 
@@ -143,6 +146,7 @@ bool workspaceApply(App& a, const Workspace& w, std::string& why) {
         for (const PanelFlag& p : kPanels) a.*(p.flag) = rest.find("," + std::string(p.name) + ",") != std::string::npos;
     }
     if (!w.modes.empty()) modeVisibilityApplyText(a, w.modes);   // the modes it showed
+    if (w.haveCanvas) canvas::applyLayout(w.canvas);   // the panes: without them the layout kept its own radio and mode, and nothing seemed to load (#1087)
     if (w.win.have) gWinRequest = w.win;   // given by workspaceSessionTick, after the frame
     savePrefs(a);
     return true;
