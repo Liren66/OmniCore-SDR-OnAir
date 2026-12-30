@@ -9,6 +9,8 @@
 #include "dect2/fy3/fy3_proto.h"
 #include "dect2/fy3/fy3_rx.h"
 #include "dect2/fy3/fy3_tel.h"
+#include <vector>
+#include <iterator>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -168,6 +170,39 @@ int main() {
             CHECK((double)t.blocksOk > k.share * sent, "%s: %llu frames of %.0f", k.name, (unsigned long long)t.blocksOk, sent);
             CHECK(t.blocksBad <= 2 + t.blocksOk / 50, "%s: %llu bad", k.name, (unsigned long long)t.blocksBad);
         }
+    }
+    // blocks of any length, broken samples (not a number, infinite, absurdly large) in every stage, and a signal that is gone for a second
+    for (const int product : {0, 1}) {
+        const double fs = product ? 12e6 : 6e6, rs = product ? 6e6 : 2.6e6;
+        Fy3GenConfig g; g.rate = fs; g.product = product; g.symbolRate = rs; g.snrDb = 8; g.cfoHz = 20000; g.duty = 0; g.seed = 9;
+        Fy3Generator gen(g);
+        Fy3Receiver rx(product);
+        rx.configure(fs); rx.setSymbolRate(rs);
+        std::mt19937 rng(11);
+        std::normal_distribution<float> nd(0, 0.05f);
+        static const size_t kLen[] = {1, 65536, 3, 4097, 17, 255, 30000, 4096, 9};
+        static const float kBad[] = {INFINITY, NAN, 1e25f, -3e19f, 1e38f};
+        std::vector<cf32> buf(65536);
+        Fy3Telemetry t; uint64_t seq = 0, before = 0;
+        size_t done = 0, nextBad = 1000, b = 0;
+        const auto play = [&](double seconds, bool signal, bool bad) {
+            for (const size_t end = done + (size_t)(seconds * fs); done < end; b++) {
+                const size_t n = kLen[b % std::size(kLen)];
+                if (signal) gen.generate(buf.data(), n); else for (size_t i = 0; i < n; i++) buf[i] = cf32(nd(rng), nd(rng));
+                if (bad && done + n > nextBad) { buf[n / 2] = cf32(kBad[b % 5], kBad[(b + 1) % 5]); nextBad += (size_t)(0.02 * fs); }
+                rx.feed(buf.data(), n); done += n;
+                if (rx.telemetry(t, seq)) seq = t.seq;
+            }
+        };
+        play(1.3, true, true);
+        before = t.blocksOk;
+        play(1.0, false, false);
+        const uint64_t gone = t.blocksOk;
+        play(1.5, true, false);
+        const double perSec = rs / (product ? 8192 : 8192 * 2 / 3.0);
+        printf("  product %d, uneven blocks: %llu frames with broken samples, %llu after a second without signal (%.0f a second)\n", product, (unsigned long long)before, (unsigned long long)(t.blocksOk - gone), perSec);
+        CHECK(before > 0.7 * perSec, "product %d: %llu frames with broken samples", product, (unsigned long long)before);
+        CHECK(t.blocksOk - gone > 0.9 * perSec, "product %d: %llu frames after the signal came back", product, (unsigned long long)(t.blocksOk - gone));
     }
     {   // MPT: MERSI-1 scans (a reduced symbol rate keeps the test short; the receiver takes any rate)
         Case k = {"MPT 6 Msym/s at 12 Msps", 1, 12e6, 6e6, 15, 20000, 0, 0, 0, 5.5, false, false, 2, 0, 1.0, 0};

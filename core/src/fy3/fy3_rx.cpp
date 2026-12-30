@@ -1259,6 +1259,7 @@ struct Fy3Receiver::Impl {
     }
 
     // n <= kChunk samples of the radio
+    static constexpr float kAbsurd = 1e8f;
     void input(const cf32* x, size_t n) {
         nIn += (int64_t)n;
         mixed.resize(n);
@@ -1279,9 +1280,9 @@ struct Fy3Receiver::Impl {
                 for (; k < m; k++) { const float re = a[2 * k], im = a[2 * k + 1]; sr4[0] += re; si4[0] += im; e4[0] += re * re + im * im; o[2 * (i + k)] = re - dr; o[2 * (i + k) + 1] = im - di; }
             };
             run(v + 2 * i);
-            if (!std::isfinite(e4[0] + e4[1] + e4[2] + e4[3])) {   // a broken sample counts as nothing
+            if (!(e4[0] + e4[1] + e4[2] + e4[3] < kAbsurd * kAbsurd)) {   // a broken sample (not a number, or a size no radio gives, whose square would overflow in the loops) counts as nothing
                 float a[128];
-                for (size_t k = 0; k < m; k++) { const bool ok = std::isfinite(v[2 * (i + k)]) && std::isfinite(v[2 * (i + k) + 1]); a[2 * k] = ok ? v[2 * (i + k)] : 0.f; a[2 * k + 1] = ok ? v[2 * (i + k) + 1] : 0.f; }
+                for (size_t k = 0; k < m; k++) { const bool ok = std::fabs(v[2 * (i + k)]) < kAbsurd && std::fabs(v[2 * (i + k) + 1]) < kAbsurd; a[2 * k] = ok ? v[2 * (i + k)] : 0.f; a[2 * k + 1] = ok ? v[2 * (i + k) + 1] : 0.f; }
                 for (int j = 0; j < 4; j++) sr4[j] = si4[j] = e4[j] = 0;
                 run(a);
             }
