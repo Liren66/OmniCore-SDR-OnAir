@@ -340,9 +340,12 @@ static void clickToTune(App& a, int plotId) {
         plt::PlotLine("##tunehere", lx, ly, 2, ls);
         std::string when;   // on the waterfall: how long ago the row under the pointer came (the rows are evenly spaced, rowDt apart)
         if (plotId == 1 && a.wf.filled > 0 && a.wf.rowDt > 0) {
-            const double secs = std::max(0.0, -plt::GetPlotMousePos().y) * a.wf.rowDt;
-            char b[40];
-            if (a.wf.clockLabels) { const time_t t = (time_t)std::llround((double)std::time(nullptr) - secs); struct tm tmv {};
+            const bool clock = a.wf.clockLabels || a.wf.back;   // looking back: the row's own time, as the labels
+            const double at = a.wf.back ? a.wf.hist.timeAt(std::floor(plt::GetPlotMousePos().y + a.wf.backY0)) : NAN;
+            const double secs = std::isfinite(at) ? (double)std::time(nullptr) - at : std::max(0.0, -plt::GetPlotMousePos().y) * a.wf.rowDt;
+            char b[40] = "";
+            if (a.wf.back && !std::isfinite(at)) {}   // nothing kept there
+            else if (clock) { const time_t t = (time_t)std::llround((double)std::time(nullptr) - secs); struct tm tmv {};
 #ifdef _WIN32
                 localtime_s(&tmv, &t);
 #else
@@ -350,7 +353,7 @@ static void clickToTune(App& a, int plotId) {
 #endif
                 strftime(b, sizeof b, "%H:%M:%S", &tmv); }
             else snprintf(b, sizeof b, secs < 10 ? "%.2f s" : "%.1f s", secs);
-            when = std::string("\n") + (a.wf.clockLabels ? "" : tr("row from ")) + b + (a.wf.clockLabels ? "" : tr(" ago"));
+            if (b[0]) when = std::string("\n") + (clock ? "" : tr("row from ")) + b + (clock ? "" : tr(" ago"));
         }
         const std::string tip = std::string(a.tuningMode == 1 ? tr("click to decode %.4f MHz (radio centre stays)") : a.centreTuning ? tr("click to centre the radio on %.4f MHz") : tr("click to tune to %.4f MHz")) + when +
                                 (specDragTunes(a) && !touch::on() ? std::string("\n") + tr("drag to tune, Shift for fine steps; drag the scale or right-drag to pan") : std::string());
@@ -1116,6 +1119,7 @@ float& specWaterfallSplit() {
     return g;
 }
 
+static bool wfLookBack(App& a);   // below, with the wheel
 void resetSpectrum(App& a) {
     a.yMin = specDefaultLo();
     a.yMax = specDefaultHi();
@@ -1130,6 +1134,7 @@ void resetSpectrum(App& a) {
         a.wf.maxDb = specDefaultHi();
     }
     a.wf.paused = false;
+    a.wf.goLive();
     a.wf.nextRowT = 0;
     specWaterfallSplit() = 0.5f;
     savePrefs(a);
@@ -1386,6 +1391,14 @@ void wfDisplayPopup(App& a) {
     ImGui::Separator();
     if (ImGui::Checkbox(tr("Pause"), &a.wf.paused)) { if (!a.wf.paused) a.wf.nextRowT = 0; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Stop adding rows: the picture stays, and drag or the wheel on the waterfall scroll and zoom back through it"));
+    if (a.wf.back) { if (ImGui::Button(tr("Live##wfback"))) a.wf.goLive(); }
+    else {
+        ImGui::BeginDisabled(!a.wf.hist.on() || a.wf.rows == 0);
+        if (ImGui::Button(tr("Look back"))) wfLookBack(a);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", tr("Stop the picture and scroll through minutes and hours of the waterfall (Shift and the wheel do the same). New rows are still recorded. The memory for it: Settings > Display > Waterfall history."));
+    }
     wfExportPopup(a);
 }
 
@@ -1866,7 +1879,26 @@ static void specLookTip(const App& a, double mhz, double db, bool dbm, ImVec2 po
 // ---- View > Controls: the wheel and the extra key actions over the spectrum and waterfall (ui/input_map.h) ----
 static bool mouseOnScaleBar();   // the colour scale of the waterfall has its own wheel (wfScaleBarInput)
 static struct { std::string text; double until = 0; } gToast;   // a short note in the corner (the tuning step)
-static double gWfScrollLo = 0, gWfScrollHi = 0; static bool gWfScrollPending = false;   // the time view the wheel asks for (paused waterfall)
+static double gWfScrollLo = 0, gWfScrollHi = 0; static bool gWfScrollPending = false;   // the time view the wheel asks for (paused waterfall, or looking back)
+static double gWfFrac = 0;   // how far the live picture had slid when it was last drawn
+
+// Look back through the long history (gfx/wf_history.h): the picture stops as it stands. False when nothing is kept.
+static bool wfLookBack(App& a) {
+    if (a.wf.back) return true;
+    if (!a.wf.lookBack(gWfFrac)) return false;
+    if (!(gWfScrollHi > gWfScrollLo)) { gWfScrollLo = -Waterfall::H; gWfScrollHi = 0; }
+    gWfScrollPending = true;
+    return true;
+}
+// The time view moved by d rows (up: older), inside what is kept. Past the newest row the look back ends.
+static void wfScrollBy(App& a, double d, bool mayEnd) {
+    const double oldest = a.wf.back ? a.wf.backOldest() : -Waterfall::H, newest = a.wf.back ? a.wf.backNewest() : 0;
+    double lo = gWfScrollHi > gWfScrollLo ? gWfScrollLo : -Waterfall::H, hi = gWfScrollHi > gWfScrollLo ? gWfScrollHi : 0;
+    lo -= d; hi -= d;
+    if (hi > newest) { if (a.wf.back && mayEnd) { a.wf.goLive(); return; } lo -= hi - newest; hi = newest; }
+    if (lo < oldest) { hi += oldest - lo; lo = oldest; }
+    gWfScrollLo = lo; gWfScrollHi = hi; gWfScrollPending = true;
+}
 
 // The tuning step in Hz: the setting, or the mode's own
 static double wheelStepHz(const App& a) { return inputmap::stepHzFor(inputmap::settings(), ownTuneGridMhz(a) * 1e6); }
@@ -1922,8 +1954,8 @@ static void wheelPolicy(App& a, inputmap::Area area, ImVec2 size) {
             return;
         }
     }
-    if (st.wheelIsDefault()) return;
     const inputmap::Wheel w = st.wheelFor(area, inputmap::comboOf(io.KeyShift, io.KeyCtrl, io.KeyAlt));
+    if (st.wheelIsDefault() && w != inputmap::Wheel::ScrollTime) return;
     plt::SetNextWheelAxes(inputmap::zoomAxes(w));
     const float wheel = io.MouseWheel != 0 ? io.MouseWheel : (io.KeyShift ? io.MouseWheelH : 0.f);
     if (wheel == 0 || inputmap::zoomAxes(w) != 0) return;
@@ -1946,14 +1978,9 @@ static void wheelPolicy(App& a, inputmap::Area area, ImVec2 size) {
             break;
         case Wheel::ScrollTime:
             if (area == inputmap::Area::Waterfall) {
-                if (!a.wf.paused) { a.wf.paused = true; toast(tr("Waterfall paused: scroll back through the rows")); }
-                const double H = Waterfall::H, span = gWfScrollHi > gWfScrollLo ? gWfScrollHi - gWfScrollLo : H;
-                double lo = gWfScrollHi > gWfScrollLo ? gWfScrollLo : -H, hi = lo + span;
-                const double d = span * 0.12 * wheel;   // wheel up: look back (older rows are further down)
-                lo -= d; hi -= d;
-                if (hi > 0) { lo -= hi; hi = 0; }
-                if (lo < -H) { hi -= lo + H; lo = -H; }
-                gWfScrollLo = lo; gWfScrollHi = hi; gWfScrollPending = true;
+                if (a.wf.hist.on()) { if (!a.wf.back && (wheel < 0 || !wfLookBack(a))) break; }   // the long history: rows are still written
+                else if (!a.wf.paused) { a.wf.paused = true; toast(tr("Waterfall paused: scroll back through the rows")); }
+                wfScrollBy(a, (gWfScrollHi > gWfScrollLo ? gWfScrollHi - gWfScrollLo : Waterfall::H) * 0.12 * wheel, true);   // wheel up: look back (older rows are further down)
             }
             break;
         default: break;
@@ -2372,10 +2399,81 @@ static void wfScaleBarInput(App& a) {
     restoreCursor(keep);
 }
 
+// The rows older than the live ring from the long history, in their own texture (finishSetup has run: vis is this frame's view)
+static void wfBackImage(App& a, const plt::Rect& vis, double pxH, int texW, int pxCols) {
+    if (!gGfx) return;
+    Waterfall& w = a.wf;
+    const int maxH = std::max(256, gGfx->maxImageSize());
+    long long q = plt::WfView::groupRows(vis.Y.Max - vis.Y.Min, std::max(1.0, pxH), 1 << 30);
+    while ((vis.Y.Max - vis.Y.Min) / (double)q + 2 > maxH) q *= 2;
+    const long long r0 = std::max(w.hist.oldest(), (long long)std::floor(vis.Y.Min + w.backY0));
+    const long long r1 = std::min(w.hist.join(w.rows - w.filled, q), (long long)std::ceil(vis.Y.Max + w.backY0));
+    if (r1 <= r0) return;
+    wfhist::View& v = w.histView;
+    v.steadyNoise = true; v.lowPass = a.wfLowPass;
+    bool changed = v.build(w.hist, r0, r1, q, vis.X.Min, vis.X.Max, pxCols, w.lut, w.lutGen);
+    if (w.histImg && (!w.histImg->texture() || w.histImgH < v.rows)) { delete w.histImg; w.histImg = nullptr; }   // lost with its GL context, or too small
+    if (!w.histImg) { w.histImgH = std::min(maxH, (v.rows + 319) / 256 * 256); w.histImg = gGfx->createImage(texW, w.histImgH, 0xFF000000u); changed = true; }
+    if (!w.histImg || v.rows > w.histImgH) return;
+    if (changed) w.histImg->update(0, 0, v.cols, v.rows, v.px.data());
+    plt::PlotImage("back", w.histImg->texture(), plt::Point(vis.X.Min, (double)((v.top + 1 - v.rows) * q) - w.backY0), plt::Point(vis.X.Max, (double)((v.top + 1) * q) - w.backY0),
+                   ImVec2(0, 0), ImVec2((float)v.cols / texW, (float)v.rows / w.histImgH));
+}
+// The time labels while looking back: the clock time of the rows (they stand still, "seconds ago" would not)
+static void wfBackTicks(const App& a, float height) {
+    static std::vector<double> pos; static std::vector<std::string> lab; static std::vector<const char*> cstr;
+    pos.clear(); lab.clear(); cstr.clear();
+    const double half = (gWfScrollHi - gWfScrollLo) / 2;   // from the view of the last frame, with room for a scroll
+    const int want = std::max(4, (int)(2 * height / (ImGui::GetTextLineHeight() * 3)));
+    for (const auto& [row, t] : wfhist::timeTicks(a.wf.hist, gWfScrollLo - half + a.wf.backY0, gWfScrollHi + half + a.wf.backY0, want)) {
+        const time_t tt = (time_t)std::llround(t);
+        struct tm tmv {};
+#ifdef _WIN32
+        localtime_s(&tmv, &tt);
+#else
+        localtime_r(&tt, &tmv);
+#endif
+        char b[32]; strftime(b, sizeof b, "%H:%M:%S", &tmv);
+        pos.push_back(row - a.wf.backY0); lab.push_back(b);
+    }
+    for (const auto& s : lab) cstr.push_back(s.c_str());
+    plt::SetupAxisTicks(plt::Y1, pos.data(), (int)pos.size(), cstr.data());
+}
+// While looking back: a bar at the left edge shows which part of the history is in view (drag it), and a button goes back to live
+static void wfBackControls(App& a, ImVec2 plotMin, ImVec2 plotSize, float rightUsed) {
+    if (!a.wf.back) return;
+    const ImVec2 keep = ImGui::GetCursorScreenPos();
+    const double oldest = a.wf.backOldest(), total = a.wf.backNewest() - oldest, span = std::min(total, gWfScrollHi - gWfScrollLo);
+    const float h = plotSize.y;
+    if (total > 0 && span > 0 && h > 40 * gUi) {
+        const float len = std::max(16 * gUi, (float)(span / total) * h), room = std::max(1.f, h - len);
+        const double free = std::max(1e-9, total - span);
+        const float y = plotMin.y + (float)std::clamp((a.wf.backNewest() - gWfScrollHi) / free, 0.0, 1.0) * room;
+        static float grab = 0;
+        ImGui::SetCursorScreenPos(plotMin);
+        ImGui::InvisibleButton("##wfpos", ImVec2(8 * gUi, h));
+        const bool on = ImGui::IsItemHovered() || ImGui::IsItemActive();
+        const float my = ImGui::GetIO().MousePos.y;
+        if (ImGui::IsItemActivated()) grab = my >= y && my <= y + len ? my - y : len / 2;
+        if (ImGui::IsItemActive()) wfScrollBy(a, gWfScrollHi - (a.wf.backNewest() - std::clamp((my - grab - plotMin.y) / room, 0.f, 1.f) * free), false);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(plotMin, ImVec2(plotMin.x + 3 * gUi, plotMin.y + h), IM_COL32(5, 6, 8, 150));
+        dl->AddRectFilled(ImVec2(plotMin.x, y), ImVec2(plotMin.x + 3 * gUi, y + len), on ? IM_COL32(235, 238, 242, 255) : IM_COL32(170, 175, 182, 230));
+    }
+    const char* label = tr("Live##wfback");
+    const float m = 4 * gUi, bw = ImGui::CalcTextSize(label, nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x;
+    ImGui::SetCursorScreenPos(ImVec2(std::max(plotMin.x + m, plotMin.x + plotSize.x - rightUsed - bw - m), plotMin.y + m + ImGui::GetTextLineHeight() + 6 * gUi));   // beside the Waterfall button
+    ImGui::PushStyleColor(ImGuiCol_Button, pal::accent(0.55f));
+    if (ImGui::SmallButton(label)) a.wf.goLive();
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Back to the newest rows"));
+    restoreCursor(keep);
+}
+
 static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) {
     const int H = Waterfall::H;
     waterfallColourSync(a);
-    if (a.wf.s3d.on) { waterfall3dPlot(a, size); return; }   // the 3D view (wf3d_plot.cpp) in its place, from the same history and colours
+    if (a.wf.s3d.on) { a.wf.goLive(); waterfall3dPlot(a, size); return; }   // the 3D view (wf3d_plot.cpp) in its place, from the same history and colours
     // The time scale is worked out once and kept until the plot changes size (or the first real measure of the row time is in),
     // so the labels never move while the picture scrolls under them.
     struct Scale { ImVec2 avail{-1, -1}; bool measured = false, clock = false; double dt = 0; long long clockSec = 0; std::vector<double> pos; std::vector<std::string> lab; std::vector<const char*> cstr; };
@@ -2416,7 +2514,7 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) 
     plt::SetNextPlotLook(plotLook(a, false));
     wheelPolicy(a, inputmap::Area::Waterfall, size);
     if (a.specWheelAction == 0 && isGeneralFamily(a.family)) generalVfoWheel(a, ImGui::GetCursorScreenPos(), size, gXLo, gXHi);
-    const int covered = a.wf.viewImg && a.wf.view.cols > 0 && a.wf.rows > 0 ? plt::Flags_NoBackground : 0;   // the picture hides it
+    const int covered = a.wf.viewImg && a.wf.view.cols > 0 && a.wf.rows > 0 && !a.wf.back ? plt::Flags_NoBackground : 0;   // the picture hides it
     plt::SetNextZoomMarker(a.freqMhz, 10 * gUi);
     plt::SetNextDragTune(specDragTunes(a), 0);   // no frequency labels of its own: right or middle drag pans
     if (plt::BeginPlot("##wf", size, covered | plt::Flags_NoLegend | plt::Flags_NoTitle | plt::Flags_Overlay | plt::Flags_NoDoubleReset | (a.specSmoothZoom ? plt::Flags_SmoothZoom : 0) | extraFlags | (((isGeneralFamily(a.family) && generalDragging(1)) || bandEdgeDragging(1) || fileBoxDragging(1)) ? plt::Flags_NoPan : 0) | (a.identifyTool ? plt::Flags_NoPan : 0) | (ImGui::GetIO().KeyShift ? plt::Flags_NoDrag : 0))) {
@@ -2430,20 +2528,29 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) 
         setupMainBandDrag(a);
         // y is in rows, so the picture keeps its size while the measured row time wanders; the labels are the fixed scale above.
         // Paused, the view is free to scroll and zoom back through the rows (but not past the oldest or the newest), with ordinary tick labels.
-        if (gWfScrollPending && a.wf.paused) { plt::SetupAxisLimits(plt::Y1, gWfScrollLo, gWfScrollHi, plt::Cond_Always); gWfScrollPending = false; }   // the wheel scrolled the rows (View > Controls)
-        else plt::SetupAxisLimits(plt::Y1, -H, 0, a.wf.paused ? plt::Cond_Once : plt::Cond_Always);
-        if (a.wf.paused) { plt::SetupAxisConstraints(plt::Y1, -H, 0); plt::SetupAxisSpan(plt::Y1, std::min(8.0, (double)H), H); }   // at least a few rows stay in view
+        // Looking back it is the same with the rows of the long history, down to the oldest one kept.
+        const bool still = a.wf.paused || a.wf.back;
+        static bool wasBack = false;
+        if (wasBack && !a.wf.back) { gWfScrollLo = -H; gWfScrollHi = 0; gWfScrollPending = a.wf.paused; }   // live again (or the paused picture from its top)
+        wasBack = a.wf.back;
+        const double yOld = a.wf.back ? a.wf.backOldest() : -H, yNew = a.wf.back ? a.wf.backNewest() : 0;
+        if (gWfScrollPending && still) { plt::SetupAxisLimits(plt::Y1, gWfScrollLo, gWfScrollHi, plt::Cond_Always); gWfScrollPending = false; }   // the wheel scrolled the rows (View > Controls)
+        else plt::SetupAxisLimits(plt::Y1, -H, 0, still ? plt::Cond_Once : plt::Cond_Always);
+        if (still) { plt::SetupAxisConstraints(plt::Y1, yOld, yNew); plt::SetupAxisSpan(plt::Y1, std::min(8.0, (double)H), yNew - yOld); }   // at least a few rows stay in view
         plt::SetupAxisUnit(plt::Y1, sc.dt);
-        if (!a.wf.paused) plt::SetupAxisTicks(plt::Y1, sc.pos.data(), (int)sc.pos.size(), sc.cstr.data());
+        if (a.wf.back) wfBackTicks(a, avail.y);
+        else if (!a.wf.paused) plt::SetupAxisTicks(plt::Y1, sc.pos.data(), (int)sc.pos.size(), sc.cstr.data());
         // rows arrive at the engine's ~30 Hz, the screen draws faster: slide down by the part of a row that is due since the last one,
         // so the picture moves at an even speed instead of jumping a row at a time
         const double frac = a.wf.pushT > 0 && !a.wf.paused && !a.wf.fast() ? std::min(1.0, std::max(0.0, (glfwGetTime() - a.wf.pushT) / a.wf.rowDt)) : 0;
+        gWfFrac = frac;
+        const double slide = a.wf.slide(frac);   // looking back: the picture stands still while new rows come in above it
         // Drawn from the history made to the size of the plot (wf_view.h): the visible columns onto the pixel columns, the rows in groups
         // at least a pixel tall, so nothing is skipped by the texture sampling and the picture does not blink as it slides.
         const ImVec2 psz = plt::GetPlotSize();   // first: it finishes the setup, after which the limits are this frame's
         const plt::Rect vis = plt::GetPlotLimits();
         const ImVec2 fbs = ImGui::GetIO().DisplayFramebufferScale;
-        if (a.wf.paused) { gWfScrollLo = vis.Y.Min; gWfScrollHi = vis.Y.Max; } else { gWfScrollLo = gWfScrollHi = 0; }
+        if (still) { gWfScrollLo = vis.Y.Min; gWfScrollHi = vis.Y.Max; } else { gWfScrollLo = gWfScrollHi = 0; }
         // the history (8192 or finer) and the view texture (at most a pixel a column; no wider than the GPU takes: 4096 on a Pi, #284)
         const int W = a.wf.cols, texW = gGfx ? std::min(Waterfall::W, gGfx->maxImageSize()) : Waterfall::W;
         int c0 = 0, c1 = W;
@@ -2476,7 +2583,8 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) 
             if (full) a.wf.viewImg->update(0, 0, v.stride, v.rowsAlloc, v.px.data());
             else for (int r : dirty) a.wf.viewImg->update(0, r, v.stride, 1, v.px.data() + (size_t)r * v.stride);
         }
-        if (a.wf.viewImg) spaint::wfImage(v, a.wf.viewImg->texture(), texW, H, x0, x1, W, a.wf.rows, frac);
+        if (a.wf.viewImg) spaint::wfImage(v, a.wf.viewImg->texture(), texW, H, x0, x1, W, a.wf.rows, slide);
+        if (a.wf.back) wfBackImage(a, vis, psz.y * std::max(1.f, fbs.y), texW, pxCols);
         channelBand(a, false);
         markerLayer(a, false);
         sharedLayer(a, false);
@@ -2490,13 +2598,15 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) 
                 // the level under the cursor from the history: the row (rows ago) and the column of that frequency
                 const plt::Point mp = plt::GetPlotMousePos();
                 const double fracNow = a.wf.pushT > 0 && !a.wf.paused && !a.wf.fast() ? std::min(1.0, std::max(0.0, (glfwGetTime() - a.wf.pushT) / a.wf.rowDt)) : 0;
-                const long long ago = (long long)std::floor(-mp.y - fracNow);
+                const long long ago = (long long)std::floor(-mp.y - a.wf.slide(fracNow));
                 const int col = (int)std::floor((mp.x - x0) / fs * a.wf.cols);
                 double db = NAN;
                 if (ago >= 0 && ago < a.wf.filled && col >= 0 && col < a.wf.cols && a.wf.lv.size() == (size_t)a.wf.cols * H) {
                     const uint8_t l = a.wf.lv[(size_t)((a.wf.writeRow + ago) % H) * a.wf.cols + col];
                     db = a.wf.minDb + l / 255.0 * (a.wf.maxDb - a.wf.minDb) + (a.specDbm ? dbmOffset(a) : 0.f);
                 }
+                else if (a.wf.back && ago >= a.wf.filled)
+                    if (const int l = a.wf.hist.levelAt(a.wf.rows - 1 - ago, mp.x); l >= 0) db = a.wf.minDb + l / 255.0 * (a.wf.maxDb - a.wf.minDb) + (a.specDbm ? dbmOffset(a) : 0.f);
                 specLookTip(a, mp.x, db, a.specDbm, plotMin, plotSize, true, specLookName(mp.x));
             }
         }
@@ -2509,8 +2619,9 @@ static void waterfallPlot(App& a, ImVec2 size, int extraFlags, bool movingView) 
         plt::EndPlot();
     }
     if (drawn) wfScaleBarInput(a); else gScale.shown = false;
-    if (drawn) cornerPopup(a, a.wf.paused ? tr("Paused###wfbtn") : tr("Waterfall###wfbtn"), "##wfpop", plotMin, plotSize, 0, 40 * gUi, ImGui::GetTextLineHeight() + 6 * gUi, a.wf.paused,
+    const float wfBtnW = !drawn ? 0 : cornerPopup(a, a.wf.paused ? tr("Paused###wfbtn") : tr("Waterfall###wfbtn"), "##wfpop", plotMin, plotSize, 0, 40 * gUi, ImGui::GetTextLineHeight() + 6 * gUi, a.wf.paused,
                            tr("Waterfall: colour map, intensity range, speed and pause (then drag or use the wheel to look back)"), wfDisplayPopup);
+    if (drawn) wfBackControls(a, plotMin, plotSize, wfBtnW);
 }
 
 // The spectrum on top of the waterfall as one panel (as in SDR++): no gap, the same edges and frequency axis.

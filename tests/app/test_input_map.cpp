@@ -93,6 +93,8 @@ int main() {
     check(wheelDefault(Area::Spectrum, C_None) == Wheel::ZoomFreq && wheelDefault(Area::Spectrum, C_Ctrl) == Wheel::ZoomBoth && wheelDefault(Area::Spectrum, C_Alt) == Wheel::ZoomLevel,
           "#917: over the spectrum the plain wheel zooms the frequency only; Ctrl both axes, Alt the level");
     check(wheelDefault(Area::Waterfall, C_None) == Wheel::ZoomBoth, "the waterfall wheel still zooms frequency and time");
+    check(wheelDefault(Area::Waterfall, C_Shift) == Wheel::ScrollTime && zoomAxes(Wheel::ScrollTime) == 0, "Shift and the wheel over the waterfall look back in time, and zoom nothing");
+    check(wheelDefault(Area::Waterfall, C_CtrlShift) == Wheel::Nothing && wheelDefault(Area::Waterfall, C_Ctrl) == Wheel::ZoomFreq, "the other waterfall wheels are unchanged");
 
     // the tuning step
     check(stepHzFor(s, 12500) == 12500, "setting 0: the mode's own step");

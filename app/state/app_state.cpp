@@ -596,13 +596,14 @@ static void fastRowsIngest(App& a) {
     const double now = glfwGetTime();
     a.wf.fastBins = bins;
     a.wf.setCols(specaxis::historyCols(a.wf.detail, bins, Waterfall::kMaxCols));
+    a.wf.setHistory(a.wfHistoryMb);
     a.wf.follow(radioCenterMhz(a), fsHz / 1e6);
     const float off = a.specPerHz ? spipe::perHzOffset(fsHz, bins) : 0.f;
     bool any = false;
     for (size_t r = 0; r < n; r++) {
         float* row = rows.data() + r * bins;
         if (off != 0.f) for (size_t i = 0; i < bins; i++) row[i] -= off;
-        any = a.wf.offerFast(row, bins) || any;
+        any = a.wf.offerFast(row, bins, (double)(n - 1 - r) / want) || any;
     }
     if (any) { a.wf.pushT = now; wfExportRow(a, now); }
     static const bool perf = getenv("DECT2_FPS") != nullptr;   // DECT2_FPS=1: rows a second taken, the biggest batch, rows the engine dropped
@@ -754,6 +755,7 @@ void ingestSpectrum(App& a) {
     {   // the history has the width the detail setting and the FFT give (#243), and follows the radio: a retune moves the rows along (#270)
         const double fsMhz = (a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate) / 1e6;
         a.wf.setCols(specaxis::historyCols(a.wf.detail, a.wf.fast() && a.wf.fastBins ? a.wf.fastBins : n, Waterfall::kMaxCols));
+        a.wf.setHistory(a.wfHistoryMb);
         a.wf.follow(radioCenterMhz(a), fsMhz);   // also while paused: the frozen picture must stay under its frequencies
     }
     // frames the screen did not take (it drew slower than they came): the row is repeated for them, so the picture keeps its true speed (#246)
