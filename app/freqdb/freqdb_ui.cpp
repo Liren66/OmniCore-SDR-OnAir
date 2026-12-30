@@ -277,7 +277,7 @@ void table(App& a, float h) {
         ImGui::TableSetupColumn(tr("Bandwidth"), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultHide, 76 * gUi);
         ImGui::TableSetupColumn(tr("Region"), ImGuiTableColumnFlags_WidthFixed, 64 * gUi);
         ImGui::TableSetupColumn(tr("Category"), ImGuiTableColumnFlags_WidthStretch, 1.f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         if ((u.mode.empty() || u.mode == "airband") && !u.favOnly && !u.userOnly) for (const FreqEntry& e : airportRows()) row(a, e);
         ImGuiListClipper clip;
         clip.Begin((int)v.size());

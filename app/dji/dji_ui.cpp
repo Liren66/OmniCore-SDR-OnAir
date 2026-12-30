@@ -124,7 +124,7 @@ void signalsView(App& a) {
         ImGui::TableSetupColumn(tr("Class")); ImGui::TableSetupColumn(tr("Conf.")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Width"));
         ImGui::TableSetupColumn(tr("Burst")); ImGui::TableSetupColumn(tr("Period")); ImGui::TableSetupColumn(tr("Duty")); ImGui::TableSetupColumn(tr("Level"));
         ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& k : t.tracks) {
             ImGui::TableNextRow();
             ImGui::PushID(k.id);
@@ -231,7 +231,7 @@ void droneIdView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Serial")); ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Alt")); ImGui::TableSetupColumn(tr("Height"));
         ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : t.drones) {
             ImGui::TableNextRow();
             ImGui::PushID(d.serial.c_str());
@@ -265,7 +265,7 @@ void burstsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Offset")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Length"));
     ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("OFDM"); ImGui::TableSetupColumn("DroneID", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     static const char* zcText[] = {"-", "tried, no ZC symbols", "ZC found, CRC failed", "decoded"};
     for (const auto& b : t.bursts) {
         ImGui::TableNextRow();

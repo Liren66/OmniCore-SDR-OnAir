@@ -120,7 +120,7 @@ void sondeSitesView(App& a) {
     if (!ImGui::BeginTable("##sondesitest", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn(tr("Site")); ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Launches")); ImGui::TableSetupColumn(tr("Landings"));
     ImGui::TableSetupColumn(tr("Usually lands")); ImGui::TableSetupColumn(tr("Next launch (UTC)")); ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& s : v) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

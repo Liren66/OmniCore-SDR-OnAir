@@ -299,7 +299,7 @@ void activity(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("", 0, 18 * gUi); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Use"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Total")); ImGui::TableSetupColumn(tr("Last heard"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const auto& chs = mv::channels(region());
     const mv::Channel* sel = selected();
     for (size_t i = 0; i < chs.size(); i++) {
@@ -354,7 +354,7 @@ void callLog(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Peak"));
     ImGui::TableSetupColumn(tr("Mean")); ImGui::TableSetupColumn(tr("Recording"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const dect2::MarineVhfCall& c : t.calls) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(timeText(c.wallTime).c_str());

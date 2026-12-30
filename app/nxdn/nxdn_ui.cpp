@@ -101,7 +101,7 @@ void callsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wideActive(a)) ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
     ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn("RAN"); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     auto row = [&](const dect2::NxdnCall& e, bool on) {
         ImGui::TableNextRow();
         if (wideActive(a)) { ImGui::TableNextColumn(); wideCarrierCell(a, e.carrierId, e.carrierHz); }

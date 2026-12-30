@@ -86,7 +86,7 @@ void hfdigHopPanel(App& a, int mode) {
         ImGui::TableSetupColumn((uname[(size_t)i] + "##u" + std::to_string(i)).c_str());
     }
     ImGui::TableSetupColumn("");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const int cur = (int)((time(nullptr) % 86400) / 3600);
     bool ch = false;
     for (int h = 0; h < 24; h++) {

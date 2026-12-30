@@ -359,7 +359,7 @@ void sharedView(App& a) {
     ImGui::TableSetupColumn(tr("Reports"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
     ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
     ImGui::TableSetupColumn(tr("Your last scan"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::string prevCity; bool first = true;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     for (size_t i = 0; i < vw.rows.size(); i++) {

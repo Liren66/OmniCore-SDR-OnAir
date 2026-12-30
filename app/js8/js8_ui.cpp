@@ -157,7 +157,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(""); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("DT"); ImGui::TableSetupColumn("Hz");
     ImGui::TableSetupColumn(tr("Frame"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& x : d) {
@@ -183,7 +183,7 @@ void messagesView(App& a) {
     if (!ImGui::BeginTable("##js8m", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& x : m) {
@@ -210,7 +210,7 @@ void stationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Grid")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("UTC");
     ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& s : st) {

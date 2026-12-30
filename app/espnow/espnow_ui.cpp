@@ -190,7 +190,7 @@ void devicesView(App& a) {
     ImGui::TableSetupColumn(tr("Sender")); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Rate"));
     ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("PHY"); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Last seen"));
     ImGui::TableSetupColumn(tr("Last payload"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& d : t.devices) {
         if (!passes(d)) continue;
         ImGui::TableNextRow();
@@ -255,7 +255,7 @@ void messagesView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("PHY"); ImGui::TableSetupColumn(tr("From"));
         ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Seq")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGuiListClipper clip;
         clip.Begin((int)log.size());
         while (clip.Step())

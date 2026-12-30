@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // ACARS: channel load ranking and the fewest channels that carry 90 % of the traffic. docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "d40_ui.h"
 #include "../ui/typography.h"
 #include "dect2/acars/acars_load.h"
@@ -28,7 +29,7 @@ void d40AcarsLoadCard() {
     if (r.empty()) { ImGui::TextDisabled("%s", tr("No messages in the last 30 minutes.")); return; }
     if (ImGui::BeginTable("##d40acl", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Per minute")); ImGui::TableSetupColumn(tr("Good")); ImGui::TableSetupColumn(tr("Cumulative share"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : r) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.3f", c.freqMHz);

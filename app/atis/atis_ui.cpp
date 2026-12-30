@@ -92,7 +92,7 @@ void messagesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("ATIS number")); ImGui::TableSetupColumn(tr("Country")); ImGui::TableSetupColumn(tr("Call sign"));
     ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Check")); ImGui::TableSetupColumn("dB", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& m : ms) {
         ImGui::TableNextRow();
@@ -119,7 +119,7 @@ void stationsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("ATIS number")); ImGui::TableSetupColumn(tr("Country")); ImGui::TableSetupColumn(tr("Call sign")); ImGui::TableSetupColumn(tr("Name"));
         ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (size_t i = 0; i < st.size(); i++) {
             const auto& s = st[i];

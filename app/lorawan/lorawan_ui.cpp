@@ -167,7 +167,7 @@ void framesView(App& a) {
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* h : {"Time UTC", "Channel MHz", "SF", "BW", "Type", "DevAddr / EUI", "FCnt", "FPort", "Level dBFS", "SNR dB", "MIC", "MAC commands / payload"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
     while (clip.Step())
@@ -220,7 +220,7 @@ void devicesView(App& a) {
     if (!ImGui::BeginTable("##lwdev", 10, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* h : {"Device", "Frames", "Up", "Down", "Joins", "Missed", "FCnt", "FPort", "SF", "Last"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& d : t.devices) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(d.id.c_str()); ImGui::PopFont();
@@ -244,7 +244,7 @@ void channelsView(App& a) {
     if (!ImGui::BeginTable("##lwch", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* h : {"MHz", "Bandwidth", "SF", "Use", "Decoded", "Preambles", "Frames / CRC errors"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : t.channels) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%.3f", c.freqHz / 1e6);

@@ -88,7 +88,7 @@ void sensorsMineView(const dect2::SensorsTelemetry& t) {
     const int64_t now = (int64_t)time(nullptr);
     if (ImGui::BeginTable("##sensmine", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y * 0.45f))) {
         ImGui::TableSetupColumn(tr("Mine")); ImGui::TableSetupColumn(tr("Sensor")); ImGui::TableSetupColumn(tr("Vehicle / position")); ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : t.devices) {
             if (!isTpms(d) && !isMeter(d)) continue;
             ImGui::TableNextRow(); ImGui::PushID(d.key.c_str());

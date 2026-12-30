@@ -188,7 +188,7 @@ void textView(App& a) {
         if (ImGui::BeginTable("##mt63log", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersOuter, ImVec2(logW, 0))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Line"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             ImGui::PushFont(a.mono, 0);
             for (const auto& l : t.lines) {
                 ImGui::TableNextRow();

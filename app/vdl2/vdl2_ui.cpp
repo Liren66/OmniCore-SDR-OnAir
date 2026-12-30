@@ -285,7 +285,7 @@ void messageView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
         ImGui::TableSetupColumn(tr("Frame")); ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         if (on) {
             for (const auto& m : t.messages) {
@@ -569,7 +569,7 @@ void aircraftView(const App& a) {
     ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn("ADS-B");
     ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Ground st.")); ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Dist"));
     ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn("V/S");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (live(a))
         for (const auto& c : t.aircraft) {
             ImGui::TableNextRow();
@@ -608,7 +608,7 @@ void stationView(const App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn("MHz");
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Airports")); ImGui::TableSetupColumn(tr("Location"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (live(a))
     {
         ImGuiListClipper clip;
@@ -686,7 +686,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##vdl_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn(tr("Reg / flight")); ImGui::TableSetupColumn(tr("Frames"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;   // 10000 aircraft are one scroll away: only the visible rows are drawn
     clip.Begin((int)t.aircraft.size());
     while (clip.Step()) for (int ci = clip.DisplayStart; ci < clip.DisplayEnd; ci++) {

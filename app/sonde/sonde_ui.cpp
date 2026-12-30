@@ -133,7 +133,7 @@ void soundingView(App& a) {
     if (!ImGui::BeginTable("##sndg", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Layer (m)")); ImGui::TableSetupColumn(tr("Wind")); ImGui::TableSetupColumn(tr("Temp C")); ImGui::TableSetupColumn(tr("Lapse K/km")); ImGui::TableSetupColumn(tr("Points"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = snd.layers.size(); i-- > 0;) {
         const auto& L = snd.layers[i];
         ImGui::TableNextRow();
@@ -301,7 +301,7 @@ void sondeTable(App& a, bool compact) {
     ImGui::TableSetupColumn(tr("Temp"));
     if (!compact) { ImGui::TableSetupColumn(tr("Sats")); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn(tr("Frames")); }
     ImGui::TableSetupColumn(tr("Heard"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::string removeSerial;   // removed after the loop: the list must not change while it is drawn
     if (on) {
         const SondeInfo* sel = selected(t);
@@ -539,7 +539,7 @@ void receiver(App& a) {
     if (ImGui::BeginTable("##sdcar_t", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Level dB")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Sonde"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.carriers) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

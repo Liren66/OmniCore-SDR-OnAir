@@ -136,7 +136,7 @@ void networksView(App& a) {
     ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Std")); ImGui::TableSetupColumn(tr("Security")); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("First seen")); ImGui::TableSetupColumn(tr("Last seen")); ImGui::TableSetupColumn(tr("Beacons")); ImGui::TableSetupColumn(tr("Interval"));
     ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int shown = 0;
     for (const auto& d : t.aps) {
         if (!passes(d)) continue;
@@ -218,7 +218,7 @@ void beaconsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("BSSID"); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)log.size());
     while (clip.Step())
@@ -244,7 +244,7 @@ void clientsView(App& a) {
     for (const auto& al : t.floodAlarms) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%s %s (%d %s)", tr("Deauthentication flood at"), al.bssid.c_str(), al.frames, tr("frames in 10 s"));
     if (!ImGui::BeginTable("##wfc", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupColumn(tr("Client")); ImGui::TableSetupColumn(tr("Network")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Probing for"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : t.clients) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(c.tag.c_str());

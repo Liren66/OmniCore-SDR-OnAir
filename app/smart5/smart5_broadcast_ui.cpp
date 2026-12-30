@@ -6,6 +6,7 @@
 // modulation health (one click: a 24 s look at the listened channel); DAB ensemble change log and fault-or-reception; HD Radio
 // sideband level; DRM best hours and fault-or-reception. The HD Radio blend alignment needs the analogue host's audio, which the
 // HD Radio receiver does not demodulate, so it is not shown (docs/SMART5-UI-3.9.md).
+#include "../ui/table_widths.h"
 #include "smart5_ui.h"
 #include "dect2/smart5/am_carriers.h"
 #include "dect2/smart5/am_health.h"
@@ -345,7 +346,7 @@ void smart5FmCard(App& a) {
         const auto* sig = t.piCode ? F.print.signatures(t.piCode, a.freqMhz) : nullptr;
         if (sig && !sig->empty() && ImGui::BeginTable("##s5fmsig", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Carrier offset")); ImGui::TableSetupColumn(tr("Pilot")); ImGui::TableSetupColumn(tr("MPX power")); ImGui::TableSetupColumn(tr("Name"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& g : *sig) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::Text("%d%s", g.id, g.id == F.txNow ? " *" : "");
@@ -394,7 +395,7 @@ void smart5AmCard(App& a) {
         ImGui::TextDisabled(tr("Modulation peaks +%.0f / -%.0f %%, clipped %.2f %%, carrier shift %.1f %%"), A.health.posPeakPct, A.health.negPeakPct, A.health.clipPct, A.health.carrierShiftPct);
         if (!A.carriers.empty() && ImGui::BeginTable("##s5amc", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn(tr("Offset")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Het")); ImGui::TableSetupColumn(tr("Name"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (int i = 0; i < (int)A.carriers.size(); i++) {
                 const auto& c = A.carriers[(size_t)i];
                 ImGui::TableNextRow();

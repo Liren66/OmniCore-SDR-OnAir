@@ -133,7 +133,7 @@ void cellTable(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wide) for (const char* h : {"Operator", "ARFCN", "MHz", "BSIC", "LAC", "Cell", "Band", "Level", "SNR", "Seen"}) ImGui::TableSetupColumn(h);
     else for (const char* h : {"Operator", "ARFCN", "BSIC", "LAC", "Cell", "Level"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < t.cells.size(); i++) {
         const auto& c = t.cells[i];
         ImGui::TableNextRow();

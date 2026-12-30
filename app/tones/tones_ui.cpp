@@ -151,7 +151,7 @@ void historyView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr(dect2::timefmt::headComputer())); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Details"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : t.events) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(e.wall).c_str());

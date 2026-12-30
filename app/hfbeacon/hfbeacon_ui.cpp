@@ -243,7 +243,7 @@ void beaconsView(App& a) {
     ImGui::TableSetupColumn(tr("Beacon"), ImGuiTableColumnFlags_WidthFixed, 210 * gUi);
     ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("Last heard UTC")); ImGui::TableSetupColumn(tr("SNR now")); ImGui::TableSetupColumn(tr("1 h best")); ImGui::TableSetupColumn(tr("24 h best"));
     ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Trend"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi); ImGui::TableSetupColumn(tr("Note"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)idx.size());
     while (clip.Step())
@@ -306,7 +306,7 @@ void bandsView(App& a) {
     if (!ImGui::BeginTable("##hfbb", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("In the list")); ImGui::TableSetupColumn(tr("In the capture")); ImGui::TableSetupColumn(tr("Heard now"));
     ImGui::TableSetupColumn(tr("Open"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Farthest"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& b : t.bands) {
         if (b.total == 0) continue;
         ImGui::TableNextRow();

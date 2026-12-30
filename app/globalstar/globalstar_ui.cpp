@@ -72,7 +72,7 @@ void channelsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Power"));
         ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Occupancy"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Doppler")); ImGui::TableSetupColumn(tr("Events"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::GsChannel& c : t.chan) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -165,7 +165,7 @@ void eventsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Duration"));
         ImGui::TableSetupColumn(tr("Peak SNR")); ImGui::TableSetupColumn(tr("Doppler start to end"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::GsEvent& e : ev) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(e.wallTime, e.startSec).c_str());

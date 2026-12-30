@@ -64,7 +64,7 @@ void satellitesView(App& a, const dect2::SbasTelemetry& t) {
     if (ImGui::BeginTable("##sbsats", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn("PRN"); ImGui::TableSetupColumn(tr("Service")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn("C/N0");
         ImGui::TableSetupColumn(tr("Doppler")); ImGui::TableSetupColumn(tr("Messages")); ImGui::TableSetupColumn(tr("Missed")); ImGui::TableSetupColumn(tr("Message types seen (0 to 63)"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& s : t.sats) {
             const dect2::sbas::GeoState* g = nullptr;
             for (const auto& x : t.geos) if (x.prn == s.prn) g = &x;
@@ -116,7 +116,7 @@ void messagesView(App& a, const dect2::SbasTelemetry& t) {
     if (ImGui::BeginTable("##sbtypes", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(std::min(ImGui::GetContentRegionAvail().x, 520.f * gUi), 150 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Count"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int ty = 0; ty < 64; ty++) {
             if (!t.typeCount[ty]) continue;
             ImGui::TableNextRow();
@@ -130,7 +130,7 @@ void messagesView(App& a, const dect2::SbasTelemetry& t) {
     if (ImGui::BeginTable("##sblog", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Signal time")); ImGui::TableSetupColumn("PRN"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("What it says"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.log.rbegin(); it != t.log.rend(); ++it) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.0f s", it->timeS);
@@ -161,7 +161,7 @@ void fastView(App& a, const dect2::SbasTelemetry& t) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Slot")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn(tr("Correction"));
         ImGui::TableSetupColumn("UDRE"); ImGui::TableSetupColumn(tr("UDRE index")); ImGui::TableSetupColumn("IODF"); ImGui::TableSetupColumn("IODP"); ImGui::TableSetupColumn(tr("Degradation a"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < dect2::sbas::kMaxSlots; i++) {
             const dect2::sbas::FastCorr& f = g->fast[(size_t)i];
             if (S.onlyFast && !f.valid) continue;
@@ -194,7 +194,7 @@ void ionoView(App& a, const dect2::SbasTelemetry& t) {
     if (ImGui::BeginTable("##sbiono", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("Grid points")); ImGui::TableSetupColumn(tr("Blocks")); ImGui::TableSetupColumn(tr("With a delay"));
         ImGui::TableSetupColumn(tr("Not monitored")); ImGui::TableSetupColumn(tr("Smallest")); ImGui::TableSetupColumn(tr("Mean")); ImGui::TableSetupColumn(tr("Largest")); ImGui::TableSetupColumn(tr("Worst GIVE index"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int b = 0; b < dect2::sbas::kIonoBands; b++) {
             if (!g->iono[(size_t)b].maskValid) continue;
             const dect2::sbas::IonoSummary s = dect2::sbas::Network::ionoSummary(*g, b);

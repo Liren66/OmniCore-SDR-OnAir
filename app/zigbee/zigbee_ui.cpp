@@ -123,7 +123,7 @@ void networksView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("PAN ID"); if (th) ImGui::TableSetupColumn(tr("Network name")); ImGui::TableSetupColumn("Extended PAN ID"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Coordinator"));
     ImGui::TableSetupColumn(tr("Devices")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& p : t.pans) {
         ImGui::TableNextRow();
         ImGui::PushID((int)(p.pan * 32 + p.channel));
@@ -160,7 +160,7 @@ void devicesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Short")); ImGui::TableSetupColumn(tr("Extended")); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn("PAN"); ImGui::TableSetupColumn(tr("Role"));
     ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Last seen / last frame"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int shown = 0;
     for (const auto& d : t.devices) {
         if (!passes(d)) continue;
@@ -227,7 +227,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Source > destination"));
     ImGui::TableSetupColumn(tr("Len")); ImGui::TableSetupColumn("FCS"); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
     while (clip.Step())
@@ -275,7 +275,7 @@ void healthView(App& a) {
     if (H.feed.pan() < 0) { ImGui::TextDisabled("%s", tr("no network picked")); return; }
     if (!ImGui::BeginTable("##zbh", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     for (const char* c : {"Node", "Frames", "Retries", "No ack", "Level", "Every", "Note"}) ImGui::TableSetupColumn(tr(c));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& [id, n] : H.feed.health().nodes()) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(id.c_str()));

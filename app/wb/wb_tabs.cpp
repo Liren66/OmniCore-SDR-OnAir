@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Signal workbench: the Measure, Demodulate, Bits and Export tabs, the background jobs behind them and the listening.
+#include "../ui/table_widths.h"
 #include "dect2/common/thread_name.h"
 #include "wb_state.h"
 #include "dect2/signallab/signallab.h"
@@ -175,7 +176,7 @@ void drawMeasure(App& a) {
     if (ImGui::BeginTable("##wbpeaks", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min(180.f * gUi, 24.f * gUi * (float)(m.peaks.size() + 1))))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Frequency"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("From DC")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Width (-3 dB)"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int i = 1;
         for (const Peak& p : m.peaks) {
             ImGui::TableNextRow(); ImGui::PushID(i);
@@ -212,7 +213,7 @@ void drawMeasure(App& a) {
         if (!m.bursts.empty() && ImGui::BeginTable("##wbbursts", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min(170.f * gUi, 24.f * gUi * (float)(m.bursts.size() + 1))))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Start"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Peak")); ImGui::TableSetupColumn(tr("Mean"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             int i = 1;
             for (const Burst& b : m.bursts) {
                 ImGui::TableNextRow(); ImGui::PushID(1000 + i);

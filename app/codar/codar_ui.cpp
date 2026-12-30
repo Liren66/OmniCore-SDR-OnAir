@@ -77,7 +77,7 @@ void radarsView(App& a) {
         ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Centre")); ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Rate"));
         ImGui::TableSetupColumn(tr("Dir")); ImGui::TableSetupColumn(tr("Repeat")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Sweeps"));
         ImGui::TableSetupColumn(tr("First heard")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("ID (unverified)"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& s : t.stations) {
             ImGui::TableNextRow();
             ImGui::PushID(s.id);
@@ -197,7 +197,7 @@ void heardView(App& a) {
     if (!ImGui::BeginTable("##cdev", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Radar")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : t.events) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(e.wall).c_str());

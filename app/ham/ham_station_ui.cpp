@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The 4.0 station layer of the Ham view: see ham_station_ui.h.
+#include "../ui/table_widths.h"
 #include "dect2/net/netgate.h"
 #include "../ui/typography.h"
 #include "../ui/theme.h"
@@ -388,7 +389,7 @@ void hamClusterTab(App& a, const std::function<void(const std::string& call, con
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Mode"));
     ImGui::TableSetupColumn(tr("Needed")); ImGui::TableSetupColumn(tr("Ref")); ImGui::TableSetupColumn(tr("Source")); ImGui::TableSetupColumn(tr("Spotter"));
     ImGui::TableSetupColumn(tr("Comment"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int shown = 0;
     for (const auto* rw : rows) {
         if (shown >= 400) break;

@@ -40,7 +40,7 @@ void tab(App& a) {
             ImGui::TableSetupColumn(tr("From"));
             ImGui::TableSetupColumn(tr("Type"));
             ImGui::TableSetupColumn(tr("Summary"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& m : t.messages) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -77,7 +77,7 @@ void tab(App& a) {
             ImGui::TableSetupColumn(tr("Msgs"));
             ImGui::TableSetupColumn(tr("Position"));
             ImGui::TableSetupColumn(tr("Last"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& ac : t.aircraft) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();

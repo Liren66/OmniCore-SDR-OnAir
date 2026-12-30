@@ -266,7 +266,7 @@ void drawDevices() {
         ImGui::TableSetupColumn(tr("TG"), ImGuiTableColumnFlags_None, 1.f);
         ImGui::TableSetupColumn(tr("MHz"), ImGuiTableColumnFlags_None, 1.4f);
         ImGui::TableSetupColumn(tr("Calls"), ImGuiTableColumnFlags_None, 0.8f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const tp::DeviceInfo& d : p.devices()) {
             if (d.role == tp::Role::Off && !d.present && d.name == "(removed)") continue;
             ImGui::PushID(d.index);
@@ -305,7 +305,7 @@ void drawCalls() {
         ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_None, 0.9f);
         ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_None, 0.7f);
         ImGui::TableSetupColumn(tr("Note"), ImGuiTableColumnFlags_None, 2.5f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const auto& v = p.calls();
         for (size_t k = v.size(); k-- > 0 && v.size() - k <= 300;) {
             const tp::CallRecord& r = v[k];
@@ -601,7 +601,7 @@ void section(App& a) {
         ImGui::TableSetupColumn(tr("MHz"), ImGuiTableColumnFlags_None, 1.f);
         ImGui::TableSetupColumn(tr("Calls"), ImGuiTableColumnFlags_None, 0.6f);
         ImGui::TableSetupColumn(tr("Capture"), ImGuiTableColumnFlags_None, 3.f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const tp::ChannelUse& c : u.channels()) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.4f", c.hz / 1e6);

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The product list and viewer of the geostationary weather satellites (see product_view.h).
+#include "../ui/table_widths.h"
 #include "product_view.h"
 #include "dect2/common/incognito.h"
 #include "gfx/gfx.h"
@@ -230,7 +231,7 @@ void View::list(const Products& products) {
     ImGui::TableSetupColumn(tr("Kind"));
     ImGui::TableSetupColumn(tr("Done"));
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const auto cur = selected(products);
     for (const auto& p : products) {
         if (!passes(*p)) continue;

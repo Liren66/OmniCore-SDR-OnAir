@@ -4,6 +4,7 @@
 // Analyse > Propagation, Advanced mode: every input of the model (transmitter, receiver chain and SDR, path, ionosphere, atmosphere, terrain),
 // the link budget term by term with an explanation on each, sweeps (signal vs distance, range vs power and frequency, the HF MUF over the
 // day), CSV export and a second scenario to compare. See prop_ui.cpp for the window, the worker and the map.
+#include "../ui/table_widths.h"
 #include "dect2/common/incognito.h"
 #include "../ui/typography.h"
 #include "prop_internal.h"
@@ -409,7 +410,7 @@ void budgetTable(const Result& r) {
         ImGui::TableSetupColumn(r.compare ? "A" : "Value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         if (r.compare) { ImGui::TableSetupColumn("B", ImGuiTableColumnFlags_WidthStretch, 1.0f); ImGui::TableSetupColumn("B - A", ImGuiTableColumnFlags_WidthStretch, 1.0f); }
         ImGui::TableSetupColumn(tr("Unit"), ImGuiTableColumnFlags_WidthStretch, 0.8f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const pr::BudgetRow& row : a) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

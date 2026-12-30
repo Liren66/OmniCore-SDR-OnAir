@@ -62,7 +62,7 @@ void packetsView(App& a) {
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Hop pattern"));
     ImGui::TableSetupColumn("DevAddr"); ImGui::TableSetupColumn(tr("Counter")); ImGui::TableSetupColumn(tr("Port"));
     ImGui::TableSetupColumn(tr("Frame"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& p : pk) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(p.utc).c_str());

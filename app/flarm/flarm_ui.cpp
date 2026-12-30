@@ -181,7 +181,7 @@ void tableView(App& a, const dect2::FlarmTelemetry& t) {
         ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Altitude"));
         ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn(tr("Climb")); ImGui::TableSetupColumn(tr("Level"));
         ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Packets"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& ac : t.aircraft) {
             ImGui::TableNextRow();
             if (S.zoneWatch.isInside(ac.id)) { ImVec4 c = pal::warnAmber(); c.w = 0.28f; ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(c)); }

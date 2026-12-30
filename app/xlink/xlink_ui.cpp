@@ -25,7 +25,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Link")); ImGui::TableSetupColumn(tr("Who")); ImGui::TableSetupColumn(tr("Type"));
     ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn("SNR");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& f : fr) {
         ImGui::TableNextRow();
@@ -48,7 +48,7 @@ void linksView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Link")); ImGui::TableSetupColumn(tr("Who")); ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Lost")); ImGui::TableSetupColumn(tr("Heard"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& d : dv) {
         ImGui::TableNextRow();

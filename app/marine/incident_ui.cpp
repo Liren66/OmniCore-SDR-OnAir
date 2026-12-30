@@ -72,7 +72,7 @@ void incidentBoardUi(App& a, bool compact) {
                 ImGui::TextUnformatted(tr("Vessels nearby (they can help)"));
                 if (ImGui::BeginTable("##near", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
                     ImGui::TableSetupColumn(tr("Vessel")); ImGui::TableSetupColumn("nm"); ImGui::TableSetupColumn(tr("Bearing")); ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Closest approach"));
-                    ImGui::TableHeadersRow();
+                    tablew::headersRow();
                     for (const auto& n : i.nearby) {
                         ImGui::TableNextRow();
                         ImGui::TableNextColumn(); ImGui::Text("%s %u", n.name.c_str(), (unsigned)n.mmsi);

@@ -133,7 +133,7 @@ void logView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Sub-mode")); ImGui::TableSetupColumn(tr("Baud")); ImGui::TableSetupColumn(tr("Tones (Hz)"));
     ImGui::TableSetupColumn(tr("Score")); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& e : ev) {
         ImGui::TableNextRow();

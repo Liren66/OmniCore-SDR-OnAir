@@ -72,7 +72,7 @@ void aisArrivalsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("ETA (declared)")); ImGui::TableSetupColumn(tr("ETA (speed)")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Speed"));
     ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Draught")); ImGui::TableSetupColumn(tr("Destination as sent"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& r : rows) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(when(r.etaDeclared, now).c_str());

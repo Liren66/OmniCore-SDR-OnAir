@@ -159,7 +159,7 @@ void signalTable(App& a, float h) {
     if (!ImGui::BeginTable("##psksig", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, h))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn("AFC"); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& s : t.signals) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -197,7 +197,7 @@ void focusView(App& a) {
         if (ImGui::BeginTable("##psklog", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersOuter, ImVec2(logW, 0))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Line"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             ImGui::PushFont(a.mono, 0);
             for (const auto& l : f->lines) {
                 ImGui::TableNextRow();

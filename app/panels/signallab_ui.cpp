@@ -392,7 +392,7 @@ void modulationTab() {
         ImGui::TableSetupColumn(tr("Family"));
         ImGui::TableSetupColumn(tr("Confidence"));
         ImGui::TableSetupColumn(tr("Why"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const sl::ModGuess& g : A.mod.ranked) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
@@ -457,7 +457,7 @@ void rateTab() {
         ImGui::TableSetupColumn(tr("Method"));
         ImGui::TableSetupColumn(tr("Rate (Bd)"));
         ImGui::TableSetupColumn(tr("Strength"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const sl::RateEstimate& e : r.methods) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(sl::rateMethodName(e.method));
@@ -479,7 +479,7 @@ void lineTab() {
         ImGui::TableSetupColumn(tr("Chip violations"));
         ImGui::TableSetupColumn(tr("Score"));
         ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int i = 0;
         for (const sl::LineCodeGuess& g : A.lineCodes) {
             if (i >= 30) break;
@@ -535,7 +535,7 @@ void framesTab() {
         ImGui::TableSetupColumn(tr("Hex"));
         ImGui::TableSetupColumn(tr("Hits"));
         ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int i = 0;
         for (const sl::SyncCandidate& c : A.frame.syncCandidates) {
             ImGui::PushID(i++);
@@ -696,7 +696,7 @@ void bitViewerTab() {
             ImGui::TableSetupColumn(tr("Type"));
             ImGui::TableSetupColumn(tr("Frame 0"));
             ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             int del = -1;
             for (size_t i = 0; i < A.fields.size(); i++) {
                 sl::Field& f = A.fields[i];
@@ -918,7 +918,7 @@ void loraTab(App& a) {
         ImGui::TableSetupColumn(tr("Frames"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
         ImGui::TableSetupColumn(tr("SNR"), ImGuiTableColumnFlags_WidthFixed, 44 * gUi);
         ImGui::TableSetupColumn(tr("Duty"), ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& e : S.lrSurvey.entries) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(e.network.c_str());
@@ -944,7 +944,7 @@ void loraTab(App& a) {
         ImGui::TableSetupColumn(tr("Offset"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn(tr("Hex"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& f : S.lrFrames) {
             std::string hex, txt;
             char b[8];

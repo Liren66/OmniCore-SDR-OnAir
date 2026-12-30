@@ -246,7 +246,7 @@ void receiver(App& a) {
     if (ImGui::BeginTable("##mon", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("DF"); ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn(tr("fix")); ImGui::TableSetupColumn(tr("message")); ImGui::TableSetupColumn(tr("what"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = t.frames.size(); i-- > 0;) {
             const AdsbFrameInfo& f = t.frames[i];
             ImGui::TableNextRow();

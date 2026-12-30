@@ -119,7 +119,7 @@ void section(TgKind k) {
         if (!rows.empty() && ImGui::BeginTable("##tgtab", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min<float>(220 * gUi, (rows.size() + 1) * ImGui::GetTextLineHeightWithSpacing() + 6)))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Group")); ImGui::TableSetupColumn(""); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& r : rows) {
                 ImGui::PushID((int)r.id);
                 ImGui::TableNextRow();

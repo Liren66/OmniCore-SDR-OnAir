@@ -820,7 +820,7 @@ void dabRadioTab(App& a) {
         ImGui::TableSetupColumn(tr("Stream"));
         ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("0000").x + 8 * gUi);   // the 4 hex digits never wrap ("CE0/1")
         ImGui::TableSetupColumn(tr("Now"), 0, 1.6f);   // the widest share: the programme text
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& kv : ens.services) {
             const DabService& sv = kv.second;
             const DabComponent* ac = sv.playable();
@@ -872,7 +872,7 @@ void dabEnsembleTab(App& a) {
     sectionHeader(Ic::Layers, "Sub-channels");
     if (ImGui::BeginTable("dsub", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Id"); ImGui::TableSetupColumn(tr("Start (CU)")); ImGui::TableSetupColumn(tr("Size (CU)")); ImGui::TableSetupColumn(tr("Protection")); ImGui::TableSetupColumn("kbit/s"); ImGui::TableSetupColumn(tr("Carries"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& kv : ens.subs) {
             const DabSubchannel& s = kv.second;
             std::string who;
@@ -900,7 +900,7 @@ static void dabCensusSection(App& a) {
     const auto rows = a.engine.dabCensusRows();
     if (rows.empty()) { kit::warnLine(0, tr("No ensemble in the capture yet (needs at least 3 MHz of Band III).")); return; }
     if (ImGui::BeginTable("##dabcens", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn(tr("Services")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("TII")); ImGui::TableHeadersRow();
+        ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn(tr("Services")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("TII")); tablew::headersRow();
         int id = 0;
         for (const auto& r : rows) {
             ImGui::PushID(id++); ImGui::TableNextRow(); ImGui::TableNextColumn();
@@ -980,7 +980,7 @@ void dabScanTab(App& a) {
     if (ImGui::BeginTable("dscan", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
         ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi); ImGui::TableSetupColumn(tr("Stations"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < s.results.size(); i++) {
             const auto& r = s.results[i];
             if (!r.found) continue;

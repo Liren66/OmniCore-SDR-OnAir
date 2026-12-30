@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "../ui/table_widths.h"
 #include "dect2/common/exit_stop.h"
 #include "dect2/common/incognito.h"
 #include "ease_ui.h"
@@ -240,7 +241,7 @@ void repeaterPicker(App& a, const char* mode) {
         if (nearRep.empty()) ImGui::TextDisabled("%s", tr("None within 300 km in this list."));
         else if (ImGui::BeginTable("##rept", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(420 * gUi, 260 * gUi))) {
             ImGui::TableSetupColumn(tr("Call")); ImGui::TableSetupColumn(tr("Place")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("km")); ImGui::TableSetupColumn("CC");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             int id = 0;
             for (const auto& n : nearRep) {
                 ImGui::TableNextRow(); ImGui::TableNextColumn();
@@ -269,7 +270,7 @@ bool nitTransponders(App& a, int kind, bool locked, bool inverted, int& pol) {
     ImGui::TextDisabled("%s", tr("Transponders this network announces"));
     if (ImGui::BeginTable("##nitrows", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, std::min(200 * gUi, (rows.size() + 1.5f) * ImGui::GetFrameHeight())))) {
         ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Pol")); ImGui::TableSetupColumn("kSym/s"); ImGui::TableSetupColumn(tr("Mod")); ImGui::TableSetupColumn("FEC"); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int id = 0;
         for (const auto& r : rows) {
             ImGui::TableNextRow();

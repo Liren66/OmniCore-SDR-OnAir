@@ -305,7 +305,7 @@ void sensorsView(App& a) {
     ImGui::TableSetupColumn(tr("Pin"), ImGuiTableColumnFlags_WidthFixed, 30 * gUi); ImGui::TableSetupColumn(tr("Sensor")); ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Temperature"));
     ImGui::TableSetupColumn(tr("Humidity")); ImGui::TableSetupColumn(tr("Pressure")); ImGui::TableSetupColumn(tr("Wind")); ImGui::TableSetupColumn(tr("Rain"));
     ImGui::TableSetupColumn(tr("Battery")); ImGui::TableSetupColumn(tr("dB")); ImGui::TableSetupColumn(tr("Last heard"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const int64_t now = (int64_t)std::time(nullptr);
     // pinned sensors first, then the others as the receiver has them: the most recently heard on top, so a sensor that has gone quiet sinks and expires
     std::vector<const dect2::SensorDevice*> order;
@@ -452,7 +452,7 @@ void unknownView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Pulses")); ImGui::TableSetupColumn("ms"); ImGui::TableSetupColumn("dB");
         ImGui::TableSetupColumn(tr("Guess"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < (int)un.size(); i++) {
             const auto& u = un[(size_t)i];
             ImGui::TableNextRow();
@@ -740,7 +740,7 @@ void historyView(App& a) {
     ImGui::TableSetupColumn(tr("Day"));
     for (const auto& c : cols) ImGui::TableSetupColumn((c + " min / max").c_str());
     if (rain) ImGui::TableSetupColumn(tr("Rain mm"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = days.rbegin(); it != days.rend(); ++it) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(it->day.c_str());

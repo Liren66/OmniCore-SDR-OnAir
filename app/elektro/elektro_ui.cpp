@@ -64,7 +64,7 @@ void ggakTab(App& a) {
     ImGui::TableSetupColumn("CRC");
     ImGui::TableSetupColumn("B (nT)");
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& f : t.frames) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%d", f.marker);

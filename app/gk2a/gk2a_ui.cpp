@@ -288,7 +288,7 @@ void list(App& a) {
     ImGui::TableSetupColumn(tr("Kind"));
     ImGui::TableSetupColumn(tr("Done"));
     ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const auto cur = selected(s, t);
     for (const auto& p : t.products) {
         if (!passes(s, *p)) continue;

@@ -131,7 +131,7 @@ void framesView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn(tr("Framing"));
         ImGui::TableSetupColumn(tr("From / to")); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& f : fr) {
             if (!passes(f)) continue;
             const uint64_t k = keyOf(f);
@@ -169,7 +169,7 @@ void satsView(App& a) {
     if (ImGui::BeginTable("##cbs", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("NORAD"); ImGui::TableSetupColumn("MHz");
         ImGui::TableSetupColumn(tr("Framing")); ImGui::TableSetupColumn(tr("Baud")); ImGui::TableSetupColumn(tr("Callsign")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < (int)S.sats.size(); i++) {
             SatDef& s = S.sats[(size_t)i];
             ImGui::PushID(i);

@@ -99,7 +99,7 @@ void playedPanel(App& a, const char* id) {
     if (ImGui::BeginTable("##pl", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::max(80.f * gUi, ImGui::GetContentRegionAvail().y)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Artist")); ImGui::TableSetupColumn(tr("Title"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGuiListClipper clip;
         clip.Begin((int)rows.size());
         while (clip.Step())

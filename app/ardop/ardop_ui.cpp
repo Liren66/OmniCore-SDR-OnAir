@@ -114,7 +114,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Frame")); ImGui::TableSetupColumn(tr("Session")); ImGui::TableSetupColumn(tr("From"));
     ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[48];
     for (const auto& f : fr) {
@@ -155,7 +155,7 @@ void stationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Locator")); ImGui::TableSetupColumn(tr("Count"));
     ImGui::TableSetupColumn(tr("Called")); ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& s : st) {

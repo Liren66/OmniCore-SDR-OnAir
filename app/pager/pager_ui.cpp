@@ -401,7 +401,7 @@ void messageView(App& a) {
         if (!S.aliases.empty()) ImGui::TableSetupColumn(tr("Name"));
         ImGui::TableSetupColumn("Fn");
         ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         size_t shown = 0, matching = 0, hiddenTones = 0;
         S.ignoredHidden = 0;
         if (on) {
@@ -534,7 +534,7 @@ void statsView(App& a) {
     if (ImGui::BeginTable("##pgst", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
         ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Good")); ImGui::TableSetupColumn(tr("Repaired")); ImGui::TableSetupColumn(tr("Lost"));
         ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn(t.lastSpeed >= 0 && t.lastSpeed >= dect2::kFlex1600_2 ? "Frames" : "Batches");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int s = 0; s < dect2::kPagerSpeeds; s++) {
             const dect2::PagerSpeedStat& st = t.speeds[s];
             ImGui::TableNextRow();
@@ -641,7 +641,7 @@ void capcodeView(App& a) {
     ImGui::TableSetupColumn(tr("Watch")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Speed"));
     if (wide) ImGui::TableSetupColumn("MHz");
     ImGui::TableSetupColumn(tr("Last text"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < rows.size() && i < 500; i++) {
         const dect2::PagerHeard& r = rows[i];
         ImGui::TableNextRow();
@@ -770,7 +770,7 @@ void list(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wide) ImGui::TableSetupColumn("MHz");
     ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     size_t n = 0;
     for (const auto& raw : all) {
         if (n >= 100) break;
@@ -854,7 +854,7 @@ void spanScanRows(App& a) {
     if (!ImGui::BeginTable("##pgscan", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0, std::min<float>(200.f, 26.f + 20.f * (float)rows.size()) * gUi))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Frequency MHz")); ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn("");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : rows) {
         const double mhz = c.absHz > 0 ? c.absHz / 1e6 : radioCenterMhz(a) + c.hz / 1e6;
         ImGui::TableNextRow();

@@ -61,7 +61,7 @@ void logView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Source")); ImGui::TableSetupColumn(tr("Destination"));
     ImGui::TableSetupColumn(tr("Repeater downlink")); ImGui::TableSetupColumn(tr("Repeater uplink"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : calls) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(c.utc).c_str());

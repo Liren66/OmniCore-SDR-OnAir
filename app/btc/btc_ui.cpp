@@ -81,7 +81,7 @@ void devicesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("LAP"); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("Last seen")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn(tr("Channels")); ImGui::TableSetupColumn(tr("Class of device"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int shown = 0;
     for (const auto& d : t.devices) {
         if (!passes(d)) continue;
@@ -143,7 +143,7 @@ void packetsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("LAP"); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
     while (clip.Step())

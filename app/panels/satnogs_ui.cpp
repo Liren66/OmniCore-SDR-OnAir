@@ -204,7 +204,7 @@ void drawBody(App& a) {
         ImGui::TableSetupColumn(tr("Baud"), ImGuiTableColumnFlags_WidthFixed, 55 * gUi);
         ImGui::TableSetupColumn(tr("Next pass"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGuiListClipper clip;
         clip.Begin((int)S.shown.size());
         while (clip.Step()) {

@@ -484,7 +484,7 @@ void channelView(App& a) {
     ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Airport")); ImGui::TableSetupColumn(tr("Level"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
     ImGui::TableSetupColumn(tr("Sq")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("Heard"));
     ImGui::TableSetupColumn(tr("Listen")); ImGui::TableSetupColumn("M"); ImGui::TableSetupColumn("S"); ImGui::TableSetupColumn("P");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int remove = -1, hidden = 0;
     for (size_t i = 0; i < S.chans.size(); i++) {
         dect2::AirbandChannel& c = S.chans[i];
@@ -616,7 +616,7 @@ void seenView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Airport")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Heard"));
     ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn("");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < v.size(); i++) {
         const dect2::AirbandSeen& x = *v[i];
         ImGui::PushID((int)i);
@@ -665,7 +665,7 @@ void activityView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Name"));
     ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn("C/N"); ImGui::TableSetupColumn(tr("Level"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : log) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(e.wallTime).c_str());

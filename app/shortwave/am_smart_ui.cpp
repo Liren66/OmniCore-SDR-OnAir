@@ -57,7 +57,7 @@ void amSmartPanel(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Fading"));
         ImGui::TableSetupColumn(tr("Advice")); ImGui::TableSetupColumn(""); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.1f", r.khz);

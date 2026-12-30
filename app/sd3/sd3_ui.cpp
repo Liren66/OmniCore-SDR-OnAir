@@ -225,7 +225,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("VC"), ImGuiTableColumnFlags_WidthFixed, 44 * gUi);
         ImGui::TableSetupColumn(tr("Bytes"), ImGuiTableColumnFlags_WidthFixed, 56 * gUi);
         ImGui::TableSetupColumn(tr("First bytes"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (auto it = t.frames.rbegin(); it != t.frames.rend(); ++it) {
             ImGui::TableNextRow();

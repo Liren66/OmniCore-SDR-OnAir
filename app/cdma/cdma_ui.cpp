@@ -24,7 +24,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn("PN"); ImGui::TableSetupColumn("SID"); ImGui::TableSetupColumn("NID"); ImGui::TableSetupColumn("Ec/Io");
         ImGui::TableSetupColumn(tr("Carrier offset")); ImGui::TableSetupColumn(tr("Paging channel")); ImGui::TableSetupColumn(tr("Protocol"));
         ImGui::TableSetupColumn(tr("System time")); ImGui::TableSetupColumn(tr("Messages"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto& c : t.cells) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

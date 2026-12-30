@@ -150,7 +150,7 @@ void importPopup(MemoryBank& b) {
         ImGui::TableSetupColumn(tr("Frequency"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
         ImGui::TableSetupColumn(tr("List"), ImGuiTableColumnFlags_WidthStretch, 1.5f);
         ImGui::TableSetupColumn(tr("Status"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < s.prev.rows.size(); i++) {
             dect2::ImportRow& r = s.prev.rows[i];
             ImGui::PushID((int)i);

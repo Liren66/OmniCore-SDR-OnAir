@@ -101,7 +101,7 @@ void meteorPassPanel(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Start")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn(tr("Max el")); ImGui::TableSetupColumn("SNR");
     ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Lines")); ImGui::TableSetupColumn(tr("Gaps")); ImGui::TableSetupColumn(tr("Against similar passes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = M.hist.rbegin(); it != M.hist.rend(); ++it) {
         const auto& p = *it;
         ImGui::TableNextRow();

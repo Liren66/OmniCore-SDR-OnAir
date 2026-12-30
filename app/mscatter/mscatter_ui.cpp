@@ -162,7 +162,7 @@ void pingsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time (UTC)")); ImGui::TableSetupColumn(tr("Duration")); ImGui::TableSetupColumn(tr("Peak"));
         ImGui::TableSetupColumn(tr("Doppler")); ImGui::TableSetupColumn(tr("Drift")); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& p : t.pings) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -218,7 +218,7 @@ void ratesView(App& a) {
     ImGui::TextDisabled("%s", tr("meteor showers now and near (peak date, typical hourly rate for an eye observer)"));
     if (ImGui::BeginTable("##msshow", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Shower")); ImGui::TableSetupColumn(tr("Peak")); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("Now"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int n = 0;
         for (const auto& s : t.showers) {
             if (n++ >= 6) break;
@@ -306,7 +306,7 @@ void satView(App& a) {
     if (t.satCatalog == 0) ImGui::TextColored(pal::warnAmber(), "%s", tr("No orbital elements yet: open Receive > Passes once to download them."));
     if (!ImGui::BeginTable("##msats", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY)) return;
     ImGui::TableSetupColumn(tr("UTC")); ImGui::TableSetupColumn(tr("Seconds")); ImGui::TableSetupColumn(tr("Doppler Hz")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("Satellite"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : t.satEchoes) {
         ImGui::TableNextRow();
         char tb[32] = ""; time_t tt = (time_t)e.wallTime; struct tm tmv; 

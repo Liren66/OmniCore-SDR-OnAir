@@ -135,7 +135,7 @@ void voiceSection(App& a, const dect2::EdacsTelemetry& t) {
     if (t.followLcn) ImGui::Text(tr("Listening to LCN %d%s"), t.followLcn, t.audioOpen ? "" : " (waiting for the carrier)");
     if (!t.channels.empty() && ImGui::BeginTable("edchan", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn("LCN"); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Level (dBFS)")); ImGui::TableSetupColumn(tr("Floor")); ImGui::TableSetupColumn(tr("State"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::EdacsChannelActivity& c : t.channels) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d%s", c.lcn, c.lcn == t.controlLcn ? " (control)" : "");
@@ -164,7 +164,7 @@ void messageSection(App& a, const dect2::EdacsTelemetry& t) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn("LCN"); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Group / unit")); ImGui::TableSetupColumn(tr("From"));
         ImGui::TableSetupColumn(tr("Seconds")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::EdacsCall& c : t.calls) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextColored(c.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", c.followed ? "listening" : c.active ? "on air" : "ended");
@@ -180,7 +180,7 @@ void messageSection(App& a, const dect2::EdacsTelemetry& t) {
     }
     if (!t.talkgroups.empty() && ImGui::BeginTable("edtg", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Group")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Last unit")); ImGui::TableSetupColumn(tr("Last LCN")); ImGui::TableSetupColumn(tr("Frequency"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::EdacsTalkgroup& g : t.talkgroups) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextColored(g.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", groupText(g.gid, true).c_str());
@@ -219,7 +219,7 @@ void tab(App& a) {
     if (ImGui::BeginTable("edword", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Word"));
         ImGui::TableSetupColumn(tr("Count"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::EdacsWordCount& w : t.words) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%07X", w.word);
@@ -248,7 +248,7 @@ void list(App& a) {
         ImGui::TableSetupColumn(tr("Copy errors"));
         ImGui::TableSetupColumn(tr("Time (s)"));
         ImGui::TableSetupColumn(tr("Read as"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::EdacsFrame& f : t.frames) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%07X", f.msgA);

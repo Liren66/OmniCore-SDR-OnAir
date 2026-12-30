@@ -189,7 +189,7 @@ void beaconsView(App& a) {
         ImGui::TableSetupColumn(tr("Position"));
         ImGui::TableSetupColumn(tr("Checks"));
         ImGui::TableSetupColumn(tr("Level"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < t.log.size(); i++) {
             const auto& e = t.log[i];
             ImGui::TableNextRow();
@@ -337,7 +337,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##sar_l", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Hex ID"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn("n");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const Row& r : rows) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

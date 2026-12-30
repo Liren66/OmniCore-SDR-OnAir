@@ -189,7 +189,7 @@ void listTable() {
     ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Priority"), 0, 56 * gUi);
     ImGui::TableSetupColumn(tr("Lockout"), 0, 56 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const int at = S.m.running() ? S.m.target().entry : -1;
     for (int i = 0; i < (int)S.m.list.size(); i++) {
         Entry& e = S.m.list[(size_t)i];
@@ -232,7 +232,7 @@ void logTable() {
         ImGui::TableSetupColumn(tr("Level"), 0, 60 * gUi);
         ImGui::TableSetupColumn(tr("For"), 0, 50 * gUi);
         ImGui::TableSetupColumn(tr("Decoded"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = (int)S.log.size() - 1; i >= 0; i--) {
             const Hit& h = S.log[i];
             ImGui::TableNextRow();

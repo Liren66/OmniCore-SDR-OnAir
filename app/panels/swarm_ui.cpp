@@ -503,7 +503,7 @@ void swarmWindow(App& a) {
     else if (ImGui::BeginTable("swarm", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Radio")); ImGui::TableSetupColumn(tr("Range (MHz)")); ImGui::TableSetupColumn(tr("Mode"));
         ImGui::TableSetupColumn(tr("Load")); ImGui::TableSetupColumn(tr("Summary")); ImGui::TableSetupColumn(tr("Paired"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const Node& n : nodes) {
             const bool paired = std::any_of(outs.begin(), outs.end(), [&](const Paired& p) { return p.nodeId == n.info.id; });
             ImGui::PushID(n.info.id.c_str());
@@ -658,7 +658,7 @@ void swarmWindow(App& a) {
         ImGui::TextDisabled(tr("%zu messages, %zu tracks (from this node and the paired ones; the same message heard twice is one row)"), s.merger.rows().size(), s.board.list().size());
         if (ImGui::BeginTable("pool", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, ImVec2(0, 180 * gUi))) {
             ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Message")); ImGui::TableSetupColumn(tr("Heard by"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             const auto& rows = s.merger.rows();
             for (size_t i = rows.size(), shown = 0; i > 0 && shown < 200; i--, shown++) {
                 const MergedRow& r = rows[i - 1];
