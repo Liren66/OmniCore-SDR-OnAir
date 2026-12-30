@@ -18,6 +18,7 @@
 #include <deque>
 #include <string>
 #include <mutex>
+#include <thread>
 #include <complex>
 
 namespace dect2 {
@@ -27,10 +28,32 @@ using cd = std::complex<double>;
 
 namespace {
 std::vector<int> tmccCarriers(int mode, int pos, bool diff) { return tmccCarrierList(mode, pos, diff); }
+
+constexpr size_t kBlock = 2048;          // input samples handled at a time, counted from the reset: the caller's block size changes nothing
+constexpr size_t kChunk = 65536;         // ... and copied at a time; between two chunks a reset or a flush can come in
+constexpr float kMaxIn = 1e9f;           // a component beyond this (or not a number) is not a signal: the sample counts as zero
+constexpr double kLookSeconds = 0.064;   // from one look to the next. The shortest signal that can be read (424 symbols of mode 1) lasts longer
+constexpr double kLookMost = 1 << 21;    // ... in input samples at most, which bounds what is kept at the high rates
+constexpr double kLookLevel = 0.1;       // correlation that answers (1 = no noise; acquire() wants 0.12)
+constexpr double kLookPower = 14;        // ... and its power above the mean of the positions away from the peak (acquire(): 3 times the mean, of fewer symbols)
+constexpr int kMisses = 4;               // failed acquisitions in a row after which the search rests again
 }
 
 struct IsdbtReceiver::Impl {
     // ---- input
+    // Without a signal the input is only kept (raw), and one window of every 64 ms is looked at (lookAt): a guard interval correlation over the
+    // symbols of all modes. When it answers, everything kept since the look before goes through the receiver, so that a signal that began in
+    // between loses nothing. ISDB-TSB does not rest: with guards of 8 samples a look answers on noise too.
+    std::recursive_mutex run;                   // feed, flush, reset and the setters (a packet callback may call back)
+    std::atomic<int> waiting{0};                // calls that want in while another thread feeds
+    uint64_t setup = 0;                         // counts the resets: samples of a feed that began before one are dropped
+    std::vector<cf32> raw;
+    int64_t rawBase = 0, arrived = 0, pos = 0;  // input samples: of raw[0]; taken in whole blocks so far; the next one for the receiver
+    bool resting = true, unseen = true;         // unseen: nothing published since the reset
+    int64_t lookAt = 0, awakeTo = 0;            // the next look; the end of the look that answered
+    int misses = 0;
+    std::vector<float> lagRe, lagIm, lagEn, foldRe, foldIm, foldEn, sumRe, sumIm, sumEn;
+    std::atomic<int> tsbShown{0};
     double inRate = 0;
     int bwSet = 6;                              // the channel width asked for: 6, 7, 8, or 0 automatic
     std::atomic<int> bw{6};                     // the width in use (automatic: the current guess)
@@ -69,7 +92,7 @@ struct IsdbtReceiver::Impl {
     std::vector<double> estPow;
     int estBlocks = 0, estTries = 0;
     int64_t searchedSince = 0;                 // input samples since the current guess was taken (without a lock)
-    std::vector<cf32> pre, clean;
+    std::vector<cf32> pre;
 
     // ---- state
     int state = 0;                 // 0 searching, 1 tracking and looking for the TMCC, 2 locked
@@ -121,7 +144,9 @@ struct IsdbtReceiver::Impl {
         streamSecs = 0; packetsOut = 0; detect = 0; sroPpm = 0;
         wantTsb = 0; tried3 = false;
         buf.clear(); base = 0; resampler.reset();
+        raw.clear(); rawBase = arrived = pos = 0; unseen = true; setup++;
         mixCand = {{0.0, false}, {0.0, true}}; candIdx = 0; mirror = false; setMix(0); estDone = false; estBuf.clear(); estPow.clear(); estBlocks = 0; estTries = 0; searchedSince = 0;
+        searchAgain();
         std::lock_guard<std::mutex> lk(mu);
         tel = RxTelemetry();   // nothing to report until new samples come: the last report is the old channel's (the numbers go on)
     }
@@ -137,7 +162,7 @@ struct IsdbtReceiver::Impl {
         candIdx = i % mixCand.size();
         setMix(mixCand[candIdx].hz); mirror = mixCand[candIdx].mirror;
         state = 0; agreeCount = 0; detect = 0; tmccOk = false; symStart = 0;
-        buf.clear(); base = 0; resampler.reset(); spec.clear(); searchedSince = 0;
+        buf.clear(); base = 0; resampler.reset(); spec.clear(); searchedSince = 0; searchAgain();
         if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] channel guess %zu: %.1f kHz%s\n", candIdx, mixHz / 1e3, mirror ? ", mirrored" : "");
     }
     void nextCandidate() {
@@ -153,7 +178,7 @@ struct IsdbtReceiver::Impl {
         if (mixCand.size() > 1) takeCandidate(candIdx + 1); else searchedSince = 0;
     }
     void setTsb(int t) {
-        tsb = t; setWidth(bw);
+        tsb = t; tsbShown = t; setWidth(bw);
         state = 0; agreeCount = 0; detect = 0; tmccOk = false; symStart = 0; searchedSince = 0; estDone = false; estPow.clear(); estBlocks = 0; estTries = 0;
         if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] ISDB-TSB: %d segment(s)\n", t);
     }
@@ -163,7 +188,7 @@ struct IsdbtReceiver::Impl {
         bw = w; fs = sampleRateFor(w) / dec();
         rateOk = widthFits(w) && resampler.configure(inRate, fs, false);   // never a plain pass-through: the clock tracking works through the resampler's step
         decimate = rateOk && !resampler.passthrough();
-        buf.clear(); base = 0; resampler.reset(); spec.clear();
+        buf.clear(); base = 0; resampler.reset(); spec.clear(); searchAgain();
         if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] channel width %d MHz (%.4f Msps)\n", w, fs / 1e6);
         return rateOk;
     }
@@ -179,7 +204,6 @@ struct IsdbtReceiver::Impl {
         while (estBuf.size() - used >= (size_t)F && estBlocks < kBlocks) {
             std::vector<cf32> b(estBuf.begin() + (long)used, estBuf.begin() + (long)used + F);
             for (int i = 0; i < F; i++) {
-                if (!std::isfinite(b[(size_t)i].real()) || !std::isfinite(b[(size_t)i].imag())) b[(size_t)i] = cf32(0, 0);
                 b[(size_t)i] *= (float)(0.5 - 0.5 * std::cos(2 * M_PI * i / F));
             }
             f.forward(b.data());
@@ -242,14 +266,6 @@ struct IsdbtReceiver::Impl {
     // input conditioning: the guess of the channel's place, then the resampler
     void condition(const cf32* x, size_t n) {
         const cf32* src = x;
-        // NaN or infinite samples (a broken file or driver) would poison the filters and the loops for good: they become silence
-        bool bad = false;
-        for (size_t i = 0; i < n && !bad; i++) bad = !std::isfinite(x[i].real()) || !std::isfinite(x[i].imag());
-        if (bad) {
-            clean.assign(x, x + n);
-            for (auto& v : clean) if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0);
-            x = src = clean.data();
-        }
         if (mirror) {
             pre.resize(n);
             for (size_t i = 0; i < n; i++) pre[i] = cf32(x[i].imag(), x[i].real());
@@ -266,6 +282,174 @@ struct IsdbtReceiver::Impl {
             src = pre.data();
         }
         rsOut.clear(); resampler.process(src, n, rsOut); buf.insert(buf.end(), rsOut.begin(), rsOut.end());
+    }
+
+    // ------------------------------------------------------------------ the input, and the rest while there is no signal
+    // NaN or infinite samples (a broken file or driver) would poison the filters and the loops for good: they become silence
+    void take(const cf32* x, size_t n) {
+        const size_t old = raw.size();
+        raw.resize(old + n);
+        const float* a = reinterpret_cast<const float*>(x);
+        float* b = reinterpret_cast<float*>(raw.data() + old);
+        for (size_t i = 0; i < n; i++) {
+            const float re = a[2 * i], im = a[2 * i + 1];
+            const bool good = std::fabs(re) <= kMaxIn && std::fabs(im) <= kMaxIn;
+            b[2 * i] = good ? re : 0.f; b[2 * i + 1] = good ? im : 0.f;
+        }
+    }
+    // all: also the last block, which is not complete
+    bool pump(bool all) {
+        const int64_t was = arrived, end = rawBase + (int64_t)raw.size();
+        while (end - arrived >= (all ? 1 : (int64_t)kBlock)) {
+            const size_t n = (size_t)std::min<int64_t>(end - arrived, (int64_t)kBlock);
+            if (!estDone) estimateCentre(raw.data() + (arrived - rawBase), n);
+            arrived += (int64_t)n;
+            // no lock for a long time with this guess of the channel's place (no cyclic prefix found, or the TMCC search keeps failing): the next one
+            if (!tmccOk) { searchedSince += (int64_t)n; if (searchedSince > (int64_t)(3.0 * inRate)) nextCandidate(); }
+            work();
+        }
+        const int64_t keep = resting || state != 0 ? pos : pos - (int64_t)lookWindow();   // awake without a signal: enough for a look back
+        if (keep - rawBase > (int64_t)raw.size() / 2) { raw.erase(raw.begin(), raw.begin() + (ptrdiff_t)(keep - rawBase)); rawBase = keep; }
+        return arrived != was;
+    }
+    // the receiver catches up with the input
+    void work() {
+        for (;;) {
+            if (resting) { if (!rest()) return; continue; }
+            if (pos >= arrived) return;
+            const size_t n = (size_t)std::min<int64_t>(arrived - pos, (int64_t)kBlock);
+            condition(raw.data() + (pos - rawBase), n);
+            pos += (int64_t)n;
+            symbolLoop();
+        }
+    }
+    // a new guess of the channel or a new start: looks from the next sample on, or from the first one kept
+    void searchAgain() { resting = tsb == 0; misses = 0; lookAt = pos; }
+    size_t searchSamples() const { return (size_t)(6.0 * (8192 + 2048) + 8192 + 2048) / (size_t)dec(); }   // of the resampled signal, for an acquisition or a look
+    size_t lookWindow() const { const double r = inRate / fs; return (size_t)std::ceil((double)(searchSamples() + 64) * r + 36.0 * std::max(1.0, r)) + 16; }
+    // false: not enough input for the next look
+    bool rest() {
+        if (arrived < lookAt + (int64_t)lookWindow()) return false;
+        if (look(lookAt)) { wake(lookAt); return true; }
+        pos = lookAt;   // this window stays: a signal may have begun in it
+        lookAt += (int64_t)std::max(std::min(kLookSeconds * inRate, kLookMost), (double)lookWindow());
+        return true;
+    }
+    void wake(int64_t at) {
+        resting = false; misses = 0; awakeTo = at + (int64_t)lookWindow();
+        frontStart();
+        agreeCount = 0;
+    }
+    void frontStart() { buf.clear(); base = 0; resampler.reset(); setMix(mixHz); }
+    bool look(int64_t at) {
+        frontStart();
+        condition(raw.data() + (at - rawBase), lookWindow());
+        const bool r = guardAnswers(buf.data(), std::min(buf.size(), searchSamples()));
+        buf.clear();
+        return r;
+    }
+    // Is there a guard interval of any mode in these samples? The products over the symbol length are folded over the symbols with their phase
+    // (the carrier offset turns all of them alike), so the noise averages away faster than in acquire(), which settles the rest.
+    bool guardAnswers(const cf32* x, size_t have) {
+        for (int m = 1; m <= 3; m++) {
+            const size_t n = (size_t)(isdbt::fftN(m) / dec());
+            if (have < 2 * n) continue;
+            const size_t len = have - n;
+            lagRe.resize(len); lagIm.resize(len); lagEn.resize(len);
+            const float* a = reinterpret_cast<const float*>(x);
+            const float* b = a + 2 * n;
+            for (size_t i = 0; i < len; i++) {
+                const float ar = a[2 * i], ai = a[2 * i + 1], br = b[2 * i], bi = b[2 * i + 1];
+                lagRe[i] = ar * br + ai * bi; lagIm[i] = ai * br - ar * bi;
+                lagEn[i] = 0.5f * (ar * ar + ai * ai + br * br + bi * bi);
+            }
+            for (int g = 0; g < 4; g++) {
+                const size_t G_ = (size_t)(isdbt::guardSamples(m, g) / dec()), P = n + G_;
+                if (len < 3 * P + G_) continue;
+                if (foldAnswers(P, G_, (len - G_) / P)) return true;
+            }
+        }
+        return false;
+    }
+    bool foldAnswers(size_t P, size_t G_, size_t symbols_) {
+        foldRe.assign(P + G_, 0.f); foldIm.assign(P + G_, 0.f); foldEn.assign(P + G_, 0.f);
+        for (size_t j = 0; j < symbols_; j++) {
+            const float *r = &lagRe[j * P], *i = &lagIm[j * P], *e = &lagEn[j * P];
+            for (size_t k = 0; k < P + G_; k++) { foldRe[k] += r[k]; foldIm[k] += i[k]; foldEn[k] += e[k]; }
+        }
+        sumRe.resize(P); sumIm.resize(P); sumEn.resize(P);
+        double r = 0, i = 0, e = 0, mr = 0, mi = 0;
+        for (size_t k = 0; k < G_; k++) { r += foldRe[k]; i += foldIm[k]; e += foldEn[k]; }
+        for (size_t k = 0; k < P; k++) {
+            sumRe[k] = (float)r; sumIm[k] = (float)i; sumEn[k] = (float)e;
+            mr += r; mi += i;
+            r += foldRe[k + G_] - foldRe[k]; i += foldIm[k + G_] - foldIm[k]; e += foldEn[k + G_] - foldEn[k];
+        }
+        mr /= (double)P; mi /= (double)P;
+        size_t top = 0; double best = -1, flatMean = 0;
+        for (size_t k = 0; k < P; k++) {
+            const double dr = sumRe[k] - mr, di = sumIm[k] - mi, en = sumEn[k];
+            if (!(en > 1e-12)) continue;
+            const double v = (dr * dr + di * di) / (en * en);
+            if (v > best) { best = v; top = k; }
+            if (G_ >= 256) flatMean += std::sqrt((double)sumRe[k] * sumRe[k] + (double)sumIm[k] * sumIm[k]) / en;
+        }
+        if (!(best > 0)) return false;
+        // two strong paths a long guard interval apart: a peak of three guard intervals (as in acquire())
+        const double E = sumEn[top], whole = std::hypot((double)sumRe[top], (double)sumIm[top]) / E;
+        if (G_ >= 256 && whole > 0.2 && whole > 1.8 * flatMean / (double)P) return true;
+        // a steady carrier correlates at every position alike: what the positions away from the peak have in common is taken off
+        const size_t skip = G_ + G_ / 4, count = P - 2 * skip;
+        double cr = 0, ci = 0, rest = 0;
+        for (size_t k = 0, at = (top + skip) % P; k < count; k++) { cr += sumRe[at]; ci += sumIm[at]; if (++at == P) at = 0; }
+        cr /= (double)count; ci /= (double)count;
+        for (size_t k = 0, at = (top + skip) % P; k < count; k++) { const double dr = sumRe[at] - cr, di = sumIm[at] - ci; rest += dr * dr + di * di; if (++at == P) at = 0; }
+        rest /= (double)count;
+        const double pr = sumRe[top] - cr, pi = sumIm[top] - ci, power = pr * pr + pi * pi, ref = std::max(E - std::hypot(cr, ci), 0.02 * E);
+        return power > kLookLevel * kLookLevel * ref * ref && power > kLookPower * rest;
+    }
+    // the resampled samples: acquisition, then symbol by symbol
+    void symbolLoop() {
+        for (;;) {
+            if (state == 0) {
+                const size_t need = searchSamples();
+                if (buf.size() < need) break;
+                if (acquire()) { misses = 0; continue; }
+                misses = agreeCount ? 0 : misses + 1;
+                const size_t drop = buf.size() - need / 2;
+                buf.erase(buf.begin(), buf.begin() + (long)drop);
+                base += (int64_t)drop;
+                if (tsb == 0 && misses >= kMisses && pos >= awakeTo) {   // nothing there: rest, from a look at the last samples on
+                    pos = std::max(rawBase, pos - (int64_t)lookWindow());
+                    searchAgain();
+                }
+                break;
+            }
+            if (!step()) break;
+            if (resting) break;                  // the search started again (another guess of the channel's place)
+            if (state == 0) continue;
+            const int64_t keep = (int64_t)std::llround(symStart) - 2 * (N + G) - 64;
+            if (keep - base > (int64_t)(1 << 18)) {
+                const size_t drop = (size_t)(keep - base);
+                buf.erase(buf.begin(), buf.begin() + (long)drop);
+                base += (int64_t)drop;
+            }
+        }
+    }
+    // The end of the input: the block that is not complete, a last look at the end (a signal may have begun after the one before), and the
+    // packets the decoder thread still has.
+    void finish() {
+        pump(true);
+        const int64_t last = arrived - (int64_t)lookWindow();
+        if (resting && last > pos && look(last)) { wake(last); work(); }
+        demod.drain();
+        deliver();
+        publish();
+    }
+    void deliver() {
+        pktBuf.clear();
+        const size_t n = demod.takeMerged(pktBuf);
+        if (n) { packetsOut += n; detect = 3; if (cb) cb(pktBuf.data(), n, streamSecs); streamSecs = 0; }
     }
 
     // ------------------------------------------------------------------ acquisition: mode and guard interval from the cyclic prefix
@@ -635,9 +819,7 @@ struct IsdbtReceiver::Impl {
         if (symIdx == 0) tmccSoft.clear();
         tmccSoft.push_back(soft);
         streamSecs += (double)(N + G) / fs;
-        pktBuf.clear();
-        const size_t n = demod.takeMerged(pktBuf);
-        if (n) { packetsOut += n; detect = 3; if (cb) cb(pktBuf.data(), n, streamSecs); streamSecs = 0; }
+        deliver();
         if (symIdx == kSymbolsPerFrame - 1) verifyFrame();
     }
 
@@ -677,6 +859,7 @@ struct IsdbtReceiver::Impl {
 
     // ------------------------------------------------------------------ telemetry
     void publish() {
+        unseen = false;
         RxTelemetry t;
         t.standard = tsb ? 731 : 5;   // ISDB-TSB: family 730 (engine standard 732)
         t.rateOk = rateOk;
@@ -743,13 +926,23 @@ struct IsdbtReceiver::Impl {
     }
 };
 
+namespace {
+// for a call from another thread than the one that feeds: that one waits before its next chunk
+struct Entry {
+    std::atomic<int>& w;
+    std::unique_lock<std::recursive_mutex> lk;
+    template <class I> explicit Entry(I& i) : w(i.waiting), lk(i.run, std::defer_lock) { w++; lk.lock(); w--; }
+};
+}
+
 IsdbtReceiver::IsdbtReceiver() : p_(new Impl) {}
 IsdbtReceiver::~IsdbtReceiver() = default;
 
 void IsdbtReceiver::configure(double inputRateHz, int bwMhz) {
     Impl& I = *p_;
+    const Entry in(I);
     I.reset();
-    I.tsb = 0; I.tsbAuto = false;
+    I.tsb = 0; I.tsbAuto = false; I.tsbShown = 0;
     I.inRate = inputRateHz;
     I.bwSet = bwMhz == 6 || bwMhz == 7 || bwMhz == 8 ? bwMhz : 0;
     I.setWidth(I.bwSet ? I.bwSet : 6);
@@ -757,53 +950,45 @@ void IsdbtReceiver::configure(double inputRateHz, int bwMhz) {
 
 void IsdbtReceiver::configureTsb(double inputRateHz, int bwMhz, int segments) {
     Impl& I = *p_;
+    const Entry in(I);
     I.reset();
     I.inRate = inputRateHz;
     I.tsbAuto = segments != 1 && segments != 3;
-    I.tsb = I.tsbAuto ? 1 : segments;
+    I.tsb = I.tsbAuto ? 1 : segments; I.tsbShown = I.tsb;
     I.bwSet = bwMhz == 6 || bwMhz == 7 || bwMhz == 8 ? bwMhz : 0;
     I.setWidth(I.bwSet ? I.bwSet : 6);
 }
 
-int IsdbtReceiver::tsbSegments() const { return p_->tsb; }
+int IsdbtReceiver::tsbSegments() const { return p_->tsbShown; }
 
 void IsdbtReceiver::reset() {
     Impl& I = *p_;
+    const Entry in(I);
     if (I.tsb || I.tsbAuto) configureTsb(I.inRate, I.bwSet, I.tsbAuto ? 0 : I.tsb); else configure(I.inRate, I.bwSet);
 }
 int IsdbtReceiver::channelWidth() const { return p_->bw.load(); }
-void IsdbtReceiver::setPacketCallback(std::function<void(const uint8_t*, size_t, double)> cb) { p_->cb = std::move(cb); }
+void IsdbtReceiver::setPacketCallback(std::function<void(const uint8_t*, size_t, double)> cb) { const Entry in(*p_); p_->cb = std::move(cb); }
 int IsdbtReceiver::detectLevel() const { return p_->detect.load(); }
 
 void IsdbtReceiver::feed(const cf32* x, size_t n) {
     Impl& I = *p_;
-    if (!I.rateOk || !n) return;
-    if (!I.estDone) I.estimateCentre(x, n);
-    I.condition(x, n);
-    // no lock for a long time with this guess of the channel's place (no cyclic prefix found, or the TMCC search keeps failing): the next one
-    if (!I.tmccOk) { I.searchedSince += (int64_t)n; if (I.searchedSince > (int64_t)(3.0 * I.inRate)) I.nextCandidate(); }
-    for (int guard = 0; guard < 100000; guard++) {
-        if (I.state == 0) {
-            const size_t need = (size_t)(6.0 * (8192 + 2048) + 8192 + 2048) / (size_t)I.dec();
-            if (I.buf.size() < need) break;
-            if (!I.acquire()) {
-                const size_t drop = I.buf.size() - need / 2;
-                I.buf.erase(I.buf.begin(), I.buf.begin() + (long)drop);
-                I.base += (int64_t)drop;
-                break;
-            }
-        } else {
-            if (!I.step()) break;
-            if (I.state == 0) continue;          // the search started again (another guess of the channel's place)
-            const int64_t keep = (int64_t)std::llround(I.symStart) - 2 * (I.N + I.G) - 64;
-            if (keep - I.base > (int64_t)(1 << 20)) {
-                const size_t drop = (size_t)(keep - I.base);
-                I.buf.erase(I.buf.begin(), I.buf.begin() + (long)drop);
-                I.base += (int64_t)drop;
-            }
-        }
+    uint64_t was = 0;
+    for (size_t i = 0; i < n;) {
+        while (I.waiting > 0) std::this_thread::yield();
+        const std::lock_guard<std::recursive_mutex> lk(I.run);
+        if (i == 0) was = I.setup;
+        if (!I.rateOk || I.setup != was) return;   // (after a reset the rest of this block is the old channel's)
+        const size_t k = std::min(n - i, kChunk);
+        I.take(x + i, k);
+        i += k;
+        if (I.pump(false) || I.unseen) I.publish();
     }
-    I.publish();
+}
+
+void IsdbtReceiver::flush() {
+    Impl& I = *p_;
+    const Entry in(I);
+    if (I.rateOk && !I.unseen) I.finish();
 }
 
 bool IsdbtReceiver::telemetry(RxTelemetry& out, uint64_t lastSeq) {

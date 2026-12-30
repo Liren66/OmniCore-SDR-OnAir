@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// The ISDB-T receiver rests while there is no signal: noise costs a small part of what a signal does, a signal that begins between two looks loses
+// nothing, the caller's block size changes nothing, and flush() hands over what is left at the end of a recording.
+#include "dect2/dsp/exact_resampler.h"
+#include "dect2/isdbt/isdbt_gen.h"
+#include "dect2/isdbt/isdbt_rx.h"
+#include "../common/cpu_time.h"
+#include "../common/impair.h"
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <thread>
+#include <vector>
+
+using namespace dect2;
+using namespace dect2::isdbt;
+
+static int fails = 0;
+#define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); fails++; } } while (0)
+static constexpr double kRate = 8e6;
+
+static std::vector<cf32> signalAt(int mode, int guard, int nFrames, Params& p) {
+    p = Params(); p.mode = mode; p.guard = guard;
+    p.layer[0].segments = 13; p.layer[0].mod = k16Qam; p.layer[0].rate = kR12; p.layer[0].ti = 0;
+    Generator gen(p, countingSource(5), 1);
+    std::vector<cf32> sig, f, y;
+    for (int i = 0; i < nFrames; i++) { gen.nextFrame(f); sig.insert(sig.end(), f.begin(), f.end()); }
+    ExactResampler rs;
+    rs.configure(kSampleRate, kRate);
+    rs.process(sig.data(), sig.size(), y);
+    return y;
+}
+static std::vector<cf32> lead(double seconds, const std::vector<cf32>& s, double snrDb) {
+    std::vector<cf32> x((size_t)(seconds * kRate), cf32(0, 0));
+    x.insert(x.end(), s.begin(), s.end());
+    std::mt19937 rng(7);
+    dect2::normal_distribution<float> g(0.f, 1.f);
+    const float a = (float)std::sqrt(std::pow(10.0, -snrDb / 10) / 2);
+    for (auto& v : x) v += cf32(g(rng) * a, g(rng) * a);
+    return x;
+}
+template <class R> static void flushIt(R& r) { if constexpr (requires { r.flush(); }) r.flush(); }
+
+struct Result { long good = 0, bad = 0; double lock = -1; int detect = 0; };
+static Result receive(const std::vector<cf32>& x, size_t block) {
+    IsdbtReceiver rx;
+    rx.configure(kRate);
+    Result r;
+    rx.setPacketCallback([&](const uint8_t* p, size_t n, double) {
+        for (size_t i = 0; i < n; i++) { if (!(p[i * 188 + 1] & 0x80) && checkCountingPacket(p + i * 188)) r.good++; else r.bad++; }
+    });
+    for (size_t i = 0; i < x.size(); i += block) {
+        rx.feed(x.data() + i, std::min(block, x.size() - i));
+        if (r.lock < 0 && rx.detectLevel() >= 2) r.lock = (double)(i + block) / kRate;
+    }
+    flushIt(rx);
+    r.detect = rx.detectLevel();
+    return r;
+}
+
+int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    Params p;
+    const auto sig = signalAt(1, kGi16, 14, p);          // 0.77 s
+    const double sigSecs = (double)sig.size() / kRate;
+
+    // noise, and noise with a steady carrier
+    {
+        const auto x = lead(3.0, {}, 0);
+        auto y = x;
+        for (size_t i = 0; i < y.size(); i++) y[i] += std::polar(3.f, (float)(2 * M_PI * std::fmod(0.0371 * (double)i, 1.0)));
+        const auto s = lead(0, sig, 25);
+        double t = processCpuSecs();
+        const Result a = receive(x, 65536);
+        const double noise = (processCpuSecs() - t) / 3.0;
+        t = processCpuSecs();
+        const Result c = receive(s, 65536);
+        const double with = (processCpuSecs() - t) / sigSecs;
+        printf("  noise %.3f of a core, signal %.3f\n", noise, with);
+        CHECK(a.detect == 0, "nothing is seen in noise");
+        CHECK(c.good > 0 && c.bad == 0, "the strong signal decodes");
+        CHECK(noise < 0.2 * with, "noise costs less than a fifth of what a signal does");
+        CHECK(receive(y, 65536).detect == 0, "nothing is seen in a steady carrier");
+    }
+    // a start anywhere between two looks (64 ms apart) loses nothing: the lock comes as long after the start as without a lead
+    {
+        const Result ref = receive(lead(0, sig, 12), 4096);
+        for (double at : {0.011, 0.037, 0.059, 0.083}) {
+            const Result r = receive(lead(at, sig, 12), 4096);
+            printf("  start %.3f s: lock %.3f s after it, %ld packets (%ld without a lead)\n", at, r.lock - at, r.good, ref.good);
+            CHECK(r.lock > 0 && r.lock - at < ref.lock + 0.03, "lock after a start between two looks");
+            CHECK(r.good >= ref.good - packetsPerFrame(p.mode, p.layer[0]), "packets after a start between two looks");
+        }
+    }
+    // blocks of any size, near the threshold too; bad samples before the signal
+    {
+        auto x = lead(0.21, sig, 7.5);
+        for (size_t i = 0; i < 400000; i += 3) x[i] = cf32(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity());
+        const Result a = receive(x, 1), b = receive(x, 4096), c = receive(x, x.size());
+        printf("  blocks of 1, 4096, all: %ld+%ld, %ld+%ld, %ld+%ld packets\n", a.good, a.bad, b.good, b.bad, c.good, c.bad);
+        CHECK(a.good > 0 && a.good == b.good && b.good == c.good && a.bad == b.bad && b.bad == c.bad, "the block size changes nothing");
+    }
+    // flush() returns while another thread feeds and a third resets
+    {
+        IsdbtReceiver rx;
+        rx.configure(kRate);
+        std::atomic<bool> stop{false};
+        std::thread feeder([&] { while (!stop) rx.feed(sig.data(), sig.size()); });
+        RxTelemetry t;
+        for (int i = 0; i < 20; i++) { flushIt(rx); rx.telemetry(t, 0); if (i % 5 == 4) rx.reset(); }
+        stop = true;
+        feeder.join();
+        rx.reset();
+        CHECK(!rx.telemetry(t, 0) && rx.detectLevel() == 0, "nothing is shown after a reset");
+    }
+    printf(fails ? "isdbt rest: FAILED\n" : "isdbt rest: ok\n");
+    return fails ? 1 : 0;
+}
