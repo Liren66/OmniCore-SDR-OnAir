@@ -114,6 +114,7 @@ public:
     bool acquired = false, acqPending = false;
     double cfoCoarse = 0;
     float agc = 1, carrierLock = 0, snrDb = 0;
+    float turns = 0;                    // how often a symbol has the other sign than the one before: half of them with data, none on a carrier
     std::vector<std::pair<float, float>> cons;
     size_t consPos = 0;
     double acqPeak = 0;
@@ -136,7 +137,7 @@ public:
         resting = true; keep_.clear(); need_ = lookLen_;
         failLeft_ = remember ? (int64_t)(kSameLineRest * inRate) : 0; failOff_ = lineOff_; failPeak_ = linePeak;
         cfoCoarse = 0; startLoops(); watch = false; gone = 0;
-        carrierLock = 0; snrDb = 0; cons.clear(); consPos = 0;
+        carrierLock = 0; snrDb = 0; turns = 0; cons.clear(); consPos = 0;
     }
 
     void configure(double rate, double symbolRate, Mod m, double alpha) {
@@ -155,7 +156,7 @@ public:
         roundLen_ = std::max(lookLen_, (size_t)(kLookEvery * inRate));
         resetAll();
     }
-    void setOffset(double hz) { offsetHz = hz; updateStep(); }
+    void setOffset(double hz) { if (hz != offsetHz) failLeft_ = 0; offsetHz = hz; updateStep(); }   // the line left alone was at the old offset
     void resetAll() {
         fir_.clear(); rrc_.clear();
         rot_ = 1; for (auto& h : h_) h = 0;
@@ -163,7 +164,7 @@ public:
         prevFsk_ = {1, 0}; fskDc_ = 0; fskAvg_ = 0; prevI_ = 0; oqHave_ = false;
         startLoops();
         resting = canRest; keep_.clear(); need_ = lookLen_; failLeft_ = 0; failOff_ = 0; failPeak_ = linePeak = lineOff_ = 0; worked = 0; watch = false; gone = 0;
-        carrierLock = 0; snrDb = 0; meanAbs_ = 0; varAbs_ = 0;
+        carrierLock = 0; snrDb = 0; turns = 0; meanAbs_ = 0; varAbs_ = 0;
         cons.clear(); consPos = 0;
     }
     size_t kept() const { return keep_.size(); }
@@ -257,6 +258,7 @@ private:
     size_t lookLen_ = 0, roundLen_ = 0, need_ = 0;
     int64_t failLeft_ = 0, toWatch_ = 0;
     double failOff_ = 0, failPeak_ = 0, lineOff_ = 0;
+    bool lastUp_ = false;
     FirDec lookFir_;
     std::vector<cfp> acq_;
     FirDec fir_;
@@ -505,6 +507,7 @@ private:
             phase_ += cA_ * ec;
             carrierLock += 0.002f * ((1.f - std::fabs(ec)) - carrierLock);
         }
+        turns += 0.002f * (((I > 0) != lastUp_ ? 1.f : 0.f) - turns); lastUp_ = I > 0;
         const float ab = (mod == Qpsk || mod == Oqpsk) ? 0.5f * (std::fabs(I) + std::fabs(Q)) : std::fabs(I);
         meanAbs_ += 0.003f * (ab - meanAbs_);
         varAbs_ += 0.003f * ((ab - meanAbs_) * (ab - meanAbs_) - varAbs_);

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // GK-2A CDAS and GOES SD rest while there is only noise, and a signal that begins later is received from its start. Simulated only.
+#include "dect2/common/stable_random.h"
 #include "dect2/sd3/sd3_gen.h"
 #include "dect2/sd3/sd3_rx.h"
 #include <algorithm>
@@ -25,7 +26,7 @@ struct Bench {
     std::mt19937 rng{5};
     int64_t at = 0;
     explicit Bench(int profile) : p(profile), rate(sd3Profile(profile).sampleRate), rx(profile), pool((size_t)1 << 21), b(kBlock) {
-        std::normal_distribution<float> nd(0.f, 1.f);
+        dect2::normal_distribution<float> nd(0.f, 1.f);
         for (auto& v : pool) v = cf32(nd(rng), nd(rng));
         rx.configure(rate);
     }
@@ -193,8 +194,40 @@ static void nonFinite() {
     CHECK(used > 0.95, "weak signal with samples that are not finite: %.0f %% demodulated", 100 * used);
 }
 
+// A strong signal whose frames cannot be read for a while (the data are inverted every 0.5 ms) is not taken for a foreign carrier: its first frames count.
+// The signal of another satellite is tried and left alone.
+static void unframedFirst() {
+    Bench r(kSd3Cdas);
+    Sd3Generator g(r.gen(99, 30000));
+    const float sg = (float)r.sigma(20);
+    const auto run = [&](double sec, bool broken) {
+        for (double done = 0; done < sec * r.rate; done += (double)kBlock) {
+            g.generate(r.b.data(), kBlock);
+            const cf32* s = &r.pool[r.rng() % (r.pool.size() - kBlock)];
+            for (size_t i = 0; i < kBlock; i++, r.at++) r.b[i] = (broken && (r.at / 4000) % 2 ? -r.b[i] : r.b[i]) + sg * s[i];
+            r.rx.feed(r.b.data(), kBlock);
+        }
+    };
+    run(1.5, true);
+    const uint64_t before = r.now().blocksOk;
+    run(0.5, false);
+    const uint64_t got = r.now().blocksOk - before;
+    printf("  strong, unreadable for 1.5 s: %llu frames, then %llu in 0.5 s\n", (unsigned long long)before, (unsigned long long)got);
+    CHECK(before == 0 && got >= 290, "strong, unreadable for 1.5 s: %llu frames, then %llu in 0.5 s (of 305)", (unsigned long long)before, (unsigned long long)got);
+
+    Bench c(kSd3GoesSd);
+    Sd3GenConfig other = c.gen(99, 30000);
+    other.profile = 1; other.seed = 91; other.clockPpm = 0; other.phaseDeg = 0;
+    Sd3Generator o(other);
+    c.signalIn(o, 4, c.sigma(1));
+    const double used = (double)c.rx.demodulated() / (4 * c.rate);
+    printf("  goessd    a signal of %s: %.0f %% demodulated\n", sd3Profile(1).id, 100 * used);
+    CHECK(used > 0.1 && used < 0.65, "goessd: a signal of %s: %.0f %% demodulated", sd3Profile(1).id, 100 * used);   // tried for a second, left alone for two
+}
+
 int main() {
     afterReset();
+    unframedFirst();
     blockSizes();
     recordingEnds();
     nonFinite();

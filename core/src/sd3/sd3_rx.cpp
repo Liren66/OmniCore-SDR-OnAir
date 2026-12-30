@@ -720,10 +720,14 @@ struct Sd3Receiver::Impl {
         }
     }
 
+    // A line without frames that is not of a signal of this link. A strong one is a plain carrier or another signal, unless the symbols behind it are
+    // clean and change like data: then the framing is only not there yet (an interruption, a test pattern), and it is waited for.
     bool notOurs(double peak) const {
         const bool bpsk = link.mod == kSd3Bpsk;
         const double k = info.sampleRate / dem.decRate, k2 = k * k;   // a wider band holds more noise: the line is weaker
-        return peak > (bpsk ? 400 : 700) * k2 || peak < (bpsk ? 20 * k2 : 40 * k2 * k2);
+        if (peak < (bpsk ? 20 * k2 : 40 * k2 * k2)) return true;
+        const bool clean = dem.turns > 0.3f && dem.snrDb > (bpsk ? 1.2f : 8.f);
+        return peak > (bpsk ? 500 : 700) * k2 && !clean;
     }
 
     void process(const cf32* x, size_t n) {
