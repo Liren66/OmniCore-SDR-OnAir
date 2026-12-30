@@ -102,41 +102,52 @@ bool vlHunt(const cf32* z, size_t n, S2HuntResult& out) {
     // most of their symbols, a signal shows in several of them, noise in one)
     if (bestZ < 7.0 && !(bestZ >= 5.0 && weakAgree >= 3)) return false;
 
-    // ---- the carrier frequency and phase: the coherent sum over the known symbols at each trial frequency, around zero
+    // ---- the carrier frequency: the coherent sum over the known symbols of a frame at each trial frequency, around zero, and of these the powers over all
+    // frames of the window. One frame alone would do in noise, but the first ones may have come while the symbol clock was still settling
     const VlCand& c = C[bestC];
     const int L = vlFrameSymbols(c.set);
-    std::vector<cf32> x((size_t)kKnown);
-    for (int k = 0; k < kKnown; k++) {
-        const cf32 s = bestInv ? std::conj(z[bestP + (size_t)k]) : z[bestP + (size_t)k];
-        x[(size_t)k] = s * std::conj(c.ref[(size_t)k]);
-    }
-    auto sumAt = [&](double w) {
+    std::vector<cf32> x((size_t)kKnown * (size_t)bestJ);
+    for (int f = 0; f < bestJ; f++)
+        for (int k = 0; k < kKnown; k++) {
+            const cf32 v = z[bestP + (size_t)f * (size_t)L + (size_t)k];
+            x[(size_t)f * (size_t)kKnown + (size_t)k] = (bestInv ? std::conj(v) : v) * std::conj(c.ref[(size_t)k]);
+        }
+    auto sumAt = [&](int f, double w) {
+        const cf32* y = &x[(size_t)f * (size_t)kKnown];
         const cf32 stp = std::polar(1.0f, (float)(-w));
-        cf32 rot(1.f, 0.f), acc(0, 0);
-        for (int k = 0; k < kKnown; k++) { acc += x[(size_t)k] * rot; rot *= stp; if ((k & 127) == 127) rot /= std::abs(rot); }
-        return acc;
+        cf32 rot(1.f, 0.f), a(0, 0);
+        for (int k = 0; k < kKnown; k++) { a += y[k] * rot; rot *= stp; if ((k & 127) == 127) rot /= std::abs(rot); }
+        return a;
     };
+    auto powerAt = [&](double w) { double p = 0; for (int f = 0; f < bestJ; f++) p += std::norm(sumAt(f, w)); return p; };
     double bw = 0, bm = -1;
-    for (double w = -0.16; w <= 0.16; w += 0.0015) { const double mg = std::abs(sumAt(w)); if (mg > bm) { bm = mg; bw = w; } }
+    for (double w = -0.16; w <= 0.16; w += 0.0015) { const double mg = powerAt(w); if (mg > bm) { bm = mg; bw = w; } }
     double w0 = bw;
     for (int it = 0; it < 3; it++) {
         const double st = 0.0015 / std::pow(3.0, it + 1);
-        for (int j = -3; j <= 3; j++) { const double w = bw + j * st; const double mg = std::abs(sumAt(w)); if (mg > bm) { bm = mg; w0 = w; } }
+        for (int j = -3; j <= 3; j++) { const double w = bw + j * st; const double mg = powerAt(w); if (mg > bm) { bm = mg; w0 = w; } }
         bw = w0;
     }
-    const cf32 acc = sumAt(bw);
+    // reception starts at the first whole frame that is there at this frequency
+    int start = 0, whole = 1;
+    while (whole < bestJ && bestP + (size_t)(whole + 1) * (size_t)L + 4 <= n) whole++;
+    double strongest = 0;
+    for (int f = 0; f < whole; f++) strongest = std::max(strongest, (double)std::abs(sumAt(f, bw)));
+    while (start + 1 < whole && std::abs(sumAt(start, bw)) < 0.6 * strongest) start++;
+    const cf32* first = &x[(size_t)start * (size_t)kKnown];
+    const cf32 acc = sumAt(start, bw);
     const double amp = std::abs(acc) / kKnown;
     // Es/N0 from the residual of the known symbols
     double res = 0;
     {
         const cf32 stp = std::polar(1.0f, (float)(-bw));
         cf32 rot = std::polar(1.0f, (float)(-std::arg(acc)));
-        for (int k = 0; k < kKnown; k++) { res += std::norm(x[(size_t)k] * rot - (float)amp); rot *= stp; if ((k & 127) == 127) rot /= std::abs(rot); }
+        for (int k = 0; k < kKnown; k++) { res += std::norm(first[k] * rot - (float)amp); rot *= stp; if ((k & 127) == 127) rot /= std::abs(rot); }
     }
     res /= kKnown;
     out = S2HuntResult();
     out.ok = true;
-    out.firstPos = out.pos = bestP;
+    out.firstPos = out.pos = bestP + (size_t)start * (size_t)L;
     out.lastPos = bestP + (size_t)(bestJ - 1) * (size_t)L;
     out.frameLen = L;
     out.modcod = c.set == 1 ? 64 : 65;

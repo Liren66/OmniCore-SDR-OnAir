@@ -37,9 +37,9 @@ void emphasise(float* line, int from, int count, bool chroma, const float* want)
     for (int i = 0; i < count; i++) line[from + i] = std::clamp(nlEmphasis(x[i + 3]), 0.0f, 255.0f);
 }
 
-void yuv(double x, double y, float& luma, float& pb, float& pr) {
+void yuv(void (*colour)(double, double, float*), double x, double y, float& luma, float& pb, float& pr) {
     float c[3];
-    museTestColour(x, y, c);
+    colour(x, y, c);
     luma = kYr * c[0] + kYg * c[1] + kYb * c[2];
     pr = (c[0] - luma) / kPrScale;
     pb = (c[2] - luma) / kPbScale;
@@ -125,7 +125,7 @@ void museTestColour(double x, double y, float rgb[3]) {
     for (int k = 0; k < 3; k++) rgb[k] = (float)(top[k] * (1 - m) + low[k] * m);
 }
 
-std::vector<float> museTestFrame(int frameNo) {
+std::vector<float> museTestFrame(int frameNo, void (*colour)(double, double, float*)) {
     std::vector<float> frame(kFrameSamples, 128.0f);
     for (int r = 0; r < kLines; r++) {
         const float s = (float)syncPolarity(r);
@@ -148,7 +148,7 @@ std::vector<float> museTestFrame(int frameNo) {
             const int q = (ctl.yPhase + r + 1) & 1;
             for (int c = 0; c < kLumaN; c++) {
                 float l, pb, pr;
-                yuv(1.5 * (2 * c + q), y, l, pb, pr);
+                yuv(colour, 1.5 * (2 * c + q), y, l, pb, pr);
                 want[c] = 16 + kLumaSpan * l;
             }
             emphasise(&frame[(kLumaRow[f] + r) * kCols], kLumaCol, kLumaN, false, want);
@@ -158,7 +158,7 @@ std::vector<float> museTestFrame(int frameNo) {
                 float sum = 0;
                 for (int k = 0; k < 12; k++) {
                     float l, pb, pr;
-                    yuv(std::clamp(centre + k - 5.5, 0.0, kPicW - 1.0), y, l, pb, pr);
+                    yuv(colour, std::clamp(centre + k - 5.5, 0.0, kPicW - 1.0), y, l, pb, pr);
                     sum += isR ? pr : pb;
                 }
                 want[j] = 128 + kChromaSpan * sum / 12;

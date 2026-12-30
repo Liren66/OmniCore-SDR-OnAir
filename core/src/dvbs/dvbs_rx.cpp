@@ -244,6 +244,7 @@ struct DvbsReceiver::Impl {
     std::vector<cf32> sym, y;
     uint64_t symTotal = 0;
     bool timingNarrow = false, recentred = false;
+    bool timingTight = false;     // the loop of a receiver that follows frames (0.001), kept when the frames are lost
     double rsUsed = 0, rollUsed = 0.35;
     int rollSource = 0;
     // hunting
@@ -356,7 +357,7 @@ struct DvbsReceiver::Impl {
         searchTries = 0;
         huntSkipped = false; keptCycles = 0; huntFails = 0; ditherIdx = 0; huntCycles = 0;
         sym.clear(); y.clear();
-        symTotal = 0; timingNarrow = false; recentred = false;
+        symTotal = 0; timingNarrow = timingTight = false; recentred = false;
         huntBuf.clear(); huntSinceTry = 0;
         s1th.stop();
         s1.reset(); s1Symbols = 0; s1Mark = 0; s1Lost = false;
@@ -534,7 +535,7 @@ struct DvbsReceiver::Impl {
         front.setThreaded(!blocking.load() && rs >= 12e6);
         front.setTimingLoop(0.02, 0.707);
         rsUsed = rs; rollUsed = roll;
-        symTotal = 0; timingNarrow = false; recentred = false;
+        symTotal = 0; timingNarrow = timingTight = false; recentred = false;
         huntBuf.clear(); huntSinceTry = 0;
         sfStrip.reset(); sfWasLocked = sfWasPilots = false;
         rsNominal = rs; huntFails = 0; ditherIdx = 0;
@@ -647,7 +648,7 @@ struct DvbsReceiver::Impl {
         front.configure(c);
         front.setTimingLoop(0.02, 0.707);
         rsUsed = rate;
-        symTotal = 0; timingNarrow = false; recentred = false;
+        symTotal = 0; timingNarrow = timingTight = false; recentred = false;
         huntBuf.clear(); huntSinceTry = 0;
     }
 
@@ -673,6 +674,15 @@ struct DvbsReceiver::Impl {
         const cf32* w = huntBuf.data() + huntBuf.size() - n;
         const S2HuntResult h = s2Hunt(w, n, sfPilotsNow(), (s2Hunts++ & 1) == 0);   // the very low SNR frames at every other attempt
         if (!h.ok) return false;
+        // Below 0 dB the wide loop leaves an error in the clock that the narrow one takes many frames to work off, and the frames would be lost
+        // before that: the narrow loop settles first, on symbols that are not used, and the frames are looked for again
+        if ((h.modcod == 64 || h.modcod == 65) && h.snrDb < 0.f && !timingTight) {
+            front.setTimingLoop(0.001, 0.707);
+            timingNarrow = timingTight = true;
+            huntBuf.clear(); huntSinceTry = 0;
+            s2Hunts = 0;   // the next attempt looks for these frames again
+            return true;
+        }
         s2.setSymbolRate(front.symbolRateNow());
         s2.setPlCode(plCode.load());
         s2.setIsi(isiSel.load());
@@ -710,6 +720,7 @@ struct DvbsReceiver::Impl {
         const bool highRate = front.config().symbolRate >= 10e6;
         // Narrow locked timing loop; 1-in-2 TED only on high-rate (>=10 Msym/s) 8PSK/APSK carriers.
         front.setTimingLoop(0.001, 0.707, highRate && haveMod && mod != kQpsk);
+        timingNarrow = timingTight = true;
         front.setEqualizerEnabled(highRate);
         front.unfreezeEqualizer();
         s2Symbols = 0;
