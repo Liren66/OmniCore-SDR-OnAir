@@ -779,18 +779,23 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
             if (worse) { first = tried == first ? -64 : -512; winShift = 0; refineSlot(false); removeClockDrift(); continue; }
             if (tried != first) first = tried - winShift;   // (delays count from the window)
         }
-        // how far the average may reach
+        // How far the average may reach. The pilot that is left out brings its own noise into every one of these errors, so near the threshold a channel
+        // that moves tells itself apart by less than half a percent: many symbols are measured, and the least error wins without a margin.
+        // The pilots of the two parities take turns along the band, so those of one symbol are packed together first.
+        const size_t H = (size_t)(P + 1) / 2;
+        std::vector<cf32> own((size_t)N * H, cf32(0, 0));
+        for (int s = 0; s < N; s++) for (int j = s & 1; j < P; j += 2) own[(size_t)s * H + (size_t)(j / 2)] = pv[(size_t)s * P + j];
         double least = 1e300;
         std::vector<double> wt((size_t)N);
         for (int w : {53, 20, 12, 8, 5, 3}) {
-            double err = 0; long n = 0;
-            for (int s = 2; s < N - 2; s += 5) {
-                if (!lineWeights(s, w, s & 1, s, wt.data())) continue;
+            double err = 0;
+            for (int s = 2; s < N - 2; s += 3) {
+                lineWeights(s, w, s & 1, s, wt.data());
                 std::fill(hp.begin(), hp.end(), cf32(0, 0));
-                for (int u = std::max(0, s - w); u <= std::min(N - 1, s + w); u++) if (wt[(size_t)u] != 0) kernel::add(flat(&pv[(size_t)u * P]), (float)wt[(size_t)u], 2 * P, flat(hp.data()));
-                for (int j = s & 1; j < P; j += 2) { err += std::norm(hp[(size_t)j] - pv[(size_t)s * P + j]); n++; }   // (the pilots of the two parities take turns along the band)
+                for (int u = std::max(0, s - w); u <= std::min(N - 1, s + w); u++) if (wt[(size_t)u] != 0) kernel::add(flat(&own[(size_t)u * H]), (float)wt[(size_t)u], 2 * (int)H, flat(hp.data()));
+                for (size_t j = 0; j < H; j++) err += std::norm(hp[j] - own[(size_t)s * H + j]);
             }
-            if (n && err / (double)n < least * 0.995) { least = err / (double)n; reach = w; }
+            if (err < least) { least = err; reach = w; }
         }
         // the impulse response, in five stretches of the slot so that a moving channel does not cancel in the sum
         std::vector<double> pdp((size_t)1024, 0.0);
