@@ -74,7 +74,7 @@ private:
     int best() const;
     void traceback(int emit, bool all);
     alignas(16) int16_t m_[64];
-    uint8_t dec_[160][64];
+    int16_t dec_[160][32];   // the survivor decisions of each step, see dsp/viterbi27_step.h
     int n_ = 0, sinceNorm_ = 0, stepsTotal_ = 0;
     int64_t acc_ = 0;
     std::vector<uint8_t> out_;

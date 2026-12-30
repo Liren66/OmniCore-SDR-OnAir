@@ -150,6 +150,8 @@ static void instruments() {
     }
 }
 int main(int argc, char** argv) {
+    // Doppler over a pass: the carrier moves by 60 kHz, 15 % of the symbol rate, and the matched filter has to follow it
+    expect({kXbSaralL, 3e6, 3.0, 12, -20000, 20000, 10, 1, 120, 0});
     int only = argc > 1 ? atoi(argv[1]) : -1;
     // quick run: Terra at its second rate, FY-3F (same rate as FY-3E) and the report-only points of the SNR sweeps are dropped; ONAIR_TEST_LONG=1 runs all
     const bool L = testLong();
