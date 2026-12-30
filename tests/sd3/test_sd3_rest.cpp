@@ -361,8 +361,95 @@ static void sbandTwoSamples() {
     }
 }
 
+// A signal and a stronger one of the same modulation next to it: seconds of both, with the first one at this level
+struct Two {
+    Bench r;
+    Sd3Generator g, o;
+    double sg;
+    std::vector<cf32> n;
+    static Sd3GenConfig with(Bench& b, int link, double cfo, unsigned seed) { Sd3GenConfig c = b.gen(99, cfo); c.link = link; c.seed = seed; return c; }
+    Two(const char* id, double rate, double snr, double cfo, const char* other, double offset)
+        : r(kSd3Sband, sbandLink(id), rate), g(with(r, r.link, cfo, 3)), o(with(r, sbandLink(other), offset, 77)), sg(r.sigma(snr)), n(kBlock) {}
+    double fps() const { const Sd3Link& l = sd3LinkAt(kSd3Sband, r.link); return l.sym * (l.mod == kSd3Qpsk || l.mod == kSd3Oqpsk ? 2 : 1) / (l.conv ? 2 : 1) / l.frameBits; }
+    void add(std::vector<cf32>& x, double sec, float level, float next, Sd3Generator* from = nullptr) {
+        for (double done = 0; done < sec * r.rate; done += (double)kBlock) {
+            (from ? from : &g)->generate(r.b.data(), kBlock); o.generate(n.data(), kBlock);
+            const cf32* s = &r.pool[r.rng() % (r.pool.size() - kBlock)];
+            for (size_t i = 0; i < kBlock; i++) x.push_back(level * r.b[i] + next * n[i] + (float)sg * s[i]);
+        }
+    }
+    uint64_t frames(double sec, float level, float next, Sd3Generator* from = nullptr) {
+        const uint64_t was = r.now().blocksOk;
+        for (double done = 0; done < sec; done += 0.1) { std::vector<cf32> x; add(x, 0.1, level, next, from); feedAll(r.rx, x, kBlock); }
+        return r.now().blocksOk - was;
+    }
+};
+
+// A signal fades by 30 dB next to a stronger one: it is received again as soon as it is back. The stronger one is there first: it gives no frames
+// and the other is tried. Another signal of the link, elsewhere: found too, with the stronger one still there.
+static void sbandFades() {
+    const struct { const char* id; double rate, snr, cfo; const char* other; double offset, sec; } fades[] = {
+        {"paz_s_tlm", 10e6, 14, 20000, "wsf_m_db", 900000, 0.7}, {"ops_sat_s_link", 10e6, 12, -300000, "angels_l_band", 540000, 0.7},
+        {"smap_s_link", 10e6, 14, 20000, "wsf_m_db", 700000, 2}, {"cosmos_2558_dump", 4.7e6, 16, 20000, "xmm_newton_s_link", 900000, 2}};
+    for (const auto& k : fades) {
+        Two t(k.id, k.rate, k.snr, k.cfo, k.other, k.offset);
+        t.frames(0.5, 1, 0); t.frames(0.3, 1, 1.5f);
+        t.frames(k.sec, 0.0316f, 1.5f);
+        const uint64_t got = t.frames(1, 1, 1.5f);
+        printf("  %-26s after a fade of %.1f s next to a stronger signal: %llu of %.0f frames in a second\n", k.id, k.sec, (unsigned long long)got, t.fps());
+        CHECK((double)got > 0.6 * t.fps(), "%s after a fade: %llu of %.0f frames", k.id, (unsigned long long)got, t.fps());
+    }
+    Two t("paz_s_tlm", 10e6, 14, 20000, "wsf_m_db", 900000);
+    t.frames(1.5, 1, 1.5f);
+    const uint64_t first = t.frames(0.5, 1, 1.5f);
+    Sd3Generator other(Two::with(t.r, t.r.link, -400000, 55));
+    t.frames(2, 1, 1.5f, &other);
+    const uint64_t moved = t.frames(0.5, 1, 1.5f, &other);
+    printf("  paz_s_tlm, the stronger signal there first: %llu frames in half a second, of another signal %llu\n", (unsigned long long)first, (unsigned long long)moved);
+    CHECK((double)first > 0.4 * t.fps() && (double)moved > 0.4 * t.fps(), "paz_s_tlm next to a stronger signal: %llu frames, of another signal %llu", (unsigned long long)first, (unsigned long long)moved);
+}
+
+// Blocks of any size on links of each modulation; reset() and another sample rate at rest
+static void sbandBlocks() {
+    const auto count = [](int link, double rate, const std::vector<cf32>& x, size_t block, uint64_t& used) {
+        Sd3Receiver rx(kSd3Sband);
+        rx.setLink(link); rx.configure(rate); feedAll(rx, x, block); rx.flush();
+        used = rx.demodulated();
+        Sd3Telemetry t; rx.telemetry(t, 0);
+        return t.blocksOk;
+    };
+    for (const char* id : {"cloudsat_link", "timed_dump", "mats_dump"}) {
+        const int at = sbandLink(id);
+        Bench r(kSd3Sband, at);
+        const std::vector<cf32> x = recording(r, 0.3, 14, 0.3, 0.1);
+        uint64_t used = 0, samples = 0;
+        const uint64_t want = count(at, r.rate, x, kBlock, samples);
+        CHECK(want >= 20, "%s recording: %llu frames", id, (unsigned long long)want);
+        for (size_t block : {(size_t)777, (size_t)1000000}) {
+            const uint64_t got = count(at, r.rate, x, block, used);
+            CHECK(got == want && used == samples, "%s, blocks of %zu: %llu frames, not %llu", id, block, (unsigned long long)got, (unsigned long long)want);
+        }
+        for (double rate : {r.rate, 0.8 * r.rate}) {
+            Bench q(kSd3Sband, at, rate);
+            const double sg = q.sigma(14), f = 0.2;
+            q.noise(0.33, sg);
+            if (rate == r.rate) q.rx.reset(); else { q.rx.configure(r.rate); q.noise(0.21, sg); q.rx.configure(rate); }
+            q.noise(0.21, sg);
+            Sd3Generator g(q.gen(99, 30000));
+            q.signalIn(g, f, sg);
+            const Sd3Link& l = sd3LinkAt(kSd3Sband, at);
+            const double full = f * l.sym * (l.mod == kSd3Qpsk || l.mod == kSd3Oqpsk ? 2 : 1) / (l.conv ? 2 : 1) / l.frameBits;
+            const uint64_t got = q.now().blocksOk;
+            CHECK((double)got >= full - 4, "%s after %s at rest: %llu of %.0f frames", id, rate == r.rate ? "reset()" : "a change of rate", (unsigned long long)got, full);
+        }
+        printf("  %-26s blocks of any size: %llu frames; reset() and another rate at rest\n", id, (unsigned long long)want);
+    }
+}
+
 int main() {
     afterReset();
+    sbandFades();
+    sbandBlocks();
     sbandNeighbour();
     sbandTwoSamples();
     sbandRecordings();

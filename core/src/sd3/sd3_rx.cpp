@@ -255,6 +255,10 @@ struct Sd3Receiver::Impl {
     int64_t lastGoodIn = -1, wokeIn = 0, fedIn = 0;   // fedIn: samples since the last reset
     static constexpr int kInStep = 3;
     int64_t lockedIn = -1;                            // the last frame in step (followSync)
+    // Such a frame, or a good one, came since the last piece and the last start of the loops, and where the loops were when it began: a signal that
+    // fades within a frame has its sync word, and the loops may be on another carrier when the frame ends
+    bool seenHere = false;
+    double seenCfo = 0, beginCfo = 0, endCfo[4] = {};
     int inStep[4] = {};                               // sync words in a row where they should be, of each deframer
     uint64_t hitsWere[4] = {};
     int64_t pieceAt() const { return nIn - nIn % kPiece; }
@@ -362,7 +366,8 @@ struct Sd3Receiver::Impl {
         } else if (rate > 0) {
             dem.everyLink = P == kSd3Sband;
             dem.canRest = P == kSd3Cdas || P == kSd3GoesSd || (dem.everyLink && link.mod != kSd3Fsk);
-            dem.onWake = [this]() { wokeIn = pieceAt(); for (int k = 0; k < 4; k++) { def[k].reset(); inStep[k] = 0; hitsWere[k] = 0; } defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; };
+            dem.onRestart = [this](double cfo) { seenHere = false; for (int k = 0; k < 4; k++) { endCfo[k] = cfo; def[k].reset(); inStep[k] = 0; hitsWere[k] = 0; } defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; };
+            dem.onWake = [this]() { wokeIn = pieceAt(); };
             if (dem.canRest) { lastGoodIn = -1; lockedIn = -1; lastGood = 0; fedIn = 0; }   // the state shown does not outlive a reset
             dem.configure(rate, link.sym, toMod(link.mod), link.rrc);
             dem.setOffset(offset);
@@ -432,14 +437,15 @@ struct Sd3Receiver::Impl {
         while (tel.frames.size() > 64) tel.frames.pop_front();
     }
 
-    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = pieceAt(); }
+    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = pieceAt(); if (link.rsI > 0) { seenHere = true; seenCfo = beginCfo; } }
 
     // A frame has ended. A sync word turns up in noise now and then, kInStep of them each a frame after the other do not: the loops are on the
     // signal then, also when its frames have no check, or fail it.
     void followSync(int k) {
         inStep[k] = def[k].hits == hitsWere[k] + 1 ? inStep[k] + 1 : 0;
         hitsWere[k] = def[k].hits;
-        if (inStep[k] >= kInStep) lockedIn = pieceAt();
+        beginCfo = endCfo[k]; endCfo[k] = dem.currentCfo();
+        if (inStep[k] >= kInStep) { lockedIn = pieceAt(); seenHere = true; seenCfo = beginCfo; }
     }
 
     void onFrame(const uint8_t* f) {
@@ -782,7 +788,12 @@ struct Sd3Receiver::Impl {
         const double frame = dem.everyLink ? link.frameBits * (link.conv ? 2.0 : 1.0) / (link.sym * (link.mod == kSd3Qpsk || link.mod == kSd3Oqpsk ? 2 : 1)) : 0;
         const double late = std::max(kGiveUp / 2, 1.5 * frame), over = std::max(kGiveUp, 2.5 * frame);
         if (lastGoodIn >= 0 && nIn - lastGoodIn <= kPiece) goodOff = dem.currentCfo();
-        dem.watch = since > late || (!dem.carrierSeen() && std::max(lastGoodIn, lockedIn) < wokeIn);   // or woken by the clock: the carrier is still to be found
+        if (dem.everyLink) {
+            if (seenHere) dem.seen(seenCfo);
+            seenHere = false;
+            dem.turnSec = std::max(kGiveUp / 2, 0.4 + 4 * frame);
+        }
+        dem.watch = since > late || dem.away() || (!dem.carrierSeen() && std::max(lastGoodIn, lockedIn) < wokeIn);   // or woken by the clock: the carrier is still to be found
         const bool ours = lastGoodIn >= 0 && std::fabs(dem.currentCfo() - goodOff) < kOurs;
         if (since > over && dem.gone >= 2) dem.giveUp(false);
         else if (!dem.everyLink && since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);

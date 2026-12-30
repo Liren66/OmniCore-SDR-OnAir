@@ -197,11 +197,22 @@ public:
     double linePeak = 0;                // the line of the last look that found one
     uint64_t worked = 0;                // input samples that went through the loops
     std::function<void()> onWake;       // before the first symbol after a rest
+    // everyLink: where the last frames were received has precedence over a stronger line elsewhere, for as long as it takes Doppler and longer. While
+    // nothing is there another line gets a turn, and then the place again: the signal may be back too weak to show. Away from the place it is
+    // looked at all the time, and what was kept is received there when the signal is back. A line at the place that gives no frames is left
+    // for a stronger one too, but seldom. Of several lines, also before the first frame, the strongest comes first and then the others.
+    static constexpr double kDrift = 1000, kDriftMost = 120000;   // Hz a second since the last frame, and at most: a whole pass
+    static constexpr double kHold = 4, kGrown = 1.5;              // turns; times the line that was left
+    static constexpr double kClockBack = 0.5;     // of kGateClock: QPSK with a stronger signal next to it, one in a hundred on noise costs one turn
+    double turnSec = 0.5;               // long enough for the first frames
+    std::function<void(double)> onRestart;   // the loops are about to start, at this carrier
+    bool away() const { return away_; }
+    void seen(double cfo) { known_ = true; away_ = false; knownOff_ = cfo; knownAge_ = turn_ = 0; tried_.clear(); }   // a signal of this link, there
     // rest again. remember: the line is not ours, it does not wake the loops for a while
     void giveUp(bool remember) {
         resting = true; keep_.clear(); narrow_.clear(); need_ = lookLen_;
         failLeft_ = remember ? (int64_t)(kSameLineRest * inRate) : 0; failOff_ = lineOff_; failPeak_ = linePeak;
-        cfoCoarse = 0; startLoops(); watch = false; gone = 0;
+        cfoCoarse = 0; startLoops(); watch = false; gone = 0; tried_.clear();
         carrierLock = 0; snrDb = 0; turns = 0; cons.clear(); consPos = 0;
     }
 
@@ -231,6 +242,7 @@ public:
     void setOffset(double hz) {
         if (hz != offsetHz) failLeft_ = 0;   // the line left alone was at the old offset
         const double by = hz - offsetHz;
+        if (std::fabs(by) <= loopReach()) knownOff_ -= by; else { known_ = away_ = false; tried_.clear(); }   // another signal is wanted
         offsetHz = hz; updateStep();
         narrow_.setStep(-2 * kPi * hz / inRate);
         if (by == 0 || keep_.empty()) return;
@@ -244,6 +256,7 @@ public:
         prevFsk_ = {1, 0}; fskDc_ = 0; fskAvg_ = 0; prevI_ = 0; oqHave_ = false;
         startLoops();
         resting = canRest; keep_.clear(); narrow_.clear(); narrow_.setStep(-2 * kPi * offsetHz / inRate); need_ = lookLen_; again_ = false; failLeft_ = 0; failOff_ = 0; failPeak_ = linePeak = lineOff_ = 0; worked = 0; watch = false; gone = 0;
+        known_ = away_ = false; knownOff_ = 0; knownAge_ = turn_ = 0; tried_.clear();
         carrierLock = 0; snrDb = 0; turns = 0; meanAbs_ = 0; varAbs_ = 0;
         cons.clear(); consPos = 0;
     }
@@ -255,7 +268,7 @@ public:
     template<class S> void feed(const cf32* x, size_t n, S&& sink) {
         while (resting && n > 0) {
             const size_t k = std::min(n, untilKept(need_));
-            keep(x, k);
+            keep(x, k); pass(k);
             x += k; n -= k; failLeft_ = std::max<int64_t>(0, failLeft_ - (int64_t)k);
             if (keep_.size() < need_) return;
             double off = 0;
@@ -269,19 +282,20 @@ public:
             }
         }
         if (n == 0) return;
-        if (!canRest || !watch) { if (canRest) { keep_.clear(); toWatch_ = 0; gone = 0; } run(x, n, sink); return; }
+        if (!canRest || !watch) { if (canRest) { keep_.clear(); toWatch_ = 0; need_ = lookLen_; gone = 0; } run(x, n, sink); pass(n); return; }
         while (n > 0) {
             size_t k = (size_t)std::min<int64_t>((int64_t)n, toWatch_);
-            if (toWatch_ == 0) { if (keep_.empty() && narrow_.waiting() == 0) narrow_.clear(); k = std::min(n, untilKept(lookLen_)); keep(x, k); } else toWatch_ -= (int64_t)k;
-            run(x, k, sink);
+            if (toWatch_ == 0) { if (keep_.empty() && narrow_.waiting() == 0) narrow_.clear(); k = std::min(n, untilKept(need_)); keep(x, k); } else toWatch_ -= (int64_t)k;
+            run(x, k, sink); pass(k);
             x += k; n -= k;
-            if (keep_.size() < lookLen_) continue;
+            if (keep_.size() < need_) continue;
             double off = 0;
-            const double peak = look(keep_.data(), lookLen_, off);
-            keep_.clear(); toWatch_ = (int64_t)(kWatchEvery * inRate);
-            if (!(peak >= gate())) { gone++; continue; }
-            gone = 0; linePeak = peak; lineOff_ = off;
-            if (carrierSeen_ && std::fabs(off - currentCfo()) > 0.005 * sym) { cfoCoarse = off; startLoops(); }   // the loops ran away from the line
+            const double peak = look(keep_.data() + (keep_.size() - lookLen_), lookLen_, off);
+            if (peak >= gate() || !tried_.empty()) { gone = 0; linePeak = peak; lineOff_ = off; } else gone++;
+            if (everyLink) takeTurns(sink);
+            else if (gone == 0 && offLine(off)) { cfoCoarse = off; startLoops(); }   // the loops ran away from the line
+            if (away_ && !keep_.empty()) { keep_.erase(keep_.begin(), keep_.end() - (std::ptrdiff_t)lookLen_); need_ = lookLen_ + roundLen_; }
+            else { keep_.clear(); need_ = lookLen_; toWatch_ = away_ || turn_ == 0 ? 0 : (int64_t)(kWatchEvery * inRate); }
         }
     }
 
@@ -299,6 +313,36 @@ public:
 private:
     double gate() const { return everyLink ? 1.0 : kGatePeak; }   // signalLine() gives its lines in units of their gates
     static constexpr double kSamePlace = 2000;   // Hz
+    struct Line { double peak = 0, off = 0; };   // in units of its gate, and Hz
+    Line here_, there_;                 // of the last look: at the known place, and the strongest one that is not that and not in tried_
+    std::vector<double> tried_;         // lines that had their turn, Hz
+    bool known_ = false, away_ = false;
+    double knownOff_ = 0, leftPeak_ = 0;
+    double clock_ = 0, leftClock_ = 0;  // QPSK: a clock without a carrier at the place, with one elsewhere
+    int64_t knownAge_ = 0, turn_ = 0;   // samples since the last frame, and since the loops came where they are
+    void pass(size_t n) { knownAge_ += (int64_t)n; turn_ += (int64_t)n; }
+    double loopReach() const { return std::max(kSamePlace, 0.005 * sym); }
+    double placeReach() const { return loopReach() + std::min(kDriftMost, kDrift * (double)knownAge_ / inRate); }
+    bool offLine(double off) const { return std::fabs(off - currentCfo()) > 0.005 * sym; }
+
+    // awake without frames, after a look
+    template<class S> void takeTurns(S&& sink) {
+        const bool here = here_.peak >= 1, there = there_.peak >= 1;
+        const double turn = turnSec * inRate, place = here && carrierSeen_ ? here_.off : knownOff_;
+        const bool done = there && (double)turn_ >= turn;
+        if (!there) tried_.clear();   // each had its turn: all over again
+        if (!known_) {
+            if (done) { tried_.push_back(there_.off); turn_ = 0; }   // the next look finds another line, or none
+            else if (there && carrierSeen_ && offLine(there_.off)) { turn_ = 0; restart(there_.off, sink); }
+        } else if (away_) {
+            if (done) tried_.push_back(there_.off);
+            if (!there || (double)turn_ >= turn || (here && here_.peak >= kGrown * leftPeak_) || clock_ >= std::max(kClockBack, 2 * leftClock_)) { away_ = false; turn_ = 0; restart(place, sink); }
+            else if (offLine(there_.off)) restart(there_.off, sink);
+        } else if (there && (here ? there_.peak >= here_.peak && (double)turn_ >= kHold * turn : (double)turn_ >= turn)) {
+            away_ = true; turn_ = 0; leftPeak_ = here ? here_.peak : 0; leftClock_ = clock_;
+            restart(there_.off, sink);
+        } else if (here && carrierSeen_ && offLine(place)) restart(place, sink);
+    }
     static constexpr double kGateShort = 20;     // fewer transforms to average: the peaks of noise are higher
     bool ignored(double off, double peak) const { return failLeft_ > 0 && std::fabs(off - failOff_) < kSamePlace && peak < 1.5 * failPeak_; }
     void keep(const cf32* x, size_t n) {
@@ -312,9 +356,16 @@ private:
         return -(1.0 + narrow_.waiting()) - (double)(keep_.size() - 1 - i) * ratio_ - (double)narrow_.history() / 2;
     }
     template<class S> void wake(double off, double peak, S&& sink) {
-        cfoCoarse = off; linePeak = peak; lineOff_ = off; startLoops();
+        linePeak = peak; lineOff_ = off;
         resting = false; acquired = true;
+        away_ = known_ && here_.peak < 1 && there_.peak >= 1; turn_ = 0; leftPeak_ = 0; leftClock_ = clock_;
         if (onWake) onWake();
+        restart(off, sink);
+    }
+    template<class S> void restart(double off, S&& sink) { if (onRestart) onRestart(off); begin(off, sink); }
+    // the loops start at this carrier, on the samples kept
+    template<class S> void begin(double off, S&& sink) {
+        cfoCoarse = off; startLoops();
         const size_t from = signalStart();
         worked += kept() - from * (size_t)ratio_;
         // The loops take the kept samples from behind their filter, turned to the carrier. The filter then gets the input before the next
@@ -327,7 +378,7 @@ private:
             fir_.cnt = narrow_.waiting();
         }
         rot_ = cfp(narrow_.phasor()) * std::conj(step_);   // loops() turns it by a step first
-        keep_.clear(); narrow_.clear(); toWatch_ = 0; again_ = false;
+        keep_.clear(); narrow_.clear(); need_ = lookLen_; toWatch_ = 0; again_ = false;
     }
 
     // a NaN or an infinite sample would stay in the filters and the loops for good
@@ -394,9 +445,16 @@ private:
     }
 
     // The line of the signal in these kept samples, against the spectrum next to it (under kGatePeak: none). off: its carrier against offsetHz.
+    // The one at the known place comes first.
     double look(const cfp* x, size_t n, double& off) {
         std::vector<cfp> y(x, x + n);
-        if (everyLink) return signalLine(y, off);
+        if (everyLink) {
+            here_ = Line(); clock_ = 0;
+            there_.peak = signalLine(y, there_.off);
+            const Line& l = here_.peak >= 1 ? here_ : there_;
+            off = l.off;
+            return l.peak;
+        }
         if (powerLine(y, off) < kGatePeak) return 0;
         // a steady carrier has a line in every power: without the carriers the line of a signal is still there
         dropCarriers(y);
@@ -438,7 +496,7 @@ private:
     }
 
     // The strongest line in the power-law spectrum against the bins next to it
-    double powerLine(const std::vector<cfp>& y, double& off) const {
+    double powerLine(const std::vector<cfp>& y, double& off) {
         const int N = 1 << lookLog_;
         constexpr int kGuard = 16, kNear = 256;
         std::vector<float> re((size_t)N), im((size_t)N), pow((size_t)N, 0.f);
@@ -458,14 +516,51 @@ private:
         }
         const auto bin = [&](int k) { return pow[(size_t)((k + 2 * N) % N)]; };
         const int maxBin = (int)(0.45 * N);
-        int best = 0;
-        for (int k = N - maxBin; k < N; k++) if (pow[(size_t)k] > pow[(size_t)((best + N) % N)]) best = k - N;
-        for (int k = 0; k <= maxBin; k++) if (pow[(size_t)k] > pow[(size_t)((best + N) % N)]) best = k;
-        double side = 0;
-        for (int d = kGuard + 1; d <= kNear; d++) side += bin(best - d) + bin(best + d);
-        const double l = bin(best - 1), c = bin(best), r = bin(best + 1), d = 2 * c - l - r;
-        off = (best + (d > 0 ? 0.5 * (r - l) / d : 0)) * decRate / N / mult;
-        return c / std::max(1e-9, side / (2 * (kNear - kGuard)));
+        const auto line = [&](int best, double& at) {
+            double side = 0;
+            for (int d = kGuard + 1; d <= kNear; d++) side += bin(best - d) + bin(best + d);
+            const double l = bin(best - 1), c = bin(best), r = bin(best + 1), d = 2 * c - l - r;
+            at = (best + (d > 0 ? 0.5 * (r - l) / d : 0)) * decRate / N / mult;
+            return c / std::max(1e-9, side / (2 * (kNear - kGuard)));
+        };
+        const Skip skip = atPlace(bin, line, N, mult, maxBin, kGateLine);
+        const auto strongest = [&](int most) {
+            int best = 0;
+            float top = -1;
+            for (int i = 0; i <= 2 * most; i++) {   // 0, 1 .. most, -most .. -1
+                const int k = i <= most ? i : i - 2 * most - 1;
+                if (!skip.has(k, N) && bin(k) > top) { top = bin(k); best = k; }
+            }
+            return best;
+        };
+        // PM of which nothing is known: what is less than half a symbol rate off comes before a stronger line further out
+        if (everyLink && mod == Pm && !known_) {
+            const double peak = line(strongest(std::min(maxBin, (int)(0.45 * sym * mult / decRate * N))), off);
+            if (peak >= kGateLine) return peak;
+        }
+        return line(strongest(maxBin), off);
+    }
+
+    // Bins of a spectrum in which carriers are mult times as far: the line at the known place goes to here_. It and
+    // those that had their turn are left out of the search for another.
+    struct Skip {
+        std::vector<int> mid;
+        int by = 0;
+        bool has(int k, int N) const { for (int m : mid) { const int d = (((k - m) % N) + N) % N; if (std::min(d, N - d) <= by) return true; } return false; }
+    };
+    template<class B, class L> Skip atPlace(B&& bin, L&& line, int N, int mult, int most, double gateOf) {
+        const double perHz = mult * (double)N / decRate;
+        Skip skip;
+        skip.by = std::max(4, (int)std::ceil(loopReach() * perHz));
+        for (double hz : tried_) skip.mid.push_back((int)std::lround(hz * perHz));
+        if (!known_) return skip;
+        int best = (int)std::lround(knownOff_ * perHz);
+        skip.mid.push_back(best);
+        const int by = std::min(most, (int)std::ceil(placeReach() * perHz));
+        for (int k = skip.mid.back() - by; k <= skip.mid.back() + by; k++) if (bin(k) > bin(best)) best = k;
+        here_.peak = line(best, here_.off) / gateOf;
+        if (here_.peak >= 1) skip.mid.back() = best;
+        return skip;
     }
 
     // everyLink: a signal in the channel is told by what only its data make, steady carriers are taken out first. At least 1: there is one.
@@ -477,9 +572,13 @@ private:
         carrierSeen_ = true;
         if (mod == Oqpsk) return clockPair(y, off) / kGatePair;
         const double line = powerLine(y, off) / kGateLine;
-        if (mod != Qpsk || line >= 1) return line;
+        if (mod != Qpsk || here_.peak >= 1 || (!known_ && (line >= 1 || !tried_.empty()))) return line;
+        clock_ = clockLine(y) / kGateClock;
+        if (line >= 1) return line;
         off = 0; carrierSeen_ = false;
-        return clockLine(y) / kGateClock;
+        if (!known_) return clock_;
+        here_ = {clock_, knownOff_};   // nothing tells where it is: there, most likely
+        return line;
     }
 
     // Spectrum of y^2, or of y times the sample after it: the transforms of a look added up. y has the window of dropCarriers.
@@ -532,7 +631,7 @@ private:
 
     static constexpr int kSameBins = 4;   // two lines this close share their bins (the window's main lobe)
 
-    double clockPair(const std::vector<cfp>& y, double& off) const {
+    double clockPair(const std::vector<cfp>& y, double& off) {
         const int N = 1 << lookLog_, step = (int)std::lround(sym / decRate * N), maxBin = (int)(0.45 * N / 2), n = 2 * maxBin + 1;
         std::vector<float> pow = squareSpectrum(y, false), a((size_t)n), b((size_t)n);
         around(pow, -step - maxBin, a);
@@ -540,10 +639,14 @@ private:
         // them a quarter turn further, there they add up then; in noise the two are independent.
         if (std::abs(N - 2 * step) <= kSameBins) { pow = squareSpectrum(y, true); around(pow, -step - maxBin, b); }
         else around(pow, step - maxBin, b);
-        float top = 0;
-        for (int i = 0; i < n; i++) { a[(size_t)i] = 0.5f * (a[(size_t)i] + b[(size_t)i]); top = std::max(top, a[(size_t)i]); }
-        off = (double)((std::find(a.begin(), a.end(), top) - a.begin()) - maxBin) * decRate / N / 2;
-        return top;
+        for (int i = 0; i < n; i++) a[(size_t)i] = 0.5f * (a[(size_t)i] + b[(size_t)i]);
+        const auto bin = [&](int k) { return k < -maxBin || k > maxBin ? 0.f : a[(size_t)(k + maxBin)]; };
+        const auto line = [&](int best, double& at) { at = (double)best * decRate / N / 2; return (double)bin(best); };
+        const Skip skip = atPlace(bin, line, N, 2, maxBin, kGatePair);
+        int best = 0;
+        float top = -1;
+        for (int k = -maxBin; k <= maxBin; k++) if (!skip.has(k, N) && bin(k) > top) { top = bin(k); best = k; }
+        return line(best, off);
     }
     // out: the bins from this one on, each against the 256 around it
     static void around(const std::vector<float>& pow, int from, std::vector<float>& out) {
