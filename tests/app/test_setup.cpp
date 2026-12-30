@@ -156,6 +156,12 @@ int main() {
     CHECK(!wizardPending(true, true, {}, false), "setup finished: no wizard");
     CHECK(!wizardPending(false, false, {}, false), "a start with arguments: no wizard");
     CHECK(!wizardPending(true, false, {}, true), "settings set aside after crashes: no wizard");
+    {   // #1110: the start-up lists the saved keys before it writes any of its own
+        std::stringstream b; { std::ifstream f(std::string(DECT2_SOURCE_DIR) + "/app/main_start.cpp"); b << f.rdbuf(); }
+        const std::string t = b.str();
+        const size_t list = t.find("dumpAll()"), mig = t.find("stationloc::migrate();"), load = t.find("loadPrefs(app);");
+        CHECK(list != std::string::npos && mig != std::string::npos && load != std::string::npos && list < mig && list < load, "the keys are listed before the start-up saves settings");
+    }
 
     // ---- v3: regional presets, defaults, units ----
     {
