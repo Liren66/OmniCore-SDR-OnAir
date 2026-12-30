@@ -13,9 +13,6 @@ class Fft {
 public:
     void forward(const cf32* in, cf32* out);   // in: 4096 values, out: 4096 values
     void inverse(const cf32* in, cf32* out);   // scaled by 1/4096
-private:
-    // The twiddle tables; shared between the copies of the object, built once.
-    std::shared_ptr<const struct FftData> data_;
 };
 
 // The beacon of 4.3.2: the transmitter identification signal and the two sync signals.
@@ -51,7 +48,11 @@ public:
     // Feeds samples and writes the carriers of the slot: for every OFDM symbol the 3076 valid
     // carriers in the order of 5.5, descrambled, the pilots in place. `symbols` holds 53 * 3076
     // values, `pilotBits` the 16 bits of the transmission indication information of the slot.
+    // One call gives one slot at most, because the noise of its carriers goes to demodulate() with it. More than one can be waiting (a slot is
+    // fewer input samples below 10 Msps, or with a slow clock), so the caller goes on with a count of 0 until no carriers come out.
     void process(const cf32* samples, size_t count, std::vector<cf32>& symbols, std::vector<uint8_t>& pilotBits);
+    // The carrier offset of the last slot in Hz, as it was taken out of the signal.
+    double carrierOffset() const;
 private:
     // The resampler, the frequency and timing loops, the channel estimate and the slot buffer.
     std::shared_ptr<struct FrontEndState> state_;

@@ -12,6 +12,7 @@
 #include "dect2/dsp/clock_correct.h"
 #include "dect2/common/mathconst.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -23,6 +24,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace dect2 {
 
@@ -31,8 +33,20 @@ using namespace dvbc2;
 namespace {
 inline int64_t floorDiv(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 inline int64_t floorMod(int64_t a, int64_t b) { return a - floorDiv(a, b) * b; }
-constexpr int kSearchSymbols = 8;          // symbol periods the guard interval correlation is folded over
-constexpr float kGiThreshold = 0.22f;      // normalised correlation peak that counts as a signal
+constexpr int kLookSymbols = 16;           // symbol periods the guard interval correlation of a look is folded over (its window is one more)
+constexpr int kEndSymbols = 8;             // the same at the end of a recording, where the signal may be too short for two such looks
+constexpr int kLookEvery = 64;             // symbol periods between the looks while there is no signal
+constexpr float kLookLevel = 0.4f;         // correlation peak that counts as a signal (1 = no noise; the lowest one that decodes gives 0.9)
+constexpr float kLookContrast = 6.f;       // ... and how far it stands above the rms of the other positions (a clean guard interval: 20 and more)
+constexpr float kGuardSymbol = 0.35f;      // one symbol's guard correlation below which it is noise and not worth an FFT
+constexpr float kGuardKeep = 1.f / 48;     // averaging of the guard interval's phasor while locked
+constexpr float kGuardLost = 0.25f;        // its mean length (1 with a signal, about 0.1 on noise) below which the signal is gone: some 64 symbols
+constexpr double kFollow = 1.0 / 8;        // the carrier while the preamble is awaited: the part of a symbol's error that goes into the offset ...
+constexpr double kFollowRate = 1.0 / 128;  // ... and into its drift per symbol
+constexpr float kPilotComb = 1.2f;         // preamble pilots against the other carriers (16/9 with GI 1/64, 36/25 with 1/128)
+constexpr size_t kBlock = 8192;            // input samples per front end run, on a fixed raster of the stream
+constexpr size_t kHistory = 2 * (kFft + 64);   // samples kept behind the current symbol
+constexpr float kMaxIn = 1e6f;             // a component beyond this (or not a number) is not a signal: the sample counts as zero
 constexpr float kPilotPhaseRatio = 3.0f;   // below: a preamble (no boosted pilots), above: a data symbol
 constexpr float kKBaseThreshold = 0.35f;   // differential pilot correlation that confirms the absolute carrier index
 constexpr int kKBaseSearch = 64;           // carriers either side of the nominal index
@@ -50,45 +64,34 @@ std::string dvbc2Summary(const Dvbc2Telemetry& t) {
     return b;
 }
 
-struct Dvbc2Receiver::Impl {
-    // ---- configuration and threading
-    double inRate = 0;
-    bool ok = false;
-    double centerHz = 0, sigOffset = 0;
-    std::function<void(const std::string&)> logCb;
-    std::function<void(const uint8_t*, size_t, double)> pktCb;
-    std::function<void(const uint8_t*, size_t)> ipCb;
-    // GSE PLPs (payload type 2, BB header TS/GS = 10): the data fields to IP packets (TS 102 606, the DVB-S2 GSE decoder)
-    std::unique_ptr<dvbsip::GseIp> gse;
-    uint64_t ipPackets = 0, gseFields = 0;
-    std::atomic<bool> blocking{false};
-    std::thread th;
-    std::mutex mu;
-    std::condition_variable cv, idleCv;
-    std::deque<std::vector<cf32>> queue;
-    bool busy = false;
-    std::atomic<bool> stop{false}, doReset{false};
-    std::atomic<uint64_t> dropped{0};
-    int selSlice = -1, selPlp = -1;
-    std::atomic<int> wantSlice{-1}, wantPlp{-1};
+namespace {
+// What one look at the input found
+struct Look {
+    bool found = false;
+    uint64_t at = 0;              // where its window starts in the input
+    int symbols = kLookSymbols;   // the symbol periods it was folded over
+    int gi = 1, m = 0;            // the guard interval and where a symbol starts (samples at 64/7 Msample/s after the window's start)
+    float level = 0;              // correlation, 1 = no noise
+    cf32 dir{1, 0};               // its phase: the carrier offset's fraction of a carrier
+    cf32 early{1, 0}, late{1, 0}; // the same over the first and over the last half of the symbols: how the carrier drifts (when found)
+};
 
+// Everything a reception leaves behind. A reset, another frequency or another rate assigns a new one, so nothing of the old one stays.
+struct Reception {
     // ---- front end (64/7 Msample/s)
-    RationalResampler rr;
-    bool useRr = false;
-    // The sample clock error is taken out at the input rate, before the resampler to 64/7 Msample/s, where the signal is narrow enough for the
-    // 24-tap corrector (it is flat to 0.43 of the rate; at the native rate the signal reaches 0.42 of it, so there the error is only followed
-    // as a timing drift, which leaves the inter-carrier interference of the clock error: about 26 dB at 25 ppm).
-    ClockCorrector clock;
-    bool useClock = false;
     double clockInt = 0;          // ppm being corrected
     double clockPpm = 0;          // the residual drift seen per symbol (display: clockInt + clockPpm)
     double cfoHz = 0, ncoPhase = 0;
     double slopeAcc = 0;          // the timing offset of the FFT window as a phase slope (rad per carrier), removed from every symbol
-    double mixPhase = 0;
+    double frontPpm = 0;          // the clock error the front end is taking out of the current block
+    // the input is kept as it came until the front end has taken it; while there is no signal it goes back to the last look
+    std::vector<cf32> raw;
+    size_t rawHead = 0;           // raw[rawHead] is the next sample of the stream to be used ...
+    uint64_t rawPos = 0;          // ... and this its position
+    uint64_t lookAt = 0;          // where the next look starts
     std::vector<cf32> buf;        // samples waiting for symbol processing
     size_t bufPos = 0;
     uint64_t consumed = 0;        // samples taken out of buf since the start (for the time stamps)
-    Fft fft{kFft};
 
     // ---- sync state
     enum State { Search, Timing, Preamble, Data };
@@ -106,6 +109,18 @@ struct Dvbc2Receiver::Impl {
     std::vector<std::vector<cf32>> l1Rows;
     std::vector<std::vector<float>> l1N0;
     int preambleMiss = 0;
+    // the guard interval while locked
+    Look firstLook;               // a look that found one and waits for a second to agree
+    bool havePending = false;
+    int guardHold = 0;            // symbols from before the look that found the signal: they may be noise
+    double driftHz = 0;           // the carrier's drift per symbol while the preamble is awaited: from the looks ...
+    int holdDrift = 0;            // ... for this many symbols, up to the middle of the look, and from the guard intervals after it
+    cf32 guardNow{0, 0};          // the phasor of the last guard interval, zero when it was noise
+    cf32 guardMean{1, 0};         // mean turn of the phasor of the guard interval's correlation from one symbol to the next: what the carrier drifts
+    cf32 guardLast{0, 0};         // the phasor of the symbol before
+    std::vector<cf32> guardProf;  // while the preamble is awaited: the correlation around the expected guard interval, summed over some symbols
+    float guardProfE = 0; int guardProfN = 0;
+    double clockAtL1 = 0;         // the clock error when the last preamble decoded
     // window tables (valid with haveKBase)
     std::vector<uint8_t> wk, pilotBit, cpMask;
     std::vector<int> qOf;
@@ -115,7 +130,6 @@ struct Dvbc2Receiver::Impl {
     bool dataEst = false;         // the data symbols' pilots have given a noise estimate (sigma2) since the timing was found
     std::vector<cf32> H;
     std::vector<uint8_t> presentMask;   // bins whose nearest pilot carries signal (the window reaches beyond the system and into notches)
-    GridInterpolator interp;
     float sigma2 = 1;             // noise variance per bin (FFT units)
     float sigPower = 1;           // mean |H|^2 of the present pilots
     // the slice being decoded
@@ -138,12 +152,8 @@ struct Dvbc2Receiver::Impl {
     int curPlpId = 0;
     int decodeFails = 0;
     BbUnpacker unpack;
-    std::vector<uint8_t> pktBatch;
     double pendingSecs = 0;
     // telemetry
-    std::mutex telMu;
-    Dvbc2Telemetry tel;
-    uint64_t seq = 0;
     uint64_t packets = 0, blocksOk = 0, blocksBad = 0, frames = 0, l1Good = 0, l1Bad = 0, syncLosses = 0;
     double merSum = 0; uint64_t merN = 0;
     double preBerSum = 0; uint64_t preBerN = 0;
@@ -155,148 +165,467 @@ struct Dvbc2Receiver::Impl {
     std::vector<float> psd; double psdSpan = 0; size_t psdCount = 0; std::vector<cf32> psdBuf;
     std::map<std::pair<int, int>, Dvbc2PlpRow> rows;
 
+    // GSE PLPs (payload type 2, BB header TS/GS = 10): the data fields to IP packets (TS 102 606, the DVB-S2 GSE decoder)
+    std::unique_ptr<dvbsip::GseIp> gse;
+    uint64_t ipPackets = 0, gseFields = 0;
+};
+} // namespace
+
+struct Dvbc2Receiver::Impl : Reception {
+    // ---- configuration and threading
+    double inRate = 0;
+    bool ok = false;                               // a rate that can be received; written under mu, with no worker running
+    double centerHz = 0, sigOffset = 0;            // in use by the worker
+    double wantCenter = 0, wantOffset = 0;         // set from outside (under mu); a change restarts the reception
+    std::function<void(const std::string&)> logCb;
+    std::function<void(const uint8_t*, size_t, double)> pktCb;
+    std::function<void(const uint8_t*, size_t)> ipCb;
+    std::atomic<bool> blocking{false};
+    std::thread th;
+    std::mutex mu;
+    std::condition_variable cv, idleCv;
+    std::deque<std::vector<cf32>> queue;
+    std::atomic<bool> stop{false};
+    bool doReset = false, ending = false;          // under mu
+    // flush(), under mu: every call takes a number and is answered when the blocks queued before it have been worked on. Blocks go in on other
+    // threads all the time: the queue need never be empty.
+    uint64_t queued = 0;                           // blocks put into the queue since the start
+    uint64_t asked = 0, askedTo = 0, answered = 0; // the last call's number, the blocks it waits for, the last call answered
+    uint64_t setup = 0;                            // under mu: counts the calls of configure(); who waits for the worker gives up when it moves on
+    std::atomic<uint64_t> dropped{0};
+    int selSlice = -1, selPlp = -1;
+    std::atomic<int> wantSlice{-1}, wantPlp{-1};
+
+    // ---- front end (64/7 Msample/s)
+    RationalResampler rr, lookRr;
+    bool useRr = false;
+    // The sample clock error is taken out at the input rate, before the resampler to 64/7 Msample/s, where the signal is narrow enough for the
+    // 24-tap corrector (it is flat to 0.43 of the rate; at the native rate the signal reaches 0.42 of it, so there the error is only followed
+    // as a timing drift, which leaves the inter-carrier interference of the clock error: about 26 dB at 25 ppm).
+    ClockCorrector clock;
+    bool useClock = false;
+    uint64_t mixStep = 0;                          // the signal offset per input sample, in turns of 2^64
+    std::array<cf32, 64> mixTable;
+    std::vector<cf32> mixed, corrected, lookIn, lookOut;
+    std::vector<float> cr, ci, ce;
+    Fft fft{kFft};
+    GridInterpolator interp;
+    std::vector<uint8_t> pktBatch;
+    std::mutex telMu;
+    Dvbc2Telemetry tel;
+    uint64_t seq = 0;                              // goes on through a reset: the interface asks for "newer than"
+
     void log(const std::string& s) { if (logCb) logCb(s); }
 
     // ---------------------------------------------------------------- threading
     void start() {
-        stop = false;
+        { std::lock_guard<std::mutex> lk(mu); stop = false; }
         th = std::thread([this] { loop(); });
     }
     void join() {
         if (!th.joinable()) return;
         { std::lock_guard<std::mutex> lk(mu); stop = true; }
         cv.notify_all();
+        idleCv.notify_all();
         th.join();
     }
     void loop() {
         for (;;) {
             std::vector<cf32> chunk;
+            bool fresh, all = false, end = false;
+            uint64_t call = 0;
             {
                 std::unique_lock<std::mutex> lk(mu);
-                cv.wait(lk, [&] { return stop || !queue.empty(); });
+                cv.wait(lk, [&] { return stop || doReset || answered != asked || !queue.empty(); });
                 if (stop) return;
-                chunk = std::move(queue.front());
-                queue.pop_front();
-                busy = true;
+                fresh = std::exchange(doReset, false);
+                if (fresh) { centerHz = wantCenter; sigOffset = wantOffset; }
+                if (!queue.empty()) { chunk = std::move(queue.front()); queue.pop_front(); }
+                if (answered != asked && queued - queue.size() >= askedTo) { all = true; call = asked; end = std::exchange(ending, false); }
             }
-            if (doReset.exchange(false)) resetState();
-            frontEnd(chunk);
-            process();
+            if (fresh) resetState();
+            take(chunk);
+            pump(all, end);
             publish();
             {
                 std::lock_guard<std::mutex> lk(mu);
-                busy = false;
+                if (all) answered = call;
             }
             idleCv.notify_all();
         }
+    }
+    // under mu: what is still waiting belongs to the old reception
+    void restart() { queue.clear(); doReset = true; ending = false; }
+    void change(double& want, double hz) {
+        if (!std::isfinite(hz)) return;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (want == hz) return;
+            want = hz;
+            restart();
+        }
+        cv.notify_one();
     }
 
     // ---------------------------------------------------------------- configuration
     void configure(double rate) {
         join();
+        {   // the worker is not running; until the new rate is in place feed() and flush() from other threads return at once
+            std::lock_guard<std::mutex> lk(mu);
+            ok = false;
+            queue.clear(); doReset = ending = false; answered = asked;
+            centerHz = wantCenter; sigOffset = wantOffset;
+            setup++;
+        }
+        idleCv.notify_all();
         inRate = rate;
-        ok = rate >= 8e6 - 1;
-        useRr = ok && std::fabs(rate - kSampleRate) > 1.0;
-        if (useRr) { double err = 0; if (!rr.configure(rate, kSampleRate, &err, 7.8e6)) ok = false; }
-        useClock = ok && rate >= 1.07 * kSampleRate;
+        bool good = std::isfinite(rate) && rate >= 8e6 - 1;
+        useRr = good && std::fabs(rate - kSampleRate) > 1.0;
+        if (useRr) { double err = 0; if (!rr.configure(rate, kSampleRate, &err, 7.8e6)) good = false; else lookRr = rr; }
+        useClock = good && rate >= 1.07 * kSampleRate;
+        { std::lock_guard<std::mutex> lk(mu); ok = good; }
         resetState();
-        if (ok) start();
+        if (good) start();
     }
+    // the state of a new receiver with the present settings
     void resetState() {
+        static_cast<Reception&>(*this) = Reception();
         rr.reset();
-        clock = ClockCorrector();
         clock.prime(nullptr, 0);
-        clockInt = 0; clockPpm = 0; cfoHz = 0; ncoPhase = 0; slopeAcc = 0; mixPhase = 0;
-        buf.clear(); bufPos = 0; consumed = 0;
-        state = Search; haveKBase = false; prevPreambleLike = false; symIndex = 0; haveHdr = false; l1Ok = false; preambleMiss = 0;
-        dataEst = false;
+        pktBatch.clear();
+        dropped = 0;
         havg.assign(kFft, cf32(0, 0)); hvalid.assign(kFft, 0); H.assign(kFft, cf32(0, 0)); presentMask.assign(kFft, 0);
-        sliceOk = false; sliceIdx = plpIdx = -1; stream.clear(); streamN0.clear(); aligned = false; headerLocked = false; headerFails = 0; decodeFails = 0;
-        unpack = BbUnpacker();
         unpack.setSink([this](const uint8_t* p) { pktBatch.insert(pktBatch.end(), p, p + 188); });
         stage = ok ? "searching for a signal" : "the input rate is too low (8 Msample/s needed)";
-        rows.clear();
+        double f = ok ? sigOffset / inRate : 0;
+        f -= std::floor(f);
+        mixStep = f < 1 ? (uint64_t)std::ldexp(f, 64) : 0;
+        for (size_t i = 0; i < mixTable.size(); i++) mixTable[i] = turn(mixStep * i);
+        std::lock_guard<std::mutex> lk(telMu);
+        tel = Dvbc2Telemetry();
+        tel.seq = seq;
     }
 
     // ---------------------------------------------------------------- front end
-    void frontEnd(const std::vector<cf32>& in) {
-        std::vector<cf32> a;
-        const cf32* src = in.data();
-        size_t n = in.size();
-        std::vector<cf32> mixed;
-        if (sigOffset != 0) {
-            mixed.resize(n);
-            const double dph = -2 * math::kPi * sigOffset / inRate;
-            for (size_t i = 0; i < n; i++) { mixed[i] = in[i] * cf32((float)std::cos(mixPhase), (float)std::sin(mixPhase)); mixPhase += dph; if (mixPhase > math::kPi) mixPhase -= 2 * math::kPi; else if (mixPhase < -math::kPi) mixPhase += 2 * math::kPi; }
-            src = mixed.data();
+    static cf32 turn(uint64_t phase) { const double a = -2 * math::kPi * std::ldexp((double)phase, -64); return cf32((float)std::cos(a), (float)std::sin(a)); }
+    // the signal offset out of n samples from stream position `at` on: the phase depends on the position only
+    void mix(const cf32* in, size_t n, uint64_t at, std::vector<cf32>& out) const {
+        out.resize(n);
+        for (size_t i = 0; i < n;) {
+            const size_t k0 = (size_t)((at + i) % mixTable.size()), m = std::min(n - i, mixTable.size() - k0);
+            const cf32 w = turn(mixStep * (at + i - k0));
+            for (size_t j = 0; j < m; j++) {
+                const cf32 t = mixTable[k0 + j], x = in[i + j];
+                const float c = t.real() * w.real() - t.imag() * w.imag(), s = t.real() * w.imag() + t.imag() * w.real();
+                out[i + j] = cf32(x.real() * c - x.imag() * s, x.real() * s + x.imag() * c);
+            }
+            i += m;
+        }
+    }
+    double ratio() const { return useRr ? (double)rr.M() / rr.L() : 1.0; }   // input samples per sample at 64/7 Msample/s
+    void take(const std::vector<cf32>& in) {
+        const size_t old = raw.size();
+        raw.resize(old + in.size());
+        const float* x = reinterpret_cast<const float*>(in.data());
+        float* y = reinterpret_cast<float*>(raw.data() + old);
+        for (size_t i = 0; i < in.size(); i++) {
+            const float a = x[2 * i], b = x[2 * i + 1];
+            const bool good = std::fabs(a) <= kMaxIn && std::fabs(b) <= kMaxIn;
+            y[2 * i] = good ? a : 0.f; y[2 * i + 1] = good ? b : 0.f;
         }
         // spectrum picture of the input
-        if (psdBuf.size() < 1024) psdBuf.insert(psdBuf.end(), src, src + std::min(n, 1024 - psdBuf.size()));
-        std::vector<cf32> cc;
-        if (useClock) { clock.setPpm(clockInt); clock.process(src, n, cc); src = cc.data(); n = cc.size(); }
-        if (useRr) { rr.process(src, n, a); src = a.data(); n = a.size(); }
+        if (const size_t n = std::min(in.size(), 1024 - std::min<size_t>(1024, psdBuf.size()))) {
+            const cf32* s = raw.data() + old;
+            if (mixStep) { mix(s, n, rawPos + (old - rawHead), mixed); s = mixed.data(); }
+            psdBuf.insert(psdBuf.end(), s, s + n);
+        }
+    }
+    // everything that can be done with the input so far; all: also the last block, which is not complete; end: no more input will come
+    void pump(bool all, bool end) {
+        for (;;) {
+            if (state == Search) { if (!search() && !(end && searchEnd())) break; continue; }
+            const size_t have = raw.size() - rawHead, left = kBlock - (size_t)(rawPos % kBlock);
+            if (have == 0 || (have < left && !all)) break;
+            const size_t n = std::min(have, left);
+            if (left == kBlock) frontPpm = clockInt;
+            frontEnd(raw.data() + rawHead, n);
+            rawHead += n; rawPos += n;
+            process();
+        }
+        if (rawHead > raw.size() / 2) { raw.erase(raw.begin(), raw.begin() + (ptrdiff_t)rawHead); rawHead = 0; }
+    }
+    void frontEnd(const cf32* src, size_t n) {
+        if (mixStep) { mix(src, n, rawPos, mixed); src = mixed.data(); }
+        if (useClock) { corrected.clear(); clock.setPpm(frontPpm); clock.process(src, n, corrected); src = corrected.data(); n = corrected.size(); }
         // (no time-domain clock correction: the sample clock error is followed as a timing drift, a phase slope per symbol and a whole
         // sample of window shift when it adds up to one; the 24-tap corrector is not flat enough at 0.42 of the native rate)
-        buf.insert(buf.end(), src, src + n);
-        if (bufPos > (size_t)ns * 16) { buf.erase(buf.begin(), buf.begin() + (ptrdiff_t)bufPos); bufPos = 0; }
+        if (useRr) rr.process(src, n, buf);
+        else buf.insert(buf.end(), src, src + n);
+        if (bufPos > kHistory + (size_t)ns * 16) { const size_t d = bufPos - kHistory; buf.erase(buf.begin(), buf.begin() + (ptrdiff_t)d); bufPos = kHistory; }
     }
     void advance(size_t n) { bufPos += n; consumed += n; now = (double)consumed / kSampleRate; }
 
     // ---------------------------------------------------------------- symbol timing (guard interval correlation)
-    bool search() {
-        const size_t need = (size_t)(kFft + 64) * (kSearchSymbols + 1);
-        if (buf.size() - bufPos < need) return false;
-        const cf32* x = buf.data() + bufPos;
-        const size_t L = need;
-        std::vector<cf32> c(L - kFft);
-        std::vector<float> e(L - kFft);
-        for (size_t n = 0; n + kFft < L; n++) { c[n] = x[n] * std::conj(x[n + kFft]); e[n] = 0.5f * (std::norm(x[n]) + std::norm(x[n + kFft])); }
-        std::vector<cf32> sc(c.size() + 1, cf32(0, 0));
-        std::vector<float> se(e.size() + 1, 0.f);
-        for (size_t n = 0; n < c.size(); n++) { sc[n + 1] = sc[n] + c[n]; se[n + 1] = se[n] + e[n]; }
-        float bestV = 0; int bestGi = -1, bestM = 0; cf32 bestC(0, 0);
+    // Without a signal the input is only kept. One window of 17 symbols in every 64 is resampled and correlated; what a look finds has to be
+    // there in a second window with the same timing and phase, and then the reception starts at the look before, so a preamble sent in between
+    // is not lost.
+    size_t lookWindow(int symbols = kLookSymbols) const { return (size_t)std::ceil((double)((symbols + 1) * (kFft + 64)) * ratio()); }
+    Look look(uint64_t at, int symbols = kLookSymbols) {
+        Look r;
+        r.at = at; r.symbols = symbols;
+        const size_t W = lookWindow(symbols);
+        const cf32* x = raw.data() + rawHead + (size_t)(at - rawPos);
+        if (mixStep) { mix(x, W, at, lookIn); x = lookIn.data(); }
+        size_t have = W;
+        if (useRr) {
+            lookOut.clear();
+            lookRr.reset();
+            lookRr.process(x, W, lookOut);
+            const std::vector<cf32> tail((size_t)(64 * ratio()) + 3 * (size_t)rr.M() + 64, cf32(0, 0));   // brings out what the filter still holds
+            lookRr.process(tail.data(), tail.size(), lookOut);
+            x = lookOut.data(); have = lookOut.size();
+        }
+        const size_t len = (size_t)symbols * (kFft + 64) + 64;
+        if (have < len + kFft) return r;
+        cr.resize(len); ci.resize(len); ce.resize(len);
+        const float* a = reinterpret_cast<const float*>(x);
+        const float* b = a + 2 * kFft;
+        for (size_t n = 0; n < len; n++) {
+            const float ar = a[2 * n], ai = a[2 * n + 1], br = b[2 * n], bi = b[2 * n + 1];
+            cr[n] = ar * br + ai * bi; ci[n] = ai * br - ar * bi;
+            ce[n] = 0.5f * (ar * ar + ai * ai + br * br + bi * bi);
+        }
+        float best = 0;
+        std::vector<float> fr, fi, fe, lv;
         for (int g = 0; g < 2; g++) {
             const int G = guardSamples(g), Ns = kFft + G;
-            int J = 0;
-            while ((size_t)(J + 1) * Ns + G <= c.size()) J++;
-            J = std::min(J, kSearchSymbols);
-            if (J < 2) continue;
+            fr.assign((size_t)(Ns + G), 0.f); fi.assign((size_t)(Ns + G), 0.f); fe.assign((size_t)(Ns + G), 0.f);
+            for (int j = 0; j < symbols; j++) {
+                const float *pr = &cr[(size_t)(j * Ns)], *pi = &ci[(size_t)(j * Ns)], *pe = &ce[(size_t)(j * Ns)];
+                for (int m = 0; m < Ns + G; m++) { fr[(size_t)m] += pr[m]; fi[(size_t)m] += pi[m]; fe[(size_t)m] += pe[m]; }
+            }
+            // a steady carrier (and noise of a few kHz) correlates at every position alike: the mean over the symbol is taken off, and its
+            // power out of the reference
+            double mr = 0, mi = 0;
+            for (int m = 0; m < Ns; m++) { mr += fr[(size_t)m]; mi += fi[(size_t)m]; }
+            mr *= (double)G / Ns; mi *= (double)G / Ns;
+            const double flat = std::hypot(mr, mi);
+            double sr = 0, si = 0, se = 0, sum = 0;
+            for (int m = 0; m < G; m++) { sr += fr[(size_t)m]; si += fi[(size_t)m]; se += fe[(size_t)m]; }
+            lv.resize((size_t)Ns);
+            int top = 0; double topR = 0, topI = 0;
             for (int m = 0; m < Ns; m++) {
-                float acc = 0;
-                cf32 cs(0, 0);
-                for (int j = 0; j < J; j++) {
-                    const size_t p = (size_t)m + (size_t)j * Ns;
-                    const cf32 C = sc[p + G] - sc[p];
-                    const float E = se[p + G] - se[p];
-                    acc += E > 0 ? std::abs(C) / E : 0.f;
-                    cs += C;
-                }
-                acc /= J;
-                if (acc > bestV) { bestV = acc; bestGi = g; bestM = m; bestC = cs; }
+                const double dr = sr - mr, di = si - mi, e = std::max(se - flat, 0.02 * se);
+                lv[(size_t)m] = e > 0 ? (float)((dr * dr + di * di) / (e * e)) : 0.f;
+                sum += lv[(size_t)m];
+                if (m == 0 || lv[(size_t)m] > lv[(size_t)top]) { top = m; topR = dr; topI = di; }
+                sr += fr[(size_t)(m + G)] - fr[(size_t)m]; si += fi[(size_t)(m + G)] - fi[(size_t)m]; se += fe[(size_t)(m + G)] - fe[(size_t)m];
+            }
+            for (int d = -2 * G; d <= 2 * G; d++) sum -= lv[(size_t)((top + d + Ns) % Ns)];
+            const float level = lv[(size_t)top], rest = (float)std::max(sum / (Ns - 4 * G - 1), 0.0);
+            if (level > best) {
+                best = level;
+                r.found = level > kLookLevel * kLookLevel && level > kLookContrast * kLookContrast * rest;
+                r.gi = g; r.m = top; r.level = std::sqrt(level);
+                const double h = std::hypot(topR, topI);
+                r.dir = h > 0 ? cf32((float)(topR / h), (float)(topI / h)) : cf32(1, 0);
             }
         }
-        if (bestGi < 0 || bestV < kGiThreshold) { advance((size_t)ns * 4); stage = "searching for a signal"; return true; }
-        gi = bestGi; gs = guardSamples(gi); ns = symbolSamples(gi); dxv = dx(gi);
-        const double eps = -std::atan2(bestC.imag(), bestC.real()) / (2 * math::kPi);   // carriers
-        advance((size_t)bestM);
-        cfoHz = eps * kCarrierSpacingHz;
-        ncoPhase = 0;
+        if (r.found) { r.early = lookPhase(r, 0); r.late = lookPhase(r, symbols / 2); }
+        return r;
+    }
+    // the phase at the peak over half the symbols of the look just made, from symbol `first` on
+    cf32 lookPhase(const Look& l, int first) const {
+        const int G = guardSamples(l.gi), Ns = symbolSamples(l.gi);
+        double pr = 0, pi = 0, mr = 0, mi = 0;
+        for (int j = first; j < first + l.symbols / 2; j++) {
+            const size_t at = (size_t)(j * Ns);
+            for (size_t n = at; n < at + (size_t)Ns; n++) { mr += cr[n]; mi += ci[n]; }
+            for (size_t n = at + (size_t)l.m; n < at + (size_t)(l.m + G); n++) { pr += cr[n]; pi += ci[n]; }
+        }
+        pr -= mr * G / Ns; pi -= mi * G / Ns;
+        const double h = std::hypot(pr, pi);
+        return h > 0 ? cf32((float)(pr / h), (float)(pi / h)) : cf32(1, 0);
+    }
+    // Two looks at one signal: the same timing, and the phase that the carrier's drift makes of the earlier one's. The drift is taken from the
+    // later look alone, the signal may have begun within the earlier one; when it ends within the later one there is no drift to be had, and
+    // the phases of the whole looks are compared as they are. turn: the phase per symbol, measured over both.
+    bool sameSignal(const Look& a, const Look& b, double& turn) const {
+        if (!a.found || !b.found || a.gi != b.gi) return false;
+        const double d = ((double)b.at - (double)a.at) / ratio() + b.m - a.m, half = b.symbols / 2, apart = d / symbolSamples(a.gi);
+        if (std::fabs(std::remainder(d, symbolSamples(a.gi))) > guardSamples(a.gi) / 2) return false;
+        const double t = std::arg(b.late * std::conj(b.early)) / half;
+        const double off = std::remainder(std::arg(b.early * std::conj(a.late)) - t * (apart - half), 2 * math::kPi);
+        turn = t + off / apart;
+        if (std::cos(off) > 0.8) return true;
+        const cf32 step = b.dir * std::conj(a.dir);
+        turn = std::arg(step) / apart;
+        return step.real() > 0.8f;
+    }
+    void dropInput(uint64_t to) { rawHead += (size_t)(to - rawPos); rawPos = to; }
+    // false: not enough input for the next look
+    bool search() {
+        const uint64_t end = rawPos + (raw.size() - rawHead);
+        const size_t W = lookWindow();
+        if (end < lookAt + W) return false;
+        const uint64_t most = (uint64_t)(kLookEvery * (kFft + 64) * ratio()) + 2 * W;   // from the last look to the second window after the next
+        if (lookAt - rawPos > most) dropInput(lookAt - most);
+        const Look l = look(lookAt);
+        consumed = (uint64_t)((double)l.at / ratio()); now = (double)consumed / kSampleRate;
+        double turn = 0;
+        if (havePending && sameSignal(firstLook, l, turn)) { lockOn(l, turn); return true; }
+        const bool second = std::exchange(havePending, false);
+        if (l.found) {
+            if (!second && l.at >= rawPos + W && sameSignal(look(l.at - W), l, turn)) { lockOn(l, turn); return true; }
+            if (second) dropInput(firstLook.at);   // they disagree: no signal before the earlier one, but one may have begun in it
+            firstLook = l; havePending = true;
+            lookAt = l.at + W;
+            return true;
+        }
+        dropInput(l.at);   // this window stays: a signal may have begun in it
+        lookAt = l.at + (uint64_t)(kLookEvery * (kFft + 64) * ratio());
+        return true;
+    }
+    // At the end of a recording a signal may have begun after the last look, or the input may end before the second one: short looks from the
+    // last sample back to the start of the kept input, until two neighbours agree (a signal of 18 symbols, 8 ms).
+    bool searchEnd() {
+        const size_t W = lookWindow(kEndSymbols);
+        const uint64_t end = rawPos + (raw.size() - rawHead);
+        if (end < rawPos + 2 * W) return false;
+        Look later = look(end - W, kEndSymbols);
+        while (later.at >= rawPos + W) {
+            const Look l = look(later.at - W, kEndSymbols);
+            double turn = 0;
+            if (sameSignal(l, later, turn)) { lockOn(later, turn); return true; }
+            later = l;
+        }
+        return false;
+    }
+    void lockOn(const Look& l, double turn) {
+        gi = l.gi; gs = guardSamples(gi); ns = symbolSamples(gi); dxv = dx(gi);
+        // the look's timing carried back to the start of the kept input
+        const double s = (double)(l.at - rawPos) / (ratio() * (1 + (useClock ? clockInt * 1e-6 : 0))) + l.m;
+        double first = std::fmod(s, ns);
+        if (first > ns - gs / 4) first = 0;   // the input starts with a symbol
+        guardHold = (int)std::lround((s - first) / ns);
+        rr.reset();
+        clock.prime(nullptr, 0);
+        frontPpm = clockInt;
+        buf.clear();
+        bufPos = 0; consumed = (uint64_t)((double)rawPos / ratio());
+        advance((size_t)std::lround(first));
+        const double eps = -std::atan2(l.dir.imag(), l.dir.real()) / (2 * math::kPi);   // carriers
+        // that is the offset in the middle of the look; the first preamble may be the first symbol kept
+        holdDrift = guardHold + l.symbols / 2;
+        driftHz = -turn / (2 * math::kPi) * kCarrierSpacingHz;
+        cfoHz = eps * kCarrierSpacingHz - holdDrift * driftHz;
+        ncoPhase = 0; slopeAcc = 0;
         dataEst = false;
+        guardMean = cf32(1, 0); guardLast = cf32(0, 0);
+        guardProfN = 0;
+        preambleMiss = 0;
+        havePending = false;
         state = Timing;
         prevPreambleLike = false;
         char b[160];
-        snprintf(b, sizeof b, "DVB-C2: symbol timing found, guard interval 1/%d, correlation %.2f, carrier offset %+.0f Hz", gi == 1 ? 64 : 128, bestV, cfoHz);
+        snprintf(b, sizeof b, "DVB-C2: symbol timing found, guard interval 1/%d, correlation %.2f, carrier offset %+.0f Hz", gi == 1 ? 64 : 128, l.level, eps * kCarrierSpacingHz);
         log(b);
         stage = "looking for the preamble";
-        return true;
     }
+    // from the symbol loop: the front end's samples go, the next look starts at the next input sample
+    void startSearch() {
+        buf.clear(); bufPos = 0;
+        lookAt = rawPos;
+        havePending = false;
+        stage = "searching for a signal";
+    }
+    // the signal has gone: what the loops made of the noise since then is worth nothing
+    void leaveLock() {
+        log("DVB-C2: the signal is gone: searching again");
+        if (state != Timing) syncLosses++;
+        clockInt = clockAtL1; clockPpm = 0;
+        stream.clear(); streamN0.clear(); aligned = false; plpStartValid = false; headerLocked = false; headerFails = 0;
+        unpack.lost();
+        state = Search;
+    }
+
+    // ---------------------------------------------------------------- the guard interval while locked
+    bool guardLost() const { return std::norm(guardMean) < kGuardLost * kGuardLost; }
+    cf32 lagProduct(size_t p, int n) const {
+        float r = 0, i = 0;
+        const cf32 *a = &buf[p], *b = a + kFft;
+        for (int k = 0; k < n; k++) { r += a[k].real() * b[k].real() + a[k].imag() * b[k].imag(); i += a[k].imag() * b[k].real() - a[k].real() * b[k].imag(); }
+        return cf32(r, i);
+    }
+    // the correlation of the guard interval at p less that of the middle of the symbol before (what a steady carrier gives); the turn of its phase goes into the mean
+    cf32 watchGuard(size_t p, cf32* carrier = nullptr) {
+        const cf32 ref = p >= (size_t)ns / 2 ? lagProduct(p - (size_t)ns / 2, gs) : cf32(0, 0), c = lagProduct(p, gs) - ref;
+        const float h = std::abs(c);
+        // not against the carrier offset being taken out: that one moves when a loop takes over, and says nothing about the signal
+        const cf32 u = h > 0 ? c / h : cf32(0, 0);
+        guardMean += (u * std::conj(guardLast) - guardMean) * kGuardKeep;
+        guardLast = u;
+        if (carrier) *carrier = ref;
+        return c;
+    }
+    bool symbolReady() const { return buf.size() >= bufPos + (size_t)(ns + 4 * gs + 2); }   // (its place may move by one guard interval)
+    // Before the preamble nothing else follows the sample clock (20 ppm are 37 samples a frame): the guard interval's place is taken from the
+    // correlation around it every 16 symbols. Returns false for a symbol without a guard interval.
+    bool trackGuard() {
+        const cf32* x = &buf[bufPos];
+        float e = 0;
+        for (int k = 0; k < gs; k++) e += 0.5f * (std::norm(x[k]) + std::norm(x[k + kFft]));
+        cf32 carrier(0, 0);
+        const cf32 keep = guardMean;
+        const cf32 g = watchGuard(bufPos, &carrier);
+        const float h = std::abs(g);
+        e = std::max(e - std::abs(carrier), 0.02f * e);
+        guardNow = h > kGuardSymbol * e ? g : cf32(0, 0);
+        if (guardHold > 0) { guardHold--; guardMean = keep; return h > kGuardSymbol * e; }
+        if (bufPos >= (size_t)gs) {
+            if (guardProfN == 0) { guardProf.assign((size_t)(3 * gs), cf32(0, 0)); guardProfE = 0; }
+            const cf32 *a = &buf[bufPos - (size_t)gs], *b = a + kFft, c = carrier / (float)gs;
+            for (int k = 0; k < 3 * gs; k++)
+                guardProf[(size_t)k] += cf32(a[k].real() * b[k].real() + a[k].imag() * b[k].imag(), a[k].imag() * b[k].real() - a[k].real() * b[k].imag()) - c;
+            guardProfE += e;
+            if (++guardProfN == 16) {
+                guardProfN = 0;
+                cf32 s(0, 0);
+                float top = 0; int at = 0;
+                for (int k = 0; k < gs; k++) s += guardProf[(size_t)k];
+                for (int k = 0; k <= 2 * gs; k++) {
+                    if (std::norm(s) > top) { top = std::norm(s); at = k; }
+                    if (k < 2 * gs) s += guardProf[(size_t)(k + gs)] - guardProf[(size_t)k];
+                }
+                const int d = at - gs;
+                if (std::abs(d) >= 2 && std::sqrt(top) > kGuardSymbol * guardProfE) { bufPos += (size_t)(ptrdiff_t)d; consumed += (uint64_t)(int64_t)d; }
+            }
+        }
+        return h > kGuardSymbol * e;
+    }
+    void skipSymbol() { advance((size_t)ns); pendingSecs += symbolSeconds(gi); preambleMiss++; followDrift(); }
+    // From the start of the kept input to the look that found the signal the carrier is where the looks put it. After that its offset and drift
+    // are taken from the guard intervals: the preamble may be a whole frame away.
+    void followDrift() {
+        cfoHz += driftHz;
+        if (holdDrift > 0) { holdDrift--; return; }
+        if (guardNow == cf32(0, 0)) return;
+        const double e = std::remainder(-std::atan2(guardNow.imag(), guardNow.real()) / (2 * math::kPi) * kCarrierSpacingHz - (cfoHz - driftHz), kCarrierSpacingHz);
+        cfoHz += kFollow * e;
+        driftHz += kFollowRate * e;
+    }
+    // a preamble: the data symbols' pilots follow the carrier now
+    void endFollow() { holdDrift = 0; driftHz = 0; }
 
     // ---------------------------------------------------------------- one OFDM symbol -> window bins (bin 0 = lowest frequency)
     size_t symStart = 0;          // where the last symbol was taken from (for re-centring the window at a preamble)
     uint64_t consumedAtSym = 0;
     double ncoAtSym = 0;
     bool takeSymbol(std::vector<cf32>& Y) {
-        if (buf.size() - bufPos < (size_t)ns) return false;
+        // where a preamble may be, its window can move and the guard interval is looked for around its place; that must not depend on how the
+        // input was cut into blocks
+        const bool data = state == Data && symIndex < preambleSyms + kDataSymbols;
+        if (buf.size() < bufPos + (size_t)ns + (size_t)(data ? 2 : 3 * gs + 2)) return false;
         symStart = bufPos; consumedAtSym = consumed; ncoAtSym = ncoPhase;
         extractSymbol(Y);
         return true;
@@ -365,6 +694,22 @@ struct Dvbc2Receiver::Impl {
         std::sort(s.begin(), s.end());
         const float med = s[s.size() / 2];
         return med > 0 ? s.back() / med : 0.f;
+    }
+
+    // the unboosted pilots of a preamble symbol: the mean energy of the strongest of the 6 carrier phases against the mean of the others
+    // (1 on noise and on a data symbol; single strong carriers are cut off)
+    float preambleComb(const std::vector<cf32>& Y) const {
+        std::vector<float> p((size_t)kFft);
+        for (int b = 0; b < kFft; b++) p[(size_t)b] = std::norm(Y[(size_t)b]);
+        std::vector<float> s = p;
+        std::nth_element(s.begin(), s.begin() + kFft / 2, s.end());
+        const float top = 4 * s[(size_t)kFft / 2];
+        double e[6] = {}, sum = 0;
+        int n[6] = {};
+        for (int b = 0; b < kFft; b++) { e[b % 6] += std::min(p[(size_t)b], top); n[b % 6]++; }
+        double best = 0;
+        for (int i = 0; i < 6; i++) { e[i] /= n[i]; sum += e[i]; best = std::max(best, e[i]); }
+        return sum > best ? (float)(best * 5 / (sum - best)) : 0.f;
     }
 
     // ---------------------------------------------------------------- the absolute carrier index from the preamble pilots
@@ -846,24 +1191,35 @@ struct Dvbc2Receiver::Impl {
     void process() {
         for (;;) {
             if (!ok) { bufPos = buf.size(); return; }
-            if (state == Search) { if (!search()) return; continue; }
+            if (state == Search) { startSearch(); return; }
             std::vector<cf32> Y;
+            if (state == Timing && !symbolReady()) return;
+            if (state == Timing && !trackGuard()) {   // noise: no FFT
+                skipSymbol();
+                prevPreambleLike = false;
+                if (guardLost()) leaveLock();
+                continue;
+            }
             if (!takeSymbol(Y)) return;
+            if (state != Timing) watchGuard(symStart);
+            if (guardLost()) { leaveLock(); continue; }
             if (state == Timing) {
-                const bool pre = pilotPhaseRatio(Y) < kPilotPhaseRatio;
+                const bool pre = pilotPhaseRatio(Y) < kPilotPhaseRatio && preambleComb(Y) > kPilotComb;
                 if (pre && !prevPreambleLike) {
                     bool got = false;
                     if (haveKBase) {
                         std::vector<cf32> prod((size_t)kFft, cf32(0, 0));
                         for (int b = 6; b < kFft; b++) prod[(size_t)b] = Y[(size_t)b] * std::conj(Y[(size_t)(b - 6)]);
                         got = kBaseMetric(Y, kBase, prod) >= kKBaseThreshold;
-                    } else got = findKBase(Y);
+                    }
+                    if (!got) got = findKBase(Y);
                     if (got) {
                         preambleMiss = 0;
-                        if (preambleSymbol(Y, 0)) { symIndex = 1; state = Preamble; stage = "decoding the L1 signalling"; finishPreambleIfDone(); prevPreambleLike = true; continue; }
+                        if (preambleSymbol(Y, 0)) { endFollow(); symIndex = 1; state = Preamble; stage = "decoding the L1 signalling"; finishPreambleIfDone(); prevPreambleLike = true; continue; }
                     }
                 }
                 prevPreambleLike = pre;
+                followDrift();
                 if (++preambleMiss > 3 * (kDataSymbols + 8)) { log("DVB-C2: no preamble found in three frames: searching again"); state = Search; preambleMiss = 0; haveKBase = false; }
                 continue;
             }
@@ -896,6 +1252,7 @@ struct Dvbc2Receiver::Impl {
             return;
         }
         applyL1(nl);
+        clockAtL1 = clockInt;
         if (state == Search) return;
         state = Data;
         symIndex = preambleSyms;
@@ -927,6 +1284,7 @@ struct Dvbc2Receiver::Impl {
         if (merN > 256) { merSum /= 2; merN /= 2; }
         if (preBerN > 256) { preBerSum /= 2; preBerN /= 2; }
         t.packets = packets;
+        t.keptInput = raw.size();
         t.ipPackets = ipPackets; t.gseFields = gseFields;
         if (now - timeAtMark > 1.0) { netMbps = (double)(packets - packetsAtMark) * 188 * 8 / (now - timeAtMark) / 1e6; packetsAtMark = packets; timeAtMark = now; }
         t.netMbps = netMbps;
@@ -953,20 +1311,27 @@ struct Dvbc2Receiver::Impl {
 Dvbc2Receiver::Dvbc2Receiver() : p_(new Impl) {}
 Dvbc2Receiver::~Dvbc2Receiver() { p_->join(); }
 void Dvbc2Receiver::configure(double rate) { p_->configure(rate); }
-bool Dvbc2Receiver::ready() const { return p_->ok; }
-void Dvbc2Receiver::reset() {
+bool Dvbc2Receiver::ready() const {
     std::lock_guard<std::mutex> lk(p_->mu);
-    p_->queue.clear();
-    p_->doReset = true;
+    return p_->ok;
+}
+void Dvbc2Receiver::reset() {
+    { std::lock_guard<std::mutex> lk(p_->mu); p_->restart(); }
+    p_->cv.notify_one();
 }
 void Dvbc2Receiver::feed(const cf32* x, size_t n) {
-    if (!p_->ok || n == 0) return;
+    if (n == 0) return;
     std::unique_lock<std::mutex> lk(p_->mu);
+    if (!p_->ok) return;
     if (p_->queue.size() >= kMaxQueue) {
-        if (p_->blocking) p_->idleCv.wait(lk, [&] { return p_->queue.size() < kMaxQueue || p_->stop; });
-        else { p_->dropped += n; return; }
+        if (p_->blocking) {
+            const uint64_t was = p_->setup;
+            p_->idleCv.wait(lk, [&] { return p_->queue.size() < kMaxQueue || p_->stop || p_->setup != was; });
+            if (p_->stop || p_->setup != was) return;      // these samples have the old rate
+        } else { p_->dropped += n; return; }
     }
     p_->queue.emplace_back(x, x + n);
+    p_->queued++;
     lk.unlock();
     p_->cv.notify_one();
 }
@@ -979,13 +1344,19 @@ bool Dvbc2Receiver::telemetry(Dvbc2Telemetry& out, uint64_t lastSeq) {
 void Dvbc2Receiver::setLogCallback(std::function<void(const std::string&)> cb) { p_->logCb = std::move(cb); }
 void Dvbc2Receiver::setPacketCallback(std::function<void(const uint8_t*, size_t, double)> cb) { p_->pktCb = std::move(cb); }
 void Dvbc2Receiver::setIpCallback(std::function<void(const uint8_t*, size_t)> cb) { p_->ipCb = std::move(cb); }
-void Dvbc2Receiver::setSignalOffset(double hz) { p_->sigOffset = hz; }
-void Dvbc2Receiver::setCenterHz(double hz) { p_->centerHz = hz; }
+void Dvbc2Receiver::setSignalOffset(double hz) { p_->change(p_->wantOffset, hz); }
+void Dvbc2Receiver::setCenterHz(double hz) { p_->change(p_->wantCenter, hz); }
 void Dvbc2Receiver::selectPlp(int sliceId, int plpId) { p_->wantSlice = sliceId; p_->wantPlp = plpId; }
 void Dvbc2Receiver::setBlocking(bool b) { p_->blocking = b; }
-void Dvbc2Receiver::flush() {
+void Dvbc2Receiver::flush(bool end) {
     std::unique_lock<std::mutex> lk(p_->mu);
-    p_->idleCv.wait(lk, [&] { return (p_->queue.empty() && !p_->busy) || p_->stop; });
+    if (!p_->ok) return;
+    const uint64_t was = p_->setup;
+    const uint64_t call = ++p_->asked;
+    p_->askedTo = p_->queued;
+    if (end) p_->ending = true;
+    p_->cv.notify_one();
+    p_->idleCv.wait(lk, [&] { return p_->answered >= call || p_->stop || p_->setup != was; });
 }
 
 } // namespace dect2

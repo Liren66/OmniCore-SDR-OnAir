@@ -19,7 +19,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <mutex>
@@ -31,42 +33,20 @@ namespace dect2::cmmb {
 
 namespace {
 
-// The carrier offset from the continuous pilots (5.5.1): they carry the same value in every symbol
-// of the slot, so the phase rotation between two symbols is the rotation of the carrier plus the
-// offset. The front end takes the offset out, so this is what is left of it.
-double slotCarrierOffset(const cf32* carriers) {
-    const Geometry& g = geometry();
-    const std::vector<int>& pos = continuousPilotPositions();
-    double acc = 0;
-    int n = 0;
-    for (size_t k = 0; k < pos.size(); k++) {
-        const int i = pos[k];
-        const cf32 a = carriers[(size_t)i];
-        const cf32 b = carriers[(size_t)g.validCarriers + i];
-        if (std::abs(a) < 1e-6f) continue;
-        // the phase of the carrier of this pilot over the step between two symbols
-        const double f = (double)carrierBin(i) * kCarrierSpacing;
-        const double step = 2.0 * 3.14159265358979323846 * f * (double)g.ofdmStep / kSampleRate8M;
-        double d = std::arg(b / a) - step;
-        while (d > 3.14159265358979323846) d -= 2.0 * 3.14159265358979323846;
-        while (d < -3.14159265358979323846) d += 2.0 * 3.14159265358979323846;
-        acc += d;
-        n++;
+// A sample that is not a finite number counts as zero: one alone would spoil every running sum of the front end behind it. By its bits, all ones in
+// the exponent, so no compiler option can take the test away. A block without one, which is nearly every one, is only read.
+void zeroNonFinite(cf32* x, size_t n) {
+    constexpr uint32_t kExponent = 0x7F800000u;
+    const auto exponent = [](float v) { return std::bit_cast<uint32_t>(v) & kExponent; };
+    for (size_t at = 0; at < n; at += 1024) {
+        const size_t count = std::min<size_t>(1024, n - at);
+        const float* f = reinterpret_cast<const float*>(x + at);
+        uint32_t most = 0;
+        for (size_t i = 0; i < 2 * count; i++) most = std::max(most, exponent(f[i]));
+        if (most != kExponent) continue;
+        for (size_t i = at; i < at + count; i++)
+            if (exponent(x[i].real()) == kExponent || exponent(x[i].imag()) == kExponent) x[i] = cf32(0, 0);
     }
-    if (!n) return 0;
-    return acc / (double)n * kSampleRate8M / (2.0 * 3.14159265358979323846 * (double)g.ofdmStep);
-}
-
-// The data carriers of a symbol: neither a continuous nor a scattered pilot (5.5.3).
-bool isDataCarrier(int symbol, int index) {
-    static const std::vector<char> continuous = [] {
-        std::vector<char> v((size_t)geometry().validCarriers, 0);
-        for (int p : continuousPilotPositions()) v[(size_t)p] = 1;
-        return v;
-    }();
-    if (index < 0 || index >= geometry().validCarriers) return false;
-    if (continuous[(size_t)index]) return false;
-    return !isScatteredPilot(symbol, index);
 }
 
 // Modulation error ratio / C/N of the equalised data carriers (decision error vs unit-power
@@ -84,23 +64,16 @@ double slotMer(const cf32* carriers, Modulation mod) {
     // ones. The median does not care, and for noise the median of the squared error is ln 2 of its mean.
     static thread_local std::vector<float> errs;
     errs.clear();
-    int p = 0;
-    for (int s = 0; s < g.symbols && p < g.payloadCarriers; s++) {
-        const cf32* c = carriers + (size_t)s * (size_t)g.validCarriers;
-        for (int i = 0; i < g.validCarriers && p < g.payloadCarriers; i++) {
-            const bool data = isDataCarrier(s, i);
-            if (data && (p & 15) == 0) {
-                const cf32 v = c[i];
-                float best = 1e30f;
-                for (int k = 0; k < npts; k++) {
-                    const float dr = v.real() - pts[k].re, di = v.imag() - pts[k].im;
-                    const float d = dr * dr + di * di;
-                    if (d < best) best = d;
-                }
-                errs.push_back(best);
-            }
-            if (data) p++;
+    const DataCarriers& data = dataCarriers();
+    for (int p = 0; p < g.payloadCarriers; p += 16) {
+        const cf32 v = carriers[data.at(p)];
+        float best = 1e30f;
+        for (int k = 0; k < npts; k++) {
+            const float dr = v.real() - pts[k].re, di = v.imag() - pts[k].im;
+            const float d = dr * dr + di * di;
+            if (d < best) best = d;
         }
+        errs.push_back(best);
     }
     if (errs.empty()) return 0;
     std::nth_element(errs.begin(), errs.begin() + (long)(errs.size() / 2), errs.end());
@@ -116,15 +89,8 @@ void fillCells(const cf32* carriers, std::vector<cf32>& cells) {
     constexpr size_t kMax = 2048;
     const int stride = std::max(1, g.payloadCarriers / (int)kMax);
     cells.reserve(kMax);
-    int p = 0;
-    for (int s = 0; s < g.symbols && cells.size() < kMax && p < g.payloadCarriers; s++) {
-        const cf32* c = carriers + (size_t)s * (size_t)g.validCarriers;
-        for (int i = 0; i < g.validCarriers && p < g.payloadCarriers && cells.size() < kMax; i++) {
-            if (!isDataCarrier(s, i)) continue;
-            if ((p % stride) == 0) cells.push_back(c[i]);
-            p++;
-        }
-    }
+    const DataCarriers& data = dataCarriers();
+    for (int p = 0; p < g.payloadCarriers && cells.size() < kMax; p += stride) cells.push_back(carriers[data.at(p)]);
 }
 
 // The net bit rate of the configuration (Annex E): the payload of one slot times the slots of a frame.
@@ -169,7 +135,6 @@ struct ReceiverState {
     // the front end output
     std::vector<cf32> symbols;
     std::vector<uint8_t> pilotBits;
-    size_t symPos = 0;
     // the samples waiting to be handed over to the front end
     std::vector<cf32> inBuf;
     size_t inHead = 0;
@@ -184,8 +149,13 @@ struct ReceiverState {
     TxConfig activeCfg;
     double activeNetMbps = -1.0;
     uint64_t slots = 0;
+    uint64_t goodSeen = 0;              // the good codewords of the chain so far
+    double sinceGood = 0;               // the input samples since the last of them
 
     void rebuildChain();
+    void clearSignal();
+    void clearReport();
+    void watchLock(const Chain::Stats& st, size_t n);
     void report(const Chain::Stats& st);
     void log(const std::string& s) { if (logCb) logCb(s); }
 };
@@ -196,6 +166,47 @@ void ReceiverState::rebuildChain() {
     chain->setBlocking(lossless.load());
     if (rawMfsCb) chain->setRawMfsCallback(rawMfsCb);
     chainThreads = n;
+    goodSeen = 0;                       // (the counters of the new chain begin at zero)
+    sinceGood = 0;
+}
+
+// Nothing is known of a signal any more.
+void ReceiverState::clearSignal() {
+    locked = false;
+    slotNumber = -1;
+    cfoHz = snrDb = merDb = 0;
+    cellScratch.clear();
+    std::lock_guard<std::mutex> lk(telMu);
+    tel.cells.clear();
+}
+
+// After a new start, a retune or another configuration: the telemetry says so at once and does not keep the values of before.
+void ReceiverState::clearReport() {
+    clearSignal();
+    activeCfg = cfg;
+    activeNetMbps = -1.0;
+    report(chain->stats());
+}
+
+// The lock is the decoding, not the beacon: a slot of noise is not a signal. It comes with a good codeword and goes when kLockHoldSeconds of
+// input, `n` samples more with every call, brought no other one: longer than a short fade and the search for the beacon behind it.
+void ReceiverState::watchLock(const Chain::Stats& st, size_t n) {
+    constexpr double kLockHoldSeconds = 2.0;
+    sinceGood += (double)n;
+    if (st.codewordsOk > goodSeen) {
+        goodSeen = st.codewordsOk;
+        sinceGood = 0;
+        if (!locked) {
+            char b[128];
+            snprintf(b, sizeof b, "CMMB: locked, slot %d", slotNumber);
+            log(b);
+            locked = true;
+        }
+    } else if (locked && sinceGood > kLockHoldSeconds * inRate) {
+        log("CMMB: no signal any more");
+        clearSignal();
+        report(st);
+    }
 }
 
 void ReceiverState::report(const Chain::Stats& st) {
@@ -205,7 +216,7 @@ void ReceiverState::report(const Chain::Stats& st) {
     tel.state = locked ? (st.packets > 0 ? 2 : 1) : 0;
     tel.cfoHz = cfoHz;
     tel.snrDb = snrDb;
-    tel.dataValid = st.packets > 0;
+    tel.dataValid = locked && st.packets > 0;
     tel.blocksOk = st.codewordsOk;
     tel.blocksBad = st.codewordsBad;
     tel.blocksDropped = st.codewordsDropped;
@@ -236,16 +247,9 @@ void CmmbReceiver::configure(double inputRateHz, double bwMhz) {
     s.rateOk = inputRateHz >= 8e6;
     s.front.configure(inputRateHz);
     s.rebuildChain();
-    s.locked = false;
-    s.slotNumber = -1;
-    s.cfoHz = 0;
-    s.snrDb = 0;
-    s.merDb = 0;
-    s.activeCfg = s.cfg;
-    s.activeNetMbps = -1.0;
+    s.clearReport();
     s.slots = 0;
     s.symbols.clear();
-    s.symPos = 0;
     s.inBuf.clear();
     s.inHead = 0;
     if (s.rateOk) {
@@ -272,15 +276,11 @@ void CmmbReceiver::setConfig(const TxConfig& cfg) {
     // the front end divides out the scrambler of 5.6, so it needs the option of the configuration
     s.front.setScramblerOption(cfg.scramblerOption);
     s.rebuildChain();
-    s.locked = false;
-    s.slotNumber = -1;
-    s.snrDb = 0;
-    s.merDb = 0;
-    s.activeCfg = s.cfg;
-    s.activeNetMbps = -1.0;
+    s.clearReport();
 }
 
-const TxConfig& CmmbReceiver::config() const {
+TxConfig CmmbReceiver::config() const {
+    std::lock_guard<std::mutex> lk(state_->mu);
     return state_->cfg;
 }
 
@@ -289,16 +289,9 @@ void CmmbReceiver::reset() {
     std::lock_guard<std::mutex> lk(s.mu);
     s.front.reset();
     s.rebuildChain();
-    s.locked = false;
-    s.slotNumber = -1;
-    s.cfoHz = 0;
-    s.snrDb = 0;
-    s.merDb = 0;
-    s.activeCfg = s.cfg;
-    s.activeNetMbps = -1.0;
+    s.clearReport();
     s.slots = 0;
     s.symbols.clear();
-    s.symPos = 0;
     s.inBuf.clear();
     s.inHead = 0;
 }
@@ -328,11 +321,9 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
             s.inHead = 0;
         }
         s.inBuf.insert(s.inBuf.end(), x, x + n);
+        zeroNonFinite(s.inBuf.data() + (s.inBuf.size() - n), n);
         const size_t slotLen = (size_t)g.slotSamples;
         while (s.inBuf.size() - s.inHead >= slotLen) {
-            s.symbols.clear();
-            s.symPos = 0;
-            s.pilotBits.clear();
             s.front.process(s.inBuf.data() + s.inHead, slotLen, s.symbols, s.pilotBits);
             s.inHead += slotLen;
             if (s.inHead == s.inBuf.size()) {
@@ -342,13 +333,13 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                 s.inBuf.erase(s.inBuf.begin(), s.inBuf.begin() + (long)s.inHead);
                 s.inHead = 0;
             }
-            while (s.symbols.size() - s.symPos >= slotCarriers) {
-                const cf32* carriers = &s.symbols[s.symPos];
+            while (s.symbols.size() >= slotCarriers) {
+                const cf32* carriers = s.symbols.data();
                 // the telemetry of the slot: the indication information and the signal quality
                 TxInfo info;
                 const bool haveInfo = slotTxInfo(carriers, info);
                 if (haveInfo) s.slotNumber = info.slotNumber;
-                s.cfoHz = slotCarrierOffset(carriers);
+                s.cfoHz = s.front.carrierOffset();
                 // C/N and MER from equalised data (same decision error). Pilot slotNoiseVariance is
                 // channel spread across the band — the chain refuses it for soft bits for that reason.
                 TxConfig slotCfg = s.cfg;
@@ -357,35 +348,27 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                                              ? chain->slotConfig(info.slotNumber, slotCfg, &muxMbps)
                                              : true;
                 if (haveSlotCfg) {
-                    s.merDb = slotMer(carriers, slotCfg.mod);
+                    { DECT2_STAGE("cmmb.mer"); s.merDb = slotMer(carriers, slotCfg.mod); }
                     s.snrDb = s.merDb;
                     if (muxMbps < 0.0 || info.slotNumber != 0) s.activeCfg = slotCfg;
                     s.activeNetMbps = muxMbps;
                 }
-                fillCells(carriers, s.cellScratch);
+                { DECT2_STAGE("cmmb.cells"); fillCells(carriers, s.cellScratch); }
                 s.slots++;
                 chain->pushSlot(carriers, slotCarriers);
-                s.symPos += slotCarriers;
-                if (s.symPos == s.symbols.size()) {
-                    s.symbols.clear();
-                    s.symPos = 0;
-                }
+                s.front.process(nullptr, 0, s.symbols, s.pilotBits);   // another whole slot may be waiting
                 const Chain::Stats st = chain->stats();
-                // the lock is the decoding, not the beacon: a slot of noise is not a signal
-                if (st.codewordsOk > 0 && !s.locked) {
-                    char b[128];
-                    snprintf(b, sizeof b, "CMMB: locked, slot %d", s.slotNumber);
-                    s.log(b);
-                    s.locked = true;
-                }
+                s.watchLock(st, 0);
                 s.report(st);
             }
         }
     }
-    if (chain)
-        chain->poll([&](const uint8_t* p, size_t c, double secs) {
-            if (pktCb) pktCb(p, c, secs);
-        });
+    chain->poll([&](const uint8_t* p, size_t c, double secs) {
+        if (pktCb) pktCb(p, c, secs);
+    });
+    // Here and not at the slots: without a signal there are none, and the codewords of this call are counted by now, however many samples it had.
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (chain == s.chain) s.watchLock(chain->stats(), n);
 }
 
 bool CmmbReceiver::telemetry(Telemetry& out, uint64_t lastSeq) {
