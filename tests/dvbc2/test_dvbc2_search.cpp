@@ -190,6 +190,28 @@ static void testDrift(const Signal& s) {
     }
 }
 
+// a recording that starts within a frame: the carrier drifts for up to 200 ms before the first preamble, and the data symbols pull it in
+static void testDriftWaiting() {
+    const Signal s = makeSignal(1, 0.65, kSampleRate, 0, 0);
+    const double frame = 1e3 * (kDataSymbols + 1) * symbolSeconds(1);
+    struct { double drift, start; } cases[] = {{20e3, 128}, {-10e3, 51}};   // Hz/s, ms
+    for (auto& c : cases) {
+        std::vector<cf32> x(s.x.begin() + (ptrdiff_t)(1e-3 * c.start * kSampleRate), s.x.end());
+        for (size_t i = 0; i < x.size(); i++) {
+            const double t = (double)i / kSampleRate, a = kPi2 * std::fmod(0.5 * c.drift * t * t, 1.0);
+            x[i] *= cf32((float)std::cos(a), (float)std::sin(a));
+        }
+        Rx r(kSampleRate);
+        r.feed(x);
+        const Dvbc2Telemetry t = r.now();
+        const std::vector<uint32_t> n = r.numbers(1);
+        const double first = n.empty() ? 1e9 : 1e3 * n.front() / s.packetRate, last = n.empty() ? 0 : 1e3 * n.back() / s.packetRate;
+        printf("drift of %.0f kHz/s from %.0f ms on: %d locks, %zu packets, %.1f .. %.1f ms\n", c.drift / 1e3, c.start, r.locks.load(), n.size(), first, last);
+        CHECK(r.locks == 1 && t.state == 4 && t.syncLosses == 0, "drift %.0f from %.0f ms: %d locks, state %d, %llu losses", c.drift, c.start, r.locks.load(), t.state, (unsigned long long)t.syncLosses);
+        CHECK(first < frame + 15 && last > 630 && n.size() == n.back() - n.front() + 1, "drift %.0f from %.0f ms: %zu packets, %.1f .. %.1f ms", c.drift, c.start, n.size(), first, last);
+    }
+}
+
 // ---------------------------------------------------------------- the end of a recording
 static void testEnd(const Signal& s) {
     struct { double noise, signal, last; } cases[] = {{0.1, 0.02, 15}, {0, 0.012, 7}, {0.0871, 0.02, 15}, {0.1, 0, 0}, {0.003, 0, 0}, {1.4, 0, 0}};   // seconds; ms
@@ -395,6 +417,7 @@ int main() {
     testNoise();
     testStart();
     testDrift(s);
+    testDriftWaiting();
     testEnd(s);
     testKept();
     testFade(s);

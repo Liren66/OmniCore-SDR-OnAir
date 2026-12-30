@@ -113,7 +113,8 @@ struct Reception {
     int guardHold = 0;            // symbols from before the look that found the signal: they may be noise
     double holdHz = 0;            // the carrier's drift per symbol, followed back over these and forward again to the look's middle ...
     int holdDrift = 0;            // ... which is this many symbols ahead
-    cf32 guardMean{1, 0};         // mean phasor of the guard interval's correlation, less the phase of the carrier offset being taken out
+    cf32 guardMean{1, 0};         // mean turn of the phasor of the guard interval's correlation from one symbol to the next: what the carrier drifts
+    cf32 guardLast{0, 0};         // the phasor of the symbol before
     std::vector<cf32> guardProf;  // while the preamble is awaited: the correlation around the expected guard interval, summed over some symbols
     float guardProfE = 0; int guardProfN = 0;
     double clockAtL1 = 0;         // the clock error when the last preamble decoded
@@ -510,7 +511,7 @@ struct Dvbc2Receiver::Impl : Reception {
         cfoHz = eps * kCarrierSpacingHz - holdDrift * holdHz;
         ncoPhase = 0; slopeAcc = 0;
         dataEst = false;
-        guardMean = cf32(1, 0);
+        guardMean = cf32(1, 0); guardLast = cf32(0, 0);
         guardProfN = 0;
         preambleMiss = 0;
         havePending = false;
@@ -546,12 +547,14 @@ struct Dvbc2Receiver::Impl : Reception {
         for (int k = 0; k < n; k++) { r += a[k].real() * b[k].real() + a[k].imag() * b[k].imag(); i += a[k].imag() * b[k].real() - a[k].real() * b[k].imag(); }
         return cf32(r, i);
     }
-    // the correlation of the guard interval at p less that of the middle of the symbol before (what a steady carrier gives); its phase goes into the mean
+    // the correlation of the guard interval at p less that of the middle of the symbol before (what a steady carrier gives); the turn of its phase goes into the mean
     cf32 watchGuard(size_t p, cf32* carrier = nullptr) {
         const cf32 ref = p >= (size_t)ns / 2 ? lagProduct(p - (size_t)ns / 2, gs) : cf32(0, 0), c = lagProduct(p, gs) - ref;
         const float h = std::abs(c);
-        const double w = 2 * math::kPi * cfoHz / kCarrierSpacingHz;   // (a drifting carrier turns the phasor, up to a revolution in 80 symbols)
-        guardMean += ((h > 0 ? c / h * cf32((float)std::cos(w), (float)std::sin(w)) : cf32(0, 0)) - guardMean) * kGuardKeep;
+        // not against the carrier offset being taken out: that one moves when a loop takes over, and says nothing about the signal
+        const cf32 u = h > 0 ? c / h : cf32(0, 0);
+        guardMean += (u * std::conj(guardLast) - guardMean) * kGuardKeep;
+        guardLast = u;
         if (carrier) *carrier = ref;
         return c;
     }
