@@ -5,10 +5,10 @@
 #include "dect2/common/stable_random.h"
 #include "dect2/sd3/sd3_gen.h"
 #include "dect2/sd3/sd3_rx.h"
+#include "../common/cpu_time.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <ctime>
 #include <string>
 #include <limits>
 #include <random>
@@ -27,7 +27,7 @@ struct Bench {
     std::vector<cf32> pool, b;
     std::mt19937 rng{5};
     int64_t at = 0;
-    explicit Bench(int profile, int l = 0) : p(profile), link(l), rate(sd3Profile(profile).sampleRate), rx(profile), pool((size_t)1 << 21), b(kBlock) {
+    explicit Bench(int profile, int l = 0, double sampleRate = 0) : p(profile), link(l), rate(sampleRate > 0 ? sampleRate : sd3Profile(profile).sampleRate), rx(profile), pool((size_t)1 << 21), b(kBlock) {
         dect2::normal_distribution<float> nd(0.f, 1.f);
         for (auto& v : pool) v = cf32(nd(rng), nd(rng));
         rx.setLink(link);
@@ -261,11 +261,14 @@ static void sbandLinks() {
         for (size_t i = 0; i < z.size(); i++) z[i] = (float)sg * r.pool[i % r.pool.size()];
         Sd3Receiver on(kSd3Sband), off(kSd3Sband);
         for (Sd3Receiver* v : {&on, &off}) { v->setLink(at); v->configure(r.rate); }
-        const std::clock_t c2 = std::clock();
-        for (int i = 0; i < 3; i++) feedAll(on, x, kBlock);
-        const std::clock_t c3 = std::clock();
-        for (int i = 0; i < 3; i++) feedAll(off, z, kBlock);
-        const double part = (double)(std::clock() - c3) / (double)std::max<std::clock_t>(1, c3 - c2);
+        const auto cost = [](Sd3Receiver& rx, const std::vector<cf32>& w) {   // of one time through, three at least; long enough for a coarse clock
+            const double c0 = threadCpuSecs();
+            double c = 0;
+            int n = 0;
+            while (n < 3 || (cpuClockCoarse() && c < 1)) { feedAll(rx, w, kBlock); n++; c = threadCpuSecs() - c0; }
+            return c / n;
+        };
+        const double whole = cost(on, x), part = cost(off, z) / std::max(1e-9, whole);
         printf("  %-26s after noise %llu, after a gap %llu of %.0f frames, noise costs %.2f of a signal\n", k.id, (unsigned long long)first,
                (unsigned long long)again, frames, part);
         CHECK((double)first >= frames - std::max(4.0, 0.1 * frames), "%s: %llu frames of %.0f after noise", k.id, (unsigned long long)first, frames);
@@ -302,8 +305,66 @@ static void sbandRecordings() {
     CHECK(last >= 1, "PM signal in the last 60 ms: no frame");
 }
 
+static int sbandLink(const char* id) {
+    for (int i = 0; i < sd3LinkCount(kSd3Sband); i++) if (std::string(sd3LinkAt(kSd3Sband, i).id) == id) return i;
+    CHECK(false, "no link %s", id);
+    return 0;
+}
+
+// Links whose frames have no check: while they come, a stronger signal that begins next to them does not take the loops away
+static void sbandNeighbour() {
+    const struct { const char* id; double offset; } links[] = {{"paz_s_tlm", 900000}, {"ops_sat_s_link", 1100000}};
+    for (const auto& k : links) {
+        const int at = sbandLink(k.id), other = sbandLink("wsf_m_db");
+        const Sd3Link& l = sd3LinkAt(kSd3Sband, at);
+        Bench r(kSd3Sband, at);
+        const float sg = (float)r.sigma(14);
+        Sd3Generator g(r.gen(99, 20000));
+        Sd3GenConfig c = r.gen(99, k.offset); c.link = other; c.seed = 77;
+        Sd3Generator o(c);
+        r.signalIn(g, 0.8, sg);
+        std::vector<cf32> n(kBlock);
+        for (double done = 0; done < 2 * r.rate; done += (double)kBlock) {
+            g.generate(r.b.data(), kBlock); o.generate(n.data(), kBlock);
+            const cf32* s = &r.pool[r.rng() % (r.pool.size() - kBlock)];
+            for (size_t i = 0; i < kBlock; i++) r.b[i] += 1.5f * n[i] + sg * s[i];
+            r.rx.feed(r.b.data(), kBlock);
+        }
+        const double frames = 2.8 * l.sym * (l.mod == kSd3Qpsk ? 2 : 1) / (l.conv ? 2 : 1) / l.frameBits;
+        const uint64_t got = r.now().blocksOk;
+        printf("  %-26s next to a stronger signal: %llu of %.0f frames\n", k.id, (unsigned long long)got, frames);
+        CHECK((double)got > 0.96 * frames, "%s next to a stronger signal: %llu of %.0f frames", k.id, (unsigned long long)got, frames);
+    }
+}
+
+// Two samples a symbol, where the two lines of OQPSK are one: noise does not wake the demodulator, a signal does, whatever its timing. While
+// it rests the offset is changed, and another link is chosen and this one again.
+static void sbandTwoSamples() {
+    const struct { const char* id; double snr; } links[] = {{"prefire_s_dump", 9}, {"starship_tlm", 12}, {"saocom_1ab_tlm_dump", 9}};
+    for (const auto& k : links) {
+        const int at = sbandLink(k.id);
+        const Sd3Link& l = sd3LinkAt(kSd3Sband, at);
+        Bench r(kSd3Sband, at, 2 * l.sym);
+        const double sg = r.sigma(k.snr), frames = 0.5 * l.sym * 2 / (l.conv ? 2 : 1) / l.frameBits;
+        r.noise(3, sg);
+        const uint64_t used = r.rx.demodulated();
+        CHECK(used == 0, "%s, two samples a symbol: %.0f %% of the noise demodulated", k.id, 100 * (double)used / (3 * r.rate));
+        r.rx.setSignalOffset(1000); r.noise(0.1, sg);        // a small step: what is kept is turned
+        r.rx.setSignalOffset(0.15 * l.sym); r.noise(0.1, sg);
+        r.rx.setLink(sbandLink("aim_dump")); r.noise(0.1, sg);
+        r.rx.setLink(at); r.noise(0.03, sg);
+        Sd3Generator g(r.gen(99, 0.15 * l.sym + 3000));
+        r.signalIn(g, 0.5, sg);
+        const uint64_t got = r.now().blocksOk;
+        printf("  %-26s two samples a symbol: %llu of %.0f frames after noise\n", k.id, (unsigned long long)got, frames);
+        CHECK((double)got >= frames - std::max(4.0, 0.1 * frames), "%s, two samples a symbol: %llu of %.0f frames", k.id, (unsigned long long)got, frames);
+    }
+}
+
 int main() {
     afterReset();
+    sbandNeighbour();
+    sbandTwoSamples();
     sbandRecordings();
     sbandLinks();
     unframedFirst();

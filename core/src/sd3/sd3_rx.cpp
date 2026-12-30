@@ -253,6 +253,10 @@ struct Sd3Receiver::Impl {
     // It is decided at every kPiece-th sample of the input, so the caller's blocks make no difference
     static constexpr int64_t kPiece = 1 << 14;
     int64_t lastGoodIn = -1, wokeIn = 0, fedIn = 0;   // fedIn: samples since the last reset
+    static constexpr int kInStep = 3;
+    int64_t lockedIn = -1;                            // the last frame in step (followSync)
+    int inStep[4] = {};                               // sync words in a row where they should be, of each deframer
+    uint64_t hitsWere[4] = {};
     int64_t pieceAt() const { return nIn - nIn % kPiece; }
     std::atomic<uint64_t> worked{0};
     float levelAcc = 0;
@@ -303,7 +307,11 @@ struct Sd3Receiver::Impl {
         frameBytes = (link.frameBits + 7) / 8;
         simpleQpsk = !link.conv && (link.mod == kSd3Qpsk || link.mod == kSd3Oqpsk) && !link.nrzm;
         auto frameCb = [this](const uint8_t* f) { onFrame(f); };
-        for (auto& d : def) { d.onFrame = frameCb; d.configure(link.sync, 32, link.frameBits, 3, 9); d.hits = 0; }
+        for (int k = 0; k < 4; k++) {
+            def[k].onFrame = [this, k](const uint8_t* f) { followSync(k); onFrame(f); };
+            def[k].configure(link.sync, 32, link.frameBits, 3, 9);
+            inStep[k] = 0; hitsWere[k] = 0;
+        }
         defUse = -1;
         // MDL frames carry no check of their own and a 32 bit word within three errors turns up in noise several times a second: a frame
         // counts only when the next sync word follows it where it should
@@ -354,8 +362,8 @@ struct Sd3Receiver::Impl {
         } else if (rate > 0) {
             dem.everyLink = P == kSd3Sband;
             dem.canRest = P == kSd3Cdas || P == kSd3GoesSd || (dem.everyLink && link.mod != kSd3Fsk);
-            dem.onWake = [this]() { wokeIn = pieceAt(); for (auto& d : def) d.reset(); defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; };
-            if (dem.canRest) { lastGoodIn = -1; lastGood = 0; fedIn = 0; }   // the state shown does not outlive a reset
+            dem.onWake = [this]() { wokeIn = pieceAt(); for (int k = 0; k < 4; k++) { def[k].reset(); inStep[k] = 0; hitsWere[k] = 0; } defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; };
+            if (dem.canRest) { lastGoodIn = -1; lockedIn = -1; lastGood = 0; fedIn = 0; }   // the state shown does not outlive a reset
             dem.configure(rate, link.sym, toMod(link.mod), link.rrc);
             dem.setOffset(offset);
             if (lucky7) {
@@ -425,6 +433,14 @@ struct Sd3Receiver::Impl {
     }
 
     void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = pieceAt(); }
+
+    // A frame has ended. A sync word turns up in noise now and then, kInStep of them each a frame after the other do not: the loops are on the
+    // signal then, also when its frames have no check, or fail it.
+    void followSync(int k) {
+        inStep[k] = def[k].hits == hitsWere[k] + 1 ? inStep[k] + 1 : 0;
+        hitsWere[k] = def[k].hits;
+        if (inStep[k] >= kInStep) lockedIn = pieceAt();
+    }
 
     void onFrame(const uint8_t* f) {
         // GVAR: the 64 bit search is only the fallback for a signal in which the long synchronisation code is not found
@@ -759,13 +775,16 @@ struct Sd3Receiver::Impl {
     void pieceDone() {
         if (dem.resting) return;
         if (sensor && sdDec.locked()) markGood();
-        // frames without a check are also found in noise, now and then: they do not keep the demodulator awake, the line of the signal does
+        // frames without a check are also found in noise, now and then: only those in step keep the demodulator awake
         const bool checked = !dem.everyLink || link.rsI > 0;
-        const double since = (double)(nIn - (checked ? std::max(lastGoodIn, wokeIn) : wokeIn)) / rate;
+        const double since = (double)(nIn - std::max({checked ? lastGoodIn : (int64_t)-1, dem.everyLink ? lockedIn : (int64_t)-1, wokeIn})) / rate;
+        // a slow link gives a frame in half a second: between two of them nothing is missing yet
+        const double frame = dem.everyLink ? link.frameBits * (link.conv ? 2.0 : 1.0) / (link.sym * (link.mod == kSd3Qpsk || link.mod == kSd3Oqpsk ? 2 : 1)) : 0;
+        const double late = std::max(kGiveUp / 2, 1.5 * frame), over = std::max(kGiveUp, 2.5 * frame);
         if (lastGoodIn >= 0 && nIn - lastGoodIn <= kPiece) goodOff = dem.currentCfo();
-        dem.watch = since > kGiveUp / 2;
+        dem.watch = since > late || (!dem.carrierSeen() && std::max(lastGoodIn, lockedIn) < wokeIn);   // or woken by the clock: the carrier is still to be found
         const bool ours = lastGoodIn >= 0 && std::fabs(dem.currentCfo() - goodOff) < kOurs;
-        if (since > kGiveUp && dem.gone >= 2) dem.giveUp(false);
+        if (since > over && dem.gone >= 2) dem.giveUp(false);
         else if (!dem.everyLink && since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);
     }
 
