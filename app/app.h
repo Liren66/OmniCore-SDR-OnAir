@@ -922,6 +922,9 @@ bool frequenciesInOwnWindow();       // the Frequencies window lives in an OS wi
 void frequenciesSetOwnWindow(bool out);
 bool mapInOwnWindow();               // the same for the Map: mapWindow() draws nothing then
 void mapSetOwnWindow(bool out);
+bool decoderInOwnWindow();           // the decoder's column (its status, tabs and list): the main window keeps the spectrum and waterfall then (#1052)
+void decoderSetOwnWindow(bool out);
+void decoderWindowBody();            // ui2.cpp: that column for the receiver the main window shows
 void mapPanelBody(App& a);           // map_ui.cpp: the Map's content, for a window of either kind
 void ownWindowsReset();              // View > Reset layout: every panel back into the main window, saved places forgotten
 void ownWindowFrame(App& a);         // inside the main ImGui frame: opens/closes the window and builds its interface (switches context and back)

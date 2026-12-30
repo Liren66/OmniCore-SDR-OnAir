@@ -75,46 +75,8 @@ static void stagePicture(App& a, StageKind kind, float h) {
     ImGui::EndChild();
 }
 
-// The spectrum and waterfall at full height in the middle, under the received picture when there is one; on the right one column with the mode's data, its tabs and its list (stations,
-// aircraft, messages). Both dividers can be dragged, a double click puts them back.
-static void receiverBody(App& a, float availH) {
-    const float gap = std::max(1.f, std::floor(4 * gUi));
-    const float W = ImGui::GetContentRegionAvail().x;
-    float colW = std::floor(std::min(W * 0.46f, std::max(430.f * gUi, W * 0.36f)));   // 430: the tabs of the TV and DAB modes and their tables, without cut names
-    if (a.splitRight > 0) colW = std::floor(clampPx(a.splitRight * gUi, 300 * gUi, W - gap - 420 * gUi));
-    if (inputmap::pressed(inputmap::Action::UnifiedColumn)) uniSpecFold(a, !uniSpecFolded(a));   // F6 by default
-    const float foldBtn = std::floor(kit::px(kit::tokens().controlH + 2));
-    const bool folded = uniSpecFolded(a);
-    if (folded) {   // the decoder takes the whole width; the button that brings the spectrum back is in its title bar (dataPanel)
-        colW = W;
-        a.tgMin[TgMain] = a.tgMax[TgMain] = ImVec2(0, 0);
-    } else {
-        // no background of its own: the line above and the two plots cover it
-        ImGui::BeginChild("##main2", ImVec2(W - colW - gap, availH), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        tgRect(a, TgMain);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-        if (const StageKind kind = stageKind(a); kind != StageKind::None && stage::fits(availH, gap, gUi)) {
-            gStageFrame = ImGui::GetFrameCount();
-            const float sw = ImGui::GetContentRegionAvail().x;
-            const float sh = stage::height(sw, availH, gap, kind == StageKind::Video ? a.video.aspect() : analogAspect(a), a.splitStage, gUi);
-            stagePicture(a, kind, sh);
-            splitter("##splitStage", false, gap, sw, a.splitStage, sh, stage::kMinPicture * gUi, availH - gap - stage::kMinPlots * gUi, 1, a);
-        }
-        const ImVec2 at = ImGui::GetCursorPos();
-        plotInfoLine(a, foldBtn);
-        const ImVec2 under = ImGui::GetCursorPos();
-        ImGui::SetCursorPos(ImVec2(at.x + ImGui::GetContentRegionAvail().x - foldBtn, at.y));
-        if (kit::iconButton("##specHide", Ic::Left, tr("Hide the spectrum and waterfall (F6)"), false)) uniSpecFold(a, true);
-        ImGui::SetCursorPos(under);
-        ImGui::PopStyleVar();
-        gSpectrumInShell = true;
-        spectrumWaterfall(a, specWaterfallSplit(), true);
-        gSpectrumInShell = false;
-        ImGui::EndChild();
-        ImGui::SameLine(0, 0);
-        splitter("##splitRight", true, gap, availH, a.splitRight, colW, 300 * gUi, W - gap - 420 * gUi, -1, a);
-        ImGui::SameLine(0, 0);
-    }
+// The mode's data, its tabs and its list, one under the other: the right column of the receiver, or the content of its own window (#1052)
+static void decoderSide(App& a, float colW, float availH, float gap, bool folded) {
     ImGui::BeginGroup();
     const float top = ImGui::GetCursorPosY();
     dataPanel(a, folded);
@@ -165,6 +127,71 @@ static void receiverBody(App& a, float availH) {
     a.tgMin[TgConst] = a.tgMax[TgConst] = ImVec2(0, 0);
 }
 
+static int gDecoderRx = 1;   // the receiver the main window shows
+
+}  // namespace ui2
+
+void decoderWindowBody() {
+    receiverDraw(ui2::gDecoderRx, [](App& a) {
+    const float gap = std::max(1.f, std::floor(4 * gUi));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+    ui2::decoderSide(a, ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y, gap, false);
+    ImGui::PopStyleVar();
+    a.tgMin[TgRight] = a.tgMax[TgRight] = ImVec2(0, 0);   // these places are the main window's
+    });
+}
+
+namespace ui2 {
+
+// The spectrum and waterfall at full height in the middle, under the received picture when there is one; on the right one column with the mode's data, its tabs and its list (stations,
+// aircraft, messages). Both dividers can be dragged, a double click puts them back.
+static void receiverBody(App& a, float availH) {
+    const float gap = std::max(1.f, std::floor(4 * gUi));
+    const float W = ImGui::GetContentRegionAvail().x;
+    float colW = std::floor(std::min(W * 0.46f, std::max(430.f * gUi, W * 0.36f)));   // 430: the tabs of the TV and DAB modes and their tables, without cut names
+    if (a.splitRight > 0) colW = std::floor(clampPx(a.splitRight * gUi, 300 * gUi, W - gap - 420 * gUi));
+    const bool out = decoderInOwnWindow();   // the decoder is in a window of its own: the spectrum has the whole width
+    if (!out && inputmap::pressed(inputmap::Action::UnifiedColumn)) uniSpecFold(a, !uniSpecFolded(a));   // F6 by default
+    const float foldBtn = std::floor(kit::px(kit::tokens().controlH + 2));
+    const bool folded = !out && uniSpecFolded(a);
+    if (folded) {   // the decoder takes the whole width; the button that brings the spectrum back is in its title bar (dataPanel)
+        colW = W;
+        a.tgMin[TgMain] = a.tgMax[TgMain] = ImVec2(0, 0);
+    } else {
+        // no background of its own: the line above and the two plots cover it
+        ImGui::BeginChild("##main2", ImVec2(out ? 0.f : W - colW - gap, availH), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        tgRect(a, TgMain);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        if (const StageKind kind = stageKind(a); kind != StageKind::None && stage::fits(availH, gap, gUi)) {
+            gStageFrame = ImGui::GetFrameCount();
+            const float sw = ImGui::GetContentRegionAvail().x;
+            const float sh = stage::height(sw, availH, gap, kind == StageKind::Video ? a.video.aspect() : analogAspect(a), a.splitStage, gUi);
+            stagePicture(a, kind, sh);
+            splitter("##splitStage", false, gap, sw, a.splitStage, sh, stage::kMinPicture * gUi, availH - gap - stage::kMinPlots * gUi, 1, a);
+        }
+        const ImVec2 at = ImGui::GetCursorPos();
+        plotInfoLine(a, foldBtn);
+        const ImVec2 under = ImGui::GetCursorPos();
+        ImGui::SetCursorPos(ImVec2(at.x + ImGui::GetContentRegionAvail().x - foldBtn, at.y));
+        if (out) { if (kit::iconButton("##decIn", Ic::Left, tr("Bring the decoder back into this window"), false)) decoderSetOwnWindow(false); }
+        else if (kit::iconButton("##specHide", Ic::Left, tr("Hide the spectrum and waterfall (F6)"), false)) uniSpecFold(a, true);
+        ImGui::SetCursorPos(under);
+        ImGui::PopStyleVar();
+        gSpectrumInShell = true;
+        spectrumWaterfall(a, specWaterfallSplit(), true);
+        gSpectrumInShell = false;
+        ImGui::EndChild();
+        if (out) {
+            for (int t : {TgRight, TgConst}) a.tgMin[t] = a.tgMax[t] = ImVec2(0, 0);
+        } else {
+            ImGui::SameLine(0, 0);
+            splitter("##splitRight", true, gap, availH, a.splitRight, colW, 300 * gUi, W - gap - 420 * gUi, -1, a);
+            ImGui::SameLine(0, 0);
+        }
+    }
+    if (!out) decoderSide(a, colW, availH, gap, folded);
+}
+
 static void receiveView(App& a, float bodyH, ImVec2 disp) {
     float sideW = std::floor(std::min(272.f * gUi, std::max(220.f * gUi, disp.x * 0.24f)));   // a narrow window: the settings give up width before the spectrum does
     if (a.splitSide > 0) sideW = std::floor(clampPx(a.splitSide * gUi, 170 * gUi, disp.x * 0.5f));
@@ -184,7 +211,7 @@ static void receiveView(App& a, float bodyH, ImVec2 disp) {
     anim::fadeThisWindow();
     const float gap = std::max(1.f, std::floor(4 * gUi));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
-    if (ImGui::GetContentRegionAvail().x >= 820 * gUi) receiverBody(a, ImGui::GetContentRegionAvail().y);
+    if (decoderInOwnWindow() || ImGui::GetContentRegionAvail().x >= 820 * gUi) receiverBody(a, ImGui::GetContentRegionAvail().y);
     else {   // no room for a column of its own: the spectrum above, the data and the tabs below
         dataPanel(a);
         beginPane("##main2", ImVec2(0, std::max(186.f * gUi, ImGui::GetContentRegionAvail().y)));
@@ -211,6 +238,7 @@ template <class F> static void wholeBody(const char* id, float bodyH, F&& draw) 
 }  // namespace ui2
 
 void drawShell2(App& a, ImVec2 disp) {
+    ui2::gDecoderRx = a.rxId;
     {   // keyboard: 1-9 pick a mode, space starts and stops (not while typing)
         ImGuiIO& io = ImGui::GetIO();
         if (!io.WantTextInput && !ImGui::IsAnyItemActive()) {   // the keys are Settings > Keys and mouse (ui/input_map.h): Space, 1-9 by default, with exactly their modifiers

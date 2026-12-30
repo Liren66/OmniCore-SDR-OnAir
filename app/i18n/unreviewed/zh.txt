@@ -4505,3 +4505,5 @@ Observation VGA (dB)
 Observation RF amp (leave off)
 Never connect the amplifier straight to the observation receiver: it would be destroyed. Use a directional coupler or an attenuator so that less than -20 dBm (0.01 mW) reaches it. Example: 10 W is +40 dBm and needs at least 60 dB of attenuation, and the first attenuator must stand the full power.
 About this mode
+Move the decoder into a window of its own
+Bring the decoder back into this window

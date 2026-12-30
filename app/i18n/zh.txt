@@ -17040,3 +17040,5 @@ Observation LNA (dB)	观测接收机 LNA (dB)
 Observation VGA (dB)	观测接收机 VGA (dB)
 Observation RF amp (leave off)	观测接收机射频放大器（保持关闭）
 Never connect the amplifier straight to the observation receiver: it would be destroyed. Use a directional coupler or an attenuator so that less than -20 dBm (0.01 mW) reaches it. Example: 10 W is +40 dBm and needs at least 60 dB of attenuation, and the first attenuator must stand the full power.	切勿将功放直接连接到观测接收机：接收机会被烧毁。请使用定向耦合器或衰减器，使到达接收机的功率低于 -20 dBm（0.01 mW）。例如：10 W 为 +40 dBm，至少需要 60 dB 衰减，且第一级衰减器必须能承受全部功率。
+Move the decoder into a window of its own	将解码器移到独立窗口
+Bring the decoder back into this window	将解码器移回此窗口

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The Frequencies window and the map as OS windows of their own (issue #664): each can sit on a second screen. Unlike the video pop-out (popout.cpp, a bare draw
+// The Frequencies window, the map and the decoder's column (#1052) as OS windows of their own (issue #664): each can sit on a second screen. Unlike the video pop-out (popout.cpp, a bare draw
 // list) the panel is interactive, so the window gets an ImGui context of its own that shares the main context's font atlas; the GLFW back end
 // routes this window's mouse and keys to that context, and the picture goes to the window's surface like the pop-out's. Where it was and
-// whether it is out are kept in the settings (freqWin and mapWin, see ui/window_place.h); a monitor unplugged since brings it back to the first screen.
+// whether it is out are kept in the settings (freqWin, mapWin and decoderWin, see ui/window_place.h); a monitor unplugged since brings it back to the first screen.
 #include "../app.h"
 #include "window_groups.h"
 #include "window_place.h"
+#include "../main_internal.h"
+#include "imgui_internal.h"   // the frame count and clock of a window's context follow the main one's
 
 namespace {
 
@@ -34,9 +36,10 @@ void frequenciesBody(App& a) {
     else if (a.satnogsOpen) satnogsPanelBody(a);
 }
 
-Slot gSlots[2] = {
+Slot gSlots[3] = {
     {"freqWin", "OnAir SDR - Frequencies", "##freqown", 820, 480, [](const App& a) { return windowGroupOpen(a, WinGroup::Frequencies); }, frequenciesBody},
     {"mapWin", "OnAir SDR - Map", "##mapown", 820, 600, [](const App& a) { return a.mapOpen; }, mapPanelBody},
+    {"decoderWin", "OnAir SDR - Decoder", "##decown", 720, 800, [](const App& a) { return !a.touchUi; }, [](App&) { decoderWindowBody(); }},
 };
 
 void load(Slot& s) {
@@ -134,6 +137,9 @@ void frame(Slot& s, App& a) {
     ImGui::SetCurrentContext(s.ctx);
     ImGui::GetStyle() = mainStyle;   // the main window's scale and colours, every frame
     ImGui_ImplGlfw_NewFrame();
+    // One clock and one frame count for both windows: the panels compare them with what they kept while they were drawn in the other one
+    s.ctx->FrameCount = s.ctx->FrameCountEnded = s.ctx->FrameCountRendered = main->FrameCount - 1;
+    s.ctx->Time = main->Time - ImGui::GetIO().DeltaTime;
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
@@ -145,6 +151,8 @@ void frame(Slot& s, App& a) {
     ImGui::End();
     ImGui::Render();
     s.dd = ImGui::GetDrawData();
+    if (s.dd && a.highContrast) lightenDrawData(s.dd, false, true);   // as the main window (main.cpp)
+    else if (s.dd && a.lightUi) lightenDrawData(s.dd);
     if (s.dd) s.dd->Textures = &mainPio.Textures;   // the textures are the main context's (one shared atlas)
     ImGui::SetCurrentContext(main);
 }
@@ -164,7 +172,10 @@ void frequenciesSetOwnWindow(bool out) { setOut(gSlots[0], out); }
 bool mapInOwnWindow() { return inOwn(gSlots[1]); }
 void mapSetOwnWindow(bool out) { setOut(gSlots[1], out); }
 
-bool ownWindowShown() { return shown(gSlots[0]) || shown(gSlots[1]); }
+bool decoderInOwnWindow() { return inOwn(gSlots[2]); }
+void decoderSetOwnWindow(bool out) { setOut(gSlots[2], out); }
+
+bool ownWindowShown() { return std::any_of(std::begin(gSlots), std::end(gSlots), shown); }
 
 void ownWindowsReset() {
     for (Slot& s : gSlots) { load(s); s.place = winplace::reset(s.place); closeWindow(s); save(s); }

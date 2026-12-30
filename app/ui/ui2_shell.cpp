@@ -237,6 +237,10 @@ void dataPanel(App& a, bool specShow) {
         if (kit::iconButton("##specShow", Ic::Right, tr("Show the spectrum and waterfall (F6)"), false)) uniSpecFold(a, false);
         ImGui::SameLine(0, 0);
     }
+    if (!gNoOsWindows && !decoderInOwnWindow()) {
+        if (kit::iconButton("##decOut", Ic::Popout, tr("Move the decoder into a window of its own"), false)) decoderSetOwnWindow(true);
+        ImGui::SameLine(0, 0);
+    }
     kit::panelHeader(l1.empty() ? cur->name : l1.c_str(), &open, l2.c_str());
     ImGui::PopStyleVar();
     if (!open) return;
