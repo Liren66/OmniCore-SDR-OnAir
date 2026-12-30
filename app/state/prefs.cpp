@@ -225,6 +225,7 @@ const std::vector<PrefKey>& keyTable() {
         shared(text("filePath", AT(a.file.path), true)),
         shared(dbl("fileCentreHz", AT(a.file.centreHz), 0)),
         shared(flagFn("spurNotch", [](const App& a) { return a.engine.spurNotch(); }, [](App& a, bool v) { a.engine.setSpurNotch(v); })),
+        shared(flagFn("onlyTuned", [](const App& a) { return a.engine.onlyTuned(); }, [](App& a, bool v) { a.engine.setOnlyTuned(v); })),
         shared(flagFn("fileDcNotch", [](const App& a) { return a.engine.dcNotch(); }, [](App& a, bool v) { a.engine.setDcNotch(v); })),
         shared(chars("outPath", AT(a.filePath[0]), sizeof(App::filePath), true)),
         shared(chars("udpHost", AT(a.udpHost[0]), sizeof(App::udpHost), true)),

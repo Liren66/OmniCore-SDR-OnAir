@@ -17131,3 +17131,7 @@ car park full	停车场已满
 SSB transceiver (audio)	SSB 收发信机（音频）
 Other, audio	其他，音频
 Other, IQ samples	其他，IQ 采样
+Tuned channel only	仅调谐频道
+Tuned channel only###onlybtn	仅调谐频道###onlybtn
+Decodes only the channel at the dial and ignores every other signal the radio picks up. Whole span rests while this is on.	只解码当前调谐频率上的频道，忽略电台收到的其他所有信号。开启时“全带宽”功能暂停。
+Only the channel at the dial is decoded. Click to turn this off.	目前只解码调谐频率上的频道。点击可关闭。

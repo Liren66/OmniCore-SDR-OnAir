@@ -4597,3 +4597,7 @@ car park full
 SSB transceiver (audio)
 Other, audio
 Other, IQ samples
+Tuned channel only
+Tuned channel only###onlybtn
+Decodes only the channel at the dial and ignores every other signal the radio picks up. Whole span rests while this is on.
+Only the channel at the dial is decoded. Click to turn this off.

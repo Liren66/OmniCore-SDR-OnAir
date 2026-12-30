@@ -237,7 +237,7 @@ void tick(App& a) {
     loadState();
     if (live(a)) feedRange(a.rx.hfdl);
     if (!a.engine.running()) { S.pushedChans[0] = '\x01'; S.pushedChans[1] = 0; return; }
-    a.engine.hfdl().setWholeSpan(a.family == 35 && a.wideDecode);   // the Whole span switch (top right of the spectrum)
+    a.engine.hfdl().setWholeSpan(a.family == 35 && a.wideDecode && !onlyTunedHere(a));   // the Whole span switch (top right of the spectrum)
     hopTick(a);
     hfdlst::tick(a, S.hopMode != 0 && live(a));   // the opt-in live station list, when the band choice uses it
     if (std::strcmp(S.pushedChans, S.chans) != 0) {
