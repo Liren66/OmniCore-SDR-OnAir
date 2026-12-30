@@ -1,12 +1,24 @@
 // DVB-S/S2 receiver: spectrum analysis, see dvbs_spec.h.
 #include "dvbs_spec.h"
 #include "dect2/dsp/dsp_compat.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
 namespace dect2 {
 namespace dvbs {
+
+namespace {
+DECT2_SIMD_BODY void windowSplitBody(const float* x, const float* w, float* re, float* im, int n) {
+    for (int j = 0; j < n; j++) { re[j] = x[2 * j] * w[j]; im[j] = x[2 * j + 1] * w[j]; }
+}
+DECT2_AVX2_DISPATCH(void, windowSplit, (const float* x, const float* w, float* re, float* im, int n), (x, w, re, im, n))
+DECT2_SIMD_BODY void addPowerBody(const float* re, const float* im, double* acc, double scale, int n) {
+    for (int j = 0; j < n; j++) acc[j] += ((double)re[j] * re[j] + (double)im[j] * im[j]) * scale;
+}
+DECT2_AVX2_DISPATCH(void, addPower, (const float* re, const float* im, double* acc, double scale, int n), (re, im, acc, scale, n))
+} // namespace
 
 void SpectrumEstimator::configure(double fs, int fftSize) {
     fs_ = fs;
@@ -17,6 +29,7 @@ void SpectrumEstimator::configure(double fs, int fftSize) {
     win_.resize(n_);
     hannWindowNorm(win_.data(), n_);
     re_.resize(n_); im_.resize(n_);
+    refSegs_ = 0;
     reset();
 }
 
@@ -32,15 +45,15 @@ void SpectrumEstimator::push(const cf32* x, size_t n) {
     while (i < n) {
         if (skip_) { const size_t k = std::min(skip_, n - i); skip_ -= k; i += k; continue; }
         const size_t k = std::min<size_t>((size_t)n_ - part_.size(), n - i);
-        part_.insert(part_.end(), x + i, x + i + k);
+        const cf32* seg = x + i;                      // a segment that lies in the input whole is taken from there
+        if (k < (size_t)n_) { part_.insert(part_.end(), x + i, x + i + k); seg = part_.data(); }
         i += k;
-        if ((int)part_.size() == n_) {
-            for (int j = 0; j < n_; j++) { re_[j] = part_[j].real() * win_[j]; im_[j] = part_[j].imag() * win_[j]; }
+        if (k == (size_t)n_ || (int)part_.size() == n_) {
+            windowSplit(reinterpret_cast<const float*>(seg), win_.data(), re_.data(), im_.data(), n_);
             fftSplit(re_.data(), im_.data(), log2n_, false);
-            for (int j = 0; j < n_; j++) {
-                const int sh = (j + n_ / 2) % n_;     // fft shift: bin sh of the output holds frequency (sh - N/2)
-                acc_[sh] += ((double)re_[j] * re_[j] + (double)im_[j] * im_[j]) / n_;
-            }
+            const int h = n_ / 2;                     // fft shift: bin k of the sum holds frequency (k - N/2)
+            addPower(re_.data(), im_.data(), acc_.data() + h, 1.0 / n_, h);
+            addPower(re_.data() + h, im_.data() + h, acc_.data(), 1.0 / n_, h);
             segs_++;
             part_.clear();
             if (stride_ > (size_t)n_) skip_ = stride_ - (size_t)n_;
@@ -54,8 +67,75 @@ std::vector<double> SpectrumEstimator::averaged() const {
     return p;
 }
 
-SpectrumResult SpectrumEstimator::analyse() const { return analysePsd(averaged(), fs_, std::max(1, segs_), pickHz_, pick_); }
+SpectrumResult SpectrumEstimator::analyse(std::vector<SpectrumResult>* all) const { return analysePsd(averaged(), fs_, std::max(1, segs_), choice_, all); }
 std::vector<SpectrumResult> SpectrumEstimator::analyseAll(int maxCarriers) const { return analyseAllPsd(averaged(), fs_, std::max(1, segs_), maxCarriers); }
+
+void SpectrumEstimator::setReference(std::vector<double> psd, int segments) {
+    ref_ = std::move(psd);
+    refSegs_ = (int)ref_.size() == n_ ? segments : 0;
+    start_ = ref_; startSegs_ = refSegs_;
+}
+
+namespace {
+double medianOf(std::vector<double> v) {
+    std::nth_element(v.begin(), v.begin() + (std::ptrdiff_t)(v.size() / 2), v.end());
+    return v[v.size() / 2];
+}
+}
+
+// 1 where nothing changed, whatever the gain does
+std::vector<double> SpectrumEstimator::overReference() const {
+    std::vector<double> p = averaged();
+    for (int k = 0; k < n_; k++) p[(size_t)k] /= std::max(1e-30, ref_[(size_t)k]);
+    const double m = 1.0 / std::max(1e-30, medianOf(p));
+    for (double& v : p) v *= m;
+    return p;
+}
+
+SpectrumResult SpectrumEstimator::analyseChange() const {
+    const int s = std::max(1, segs_);
+    const SpectrumResult r = analysePsd(overReference(), fs_, std::max(1, (int)((double)s * refSegs_ / (s + refSegs_))), choice_);   // both spectra are noisy
+    if (!r.valid || !choice_.on || choice_.at(r.centerHz, r.rateHz, fs_)) return r;
+    // A carrier beside the chosen place has to be the only one, and the change shows only what is new
+    const SpectrumResult whole = analyse();
+    return whole.valid && std::fabs(whole.centerHz - r.centerHz) < 0.25 * r.rateHz ? r : SpectrumResult();
+}
+
+std::pair<int, int> SpectrumEstimator::bins(double loHz, double hiHz) const {
+    return {std::max(0, (int)(loHz / fs_ * n_ + n_ / 2)), std::min(n_ - 1, (int)(hiHz / fs_ * n_ + n_ / 2))};
+}
+
+namespace {
+constexpr double kRiseDb = 0.7;
+}
+
+// Medians: a steady carrier that comes up is no rise, nor is a neighbour. Outside the band stands for the gain of the radio; a carrier that fills the
+// input leaves nothing there, and its level counts as it is.
+double SpectrumEstimator::bandChange(double loHz, double hiHz) const {
+    const auto [a, b] = bins(loHz, hiHz);
+    std::vector<double> in, out;
+    for (int k = 0; k < n_; k++) (k >= a && k <= b ? in : out).push_back(acc_[(size_t)k] / segs_ / std::max(1e-30, start_[(size_t)k]));
+    if (in.empty()) return 1;
+    return medianOf(std::move(in)) / (out.size() * 20 < (size_t)n_ ? 1.0 : std::max(1e-30, medianOf(std::move(out))));
+}
+
+bool SpectrumEstimator::risen(double loHz, double hiHz) const {
+    if (startSegs_ <= 0 || segs_ <= 0) return false;
+    const auto [a, b] = bins(loHz, hiHz);
+    const double sd = 1.25 * std::sqrt((1.0 / segs_ + 1.0 / startSegs_) / std::max(1, b - a + 1));     // of a median over the band
+    return bandChange(loHz, hiHz) > std::max(std::pow(10.0, kRiseDb / 10), 1 + 5 * sd);
+}
+
+void SpectrumEstimator::updateReference(double loHz, double hiHz) {
+    const std::vector<double> d = overReference();
+    const auto [a, b] = bins(loHz, hiHz);
+    double m = 0;
+    for (int k = a; k <= b; k++) m += d[(size_t)k];
+    if (b > a && m / (b - a + 1) < 0.94) { setReference(averaged(), segs_); return; }
+    const double w = (double)segs_ / (segs_ + refSegs_);
+    for (int k = 0; k < n_; k++) ref_[(size_t)k] *= 1 - w + w * d[(size_t)k];
+    refSegs_ = std::min(refSegs_ + segs_, 480);
+}
 
 void SpectrumEstimator::display(std::vector<float>& db, int points) const {
     const std::vector<double> p = averaged();
@@ -80,15 +160,37 @@ std::vector<double> boxcar(const std::vector<double>& x, int w) {
     for (int i = 0; i < n; i++) { const int a = std::max(0, i - w), b = std::min(n - 1, i + w); y[i] = (cs[b + 1] - cs[a]) / (b - a + 1); }
     return y;
 }
+DECT2_SIMD_BODY void medianRowBody(const double* x, double* y, int n) {
+    const auto lo = [](double a, double b) { return a < b ? a : b; };
+    const auto hi = [](double a, double b) { return a < b ? b : a; };
+    for (int i = 2; i < n - 2; i++) {
+        const double f = hi(lo(x[i - 2], x[i - 1]), lo(x[i + 1], x[i + 2])), g = lo(hi(x[i - 2], x[i - 1]), hi(x[i + 1], x[i + 2]));
+        y[i] = hi(lo(f, g), lo(hi(f, g), x[i]));
+    }
+}
+DECT2_AVX2_DISPATCH(void, medianRow, (const double* x, double* y, int n), (x, y, n))
 std::vector<double> median5(const std::vector<double>& x) {
     const int n = (int)x.size();
     std::vector<double> y(x);
-    for (int i = 2; i < n - 2; i++) { double v[5] = {x[i - 2], x[i - 1], x[i], x[i + 1], x[i + 2]}; std::sort(v, v + 5); y[i] = v[2]; }
+    medianRow(x.data(), y.data(), n);
     return y;
 }
+// the largest of a[k] = hi[k] - lo[k], k < n
+DECT2_SIMD_BODY double topDifferenceBody(const double* hi, const double* lo, int n) {
+    double m[8];
+    for (double& v : m) v = -1e300;
+    int k = 0;
+    for (; k + 8 <= n; k += 8) for (int j = 0; j < 8; j++) { const double d = hi[k + j] - lo[k + j]; m[j] = d > m[j] ? d : m[j]; }
+    for (; k < n; k++) m[0] = std::max(m[0], hi[k] - lo[k]);
+    return *std::max_element(m, m + 8);
+}
+DECT2_AVX2_DISPATCH(double, topDifference, (const double* hi, const double* lo, int n), (hi, lo, n))
 }
 
 namespace {
+// Weakest carrier the search takes, plateau over noise floor less one: -12 dB. The weakest DVB-S2X frame needs an Es/N0 of -9.9 dB (EN 302 307-2 table
+// 20b). The floor is known to a few percent only, and over a large part of the band that alone is many standard deviations: noise passed for a carrier.
+constexpr double kLeastExcess = 0.06;
 // `region` (when given) receives the bins around the strongest peak, so that a caller can blank out a candidate that could not be measured (a carrier
 // cut by the edge of the band)
 SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segments, std::pair<int, int>* region = nullptr) {
@@ -105,7 +207,7 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
     const std::vector<double> wide = boxcar(p, std::max(8, n / 128));
     // noise floor: a low percentile of the spectrum (corrected for the bias of a percentile of a noisy average)
     std::vector<double> s(sm);
-    std::sort(s.begin(), s.end());
+    std::nth_element(s.begin(), s.begin() + (std::ptrdiff_t)(n * 0.15), s.end());
     double floorLin = s[(size_t)(n * 0.15)] / (1.0 - 1.04 / std::sqrt(4.0 * std::max(1, segments)));
     // the carrier: the strongest region of the wide average
     int kpk = n / 2;
@@ -129,13 +231,18 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
         double bestZ = 0; int bw = 0, bk = 0;
         for (double w = 24; w < 0.92 * n; w *= 1.02) {
             const int wi = (int)w;
-            const int stp = std::max(1, wi / 48);
-            for (int k0 = wi / 2 + 2; k0 + wi / 2 + 2 < n; k0 += stp) {
-                const double mean = (cs[k0 + wi / 2] - cs[k0 - wi / 2]) / wi;
-                if (mean <= floorLin) continue;
-                const double z = (mean - floorLin) / floorLin * std::sqrt(std::max(1, segments) * wi / 2.0);
-                if (z > bestZ) { bestZ = z; bw = wi; bk = k0; }
-            }
+            const int stp = std::max(1, wi / 48), h = wi / 2, first = h + 2;
+            if (first + h + 2 >= n) continue;
+            const int count = (n - first - h - 3) / stp + 1;       // positions first, first + stp ...
+            double top = -1e300;
+            if (stp == 1) top = topDifference(&cs[(size_t)(first + h)], &cs[(size_t)(first - h)], count);
+            else for (int q = 0, k0 = first; q < count; q++, k0 += stp) top = std::max(top, cs[(size_t)(k0 + h)] - cs[(size_t)(k0 - h)]);
+            const double mean = top / wi;
+            if (mean <= floorLin * (1 + kLeastExcess)) continue;
+            const double z = (mean - floorLin) / floorLin * std::sqrt(std::max(1, segments) * wi / 2.0);
+            if (z <= bestZ) continue;
+            bestZ = z; bw = wi;
+            for (bk = first; cs[(size_t)(bk + h)] - cs[(size_t)(bk - h)] != top;) bk += stp;
         }
         r.zscore = (float)bestZ;
         if (bestZ < 8.0 || bw < 24) return r;
@@ -186,6 +293,7 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
     r.edgeHiHz = (hi - n / 2) * binHz;
     r.rateHz = r.edgeHiHz - r.edgeLoHz;
     r.centerHz = 0.5 * (r.edgeHiHz + r.edgeLoHz);
+    r.levelDb = (float)(10 * std::log10(std::max(1e-30, lp - floorLin)));
     {   // least squares fit of a raised cosine spectrum to all bins around the carrier: centre, rate, level, floor (and the roll-off when the signal is strong)
         double th[5] = {r.centerHz / binHzOf(fs, n), r.rateHz / binHzOf(fs, n), lp, floorLin, 0.35};   // centre and rate in bins
         const bool fitAlpha = lp > 15.0 * floorLin;
@@ -203,6 +311,9 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
         std::vector<double> wgt(n, 0.0);
         for (int k = a; k <= b; k++) { const double mv = model(th, k); wgt[k] = 1.0 / (mv * mv); }
         auto cost = [&](const double* t) { double c = 0; for (int k = a; k <= b; k++) { const double d = p[k] - model(t, k); c += wgt[k] * d * d; } return c; };
+        std::vector<double> base((size_t)(b - a + 1));       // the model at th
+        const auto rebase = [&] { for (int k = a; k <= b; k++) base[(size_t)(k - a)] = model(th, k); };
+        rebase();
         double lambda = 1e-2, cur = cost(th);
         const double c0 = cur;
         for (int it = 0; it < 25; it++) {
@@ -212,10 +323,10 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
             std::vector<std::vector<double>> jac(np, std::vector<double>(b - a + 1));
             for (int q = 0; q < np; q++) {
                 double t2[5]; memcpy(t2, th, sizeof t2); t2[q] += step[q];
-                for (int k = a; k <= b; k++) jac[q][k - a] = (model(t2, k) - model(th, k)) / step[q];
+                for (int k = a; k <= b; k++) jac[q][k - a] = (model(t2, k) - base[(size_t)(k - a)]) / step[q];
             }
             for (int k = a; k <= b; k++) {
-                const double res = p[k] - model(th, k), w = wgt[k];
+                const double res = p[k] - base[(size_t)(k - a)], w = wgt[k];
                 for (int i = 0; i < np; i++) { g[i] += w * jac[i][k - a] * res; for (int j = 0; j < np; j++) A[i][j] += w * jac[i][k - a] * jac[j][k - a]; }
             }
             // solve (A + lambda diag(A)) d = g by Gaussian elimination
@@ -236,7 +347,7 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
             for (int i = 0; i < np; i++) t2[i] += d[i];
             if (t2[1] <= 4 || t2[2] <= 0 || t2[3] <= 0) { lambda *= 10; continue; }
             const double c2 = cost(t2);
-            if (c2 < cur) { memcpy(th, t2, sizeof th); cur = c2; lambda = std::max(1e-6, lambda * 0.3); if (std::fabs(d[1]) < 1e-3 * th[1] * 0.01 && std::fabs(d[0]) < 0.01) break; }
+            if (c2 < cur) { memcpy(th, t2, sizeof th); rebase(); cur = c2; lambda = std::max(1e-6, lambda * 0.3); if (std::fabs(d[1]) < 1e-3 * th[1] * 0.01 && std::fabs(d[0]) < 0.01) break; }
             else lambda *= 8;
         }
         if (cur < c0 * 1.0001 && th[1] > 8) {
@@ -286,31 +397,69 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
 }
 } // namespace
 
+// Whether r is the skirt of a stronger carrier found before it (one that an echo or an overdriven radio ripples is measured too narrow, and what is left
+// of it beside the blanked part looks like a carrier of its own): much narrower, and the spectrum does not dip on the way to it. Between two carriers it does:
+// a short dip well under r's level, or, for a weak carrier whose level is mostly noise, a stretch half as wide as r that is nearer the noise floor than r.
+static bool isSkirt(const SpectrumResult& r, const std::vector<SpectrumResult>& found, const std::vector<double>& smooth, const std::vector<double>& sums, double floorLin, double fs) {
+    const int n = (int)smooth.size();
+    const auto bin = [&](double hz) { return std::max(0, std::min(n - 1, (int)std::lround(hz / fs * n + n / 2.0))); };
+    const auto mean = [&](int a, int count) { return (sums[(size_t)(a + count)] - sums[(size_t)a]) / count; };
+    const int stretch = std::max(12, std::min(n / 2, (int)(0.5 * r.rateHz / fs * n)));
+    const double own = mean(std::max(0, std::min(n - stretch, bin(r.centerHz) - stretch / 2)), stretch), halfway = 0.5 * (own + floorLin);
+    for (const SpectrumResult& s : found) {
+        if (s.levelDb < r.levelDb || r.rateHz > 0.5 * s.rateHz) continue;
+        const int from = bin(r.centerHz), to = bin(r.centerHz < s.centerHz ? s.edgeLoHz : s.edgeHiHz), step = from < to ? 1 : -1;
+        const double least = 0.7 * smooth[(size_t)from];
+        bool dips = false;
+        for (int k = from; k != to && !dips; k += step) dips = smooth[(size_t)k] < least;
+        for (int k = std::min(from, to); k + stretch <= std::max(from, to) && !dips; k++) dips = mean(k, stretch) < halfway;
+        if (!dips) return true;
+    }
+    return false;
+}
+
 // A transponder carries several carriers side by side: the one wanted is the one the user tuned to, the one nearest the centre among those that are not
 // much weaker than the strongest. The strongest is found first, blanked out, and the search repeated.
-static std::vector<SpectrumResult> collectCarriers(const std::vector<double>& psd, double fs, int segments, int maxCarriers) {
+// first, early (when given): the result for the untouched spectrum, and how many of the carriers the first four rounds gave.
+constexpr int kFewRounds = 4;
+static std::vector<SpectrumResult> collectCarriers(const std::vector<double>& psd, double fs, int segments, int maxCarriers, SpectrumResult* first = nullptr, size_t* early = nullptr) {
     std::vector<double> p(psd);
     std::vector<SpectrumResult> found;
     const int n = (int)p.size();
+    std::vector<double> smooth, sums;          // of the untouched spectrum, for isSkirt(): made when there is a second carrier, which noise has not
+    double floorLin = 0;
+    const auto skirt = [&](const SpectrumResult& r) {
+        if (smooth.empty()) {
+            smooth = boxcar(psd, std::max(2, n / 512));
+            sums.assign((size_t)n + 1, 0.0);
+            for (int k = 0; k < n; k++) sums[(size_t)k + 1] = sums[(size_t)k] + psd[(size_t)k];
+            std::vector<double> sorted(smooth);
+            std::nth_element(sorted.begin(), sorted.begin() + n / 8, sorted.end());
+            floorLin = sorted[(size_t)(n / 8)];
+        }
+        return isSkirt(r, found, smooth, sums, floorLin, fs);
+    };
     for (int it = 0; it < maxCarriers; it++) {
         std::pair<int, int> reg{0, -1};
         const SpectrumResult r = analyseOne(p, fs, segments, &reg);
+        if (it == 0 && first) *first = r;
         if (!r.valid) {
             // a candidate that cannot be measured (cut by the edge of the band, say): blank it out and look at the next one
             if (reg.second < reg.first || r.zscore < 8.f || it == maxCarriers - 1) break;
             std::vector<double> s(p);
-            std::sort(s.begin(), s.end());
+            std::nth_element(s.begin(), s.begin() + (std::ptrdiff_t)(n * 0.15), s.end());
             const double fl = s[(size_t)(n * 0.15)];
             const int m = std::max(8, (reg.second - reg.first) / 3);
             for (int k = std::max(0, reg.first - m); k <= std::min(n - 1, reg.second + m); k++) p[(size_t)k] = fl;
             continue;
         }
         if (r.zscore < 8.f) break;
-        found.push_back(r);
+        if (found.empty() || !skirt(r)) found.push_back(r);
+        if (early && it < kFewRounds) *early = found.size();
         const double bin = fs / n, w = r.edgeHiHz - r.edgeLoHz;
         const int a = std::max(0, (int)std::floor((r.edgeLoHz - 0.35 * w) / bin + n / 2.0)), b = std::min(n - 1, (int)std::ceil((r.edgeHiHz + 0.35 * w) / bin + n / 2.0));
-        const double floorLin = std::pow(10.0, r.floorDb / 10.0);
-        for (int k = a; k <= b; k++) p[(size_t)k] = floorLin;
+        const double blank = std::pow(10.0, r.floorDb / 10.0);
+        for (int k = a; k <= b; k++) p[(size_t)k] = blank;
     }
     return found;
 }
@@ -321,20 +470,62 @@ std::vector<SpectrumResult> analyseAllPsd(const std::vector<double>& psd, double
     return v;
 }
 
-SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments, double pickHz, bool pick) {
-    std::vector<SpectrumResult> found = collectCarriers(psd, fs, segments, 4);
-    if (pick) found = collectCarriers(psd, fs, segments, 16);
-    if (pick && !found.empty()) {
-        const SpectrumResult* b = &found[0];
-        for (const auto& r : found) if (std::fabs(r.centerHz - pickHz) < std::fabs(b->centerHz - pickHz)) b = &r;
-        return *b;
+bool CarrierChoice::at(double hz, double rateHz, double fs) const {
+    // The edges are measured to a bin or two of the wide spectrum, and an offset typed by hand may be a little beside the carrier. Not more: the next
+    // carrier may begin a tenth of a symbol rate further on.
+    return std::fabs(hz - centerHz) <= 0.5 * rateHz + std::min(0.1 * rateHz, 0.005 * fs) + fs / 2048;
+}
+
+bool CarrierChoice::isOther(const Seen& c) const {
+    return std::any_of(others.begin(), others.end(), [&](const Seen& o) {
+        return std::fabs(o.centerHz - c.centerHz) < 0.25 * std::min(o.rateHz, c.rateHz) && std::fabs(std::log(o.rateHz / c.rateHz)) < 0.35;
+    });
+}
+
+bool CarrierChoice::likeRate(double hz) const { return rateHz <= 0 || std::fabs(std::log(hz / rateHz)) < 0.35; }
+
+int CarrierChoice::find(const std::vector<Seen>& list, double fs) const {
+    int best = -1;
+    for (size_t i = 0; i < list.size(); i++) {
+        const Seen& c = list[i];
+        if (!at(c.centerHz, c.rateHz, fs) || (best >= 0 && std::fabs(c.centerHz - centerHz) >= std::fabs(list[(size_t)best].centerHz - centerHz))) continue;
+        if (!isOther(c)) best = (int)i;
     }
-    if (found.empty()) return analyseOne(psd, fs, segments);
+    return best;
+}
+
+int CarrierChoice::findMoved(const std::vector<Seen>& list, double fs) const {
+    const int k = find(list, fs);
+    if (k >= 0 || list.size() != 1) return k;
+    const Seen& c = list[0];
+    const double off = std::fabs(c.centerHz - centerHz);
+    if (off - 0.5 * c.rateHz > 0.02 * fs || isOther(c) || !likeRate(c.rateHz)) return -1;
+    // Its rate is not known: a neighbour in a row of carriers is 1.4 symbol rates away or more
+    return rateHz > 0 || off <= 1.35 * c.rateHz ? 0 : -1;
+}
+
+SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments, const CarrierChoice& choice, std::vector<SpectrumResult>* all) {
+    SpectrumResult first;
+    size_t early = 0;
+    std::vector<SpectrumResult> found = collectCarriers(psd, fs, segments, choice.on || all ? 16 : kFewRounds, &first, &early);
+    if (all) {
+        *all = found;
+        std::sort(all->begin(), all->end(), [](const SpectrumResult& a, const SpectrumResult& b) { return a.centerHz < b.centerHz; });
+    }
+    if (choice.on && !found.empty()) {
+        // The chosen one may be too weak in this look, or not on the air yet. Another one is no replacement for it.
+        std::vector<CarrierChoice::Seen> list;
+        for (const auto& r : found) list.push_back({r.centerHz, r.rateHz});
+        const int k = choice.findMoved(list, fs);
+        return k >= 0 ? found[(size_t)k] : SpectrumResult();
+    }
+    found.resize(early);          // nothing chosen: one of the strongest
+    if (found.empty()) return first;
     double top = -1e30;
-    for (const auto& r : found) top = std::max(top, (double)r.plateauDb);
+    for (const auto& r : found) top = std::max(top, (double)r.levelDb);
     const SpectrumResult* best = &found[0];
     for (const auto& r : found)
-        if (r.plateauDb >= top - 12.0 && std::fabs(r.centerHz) < std::fabs(best->centerHz)) best = &r;
+        if (r.levelDb >= top - 12.0 && std::fabs(r.centerHz) < std::fabs(best->centerHz)) best = &r;
     return *best;
 }
 
