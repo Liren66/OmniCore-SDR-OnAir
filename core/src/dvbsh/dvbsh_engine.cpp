@@ -28,6 +28,7 @@ constexpr double kLookSeconds = 0.096;      // from one look for a signal to the
 constexpr double kOfdmPatience = 0.3;       // without OFDM symbols, after the window a look answered in, the receiver rests
 constexpr double kTpsPatience = 1360.0 * 10240;   // samples with symbols and without a complete TPS super-frame: 20 TPS frames of the longest symbols
 constexpr double kRetryFirst = 0.1, kRetryMost = 1.0;   // seconds until what answered a look and gave its receiver nothing is tried again: twice as long each time
+constexpr double kHoldAlone = 2.0;          // seconds without pilots that TDM slots are held whatever else is on the air, and shown as locked
 constexpr size_t kPiece = 16384;            // the receivers get the samples in pieces of this size, whatever the size of the blocks fed
 constexpr size_t kTake = 65536;             // a block fed is taken over in parts, so that what is kept stays bounded
 }
@@ -62,12 +63,11 @@ struct DvbshEngineReceiver::Impl {
     std::vector<cf32> raw;                  // the samples from rawBase on
     int64_t rawBase = 0, arrived = 0, pos = 0;   // pos: up to where a receiver has read, or the end of the last look
     int64_t oldest = 0;                     // the first sample a look may use
-    int64_t listenBack = 0;                 // while a receiver listens only a window of its channel width is kept
+    int64_t listenBack = 0;                 // what is kept while a receiver listens: for OFDM a window of its channel width, for TDM the longest (hold)
     bool resting = true;
     int64_t lookAt = 0;                     // where the window of the next look ends
     int64_t awakeTo = 0, lastSign = 0, lastLock = 0;   // the end of the window that answered; the last sample with symbols, with a lock
     int64_t secsFrom = 0;                   // the signal time of the packets is counted from here
-    int row = -1;                           // of the TDM symbol rates: the one found
     Found current, failed;                  // what is listened to; what was last given up without a lock
     int64_t retryAt = 0; double retryWait = 0;   // a signal of another scrambling code, or one too weak, answers every look: `failed` is let be until here
     dvbsh::SignalLook looker;
@@ -136,7 +136,7 @@ struct DvbshEngineReceiver::Impl {
             }
             if (waveform != 1) { const dvbsh::SlotFind s = looker.slots(d.periods); if (s.row >= 0) all.push_back({(int)w, s.row, s.metric}); }
         }
-        if (all.empty()) retryWait = 0;
+        if (all.empty()) { retryWait = 0; retryAt = std::min(retryAt, end); }   // it is gone: what comes next is another signal
         Found best;
         for (const Found& f : all) if (f == failed && end < retryAt) continue; else if (best.width < 0 || best == failed || (f.metric > best.metric && !(f == failed))) best = f;
         return best;
@@ -146,14 +146,27 @@ struct DvbshEngineReceiver::Impl {
         if (arrived < lookAt) { if (!last || arrived <= pos) return false; lookAt = arrived; }
         const int64_t end = lookAt; const Found f = look(end);
         if (f.width < 0) { pos = end; lookAt = end + std::max<int64_t>(1, (int64_t)(kLookSeconds * inRate)); return true; }
-        const Width& d = widths[(size_t)f.width];
-        current = f; bw = d.mhz; useTdm = f.row >= 0; row = f.row;
-        // a signal that began after the look before: not all of that window, or too little of it for an answer
-        pos = std::max(oldest, std::min(pos, end) - (int64_t)d.window); listenBack = (int64_t)d.window;
-        resting = false; awakeTo = lastSign = lastLock = end;
-        if (useTdm) { tdm.configure(inRate, bw); tdm.listen(row, (double)(end - pos) / inRate); }
-        else { rs = ExactResampler(); rs.configure(inRate, d.fs); rx.configure(d.fs); rx.setLowPriority(lp); }
+        start(f, end);
         return true;
+    }
+    // f answered in the window that ends at `end`: its receiver listens from there
+    void start(const Found& f, int64_t end) {
+        const Width& d = widths[(size_t)f.width];
+        current = f; bw = d.mhz; useTdm = f.row >= 0;
+        // a signal that began after the look before: not all of that window, or too little of it for an answer
+        pos = std::max(oldest, std::min(pos, end) - (int64_t)d.window); listenBack = (int64_t)(useTdm ? longest : d.window);
+        resting = false; awakeTo = lastSign = lastLock = end;
+        if (useTdm) { tdm.configure(inRate, bw); tdm.listen(f.row, (double)(end - pos) / inRate); }
+        else { rs = ExactResampler(); rs.configure(inRate, d.fs); rx.configure(d.fs); rx.setLowPriority(lp); }
+    }
+    // The TDM receiver holds its slots through a blockage, for up to ten seconds with a long interleaver, and looks for them where they were.
+    // Another signal may come meanwhile. So there are looks here, too, once a whole window had no pilots of the old one: slots of the same
+    // symbol rate are then in another place and followed at once; anything else (perhaps a neighbour) only after kHoldAlone.
+    void hold(double seconds) {
+        if (seconds * inRate < (double)longest || pos < lookAt) return;
+        lookAt = pos + std::max<int64_t>(1, (int64_t)(kLookSeconds * inRate));
+        const Found f = look(pos);
+        if (f.width >= 0 && (f == current || seconds > kHoldAlone)) start(f, pos);
     }
     void giveUp() {
         const bool nothing = lastSign <= awakeTo && lastLock <= awakeTo;
@@ -170,7 +183,8 @@ struct DvbshEngineReceiver::Impl {
             if (s.level >= 1) lastSign = pos;
             if (s.level >= 2) lastLock = pos;
             show(s);
-            if (s.level == 0 && s.rateCandidate != row) giveUp();   // no slots at this symbol rate, or they are gone
+            if (s.level == 0 && s.rateMoves > 0) giveUp();   // no slots at this symbol rate, or they are gone
+            else if (s.heldSeconds > 0) hold(s.heldSeconds);
             return;
         }
         res.clear();
@@ -252,9 +266,10 @@ void DvbshEngineReceiver::flush() {
 void DvbshEngineReceiver::Impl::show(const dvbsh::TdmStatus& s) {
     DvbshTelemetry& t = tel;
     t.tdm = true;
-    t.state = s.level == 0 ? 1 : s.level == 1 ? 2 : s.level + 1 > 4 ? 4 : s.level + 1;   // 2 slots found, 3 frames / signalling, 4 transport stream
+    const bool gone = s.heldSeconds > kHoldAlone;
+    t.state = s.level == 0 || gone ? 1 : s.level == 1 ? 2 : s.level + 1 > 4 ? 4 : s.level + 1;   // 2 slots found, 3 frames / signalling, 4 transport stream
     t.cfoHz = s.cfoHz; t.snrDb = (float)s.snrDb;
-    t.locked = s.level >= 3; t.dataValid = s.level >= 4;
+    t.locked = s.level >= 3 && !gone; t.dataValid = s.level >= 4 && !gone;
     t.blocksOk = (uint64_t)s.codewordsOk; t.blocksBad = (uint64_t)s.codewordsBad;
     t.packetsOk = (uint64_t)s.packetsOk; t.packetsBad = (uint64_t)s.packetsBad; t.tpsFrames = 0;
     t.bwMhz = bw;

@@ -6,8 +6,10 @@
 // received, whatever the size of the blocks. Simulated signals only.
 #include "dect2/common/stable_random.h"
 #include "dect2/dvbsh/dvbsh_engine.h"
+#include "dect2/dvbsh/dvbsh_tdm.h"
 #include "dect2/engine/mode_synth.h"
 #include "dect2/source/source.h"
+#include "dect2/tv/demo_ts.h"
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -56,6 +58,14 @@ static std::vector<cf32> scene(double fs, double lead, double seconds, double sn
     for (size_t i = (size_t)(fadeAt * fs); i < (size_t)((fadeAt + fade) * fs); i++) y[i] = cf32(0, 0);
     x.insert(x.end(), y.begin(), y.end());
     addNoise(x, (float)(0.22 * std::sqrt(std::pow(10.0, -snr / 10) * fs / 5.714e6 / 2)), seed);
+    return x;
+}
+
+// A TDM signal (QPSK 1/5, 5 MHz, 12 dB) from `skip` seconds into it on
+static std::vector<cf32> tdm(double fs, double seconds, double skip, const dvbsh::TiConfig& ti, int guard, int roll, int gold) {
+    dvbsh::TdmSignalConfig c; c.p.pat = 0; c.p.bwMhz = 5; c.p.ofdmGuard = guard; c.p.rollIdx = roll; c.p.ti = ti; c.p.goldN = gold; c.sampleRate = fs; c.level = 0.22;
+    dvbsh::TdmSignal s(c, demoTsSource(1e6)); std::vector<cf32> x((size_t)((skip + seconds) * fs)); s.generate(x.data(), x.size());
+    x.erase(x.begin(), x.begin() + (long)(skip * fs));
     return x;
 }
 
@@ -110,6 +120,31 @@ int main() {
         const Heard h = hear(scene(fs, lead, 1.6, -1.5, 0, 1, 16), fs, 65536, lead);
         std::printf("TDM, wrong carrier at first: %ld good, %ld bad, first after %.2f s\n", h.good, h.bad, h.first - lead);
         CHECK(h.good > 600 && h.bad == 0 && h.t.state == 4, "wrong carrier at first: %ld good, %ld bad, state %d", h.good, h.bad, h.t.state);
+    }
+    // while the slots are held for a long interleaver (5 s here), a signal with its slots in another place is received at once (before, only when
+    // the hold was over), and a signal that is gone is shown as locked for no longer than two seconds
+    {
+        const dvbsh::TiConfig deep{2, 0, 12, 4, 20}, brief{4, 48, 1, 0, 0}; const double end = 0.6;
+        std::vector<cf32> a = tdm(fs, end, 0, deep, 3, 1, 0), b = a; const std::vector<cf32> next = tdm(fs, 1.2, 0.1237, brief, 3, 1, 0);   // (0.4 of a slot beside the first)
+        a.insert(a.end(), next.begin(), next.end()); b.resize((size_t)(2.9 * fs), cf32(0, 0));
+        addNoise(a, 0.04f, 51); addNoise(b, 0.04f, 52);
+        const Heard h = hear(a, fs), g = hear(b, fs);
+        std::printf("TDM, another one within the hold: %ld good, first after %.2f s; gone: state %d\n", h.good, h.first - end, g.t.state);
+        CHECK(h.first >= end && h.first - end < 0.8 && h.t.state == 4, "another signal within the hold: first packet after %.2f s, state %d", h.first - end, h.t.state);
+        CHECK(g.t.state == 1 && !g.t.locked && !g.t.dataValid, "a signal gone for 2.3 s: state %d, locked %d", g.t.state, g.t.locked);
+    }
+    // an input rate at which a single TDM symbol rate is left: slots of another scrambling code do not hold the receiver on TDM for good
+    {
+        const double rate = 5.06e6, end = 0.4;
+        std::vector<cf32> x = tdm(rate, end, 0, {4, 48, 1, 0, 0}, 2, 2, 3); const std::vector<cf32> y = scene(rate, 0, 1.6, 40, 0, 0, 61);
+        x.insert(x.end(), y.begin(), y.end()); addNoise(x, 0.04f, 62);
+        DvbshEngineReceiver r; r.configure(rate); r.setBandwidth(5);
+        long good = 0; r.setPacketCallback([&](const uint8_t* p, size_t n, double) { for (size_t i = 0; i < n; i++) good += !(p[188 * i + 1] & 0x80); });
+        bool slots = false; DvbshTelemetry t;
+        for (size_t i = 0; i < x.size(); i += 16384) { r.feed(&x[i], std::min<size_t>(16384, x.size() - i)); r.telemetry(t, 0); slots |= t.tdm; }
+        std::printf("OFDM after TDM of another code, one symbol rate: %ld good, state %d\n", good, t.state);
+        CHECK(slots, "the TDM signal of another code was not looked at");
+        CHECK(good > 200 && !t.tdm && t.state == 4, "OFDM after TDM of another code: %ld good, state %d", good, t.state);
     }
     // the size of the blocks does not matter, and samples that are not numbers do no lasting harm
     {

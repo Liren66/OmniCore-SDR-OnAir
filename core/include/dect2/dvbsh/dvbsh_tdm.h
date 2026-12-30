@@ -136,6 +136,8 @@ struct TdmStatus {
     size_t tiBytes = 0;
     bool tiTooLarge = false;
     int rateCandidate = -1;     // automatic symbol rate: the row of table 5.13 in use
+    long rateMoves = 0;         // and how often it went on to the next row
+    double heldSeconds = 0;     // how long the pilot fields have been missing while the slots are held
 };
 
 class TdmReceiver {

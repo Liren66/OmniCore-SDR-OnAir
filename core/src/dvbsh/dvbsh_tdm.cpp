@@ -529,7 +529,7 @@ struct TdmReceiver::Impl {
         slotLock = false; frameLock = false; dataOn = false;
         front.timer().setLoop(0.002, 0.707);
         std::lock_guard<std::mutex> lk(stMu);
-        st.level = 0;
+        st.level = 0; st.heldSeconds = 0;
     }
     // one slot: called when the slot's two fields and the next slot's first field are in the buffer
     bool processSlot() {
@@ -646,6 +646,7 @@ struct TdmReceiver::Impl {
         {
             std::lock_guard<std::mutex> lk(stMu);
             st.slots++;
+            st.heldSeconds = badFields / secondSlots();
             st.snrDb = (float)(10 * std::log10(1.0 / std::max(1e-9, 2 * sigma2)));
             st.cfoHz = w / (2 * kPi) * front.symbolRateNow();
             st.symbolRate = front.symbolRateNow();
@@ -800,6 +801,8 @@ struct TdmReceiver::Impl {
         if (fixedRate <= 0 && !cands.empty() && !haveFrames && candSymbols > (slotLock ? 0.7 : 0.1) * nominal) {
             cand = (cand + 1) % (int)cands.size();
             setupFront();
+            std::lock_guard<std::mutex> lk(stMu);
+            st.rateMoves++;
         }
         if (haveFrames) candSymbols = 0;
     }
