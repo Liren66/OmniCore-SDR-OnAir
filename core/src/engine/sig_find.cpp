@@ -45,45 +45,41 @@ struct Span { long lo, hi; };     // bins, both ends included
 struct Fine { size_t N = 0, segs = 0; std::vector<float> p; };
 struct Grid { size_t N = 0, T = 0; std::vector<float> p; const float* row(size_t t) const { return p.data() + t * N; } };
 
+// Windowed power spectrum of one stretch, on split arrays (no copies in between). The halves of `out` come swapped: lowest frequency first.
+struct PowerFft {
+    size_t N; Window w; int lg = 0; std::vector<float> re, im;
+    explicit PowerFft(size_t n) : N(n), w(n), re(n), im(n) { while (((size_t)1 << lg) < n) lg++; }
+    void run(const cf32* x, float* __restrict out, float k, bool add) {
+        const float* __restrict v = reinterpret_cast<const float*>(x);
+        const float* __restrict h = w.w.data();
+        float* __restrict r = re.data(); float* __restrict m = im.data();
+        for (size_t i = 0; i < N; i++) { r[i] = v[2 * i] * h[i]; m[i] = v[2 * i + 1] * h[i]; }
+        fftSplit(r, m, lg, false);
+        for (int part = 0; part < 2; part++) {
+            const float *a = r + (part ? 0 : N / 2), *b = m + (part ? 0 : N / 2);
+            float* __restrict o = out + (part ? N / 2 : 0);
+            if (add) for (size_t i = 0; i < N / 2; i++) o[i] += (a[i] * a[i] + b[i] * b[i]) * k;
+            else for (size_t i = 0; i < N / 2; i++) o[i] = (a[i] * a[i] + b[i] * b[i]) * k;
+        }
+    }
+};
+
 Fine fineSpectrum(const cf32* x, size_t n, size_t N) {
     Fine f; f.N = N;
     const size_t full = (n - N) / (N / 2) + 1, budget = std::max<size_t>(8, n / N);   // half overlapped only while that is cheap
     f.segs = std::min(full, n <= ((size_t)1 << 19) ? full : budget);
     const double stride = f.segs > 1 ? (double)(n - N) / (f.segs - 1) : 0;
-    const Window w(N);
-    Fft F((int)N);
-    std::vector<cf32> b(N);
-    std::vector<float> acc(N, 0.f);
-    for (size_t s = 0; s < f.segs; s++) {
-        const cf32* q = x + (size_t)(s * stride);
-        for (size_t i = 0; i < N; i++) b[i] = q[i] * w.w[i];
-        F.forward(b.data());
-        const float* v = reinterpret_cast<const float*>(b.data());
-        for (size_t i = 0; i < N; i++) acc[i] += v[2 * i] * v[2 * i] + v[2 * i + 1] * v[2 * i + 1];
-    }
-    f.p.resize(N);
-    const float g = (float)(1 / (w.sum2 * f.segs));
-    for (size_t i = 0; i < N; i++) f.p[i] = acc[(i + N / 2) % N] * g;
+    PowerFft F(N);
+    f.p.assign(N, 0.f);
+    for (size_t s = 0; s < f.segs; s++) F.run(x + (size_t)(s * stride), f.p.data(), (float)(1 / (F.w.sum2 * f.segs)), true);
     return f;
 }
 
 Grid timeGrid(const cf32* x, size_t n, size_t N) {
     Grid g; g.N = N; g.T = n / N;
     g.p.resize(g.N * g.T);
-    const Window w(N);
-    Fft F((int)N);
-    std::vector<cf32> b(N);
-    const float k = (float)(1 / w.sum2);
-    for (size_t t = 0; t < g.T; t++) {
-        const cf32* q = x + t * N;
-        for (size_t i = 0; i < N; i++) b[i] = q[i] * w.w[i];
-        F.forward(b.data());
-        const float* v = reinterpret_cast<const float*>(b.data());
-        float* o = g.p.data() + t * N;
-        const size_t h = N / 2;
-        for (size_t i = 0; i < h; i++) o[i] = (v[2 * (i + h)] * v[2 * (i + h)] + v[2 * (i + h) + 1] * v[2 * (i + h) + 1]) * k;
-        for (size_t i = 0; i < h; i++) o[i + h] = (v[2 * i] * v[2 * i] + v[2 * i + 1] * v[2 * i + 1]) * k;
-    }
+    PowerFft F(N);
+    for (size_t t = 0; t < g.T; t++) F.run(x + t * N, g.p.data() + t * N, (float)(1 / F.w.sum2), false);
     return g;
 }
 
@@ -230,12 +226,13 @@ std::vector<char> onTimes(const Grid& g, const std::vector<float>& ref, long lo,
 // The level of each bin while nothing is sent: the mean without the values far above it, not below the floor of the span
 std::vector<float> quietLevel(const Grid& g, const specx::Floor& fl, double R, double toPower) {
     std::vector<float> ref(g.N), sum(g.N, 0.f), cnt(g.N), lim(g.N);
-    for (size_t t = 0; t < g.T; t++) { const float* p = g.row(t); for (size_t i = 0; i < g.N; i++) sum[i] += p[i]; }
-    for (size_t i = 0; i < g.N; i++) ref[i] = sum[i] / g.T;
+    const size_t step = std::max<size_t>(1, g.T / 1000), rows = (g.T + step - 1) / step;   // a thousand spectra tell it
+    for (size_t t = 0; t < g.T; t += step) { const float* p = g.row(t); for (size_t i = 0; i < g.N; i++) sum[i] += p[i]; }
+    for (size_t i = 0; i < g.N; i++) ref[i] = sum[i] / rows;
     const std::vector<float> all = ref;
     for (int it = 0; it < 2; it++) {
         for (size_t i = 0; i < g.N; i++) { lim[i] = 3 * ref[i]; sum[i] = 0; cnt[i] = 0; }
-        for (size_t t = 0; t < g.T; t++) { const float* p = g.row(t); for (size_t i = 0; i < g.N; i++) { const float in = p[i] < lim[i] ? 1.f : 0.f; sum[i] += in * p[i]; cnt[i] += in; } }
+        for (size_t t = 0; t < g.T; t += step) { const float* p = g.row(t); for (size_t i = 0; i < g.N; i++) { const float in = p[i] < lim[i] ? 1.f : 0.f; sum[i] += in * p[i]; cnt[i] += in; } }
         for (size_t i = 0; i < g.N; i++) ref[i] = std::min(all[i], sum[i] / std::max(1.f, cnt[i]) / 0.843f);   // 0.843: what the cut at 3 takes off the mean of noise
     }
     for (size_t i = 0; i < g.N; i++) ref[i] = std::max(ref[i], (float)(lin(fl.at((i + 0.5) * R)) * toPower));
@@ -243,46 +240,54 @@ std::vector<float> quietLevel(const Grid& g, const specx::Floor& fl, double R, d
 }
 
 std::vector<Burst> bursts(const Grid& g, const std::vector<float>& ref, std::vector<char>& used, double minLevel) {
-    struct Hit { double z; long lo, w; double level; size_t t, len; };
+    struct Hit { double z; long lo, w; double level; size_t len; };
     std::vector<Hit> hits;
     const long N = (long)g.N;
-    std::vector<float> a(g.p), cum(g.N + 1), inv(g.N);
+    std::vector<float> a(g.N * g.T), inv(g.N), sum(g.N);
     for (size_t i = 0; i < g.N; i++) inv[i] = used[i] ? 0.f : 1 / ref[i];
-    for (size_t t = 0; t < g.T; t++) { float* p = a.data() + t * g.N; for (size_t i = 0; i < g.N; i++) p[i] *= inv[i]; }
+    // the highest value at every place: single bins, then 4, 16 ... bins at steps of half their width (the time is looked up later, for the few that count)
+    std::vector<std::vector<float>> best;
+    for (long w = 1; w <= N; w *= 4) best.emplace_back((size_t)(w == 1 ? N : 2 * N / w - 1));
     size_t rows = g.T;
     for (size_t len = 1; rows >= 4; len *= 2, rows /= 2) {        // 1, 2, 4 ... spectra together
-        std::vector<std::vector<Hit>> best;
-        std::vector<float> top(g.N, 0.f);                           // single bins: the bulk of the work, in a loop the compiler can vectorise
-        std::vector<int> topT(g.N, 0);
-        for (long w = 1; w <= N; w *= 4) best.emplace_back((size_t)(w == 1 ? N : 2 * N / w - 1), Hit{0, 0, w, 0, 0, len});
+        for (auto& b : best) std::fill(b.begin(), b.end(), 0.f);
         for (size_t t = 0; t < rows; t++) {
-            const float* p = a.data() + t * g.N;
-            cum[0] = 0;
-            for (long i = 0; i < N; i++) cum[(size_t)i + 1] = cum[(size_t)i] + p[i];
-            float* __restrict tp = top.data(); int* __restrict tt = topT.data();
-            for (long i = 0; i < N; i++) { const bool up = p[i] > tp[i]; tp[i] = up ? p[i] : tp[i]; tt[i] = up ? (int)t : tt[i]; }
+            float* __restrict p = a.data() + t * g.N;
+            if (len == 1) { const float* r = g.row(t); for (long i = 0; i < N; i++) p[i] = r[i] * inv[(size_t)i]; }
+            float* __restrict m = best[0].data();
+            for (long i = 0; i < N; i++) m[i] = p[i] > m[i] ? p[i] : m[i];
+            float* c = sum.data();                                  // sums of half a width, from those of a quarter of it
+            for (long j = 0; j < N / 2; j++) c[j] = p[2 * j] + p[2 * j + 1];
             size_t k = 1;
             for (long w = 4; w <= N; w *= 4, k++) {
-                const long hop = std::max(1l, w / 2);
-                std::vector<Hit>& b = best[k];
-                for (size_t j = 0; j < b.size(); j++) {
-                    const long lo = (long)j * hop;
-                    const float m = cum[(size_t)(lo + w)] - cum[(size_t)lo];
-                    if (m > b[j].level) { b[j].level = m; b[j].t = t; b[j].lo = lo; }
-                }
+                if (w > 4) for (long j = 0; j < 2 * N / w; j++) c[j] = c[4 * j] + c[4 * j + 1] + c[4 * j + 2] + c[4 * j + 3];
+                float* __restrict b = best[k].data();
+                const long e = (long)best[k].size();
+                for (long j = 0; j < e; j++) { const float v = c[j] + c[j + 1]; b[j] = v > b[j] ? v : b[j]; }
+            }
+            if (t & 1) {                                            // two and two for the next round
+                const float* q = p - g.N; float* o = a.data() + t / 2 * g.N;
+                for (long i = 0; i < N; i++) o[i] = q[i] + p[i];
             }
         }
-        for (long i = 0; i < N; i++) best[0][(size_t)i] = {0, i, 1, top[(size_t)i], (size_t)topT[(size_t)i], len};
-        for (auto& b : best) for (Hit& h : b) {
-            h.level /= (double)h.w * len;
-            const double values = (double)len * std::max(1.0, h.w / kEnbw);
-            if (h.level > std::max(minLevel, passLevel(values, kZBurst))) { h.z = significance(h.level, values); hits.push_back(h); }
-        }
-        for (size_t t = 0; t + 1 < rows; t += 2) {
-            const float *p = a.data() + t * g.N, *q = p + g.N; float* o = a.data() + t / 2 * g.N;
-            for (size_t i = 0; i < g.N; i++) o[i] = p[i] + q[i];
+        size_t k = 0;
+        for (long w = 1; w <= N; w *= 4, k++) {
+            const double values = (double)len * std::max(1.0, w / kEnbw), lvl = std::max(minLevel, passLevel(values, kZBurst));
+            for (size_t j = 0; j < best[k].size(); j++) {
+                const double h = best[k][j] / ((double)w * len);
+                if (h > lvl) hits.push_back({significance(h, values), (long)j * std::max(1l, w / 2), w, h, len});
+            }
         }
     }
+    auto when = [&](const Hit& h) {                                 // in which stretch of len spectra it is highest
+        size_t at = 0; float top = -1;
+        for (size_t t = 0; (t + 1) * h.len <= g.T; t++) {
+            float v = 0;
+            for (size_t r = t * h.len; r < (t + 1) * h.len; r++) { const float* p = g.row(r); for (long i = h.lo; i < h.lo + h.w; i++) v += p[i] * inv[(size_t)i]; }
+            if (v > top) { top = v; at = t; }
+        }
+        return at;
+    };
     std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.z > b.z; });
     std::vector<Burst> out;
     for (const Hit& h : hits) {
@@ -294,7 +299,7 @@ std::vector<Burst> bursts(const Grid& g, const std::vector<float>& ref, std::vec
         Burst b;
         b.on = onTimes(g, ref, h.lo, h.lo + h.w - 1, std::max(1 + 0.35 * (h.level - 1), passLevel(std::max(1.0, h.w / kEnbw), 4)), b.nOn);
         const bool none = b.nOn == 0;                              // too weak in a single spectrum: the whole stretch
-        for (size_t t = h.t * h.len; none && t < (h.t + 1) * h.len; t++) { b.on[t] = 1; b.nOn++; }
+        if (none) { const size_t at = when(h); for (size_t t = at * h.len; t < (at + 1) * h.len; t++) { b.on[t] = 1; b.nOn++; } }
         b.q.assign(g.N, 0.f);
         for (size_t t = 0; t < g.T; t++) if (b.on[t]) { const float* p = g.row(t); for (size_t i = 0; i < g.N; i++) b.q[i] += p[i]; }
         for (size_t i = 0; i < g.N; i++) b.q[i] /= ref[i] * b.nOn;
@@ -432,7 +437,8 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
         return true;
     };
     std::vector<float> q(Nf);
-    for (size_t i = 0; i < Nf; i++) q[i] = (float)(fine.p[i] / (lin(fl.at((double)i / R)) * toFine));
+    for (size_t i = 0; i < Nf; i++) q[i] = fine.p[i];
+    for (size_t k = 0; k < N; k++) { const float g = (float)(1 / (lin(fl.at(k + 0.5)) * toFine)); for (size_t i = k * R; i < (k + 1) * R; i++) q[i] *= g; }
     std::vector<char> used(Nf, 0);
     auto cover = [&](double lo, double hi, double guard) {
         const long a = (long)std::floor((lo - guard + fs / 2) / fs * Nf), b = (long)std::ceil((hi + guard + fs / 2) / fs * Nf);
