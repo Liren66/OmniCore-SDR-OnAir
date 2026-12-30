@@ -8,6 +8,7 @@
 #include "dect2/rclink/rc_crossfire.h"
 #include "dect2/mesh/mesh_lora.h"
 #include "../loraraw/loraraw_bank.h"
+#include "elrs_front.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -65,9 +66,8 @@ struct FskDef {
 };
 
 struct LoraChain {
-    std::unique_ptr<Bank> normal, inverted;
+    std::unique_ptr<Bank> bank;
     double centreOffsetHz = 0;
-    int proto = 0;
 };
 } // namespace
 
@@ -84,7 +84,11 @@ struct RcLinkReceiver::Impl {
 
     BurstFinder finder;
     std::vector<FskDef> defs;
-    std::vector<LoraChain> chains;
+    std::vector<LoraChain> chains;                  // Reticulum
+    std::unique_ptr<ElrsFront> elrsFront;           // ExpressLRS: all hop channels
+    std::vector<double> elrsOffsets;
+    int mask = 0;                                   // the protocols and the radio's centre as rebuild() found them (feed() reads these)
+    double centreNow = 0;
     std::map<int, RnodeReassembly> reas;
     std::map<int, std::vector<uint8_t>> sikTail;
     ElrsLink elrs;
@@ -97,12 +101,12 @@ struct RcLinkReceiver::Impl {
     uint64_t seq = 0;
     RateRing elrsRate;                // valid ExpressLRS packets per second (stream time)
 
-    void addFrame(const Decoded& d, double freqHz, float snr, const uint8_t* raw, size_t n) {
+    void addFrame(const Decoded& d, double freqHz, float snr, const uint8_t* raw, size_t n, double timeSec = -1) {
         std::lock_guard<std::mutex> g(m);
         const int64_t now = unixNow();
         RcFrame f;
         f.utc = now;
-        f.timeSec = fs > 0 ? (double)nIn / fs : 0;
+        f.timeSec = timeSec >= 0 ? timeSec : fs > 0 ? (double)nIn / fs : 0;
         f.proto = d.proto;
         f.id = d.id;
         f.type = d.type;
@@ -144,6 +148,8 @@ struct RcLinkReceiver::Impl {
         xf.reset(); xf.setCentreHz(centre); xfLastEval = -1; xfLastReport = -1e9;
         defs.clear();
         chains.clear();
+        elrsFront.reset(); elrsOffsets.clear();
+        mask = protocols; centreNow = std::max(centre, 0.0);
         if (protocols & Sik) {
             static const int kAir[] = {2, 4, 8, 16, 19, 24, 32, 48, 64, 96, 128, 192, 250};
             for (int k : kAir) if (sikKbps == 0 || k == sikKbps) {
@@ -188,9 +194,8 @@ struct RcLinkReceiver::Impl {
                     ps.push_back(p);
                 }
                 LoraChain c;
-                c.proto = Reticulum;
                 c.centreOffsetHz = offset;
-                c.normal = std::make_unique<Bank>(fs, offset, bw, ps);
+                c.bank = std::make_unique<Bank>(fs, offset, bw, ps);
                 chains.push_back(std::move(c));
             }
         }
@@ -208,18 +213,11 @@ struct RcLinkReceiver::Impl {
                 ps.push_back(p);
             }
             const double step = dm.channels > 1 ? (dm.stopHz - dm.startHz) / (dm.channels - 1) : 0;
-            int made = 0;
-            for (int i = 0; i < dm.channels && made < 16; i++) {
+            for (int i = 0; i < dm.channels && elrsOffsets.size() < 16; i++) {
                 const double off = dm.startHz + i * step - ref;
-                if (std::fabs(off) > 0.5 * fs - 300e3) continue;
-                LoraChain c;
-                c.proto = Elrs;
-                c.centreOffsetHz = off;
-                c.normal = std::make_unique<Bank>(fs, off, 500000, ps);
-                c.inverted = std::make_unique<Bank>(fs, -off, 500000, ps);
-                chains.push_back(std::move(c));
-                made++;
+                if (std::fabs(off) <= 0.5 * fs - 300e3) elrsOffsets.push_back(off);
             }
+            if (!elrsOffsets.empty()) elrsFront = std::make_unique<ElrsFront>(fs, elrsOffsets, 500000, ps);
             if (!phrase.empty()) { elrs.known = true; elrs.phrase = true; elrs.uid = elrsUidFromPhrase(phrase); elrs.uid4 = elrs.uid[4]; elrs.uid5 = elrs.uid[5]; }
             else { elrs.phrase = false; }
         }
@@ -411,34 +409,37 @@ struct RcLinkReceiver::Impl {
         return true;
     }
 
-    void drainLora(LoraChain& c, Bank& bank) {
-        for (auto& o : bank.decs) {
+    void drainLora(LoraChain& c) {
+        for (auto& o : c.bank->decs) {
             for (const lora::RxFrame& fr : o.frames) {
-                const double fq = (centre > 0 ? centre : 0.0) + c.centreOffsetHz + fr.cfoHz;
-                if (c.proto == Reticulum) {
-                    if (!fr.crcOk) continue;
-                    std::vector<uint8_t> pkt;
-                    if (!rnodeUnframe(fr.payload.data(), fr.payload.size(), reas[(int)o.p.bwHz + o.p.sf], pkt)) continue;
-                    const Decoded d = reticulumParse(pkt.data(), pkt.size());
-                    if (d.ok) addFrame(d, fq, (float)fr.snrDb, pkt.data(), pkt.size());
-                    else { std::lock_guard<std::mutex> g(m); tel.blocksBad++; }
-                } else {
-                    const Decoded d = elrsParse(fr.payload.data(), fr.payload.size(), elrs);
-                    const double at = fs > 0 ? (double)nIn / fs : 0;
-                    if (d.ok) { addFrame(d, fq, (float)fr.snrDb, fr.payload.data(), fr.payload.size()); std::lock_guard<std::mutex> g(m); tel.elrsValid++; elrsRate.count(at); }
-                    else { std::lock_guard<std::mutex> g(m); tel.blocksBad++; tel.elrsInvalid++; }
-                }
+                if (!fr.crcOk) continue;
+                std::vector<uint8_t> pkt;
+                if (!rnodeUnframe(fr.payload.data(), fr.payload.size(), reas[(int)o.p.bwHz + o.p.sf], pkt)) continue;
+                const Decoded d = reticulumParse(pkt.data(), pkt.size());
+                if (d.ok) addFrame(d, centreNow + c.centreOffsetHz + fr.cfoHz, (float)fr.snrDb, pkt.data(), pkt.size());
+                else { std::lock_guard<std::mutex> g(m); tel.blocksBad++; }
             }
             o.frames.clear();
         }
     }
 
+    void drainElrs() {
+        for (const ElrsFront::Found& x : elrsFront->found) {
+            const lora::RxFrame& fr = x.frame;
+            const Decoded d = elrsParse(fr.payload.data(), fr.payload.size(), elrs);
+            if (d.ok) {
+                addFrame(d, centreNow + elrsOffsets[(size_t)x.channel] + fr.cfoHz, (float)fr.snrDb, fr.payload.data(), fr.payload.size(), x.timeSec);
+                std::lock_guard<std::mutex> g(m);
+                tel.elrsValid++; elrsRate.count(x.timeSec);
+            } else { std::lock_guard<std::mutex> g(m); tel.blocksBad++; tel.elrsInvalid++; }
+        }
+        elrsFront->found.clear();
+    }
+
     void updatePreambles() {
         uint64_t n = 0;
-        for (const LoraChain& c : chains) {
-            for (const auto& o : c.normal->decs) n += o.dm->stats().preambles;
-            if (c.inverted) for (const auto& o : c.inverted->decs) n += o.dm->stats().preambles;
-        }
+        for (const LoraChain& c : chains) for (const auto& o : c.bank->decs) n += o.dm->stats().preambles;
+        if (elrsFront) n += elrsFront->preambles;
         std::lock_guard<std::mutex> g(m);
         tel.loraPreambles = n;
         if (tel.state == 0 && n > 0) tel.state = 1;
@@ -488,24 +489,19 @@ void RcLinkReceiver::feed(const cf32* x, size_t n) {
     { std::lock_guard<std::mutex> g(s.m); rebuild = s.dirty && s.fs > 0; }
     if (rebuild) { std::lock_guard<std::mutex> g(s.m); s.rebuild(); }
     if (s.fs <= 0) return;
-    if (!s.defs.empty() || (s.protocols & (Dsm | Crossfire))) s.finder.feed(x, n, [&](const Burst& b) { s.onBurst(b); });
+    if (!s.defs.empty() || (s.mask & (Dsm | Crossfire))) s.finder.feed(x, n, [&](const Burst& b) { s.onBurst(b); });
     if (!s.dsmPend.empty()) s.dsmDrain(false, s.dsmBudget(n));
-    for (LoraChain& c : s.chains) {
-        c.normal->feed(x, n);
-        s.drainLora(c, *c.normal);
-        if (c.inverted) {   // conj(x) at -offset: the conjugate of the normal bank's channel, bit for bit (Bank::feedConjOf)
-            c.inverted->feedConjOf(*c.normal, n);
-            s.drainLora(c, *c.inverted);
-        }
-    }
+    for (LoraChain& c : s.chains) { c.bank->feed(x, n); s.drainLora(c); }
+    if (s.elrsFront) { s.elrsFront->feed(x, n); s.drainElrs(); }
     s.nIn += (int64_t)n;
     s.updatePreambles();
 }
 
 void RcLinkReceiver::flush() {
     Impl& s = *p_;
-    if (!s.defs.empty() || (s.protocols & (Dsm | Crossfire))) s.finder.flush([&](const Burst& b) { s.onBurst(b); });
+    if (!s.defs.empty() || (s.mask & (Dsm | Crossfire))) s.finder.flush([&](const Burst& b) { s.onBurst(b); });
     if (!s.dsmPend.empty()) { s.dsmDrain(true, Impl::kDsmFlush); s.dsmPend.clear(); }
+    if (s.elrsFront) { s.elrsFront->flush(); s.drainElrs(); }
     s.updatePreambles();
 }
 
