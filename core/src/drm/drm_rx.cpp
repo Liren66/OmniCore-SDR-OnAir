@@ -2018,14 +2018,14 @@ void DrmReceiver::reset() { if (p_->ready) { p_->cc.reset(); p_->resetAll(true);
 void DrmReceiver::feed(const cf32* x, size_t n) {
     if (!p_->ready || n == 0 || !x) return;
     // Slice large blocks so playAudio() runs before multiple DRM super frames pile up and trigger playout trimming/dropouts.
-    // Only the final sub-chunk updates the sound-device clock feedback so back-to-back slices do not misread a rising queue.
+    // Only the first one reads the sound device's queue: the later ones follow at once, and what they wrote would read as a queue too full.
     const double r = p_->inRate;
     const size_t maxChunk = (std::isfinite(r) && r > 0 && r <= 1e8)
         ? std::max<size_t>(1, (size_t)(r * 0.2))
         : n;
     for (size_t off = 0; off < n; off += maxChunk) {
         const size_t take = std::min(maxChunk, n - off);
-        p_->feed(x + off, take, off + take >= n);
+        p_->feed(x + off, take, off == 0);
     }
 }
 bool DrmReceiver::telemetry(DrmTelemetry& out, uint64_t lastSeq) {
