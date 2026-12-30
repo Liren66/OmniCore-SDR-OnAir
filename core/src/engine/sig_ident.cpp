@@ -1160,7 +1160,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
     const Line le = rateLine(Pe, w.fsd, std::max(fmin, 0.25 * sigW), fmax), ld = rateLine(Pd, w.fsd, fmin, fmax);
     if (le.ok) { f.envLineHz = le.hz; f.envLineDb = le.db; }
     if (ld.ok) { f.discLineHz = ld.hz; f.discLineDb = ld.db; }
-    if (!Pe.empty()) { const Line s = findLine(Pe, w.fsd, 3, std::max(30.0, std::min(0.2 * sigW, 400.0))); if (s.ok) { f.slowLineHz = s.hz; f.slowLineDb = s.db; } }
+    if (!Pe.empty()) { const Line s = findLine(Pe, w.fsd, 3, std::max(30.0, std::min(0.55 * sigW, 400.0))); if (s.ok) { f.slowLineHz = s.hz; f.slowLineDb = s.db; } }
     {   // the discriminator's spread and shape (its clicks cut at the band's edge), and how much the level moves
         double q2 = 0, q4 = 0; const double lim = 0.75 * std::max(1.0, f.obwHz); size_t k = 0;
         for (size_t i = 0; i < w.d.size(); i++) if (w.core[i]) { const double u = std::max(-lim, std::min(lim, w.d[i] - dm)), uu = u * u; q2 += uu; q4 += uu * uu; k++; }
