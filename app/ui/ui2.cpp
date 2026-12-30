@@ -249,7 +249,9 @@ void drawShell2(App& a, ImVec2 disp) {
         if (run && !done && ImGui::GetTime() - t0 > 2.5) { autoRange(a); done = true; }
     }
     const bool ham = hamViewFlag(), scan = scanViewFlag(), tx = txViewFlag();
-    if (canvas::active(a) && !ham && !tx && !scan) {   // View > Workspace: blocks on a canvas (app/canvas), with the receiver tabs on top
+    const bool blocks = canvas::active(a) && !ham && !tx && !scan;
+    ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = blocks;   // a drag on a block's frequency scale moved the whole block (#1117)
+    if (blocks) {   // View > Workspace: blocks on a canvas (app/canvas), with the receiver tabs on top
         const float tabs = receiverTabsHeight(a);
         receiverTabsWindow(ImVec2(0, menuH), disp.x);
         canvas::frame(a, disp, menuH + tabs);
