@@ -121,7 +121,7 @@ struct MacReceiver::Impl {
     double cfoAcc = 0; int cfoN = 0;
     double eyeErr = 0; int eyeN = 0;
     float dataAmpAcc = 0; int dataAmpN = 0;
-    int lswOkWin = 0, lswWin = 0, lswBadRun = 0;
+    int lswOkWin = 0, lswWin = 0, lswBadRun = 0, lswDebt = 0;
     uint64_t frameLines = 0;
     int8_t a[1300 + 4] = {};       // the line's bits, from 1: the level (-1, 0, 1), the bit, the voltage as received
     uint8_t bits[1300 + 1] = {};
@@ -181,7 +181,7 @@ struct MacReceiver::Impl {
         mode = Search; variant = kD2; lineNo = -1; fswMismatch = fswMissed = 0;
         stepNom = step = fs / kClockHz; o = 0; scanFrom = 0;
         gain = 1; clampOff = 0; cfoAcc = 0; cfoN = 0; eyeErr = 0; eyeN = 0; dataAmpAcc = 0; dataAmpN = 0;
-        lswOkWin = lswWin = lswBadRun = 0; frameLines = 0; lastFswLine = -100000; lineCounter = 0; fswErrAcc = fswBitsAcc = 0;
+        lswOkWin = lswWin = lswBadRun = lswDebt = 0; frameLines = 0; lastFswLine = -100000; lineCounter = 0; fswErrAcc = fswBitsAcc = 0;
         black = 0; white = 1; calib = false; refVar = 0; refN = 0; invert = false;
         luma.assign((size_t)(kLines + 1) * kLumaN, 0.f); chroma.assign((size_t)(kLines + 1) * kChromaN, 0.5f); haveLine.assign(kLines + 1, 0);
         for (int s = 0; s < 2; s++) { pk[s].assign(kPacketBits, 0); pkFill[s] = 0; pkCount[s] = 0; }
@@ -276,7 +276,7 @@ struct MacReceiver::Impl {
         variant = V;
         o = a + lm * lineLen + (bestK + bestFrac) * step;   // line lm of the window (the clock error counted from its middle)
         gain = (float)(amp / kDataAmp);
-        mode = Track; lineNo = -1; fswMismatch = fswMissed = 0; lswBadRun = 0;
+        mode = Track; lineNo = -1; fswMismatch = fswMissed = 0; lswBadRun = lswDebt = 0;
         for (int s = 0; s < 2; s++) { pkFill[s] = 0; pkCount[s] = 0; }
         char b[160];
         snprintf(b, sizeof b, "MAC: %s line sync found (score %.0f), data level %.2f V", variantName(V), bestRatio, amp);
@@ -324,6 +324,8 @@ struct MacReceiver::Impl {
         const bool lswOk = std::min(e1, e2) <= 1;
         lswWin++; lswOkWin += lswOk;
         lswBadRun = lswOk ? 0 : lswBadRun + 1;
+        // noise passes this test of six bits in one line of five, so that a long run of bad lines hardly ever comes in it: the balance tells
+        lswDebt = std::max(0, lswDebt + (lswOk ? -3 : 1));
         // frame sync sequence (96 bits after the line sync word)
         int fe = 0;
         for (int i = 0; i < 96; i++) fe += bits[(size_t)(i + d1)] != fsdBit(i);
@@ -431,7 +433,7 @@ struct MacReceiver::Impl {
         }
         if (lineCounter - lastFswLine > 4 * kLines && lineNo > 0) { lineNo = -1; say("MAC: frame sync lost"); }
         o += kLineSamples * step;
-        if (lswBadRun > 60) {
+        if (lswBadRun > 60 || lswDebt > 120) {
             say("MAC: line sync lost");
             mode = Search; scanFrom = (int64_t)o; lineNo = -1;
         }
