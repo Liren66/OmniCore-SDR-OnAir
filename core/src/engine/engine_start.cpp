@@ -287,7 +287,7 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
 void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tune) {
     {   // a narrow channel sits tuneOffsetHz away from the radio's centre (a file holds the channel as recorded: no offset)
         const ModeTuning* mto = modeTuning(stdMode_.load());
-        const double o = mto && dev.kind != DeviceInfo::File && !dev.tunesAtDial() ? -mto->tuneOffsetHz : 0.0;
+        const double o = mto && dev.kind != DeviceInfo::File && !dev.tunesAtDial() ? -tuneOffsetAt(*mto, tune.sampleRate) : 0.0;
         for (int wm : WideModes::modes()) if (std::find(wideReady_.begin(), wideReady_.end(), wm) != wideReady_.end()) wide_.configure(wm, rate_, o);
         // offset tuning: the radio sits offHz_ below, the samples are mixed back to the channel centre (offMix_), so the span centre is the channel's
         { const double wc_ = dev.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load(); wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }   // the logs of a whole-span decoder keep their rows' frequencies over a retune

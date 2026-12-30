@@ -39,8 +39,10 @@ namespace dect2 {
 TuneSettings Engine::radioTune(const TuneSettings& t) const {
     TuneSettings r = t;
     if (const ModeTuning* mt = noTuneOffset_.load() ? nullptr : modeTuning(stdMode_.load())) {
-        r.centerHz += mt->tuneOffsetHz;
-        if (mt->tuneOffsetHz != 0) r.radio["tune_offset_hz"] = std::to_string(mt->tuneOffsetHz);   // a source with only a few kHz of spectrum (KiwiSDR) tunes to the dial and shifts the samples by it
+        const double off = tuneOffsetAt(*mt, t.sampleRate);
+        r.centerHz += off;
+        r.synth.cfoHz += mt->tuneOffsetHz - off;   // the test signal is made tuneOffsetHz below the centre: it moves with the dial
+        if (off != 0) r.radio["tune_offset_hz"] = std::to_string(off);   // a source with only a few kHz of spectrum (KiwiSDR) tunes to the dial and shifts the samples by it
     }
     if (noTuneOffset_.load()) if (const ModeTuning* mt = modeTuning(stdMode_.load())) if (mt->minSampleRate > 0) r.radio["audio_min_rate"] = std::to_string(mt->minSampleRate);   // a sound card: interpolated up to what the mode's receiver needs
     if (offHz_ > 0) { r.centerHz -= offHz_; r.sampleRate = offRate_; r.basebandFilterHz = 0; }   // offset tuning: the radio below the channel
@@ -107,10 +109,10 @@ bool Engine::retune(const TuneSettings& tune) {
     setNote(err, true);
     if (restartIfRateChanged(tune)) return running_;
     double oldCentre = 0;
-    { std::lock_guard<std::mutex> lk(tuneMu_); oldCentre = lastTune_.centerHz; lastTune_ = tune; }
+    { std::lock_guard<std::mutex> lk(tuneMu_); oldCentre = radioTune(lastTune_).centerHz; lastTune_ = tune; }
     if (lastDev_.kind == DeviceInfo::File) fileFollowVfo(tune);   // a recording: the VFO moves, the spectrum does not
     // a retune that does not move (the gain, the AGC) leaves a second mode's receiver alone: placing it again would restart it
-    const bool moved = std::fabs(oldCentre - tune.centerHz) > 0.5;
+    const bool moved = std::fabs(oldCentre - radioTune(tune).centerHz) > 0.5;
     { const double wc_ = lastDev_.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load();   /* offset tuning: the samples are mixed back to the channel centre */ wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }
     if (lastDev_.isRadio()) rxAis_.setCenterHz(radioTune(tune).centerHz);   // AIS runs beside other modes: it follows in all of them
     followRetune(tune, moved);
@@ -160,10 +162,10 @@ bool Engine::retuneReset(const TuneSettings& tune) {
     setNote(err, true);
     if (restartIfRateChanged(tune)) return running_;
     double oldCentre = 0;
-    { std::lock_guard<std::mutex> lk(tuneMu_); oldCentre = lastTune_.centerHz; lastTune_ = tune; }
+    { std::lock_guard<std::mutex> lk(tuneMu_); oldCentre = radioTune(lastTune_).centerHz; lastTune_ = tune; }
     if (lastDev_.kind == DeviceInfo::File) fileFollowVfo(tune);   // a recording: the VFO moves, the spectrum does not
     // a retune that does not move (the gain, the AGC) leaves a second mode's receiver alone: placing it again would restart it
-    const bool moved = std::fabs(oldCentre - tune.centerHz) > 0.5;
+    const bool moved = std::fabs(oldCentre - radioTune(tune).centerHz) > 0.5;
     { const double wc_ = lastDev_.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load();   /* offset tuning: the samples are mixed back to the channel centre */ wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }
     if (lastDev_.isRadio()) rxAis_.setCenterHz(radioTune(tune).centerHz);   // AIS runs beside other modes: it follows in all of them
     followRetune(tune, moved);

@@ -956,7 +956,7 @@ double radioCenterMhz(const App& a) {
     const bool file = !a.devices.empty() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() &&
                       (a.devices[a.devIdx].kind == DeviceInfo::File || a.devices[a.devIdx].tunesAtDial());   // as engine_start.cpp: no offset there
     const double shift = a.engine.running() ? a.engine.decodeShiftHz() / 1e6 : 0.0;   // sticky tuning: the tuned frequency sits this far from the radio centre
-    return a.freqMhz - shift + (mt && !file ? mt->tuneOffsetHz / 1e6 : 0.0) + audioViewOffsetHz(a) / 1e6;
+    return a.freqMhz - shift + (mt && !file ? tuneOffsetAt(*mt, a.tune.sampleRate) / 1e6 : 0.0) + audioViewOffsetHz(a) / 1e6;
 }
 
 std::vector<double> xs(const App& a) {
