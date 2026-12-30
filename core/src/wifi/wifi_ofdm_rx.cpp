@@ -179,7 +179,7 @@ struct OfdmRx::Impl {
     // The search from pos to sample `end` (not included; a multiple of 8). True: a trigger.
     bool search(int64_t end) {
         while (pos < end) {
-            const int64_t g0 = pos / kGrid;                      // the first grid point at or after pos: sample 8 g0 + 7
+            const int64_t start = pos, g0 = pos / kGrid;         // the first grid point at or after pos: sample 8 g0 + 7
             const int nb = (int)std::min<int64_t>(end / kGrid - g0, kSpan / kGrid);
             uint8_t fl[kSpan / kGrid + 3] = {};
             uint8_t* f = fl + 2;                                 // two points before the first, not above; one after the last
@@ -200,7 +200,7 @@ struct OfdmRx::Impl {
             const int64_t next = nb - t < 3 ? (g0 + t) * kGrid : last - kMinRun;
             if (t == nb) pos = last + 1;
             else if (next > pos) pos = next;
-            else return false;                                   // too little to decide: wait for more samples
+            else if (pos <= start) return false;                 // too little to decide: wait for more samples (follow() may have moved pos past `next`: a steady carrier)
         }
         return false;
     }

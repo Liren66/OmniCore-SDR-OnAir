@@ -157,6 +157,26 @@ int main() {
             const Got q = count(x, b);
             CHECK(q.all == ref.all && q.weak == ref.weak && q.ofdm == ref.ofdm, "blocks from %zu: %llu frames, not %llu", b[0], (unsigned long long)q.all, (unsigned long long)ref.all);
         }
+        {   // a steady carrier over the frames (the radio's own, at the centre): it repeats after 16 samples too, and the search has to get past it
+            WifiGenConfig d;
+            d.snrDb = 30;
+            d.frames = {fr[0]};
+            d.frames[0].phy = 1; d.frames[0].gapSec = 0.001;
+            WifiGenerator gd(d);
+            std::vector<cf32> y((size_t)(0.4 * d.rate));
+            gd.generate(y.data(), y.size());
+            const Got plain = count(y, {65536});
+            float top = 0;
+            for (const cf32& v : y) top = std::max(top, std::abs(v));
+            for (cf32& v : y) v += 0.06f * top;
+            const Got want = count(y, {65536});
+            printf("  under a carrier: %llu OFDM frames of %llu\n", (unsigned long long)want.ofdm, (unsigned long long)plain.ofdm);
+            CHECK(plain.ofdm > 50 && want.ofdm + 2 >= plain.ofdm, "under a carrier: %llu OFDM frames of %llu", (unsigned long long)want.ofdm, (unsigned long long)plain.ofdm);
+            for (size_t b : {(size_t)1, (size_t)509, (size_t)4096}) {
+                const Got q = count(y, {b});
+                CHECK(q.ofdm == want.ofdm, "under a carrier, blocks of %zu: %llu OFDM frames, not %llu", b, (unsigned long long)q.ofdm, (unsigned long long)want.ofdm);
+            }
+        }
         const float bad[] = {NAN, INFINITY, -INFINITY, 1e38f, -3e38f, 1e19f, 1e10f};
         for (float v : bad) {
             std::vector<cf32> y = x;
