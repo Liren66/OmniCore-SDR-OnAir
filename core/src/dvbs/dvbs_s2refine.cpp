@@ -36,6 +36,24 @@ void NearestPoint::build(const cf32* p, int count) {
         }
 }
 
+void NearestPoint::indexN(const cf32* x, int n, float gain, uint8_t* out) const {
+    const float* f = reinterpret_cast<const float*>(x);
+    const float a = scale_ * gain, b = lim_ * scale_;
+    const int g = grid_, top = g - 1;
+    int32_t at[64];
+    for (int i = 0; i < n; i += 64) {
+        const int m = std::min(64, n - i);
+        const float* p = f + 2 * (size_t)i;
+        for (int k = 0; k < m; k++) {
+            int ix = (int)(p[2 * k] * a + b), iy = (int)(p[2 * k + 1] * a + b);
+            ix = ix < 0 ? 0 : ix > top ? top : ix;
+            iy = iy < 0 ? 0 : iy > top ? top : iy;
+            at[k] = iy * g + ix;
+        }
+        for (int k = 0; k < m; k++) out[i + k] = idx_[(size_t)at[k]];
+    }
+}
+
 const NearestPoint& nearestPoint(int mod, int rate) {
     static std::mutex mu;
     static std::map<int, NearestPoint*> cache;

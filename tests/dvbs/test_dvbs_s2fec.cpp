@@ -395,6 +395,34 @@ int main() {
             CHECK(good >= nfr - 1, "%s %s %s 0.15 dB above the table: %d of %d frames", c.sh ? "short" : "normal", s2ModName(c.mod), s2RateName(c.rate), good, nfr);
         }
     }
+    // ---- the 8-bit decoder with the two-minimum correction follows one rule for LLRs of any size. It was cut off at 255 steps, which only LLRs of a mean
+    // below about 0.04 reach, and these then got another verdict than slightly larger ones. (The rule itself is no good for such LLRs: a few bits stay
+    // wrong, as in the decoder before the speed-up; receivers give LLRs of a mean above 1.)
+    {
+        for (auto [rate, sh] : {std::pair{3, true}, {5, true}, {8, false}}) {
+            const S2Dims d = s2Dims(kQpsk, rate, sh);
+            std::vector<uint8_t> bb((size_t)d.kbch), fec, hard;
+            for (auto& v : bb) v = rng() & 1;
+            s2EncodeFec(bb, rate, sh, fec);
+            const float s = (float)std::sqrt(0.5 * std::pow(10.0, -(s2QefEsN0(kQpsk, rate, sh) + 1.5) / 10));
+            dect2::normal_distribution<float> nd;
+            std::vector<float> l((size_t)d.nldpc);
+            double mean = 0;
+            for (size_t i = 0; i < l.size(); i++) { l[i] = (fec[i] ? -0.70710678f : 0.70710678f) + s * nd(rng); mean += std::fabs(l[i]) / (double)l.size(); }
+            int wrong[3] = {};
+            bool ok[3] = {};
+            const double size[3] = {0.05, 0.03, 0.004};
+            for (int k = 0; k < 3; k++) {
+                std::vector<float> x = l;
+                for (auto& v : x) v *= (float)(size[k] / mean);
+                ok[k] = s2Ldpc(rate, sh).decodeFast8(x, 50, hard, nullptr, 0.9f, true, false);
+                for (size_t i = 0; i < hard.size(); i++) wrong[k] += hard[i] != fec[i];
+            }
+            printf("LLRs of mean 0.05, 0.03, 0.004, %s %s: %d, %d, %d wrong bits\n", s2RateName(rate), sh ? "short" : "normal", wrong[0], wrong[1], wrong[2]);
+            for (int k = 1; k < 3; k++) CHECK(ok[k] == ok[0] && (wrong[k] == 0) == (wrong[0] == 0), "%s %s: LLRs of mean %.3f decode by another rule than those of 0.05 (%d and %d wrong bits)", s2RateName(rate), sh ? "short" : "normal", size[k], wrong[k], wrong[0]);
+        }
+    }
+
     printf(fails ? "dvbs s2fec: FAILED\n" : "dvbs s2fec: ok\n");
     return fails ? 1 : 0;
 }

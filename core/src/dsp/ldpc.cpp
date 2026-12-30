@@ -310,45 +310,174 @@ bool LdpcCode::decodeFast(const std::vector<float>& llr, int maxIter, std::vecto
 namespace {
 constexpr int kQMax = 96, kQMsg = 31;
 
-DECT2_SIMD_BODY void q8Accumulate(const int8_t* __restrict Lj, int8_t* __restrict min1, int8_t* __restrict min2, int8_t* __restrict idx1,
-                                  int8_t* __restrict sg, int8_t j, int Z) {
-    for (int m = 0; m < Z; m++) {
-        const int8_t x = Lj[m], a = x < 0 ? (int8_t)-x : x;
-        const int8_t m1 = min1[m], m2 = min2[m];
-        const bool lt = a < m1;
-        min2[m] = lt ? m1 : (a < m2 ? a : m2);
-        idx1[m] = lt ? j : idx1[m];
-        min1[m] = lt ? a : m1;
-        sg[m] ^= x;                       // only the sign bit is used
+// The 360 checks of a layer are worked on as 384 lanes: a whole number of vectors of any width, so no loop has a scalar rest. The last 24 lanes hold
+// whatever the neighbouring memory holds; they never reach a real lane.
+constexpr int kZ = 360, kLanes = 384;
+
+// 32 lanes as one value (one AVX2 register, two of SSE or NEON). Written out because the compilers' own vectoriser wants proof that the five or six
+// arrays of these loops do not overlap, and takes the scalar path when it cannot have it.
+typedef int8_t Q8x32 __attribute__((vector_size(32)));
+DECT2_SIMD_BODY void q8Load(Q8x32& v, const int8_t* p) { std::memcpy(&v, p, sizeof v); }
+DECT2_SIMD_BODY void q8Store(int8_t* p, const Q8x32& v) { std::memcpy(p, &v, sizeof v); }
+
+// The values that reach the 360 checks of a layer: nc edges, src[j] the posteriors of edge j in the order of the checks, less the old messages. Keeps
+// them in L and finds the two smallest magnitudes, the edge of the smallest and the product of the signs.
+DECT2_SIMD_BODY void q8Input(const int8_t* const* src, const int8_t* msg, int8_t* L, int nc, int8_t* min1, int8_t* min2, int8_t* idx1, int8_t* sg) {
+    for (int m = 0; m < kLanes; m += 32) {
+        Q8x32 m1 = Q8x32{} + (int8_t)127, m2 = m1, ix = Q8x32{} - (int8_t)1, s = Q8x32{};
+        for (int j = 0; j < nc; j++) {
+            const size_t at = (size_t)j * kLanes + (size_t)m;
+            Q8x32 x, o;
+            q8Load(x, src[j] + m); q8Load(o, msg + at);
+            x -= o;
+            const Q8x32 n = x < 0, a = (x ^ n) - n;
+            const Q8x32 lt = a < m1, l2 = a < m2;
+            m2 = (a & l2) | (m2 & ~l2);
+            m2 = (m1 & lt) | (m2 & ~lt);
+            m1 = (a & lt) | (m1 & ~lt);
+            ix = ((Q8x32{} + (int8_t)j) & lt) | (ix & ~lt);
+            s ^= x;                       // only the sign bit is used
+            q8Store(L + at, x);
+        }
+        q8Store(min1 + m, m1); q8Store(min2 + m, m2); q8Store(idx1 + m, ix); q8Store(sg + m, s);
     }
 }
-DECT2_SIMD_BODY void q8Apply(const int8_t* __restrict Lj, int8_t* __restrict mj, int8_t* __restrict inc, const int8_t* __restrict min1,
-                             const int8_t* __restrict min2, const int8_t* __restrict idx1, const int8_t* __restrict sg, int j, int Z, int k32) {
-    for (int m = 0; m < Z; m++) {
-        const int x = Lj[m];
-        const int a1 = min1[m], a2 = min2[m];
-        int mag = idx1[m] == j ? a2 : a1;
-        mag = (mag * k32 + 16) >> 5;                       // normalised min-sum, alpha in steps of 1/32
-        mag = mag > kQMsg ? kQMsg : mag;
-        const int neg = (sg[m] ^ x) >> 7;                  // -1 where the message is negative
-        const int8_t nm = (int8_t)((mag ^ neg) - neg);
-        inc[m] = (int8_t)(nm - mj[m]);
-        mj[m] = nm;
+// The normalisation (alpha in steps of 1/32) and the limit of a message, on the two minima of a check instead of on every one of its messages
+DECT2_SIMD_BODY void q8Scale(int8_t* v, int k32) {
+    int8_t t[kLanes];
+    for (int m = 0; m < kLanes; m++) {
+        const uint16_t w = (uint16_t)(((uint16_t)(uint8_t)v[m] * (uint16_t)k32 + 16) >> 5);
+        t[m] = (int8_t)(w > kQMsg ? kQMsg : w);
+    }
+    std::memcpy(v, t, kLanes);
+}
+// new message, and the posterior moved by the change of the message (held in +-kQMax: the limits are taken before the sum, which then fits 8 bits)
+DECT2_SIMD_BODY void q8Output(const int8_t* Lj, int8_t* mj, int8_t* dst, const int8_t* s1, const int8_t* s2, const int8_t* idx1, const int8_t* sg, int8_t j) {
+    const Q8x32 vj = (Q8x32{} + j), top = (Q8x32{} + (int8_t)kQMax);
+    for (int m = 0; m < kLanes; m += 32) {
+        Q8x32 x, o, d, m1, m2, ix, s;
+        q8Load(x, Lj + m); q8Load(o, mj + m); q8Load(d, dst + m); q8Load(m1, s1 + m); q8Load(m2, s2 + m); q8Load(ix, idx1 + m); q8Load(s, sg + m);
+        const Q8x32 eq = ix == vj, neg = (s ^ x) < 0;
+        const Q8x32 nm = (((m2 & eq) | (m1 & ~eq)) ^ neg) - neg;
+        const Q8x32 inc = nm - o, up = inc > 0;
+        const Q8x32 hi = top - (inc & up), lo = -top - (inc & ~up);
+        const Q8x32 gh = d > hi; d = (hi & gh) | (d & ~gh);
+        const Q8x32 gl = d < lo; d = (lo & gl) | (d & ~gl);
+        q8Store(mj + m, nm);
+        q8Store(dst + m, d + inc);
     }
 }
-DECT2_SIMD_BODY void q8Xor(int8_t* __restrict dst, const int8_t* __restrict src, int n) {
-    for (int m = 0; m < n; m++) dst[m] ^= src[m];
-}
-DECT2_SIMD_BODY void q8Add(int8_t* __restrict dst, const int8_t* __restrict inc, int n) {
-    for (int m = 0; m < n; m++) {
-        const int v = dst[m] + inc[m];
-        dst[m] = (int8_t)(v > kQMax ? kQMax : (v < -kQMax ? -kQMax : v));
+// The two-minimum correction: min1 + g(min1 + min2) - g(min2 - min1), not below 0. g falls in steps of one from g(0) = steps; thr[k]: the first
+// argument where it is k or less, so g(t) is the number of thresholds above t (but for a constant, which cancels).
+DECT2_SIMD_BODY void q8BoxCorr(int8_t* __restrict min1, const int8_t* __restrict min2, const uint8_t* thr, int steps) {
+    constexpr int kChunk = 64;
+    for (int b = 0; b < kLanes; b += kChunk) {
+        uint8_t sum[kChunk], dif[kChunk]; int8_t c[kChunk];
+        for (int m = 0; m < kChunk; m++) {
+            sum[m] = (uint8_t)(min1[b + m] + min2[b + m]);
+            dif[m] = (uint8_t)(min2[b + m] - min1[b + m]);
+            c[m] = 0;
+        }
+        for (int k = 0; k < steps; k++) {
+            const uint8_t t = thr[k];
+            for (int m = 0; m < kChunk; m++) c[m] = (int8_t)(c[m] + (int8_t)(sum[m] < t ? 1 : 0) - (int8_t)(dif[m] < t ? 1 : 0));
+        }
+        for (int m = 0; m < kChunk; m++) {                // min1 <= 127 and c in -steps..0
+            const int8_t v = (int8_t)(min1[b + m] + c[m]);
+            min1[b + m] = v > 0 ? v : (int8_t)0;
+        }
     }
+}
+DECT2_SIMD_BODY void q8XorLanes(int8_t* dst, const int8_t* src) {
+    for (int m = 0; m < kLanes; m += 32) { Q8x32 a, b; q8Load(a, dst + m); q8Load(b, src + m); q8Store(dst + m, a ^ b); }
+}
+DECT2_SIMD_BODY int q8Negative(const int8_t* v) {
+    int n = 0;
+    for (int m = 0; m < kZ; m++) n += v[m] < 0;
+    return n;
+}
+// round to nearest, limited to +-kQMsg: the limits first, so that the conversion is one instruction on every processor
+DECT2_SIMD_BODY void q8Quantise(const float* __restrict in, int8_t* __restrict out, int n, float scale) {
+    for (int i = 0; i < n; i++) {
+        float t = in[i] * scale;
+        t = t > (float)kQMsg ? (float)kQMsg : t;
+        t = t < (float)-kQMsg ? (float)-kQMsg : t;
+        const float r = (t + 12582912.f) - 12582912.f;    // 1.5 * 2^23: rounds half to even, as nearbyint
+        out[i] = (int8_t)(int32_t)r;
+    }
+}
+// How the correction falls: thr[k], k < return value, see q8BoxCorr. The part of g that every argument (at most 254) has cancels in the difference and is
+// left out; the rest falls by half a step per step at most, so it is below 128 steps for LLRs of any size.
+int q8BoxThresholds(float scale, uint8_t thr[256]) {
+    int g[256];
+    for (int t = 0; t < 256; t++) g[t] = (int)std::lround(scale * std::log1p(std::exp(-(double)t / scale)));
+    const int low = g[254], steps = std::max(0, std::min(g[0] - low, 255));
+    for (int k = 0; k < steps; k++) {
+        int t = 0;
+        while (t < 255 && g[t] > low + k) t++;
+        thr[k] = (uint8_t)t;
+    }
+    return steps;
 }
 } // namespace
 
+int LdpcCode::failedLayer(const float* llr) const {
+    // sign bits, 360 to a group, twice in a row so that a rotation is a read from the middle
+    constexpr int Z = kZ, W = 6;                          // 6 words of 64 bits hold a layer
+    if (!q_ || groups_ * Z != k_) return 0;
+    thread_local std::vector<uint64_t> sc;
+    const size_t gw = 13;                                 // 720 bits and one word that a read may touch
+    sc.assign((size_t)groups_ * gw + (size_t)q_ * W, 0);
+    uint64_t* inf = sc.data();
+    uint64_t* par = inf + (size_t)groups_ * gw;
+    thread_local std::vector<uint8_t> neg;
+    neg.resize((size_t)n_);
+    {
+        uint8_t* const o = neg.data();
+        for (int i = 0; i < n_; i++) o[i] = llr[i] < 0;
+    }
+    for (int g = 0; g < groups_; g++) {
+        uint64_t w[W] = {};
+        const uint8_t* p = neg.data() + (size_t)g * Z;
+        for (int m = 0; m < Z; m += 8) {                  // eight bytes of 0 and 1 -> eight bits
+            uint64_t b = 0;
+            for (int i = 0; i < 8; i++) b |= (uint64_t)p[m + i] << (8 * i);
+            w[m >> 6] |= ((b * 0x0102040810204080ull) >> 56) << (m & 63);
+        }
+        ldpcDouble360(w, inf + (size_t)g * gw);
+    }
+    for (int m = 0; m < Z; m++) {
+        const uint8_t* p = neg.data() + k_ + (size_t)m * q_;
+        for (int r = 0; r < q_; r++) par[(size_t)r * W + (size_t)(m >> 6)] |= (uint64_t)p[r] << (m & 63);
+    }
+    return failedLayerPacked(inf, par);
+}
+
+int LdpcCode::failedLayerPacked(const uint64_t* inf, const uint64_t* par) const {
+    constexpr int W = 6;
+    constexpr uint64_t kTop = (1ull << 40) - 1;           // 360 = 5 * 64 + 40
+    for (int r = 0; r < q_; r++) {
+        uint64_t a[W];
+        const uint64_t* p = par + (size_t)r * W;
+        if (r > 0) for (int i = 0; i < W; i++) a[i] = p[i] ^ p[i - W];
+        else {
+            const uint64_t* l = par + (size_t)(q_ - 1) * W;    // the parity bit before the first of each column: the last layer, one check later
+            for (int i = 0; i < W; i++) a[i] = p[i] ^ (l[i] << 1 | (i ? l[i - 1] >> 63 : 0));
+        }
+        for (const Conn& c : layers_[(size_t)r]) {
+            const int at = (kZ - c.shift) % kZ, sh = at & 63;
+            const uint64_t* s = inf + (size_t)c.group * 13 + (at >> 6);
+            for (int i = 0; i < W; i++) a[i] ^= s[i] >> sh | (s[i + 1] << 1) << (63 - sh);
+        }
+        uint64_t any = a[5] & kTop;
+        for (int i = 0; i < 5; i++) any |= a[i];
+        if (any) return r;
+    }
+    return -1;
+}
+
 DECT2_SIMD_MEMBER_BODY bool LdpcCode::decodeQ8Body(const std::vector<float>& llr, int maxIter, std::vector<uint8_t>& hard, int* iters, float alpha, int* unsat, bool boxCorr) const {
-    constexpr int Z = 360;
+    constexpr int Z = kZ, S = kLanes;
     const int q = q_, G = groups_;
     // at most 26/32: on the coarse 8-bit scale a weaker normalisation diverges near the threshold (16APSK 4/5 0.1 dB below table 13 with the
     // correction: 7 failed frames of 80 at 26/32 like the float decoder, 18 at 28/32). The float fallback keeps the caller's alpha.
@@ -357,25 +486,45 @@ DECT2_SIMD_MEMBER_BODY bool LdpcCode::decodeQ8Body(const std::vector<float>& llr
     float sum = 0;
     for (int i = 0; i < n_; i++) sum += std::fabs(llr[(size_t)i]);
     const float scale = sum > 0 ? 16.f * (float)n_ / sum : 1.f;
-    auto quant = [&](float v) { const float t = std::nearbyint(v * scale); return (int8_t)(t > kQMsg ? kQMsg : (t < -kQMsg ? -kQMsg : t)); };
-    // the two-minimum correction (boxCorrectMin1) in the units of the scaled values: g[t] = scale * log(1 + e^-(t / scale))
-    int g[256] = {0};
-    if (boxCorr) for (int t = 0; t < 256; t++) g[t] = (int)std::lround(scale * std::log1p(std::exp(-(double)t / scale)));
+    uint8_t thr[256];
+    const int steps = boxCorr ? q8BoxThresholds(scale, thr) : 0;
+    // An information group lives in a ring of 720 places (bit i at i and i + 360) of which a window of 360, from at[g] on, is up to date: a rotated group is
+    // one straight read and one straight write. window() moves it for the next layer and copies only what the last one did not write there (copying all
+    // of it right after the write waits for the write to finish: a third slower).
+    // The rows of parity bits have a place in front (the neighbour of check 0) and room behind for the unused lanes.
+    constexpr size_t kGroup = 2 * kZ + 48, kRow = 448, kFront = 32;
     struct Q8Scratch {
-        std::vector<int8_t> inf, par, msg, L;
+        std::vector<int8_t> inf, par, msg, L, quant;
         std::vector<size_t> base;
+        std::vector<int> at;
+        std::vector<const int8_t*> src;
     };
     thread_local Q8Scratch sc;
-    sc.inf.resize((size_t)G * Z);
-    sc.par.resize((size_t)q * (Z + 1));
-    auto& inf = sc.inf;
-    auto& par = sc.par;
-    auto P = [&](int r) { return par.data() + (size_t)r * (Z + 1) + 1; };
-    for (int i = 0; i < G * Z; i++) inf[(size_t)i] = quant(llr[(size_t)i]);
-    for (int r = 0; r < q; r++) {
-        int8_t* p = P(r);
-        p[-1] = kQMax;
-        for (int m = 0; m < Z; m++) p[m] = quant(llr[(size_t)(k_ + r + q * m)]);
+    sc.inf.resize((size_t)G * kGroup);
+    sc.at.assign((size_t)G, 0);
+    int* const at = sc.at.data();
+    sc.par.resize((size_t)q * kRow);
+    sc.quant.resize((size_t)n_);
+    int8_t* const inf = sc.inf.data();
+    int8_t* const par = sc.par.data();
+    int8_t* const quant = sc.quant.data();
+    q8Quantise(llr.data(), quant, n_, scale);
+    auto P = [&](int r) { return par + (size_t)r * kRow + kFront; };
+    for (int g = 0; g < G; g++) {
+        std::memcpy(inf + (size_t)g * kGroup, quant + (size_t)g * Z, Z);
+    }
+    auto window = [&](int g, int to) {
+        int8_t* const ring = inf + (size_t)g * kGroup;
+        const int from = at[g];
+        if (to > from) std::memcpy(ring + from + Z, ring + from, (size_t)(to - from));
+        else if (to < from) std::memcpy(ring + to, ring + to + Z, (size_t)(from - to));
+        at[g] = to;
+        return ring + to;
+    };
+    for (int r = 0; r < q; r++) P(r)[-1] = kQMax;
+    for (int m = 0; m < Z; m++) {
+        const int8_t* s = quant + k_ + (size_t)q * m;
+        for (int r = 0; r < q; r++) par[(size_t)r * kRow + kFront + (size_t)m] = s[r];
     }
     sc.base.resize((size_t)q + 1);
     auto& base = sc.base;
@@ -384,29 +533,25 @@ DECT2_SIMD_MEMBER_BODY bool LdpcCode::decodeQ8Body(const std::vector<float>& llr
     for (int r = 0; r < q; r++) {
         const size_t nc = layers_[(size_t)r].size() + 2;
         if (nc > maxNc) maxNc = nc;
-        base[(size_t)r + 1] = base[(size_t)r] + nc * Z;
+        base[(size_t)r + 1] = base[(size_t)r] + nc * S;
     }
     sc.msg.assign(base[(size_t)q], 0);
-    if (sc.L.size() < maxNc * Z) sc.L.resize(maxNc * Z);
-    auto& msg = sc.msg;
-    auto& L = sc.L;
-    alignas(64) int8_t inc[Z], min1[Z], min2[Z], idx1[Z], sg[Z], acc[Z];
+    if (sc.L.size() < maxNc * S) sc.L.resize(maxNc * S);
+    int8_t* const msg = sc.msg.data();
+    int8_t* const L = sc.L.data();
+    sc.src.resize(maxNc);
+    const int8_t** const src = sc.src.data();
+    alignas(64) int8_t min1[S], min2[S], idx1[S], sg[S];
     int it = 0, bad = 0;
     bool ok = false;
     // checks that fail, layer by layer (the 360 checks of a layer together: the sign bits of its variables, rotated, xor-ed); `all` false stops at the first
     auto syndrome = [&](bool all) {
         int n = 0;
         for (int r = 0; r < q; r++) {
-            const auto& cn = layers_[(size_t)r];
-            std::copy_n(P(r), Z, acc);
-            if (r > 0) q8Xor(acc, P(r - 1), Z);
-            else { q8Xor(acc + 1, P(q - 1), Z - 1); }
-            for (const auto& c : cn) {
-                const int8_t* src = inf.data() + (size_t)c.group * Z;
-                q8Xor(acc + c.shift, src, Z - c.shift);
-                q8Xor(acc, src + (Z - c.shift), c.shift);
-            }
-            for (int m = 0; m < Z; m++) n += acc[m] < 0;
+            std::memcpy(sg, P(r), S);
+            q8XorLanes(sg, r > 0 ? P(r - 1) : P(q - 1) - 1);
+            for (const auto& c : layers_[(size_t)r]) q8XorLanes(sg, window(c.group, (Z - c.shift) % Z));
+            n += q8Negative(sg);
             if (n && !all) return n;
         }
         return n;
@@ -414,39 +559,27 @@ DECT2_SIMD_MEMBER_BODY bool LdpcCode::decodeQ8Body(const std::vector<float>& llr
     for (; it < maxIter; it++) {
         for (int r = 0; r < q; r++) {
             const auto& cn = layers_[(size_t)r];
-            const int nc = (int)cn.size() + 2;
-            int8_t* mr = msg.data() + base[(size_t)r];
+            const int ni = (int)cn.size(), nc = ni + 2;
+            int8_t* mr = msg + base[(size_t)r];
+            int8_t* const p0 = P(r);
+            int8_t* const p1 = r > 0 ? P(r - 1) : P(q - 1) - 1;
+            // (a group that a layer holds twice: moving its window leaves the first one readable)
+            for (int j = 0; j < nc; j++)
+                src[j] = j < ni ? window(cn[(size_t)j].group, (Z - cn[(size_t)j].shift) % Z) : j == ni ? p0 : p1;
+            q8Input(src, mr, L, nc, min1, min2, idx1, sg);
+            if (boxCorr) q8BoxCorr(min1, min2, thr, steps);
+            q8Scale(min1, k32); q8Scale(min2, k32);
             for (int j = 0; j < nc; j++) {
-                int8_t* Lj = L.data() + (size_t)j * Z;
-                const int8_t* mj = mr + (size_t)j * Z;
-                if (j < (int)cn.size()) {
-                    const int8_t* src = inf.data() + (size_t)cn[(size_t)j].group * Z;
-                    const int s = cn[(size_t)j].shift;
-                    for (int m = s; m < Z; m++) Lj[m] = (int8_t)(src[m - s] - mj[m]);
-                    for (int m = 0; m < s; m++) Lj[m] = (int8_t)(src[m - s + Z] - mj[m]);
+                const int8_t* Lj = L + (size_t)j * S;
+                int8_t* mj = mr + (size_t)j * S;
+                if (j < ni) {
+                    // (moves only when the layer holds the group twice)
+                    q8Output(Lj, mj, window(cn[(size_t)j].group, (Z - cn[(size_t)j].shift) % Z), min1, min2, idx1, sg, (int8_t)j);
                 } else {
-                    const int8_t* src = (j == (int)cn.size()) ? P(r) : (r > 0 ? P(r - 1) : P(q - 1) - 1);
-                    for (int m = 0; m < Z; m++) Lj[m] = (int8_t)(src[m] - mj[m]);
-                }
-            }
-            for (int m = 0; m < Z; m++) { min1[m] = 127; min2[m] = 127; idx1[m] = -1; sg[m] = 0; }
-            for (int j = 0; j < nc; j++) q8Accumulate(L.data() + (size_t)j * Z, min1, min2, idx1, sg, (int8_t)j, Z);
-            if (boxCorr)
-                for (int m = 0; m < Z; m++) {
-                    const int x = min1[m], y = min2[m];
-                    const int c = x + g[(x + y) & 255] - g[(y - x) & 255];
-                    min1[m] = (int8_t)(c > 0 ? c : 0);
-                }
-            for (int j = 0; j < nc; j++) {
-                q8Apply(L.data() + (size_t)j * Z, mr + (size_t)j * Z, inc, min1, min2, idx1, sg, (int8_t)j, Z, k32);
-                if (j < (int)cn.size()) {
-                    int8_t* dst = inf.data() + (size_t)cn[(size_t)j].group * Z;
-                    const int s = cn[(size_t)j].shift;
-                    q8Add(dst, inc + s, Z - s);
-                    q8Add(dst + (Z - s), inc, s);
-                } else {
-                    int8_t* dst = (j == (int)cn.size()) ? P(r) : (r > 0 ? P(r - 1) : P(q - 1) - 1);
-                    q8Add(dst, inc, Z);
+                    int8_t* const dst = j == ni ? p0 : p1;
+                    const int8_t keep = dst[Z];                         // of the row before check 0: its last bit, which no lane of this layer holds
+                    q8Output(Lj, mj, dst, min1, min2, idx1, sg, (int8_t)j);
+                    dst[Z] = keep;
                 }
             }
             P(q - 1)[-1] = kQMax;
@@ -455,9 +588,17 @@ DECT2_SIMD_MEMBER_BODY bool LdpcCode::decodeQ8Body(const std::vector<float>& llr
         ok = bad == 0;
         if (ok) { it++; break; }
     }
-    hard.assign((size_t)n_, 0);
-    for (int i = 0; i < G * Z; i++) hard[(size_t)i] = inf[(size_t)i] < 0;
-    for (int r = 0; r < q; r++) for (int m = 0; m < Z; m++) hard[(size_t)(k_ + r + q * m)] = P(r)[m] < 0;
+    hard.resize((size_t)n_);
+    uint8_t* const h = hard.data();
+    for (int g = 0; g < G; g++) {
+        const int8_t* s = window(g, 0);
+        uint8_t* o = h + (size_t)g * Z;
+        for (int i = 0; i < Z; i++) o[i] = (uint8_t)s[i] >> 7;
+    }
+    for (int m = 0; m < Z; m++) {
+        uint8_t* o = h + k_ + (size_t)q * m;
+        for (int r = 0; r < q; r++) o[r] = (uint8_t)par[(size_t)r * kRow + kFront + (size_t)m] >> 7;
+    }
     if (iters) *iters = it;
     if (!ok) bad = syndrome(true);
     if (unsat) *unsat = bad;
@@ -647,6 +788,14 @@ DECT2_AVX512_TARGET static bool decodeQ8Avx512(int q, int G, int n, int k, const
                     min1[m] = (int8_t)(c > 0 ? c : 0);
                 }
             }
+            for (int8_t* v : {min1, min2})                 // the normalisation and the limit of a message, once per check
+                for (int m = 0; m < S; m += 64) {
+                    const __m512i mag8 = _mm512_load_si512(v + m);
+                    const __m512i lo16 = _mm512_mulhrs_epi16(_mm512_cvtepu8_epi16(_mm512_castsi512_si256(mag8)), vScale16);
+                    const __m512i hi16 = _mm512_mulhrs_epi16(_mm512_cvtepu8_epi16(_mm512_extracti64x4_epi64(mag8, 1)), vScale16);
+                    const __m512i mag = _mm512_inserti64x4(_mm512_castsi256_si512(_mm512_cvtepi16_epi8(lo16)), _mm512_cvtepi16_epi8(hi16), 1);
+                    _mm512_store_si512(v + m, _mm512_min_epi8(mag, vQMsg));
+                }
             for (int j = 0; j < nc; j++) {
                 const int8_t* Lj = L.data() + (size_t)j * S;
                 int8_t* mj = mr + (size_t)j * S;
@@ -656,11 +805,7 @@ DECT2_AVX512_TARGET static bool decodeQ8Avx512(int q, int G, int n, int k, const
                     __m512i m1 = _mm512_load_si512(min1 + m);
                     __m512i m2 = _mm512_load_si512(min2 + m);
                     __mmask64 eq = _mm512_cmpeq_epi8_mask(_mm512_load_si512(idx1 + m), vj);
-                    __m512i mag8 = _mm512_mask_mov_epi8(m1, eq, m2);
-                    __m512i lo16 = _mm512_mulhrs_epi16(_mm512_cvtepu8_epi16(_mm512_castsi512_si256(mag8)), vScale16);
-                    __m512i hi16 = _mm512_mulhrs_epi16(_mm512_cvtepu8_epi16(_mm512_extracti64x4_epi64(mag8, 1)), vScale16);
-                    __m512i mag = _mm512_inserti64x4(_mm512_castsi256_si512(_mm512_cvtepi16_epi8(lo16)), _mm512_cvtepi16_epi8(hi16), 1);
-                    mag = _mm512_min_epi8(mag, vQMsg);
+                    const __m512i mag = _mm512_mask_mov_epi8(m1, eq, m2);
                     __mmask64 neg = _mm512_movepi8_mask(_mm512_xor_si512(_mm512_load_si512(sg + m), x));
                     __m512i nm = _mm512_mask_sub_epi8(mag, neg, vZero, mag);
                     __m512i om = _mm512_loadu_si512(mj + m);
@@ -700,6 +845,13 @@ DECT2_AVX2_TARGET bool LdpcCode::decodeQ8Avx2(const std::vector<float>& llr, int
 
 bool LdpcCode::decodeFast8(const std::vector<float>& llr, int maxIter, std::vector<uint8_t>& hard, int* iters, float alpha, bool boxCorr, bool floatFallback) const {
     int unsat = 0, it8 = 0;
+    // A strong signal: the signs of the input satisfy every check already, there is nothing to correct (one look over the checks counts as an iteration)
+    if (maxIter > 0 && failedLayer(llr.data()) < 0) {
+        hard.resize((size_t)n_);
+        for (int i = 0; i < n_; i++) hard[(size_t)i] = llr[(size_t)i] < 0;
+        if (iters) *iters = 1;
+        return true;
+    }
 #if defined(DECT2_X86_DISPATCH)
     bool ok = cpuHasAvx512bw() ? decodeQ8Avx512(q_, groups_, n_, k_, layers_, llr, maxIter, hard, &it8, alpha, &unsat, boxCorr)
             : (cpuHasAvx2() ? decodeQ8Avx2(llr, maxIter, hard, &it8, alpha, &unsat, boxCorr)
