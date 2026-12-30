@@ -16820,3 +16820,4 @@ This channel has an app of its own (HbbTV, the red button on a TV set):\nolder p
 It is shown over the picture, with a remote control here.	它显示在画面之上，遥控器在此处。
 It opens in your web browser.	它会在您的网页浏览器中打开。
 Close the channel's app (Esc).\nKeys: R, G, Y and B are the colour keys; the arrows, Enter, Backspace (back) and 0 to 9 work too.	关闭频道应用（Esc）。\n按键：R、G、Y、B 为彩色键；方向键、Enter、Backspace（返回）和 0 至 9 也可使用。
+Previous messages	历史消息
