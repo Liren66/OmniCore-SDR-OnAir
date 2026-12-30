@@ -29,7 +29,13 @@ public:
     void push(const cf32* x, size_t n);
     void setStride(size_t stride) { stride_ = stride; }
     int segments() const { return segs_; }
-    SpectrumResult analyse() const;
+    // input samples until there are `segments` segments
+    size_t samplesTo(int segments) const {
+        if (segments <= segs_) return 0;
+        const size_t n = (size_t)n_, period = stride_ > n ? stride_ : n;
+        return skip_ + (n - part_.size()) + (size_t)(segments - segs_ - 1) * period;
+    }
+    SpectrumResult analyse(std::vector<SpectrumResult>* all = nullptr) const;   // all: also what analyseAll(16) gives, for little more than one of the two
     std::vector<SpectrumResult> analyseAll(int maxCarriers = 16) const;   // every carrier found, by frequency
     void setPick(bool on, double hz) { pick_ = on; pickHz_ = hz; }       // analyse() returns the carrier nearest hz instead of the one nearest the centre
     // Averaged spectrum in dB, `points` bins over the whole input rate, fft shifted (index points/2 = 0 Hz), peak held at 0 dB at the maximum
@@ -37,11 +43,20 @@ public:
     double fs() const { return fs_; }
     int fftSize() const { return n_; }
     std::vector<double> averaged() const;       // linear power per bin, fft shifted
+    // A spectrum known already (a radio's noise is not flat, and what stands out of it was looked at and is no carrier): analyseChange() looks at the
+    // spectrum divided by it, in which only what changed stands out.
+    void setReference(std::vector<double> psd, int segments);
+    bool hasReference() const { return refSegs_ > 0; }
+    SpectrumResult analyseChange() const;
+    // After a look without a change: the reference is averaged with it, or is replaced by it when the band loHz to hiHz fell (a signal that went)
+    void updateReference(double loHz, double hiHz);
 
 private:
     double fs_ = 10e6;
     int n_ = 4096, log2n_ = 12;
-    std::vector<double> acc_;
+    std::vector<double> acc_, ref_;
+    int refSegs_ = 0;
+    std::vector<double> overReference() const;
     std::vector<float> win_, re_, im_;
     std::vector<cf32> part_;      // a segment being collected
     int segs_ = 0;
@@ -51,7 +66,7 @@ private:
 };
 
 // The part of analyse() that works on an averaged spectrum (shifted, linear power), exposed for tests
-SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments = 64, double pickHz = 0, bool pick = false);
+SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments = 64, double pickHz = 0, bool pick = false, std::vector<SpectrumResult>* all = nullptr);
 std::vector<SpectrumResult> analyseAllPsd(const std::vector<double>& psd, double fs, int segments = 64, int maxCarriers = 16);
 
 } // namespace dvbs

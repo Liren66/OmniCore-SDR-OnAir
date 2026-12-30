@@ -16,6 +16,7 @@
 #include "dvbs_symthread.h"
 #include "dvbs_vlsnr.h"
 #include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -62,6 +63,10 @@ constexpr size_t kHuntKeep = 294912;        // symbols kept for the frame search
 constexpr uint64_t kHuntWarm = 65536;
 constexpr size_t kS2Window = 262144;
 constexpr size_t kCellsMax = 2048;
+constexpr int kLookSegments = 48;           // segments of a spectrum the search looks at
+constexpr int kQuietLooks = 3;              // looks without a carrier after which the finer spectrum rests
+constexpr double kFirstRest = 1.0, kLongestRest = 16.0;   // seconds a candidate without frames is left alone, doubled every time
+constexpr float kMaxInput = 1e6f;           // a sample beyond this is not a signal
 
 double snapRollOff(double a) {
     static const double v[6] = {0.35, 0.25, 0.20, 0.15, 0.10, 0.05};
@@ -83,11 +88,20 @@ double cyclicRate(const std::vector<cf32>& x, double fs, double centre, double r
     fft.forward(v.data());
     // keep the carrier only (up to 1.25 rs0 with a 0.35 roll-off), so that the noise beside it does not bury the line
     const double half = 0.5 * 1.25 * rs0 * 1.35;
+    std::vector<float> kept;
     for (int k = 0; k < kCyclicN; k++) {
         // distance to the centre around the circle: a carrier near the band edge continues on the other side
         double df = std::fmod(std::fabs(k * fs / kCyclicN - centre), fs);
         df = std::min(df, fs - df);
         if (df > half) v[(size_t)k] = cf32(0, 0);
+        else if ((k & 7) == 0) kept.push_back(std::norm(v[(size_t)k]));
+    }
+    // A steady carrier and the DC spike of the radio beat, and the beat is a line as well: a bin 12 times as strong as nine in ten are (in
+    // noise and in a modulated carrier the strongest of all has some 6 times) is left out.
+    if (!kept.empty()) {
+        std::nth_element(kept.begin(), kept.begin() + (std::ptrdiff_t)(kept.size() * 9 / 10), kept.end());
+        const float top = 12.f * kept[kept.size() * 9 / 10];
+        for (cf32& z : v) if (std::norm(z) > top) z = cf32(0, 0);
     }
     fft.inverse(v.data());
     double mean = 0;
@@ -144,6 +158,13 @@ double cyclicRateNarrow(const std::vector<cf32>& x, double fs, double centre, do
     // 4 dB Es/N0 and roll-off 0.20 reaches 10 to 12
     return cyclicRate(y, fs / D, 0.0, rs0, n, 8.f);
 }
+
+DECT2_SIMD_BODY bool allUsableBody(const float* x, size_t n) {
+    unsigned bad = 0;
+    for (size_t i = 0; i < n; i++) bad |= (unsigned)!(std::fabs(x[i]) <= kMaxInput);
+    return !bad;
+}
+DECT2_AVX2_DISPATCH(bool, allUsable, (const float* x, size_t n), (x, n))
 
 } // namespace
 
@@ -213,8 +234,12 @@ struct DvbsReceiver::Impl {
     SpectrumResult specRes;
     std::vector<float> psdDb;
     int searchTries = 0;
-    std::vector<cf32> raw;                      // the latest input while searching, for cyclicRate()
-    std::vector<cf32> clean;                    // the input with non-finite samples replaced
+    bool narrowRest = false;                    // the finer spectrum takes fewer blocks: nothing was there for a while
+    int quietLooks = 0;
+    std::vector<cf32> raw;                      // the input before the end of a look while searching, for cyclicRate()
+    std::vector<cf32> clean;                    // the input with samples that are none (not finite, huge) replaced
+    size_t block = 65536;                       // the input is worked on in blocks of this many samples, however the caller cuts it
+    std::vector<cf32> part;                     // a block being collected
     DvbsFront front;
     std::vector<cf32> sym, y;
     uint64_t symTotal = 0;
@@ -229,6 +254,29 @@ struct DvbsReceiver::Impl {
     bool huntSkipped = false;                              // input went by since the last symbols: the hunt buffer starts again
     int keptCycles = 0;                                    // huntCycles of the carrier hunted before the spectrum was measured again
     double keptCenterHz = 0, keptRate = 0;
+    // A candidate on which a whole round of rates found nothing rests: its spectrum becomes the reference, and only what differs from it is a carrier.
+    // After the rest it is tried again, at one rate only.
+    std::vector<double> foundPsd, foundFine;               // the two spectra it was found in
+    int foundSegs = 0, foundFineSegs = 0;
+    bool resting = false, retry = false;
+    int misfits = 0, fineMisfits = 0;                      // looks in a row with something that cannot be received, in the two spectra
+    int misfitLooks() const { return restSecs > 0 ? 1 : 3; }   // after a rest one look is enough
+    double restSecs = 0, restLo = 0, restHi = 0;
+    uint64_t restUntil = 0;
+    bool lineWanted = false;                               // the rate is from the spectrum's width: its cyclic line is looked for during the hunt
+    void wake() {
+        resting = false;
+        spec.setReference({}, 0); nspec.setReference({}, 0);
+    }
+    void forgetCandidate() { wake(); retry = false; restSecs = 0; misfits = fineMisfits = 0; foundSegs = foundFineSegs = 0; }
+    void rest(double centerHz, double rate) {
+        if (foundSegs + foundFineSegs == 0) return;
+        restSecs = restSecs > 0 ? std::min(kLongestRest, 2 * restSecs) : kFirstRest;
+        restUntil = inputCount + (uint64_t)(restSecs * fs);
+        restLo = centerHz - 0.5 * rate; restHi = centerHz + 0.5 * rate;
+        spec.setReference(foundPsd, foundSegs); nspec.setReference(foundFine, foundFineSegs);
+        resting = true;
+    }
     uint64_t huntSkipSamples = 0;                          // input samples let go by (tests)
     // symbols between two attempts: a signal that is not there is looked for less often (the interval doubles after each complete
     // round of rates, up to four times as long)
@@ -294,8 +342,12 @@ struct DvbsReceiver::Impl {
         inputCount = 0; reportAt = 0;
         spec.reset();
         nspec.reset();
+        setNarrowRest(false); quietLooks = 0;
+        forgetCandidate(); lineWanted = false;
+        raw.clear(); part.clear();
         specRes = SpectrumResult();
         searchTries = 0;
+        huntSkipped = false; keptCycles = 0; huntFails = 0; ditherIdx = 0; huntCycles = 0;
         sym.clear(); y.clear();
         symTotal = 0; timingNarrow = false; recentred = false;
         huntBuf.clear(); huntSinceTry = 0;
@@ -338,8 +390,12 @@ struct DvbsReceiver::Impl {
         for (const auto& f : cidFrames) log("carrier ID " + dvbcid::guidText(f.guid));
     }
 
-    void surveyUpdate() {
-        std::vector<SpectrumResult> all = spec.analyseAll(16);
+    // the wide spectrum: the carrier to receive (specRes) and the list of all of them
+    void measure() {
+        std::vector<SpectrumResult> all;
+        spec.setPick(pickOn.load(), pickHz.load());
+        specRes = spec.analyse(&all);
+        spec.display(psdDb, 512);
         std::vector<DvbsCarrier> v;
         float top = -1e9f;
         for (const auto& r : all) top = std::max(top, r.plateauDb);
@@ -361,11 +417,12 @@ struct DvbsReceiver::Impl {
 
     // ------------------------------------------------------------------------ search: spectrum -> front end
     void doSearch() {
-        if (spec.segments() < 48) return;
-        spec.setPick(pickOn.load(), pickHz.load());
-        specRes = spec.analyse();
-        surveyUpdate();
-        spec.display(psdDb, 512);
+        if (spec.segments() < kLookSegments) return;
+        measure();
+        if (resting && spec.hasReference()) {
+            specRes = spec.analyseChange();
+            if (specRes.zscore < 5.f) spec.updateReference(restLo, restHi);
+        }
         const double manual = manualRs.load();
         const bool carrier = specRes.valid && specRes.zscore >= 8.f && specRes.fitRms < 2.5f;
         double rs = manual > 0 ? manual : specRes.rateHz;
@@ -378,10 +435,20 @@ struct DvbsReceiver::Impl {
                 if (std::fabs(rc / rs - 1) > 0.01) logf("symbol rate %.3f Msym/s from the spectrum's width, %.4f from its cyclic line", rs / 1e6, rc / 1e6);
                 rs = rc;
             }
+            lineWanted = rc <= 0;
         }
         const double maxRs = dvbsMaxSymbolRate(fs, rollHint.load() > 0 ? rollHint.load() : 0.05) * 1.02;
         if (!carrier || rs < wideMinSymbolRate(fs) * (manual > 0 ? 0.0 : 1.0) || rs > maxRs) {
-            if ((!carrier || manual <= 0 || manual < wideMinSymbolRate(fs)) && searchNarrow()) return;
+            if (narrowWanted(manual) && (!carrier || manual <= 0 || manual < wideMinSymbolRate(fs)) && searchNarrow()) return;
+            if (!carrier || rs <= maxRs) misfits = 0;
+            else if (++misfits >= misfitLooks()) {          // the shape of the radio's own filter, say
+                misfits = 0;
+                if (resting) spec.setReference(spec.averaged(), spec.segments());
+                else {
+                    foundPsd = spec.averaged(); foundSegs = spec.segments(); foundFineSegs = 0;
+                    rest(specRes.centerHz, rs);
+                }
+            }
             spec.reset();
             searchTries++;
             return;
@@ -389,12 +456,42 @@ struct DvbsReceiver::Impl {
         startFront(specRes, rs);
     }
 
+    // Whether the finer spectrum can find what the wide one does not: not when the user's rate covers 600 of its 4096 bins and more, there even the
+    // weakest DVB-S2X carrier (Es/N0 of -9.9 dB) is 10 standard deviations high in one look.
+    bool narrowWanted(double manual) const { return manual < 0.15 * fs; }
+    // Nothing in the finer spectrum for a few looks: it takes every fourth block instead of every second one, so a look lasts as long as before and has
+    // half the segments. What stands out less in it than the full look asks for, but could be a carrier, gets the full number.
+    void setNarrowRest(bool on) {
+        narrowRest = on;
+        nspec.setStride((size_t)(on ? 4 : 2) * (size_t)nspec.fftSize());
+    }
+
     // a carrier too narrow for the search spectrum (or too weak in it): the finer spectrum, once it has enough segments
     bool searchNarrow() {
-        if (nspec.segments() < 48) return false;
+        if (nspec.segments() < (narrowRest ? kLookSegments / 2 : kLookSegments)) return false;
         nspec.setPick(pickOn.load(), pickHz.load());
-        const SpectrumResult r = nspec.analyse();
+        const bool change = resting && nspec.hasReference();
+        const SpectrumResult r = change ? nspec.analyseChange() : nspec.analyse();
+        if (change && r.zscore < 5.f) nspec.updateReference(restLo, restHi);
+        if (narrowRest && r.zscore >= 5.6f && r.zscore < 8.f) { setNarrowRest(false); quietLooks = 0; return false; }   // goes on collecting
+        if (r.zscore < 8.f) fineMisfits = 0;
+        const bool used = useNarrow(r);
+        if (!used && r.zscore >= 8.f && ++fineMisfits >= misfitLooks()) {      // a steady carrier, a hump of the noise wider than the receiver can take
+            fineMisfits = 0;
+            if (resting) nspec.setReference(nspec.averaged(), nspec.segments());
+            else {
+                foundFine = nspec.averaged(); foundFineSegs = nspec.segments(); foundSegs = 0;
+                rest(r.centerHz, r.rateHz);
+            }
+        }
         nspec.reset();
+        if (r.zscore < 8.f) { if (++quietLooks >= kQuietLooks && !narrowRest) setNarrowRest(true); }
+        else { quietLooks = 0; if (narrowRest) setNarrowRest(false); }
+        return used;
+    }
+
+    // the front end on what the finer spectrum shows, if that is a carrier the receiver can take
+    bool useNarrow(const SpectrumResult& r) {
         const double manual = manualRs.load();
         if (!(r.valid && r.zscore >= 8.f && r.fitRms < 2.5f)) return false;
         double rs = manual > 0 ? manual : r.rateHz;
@@ -408,6 +505,7 @@ struct DvbsReceiver::Impl {
         const double maxRs = dvbsMaxSymbolRate(fs, rollHint.load() > 0 ? rollHint.load() : 0.05) * 1.02;
         if ((manual <= 0 && rs < dvbsMinAutoSymbolRate(fs)) || rs > maxRs) return false;
         specRes = r;
+        lineWanted = false;
         startFront(r, rs);
         return true;
     }
@@ -432,6 +530,10 @@ struct DvbsReceiver::Impl {
         const bool same = keptCycles > 0 && std::fabs(r.centerHz - keptCenterHz) < 0.02 * rs && std::fabs(rs / keptRate - 1.0) < 0.02;
         huntCycles = same ? keptCycles : 0;
         keptCycles = 0;
+        if (resting) forgetCandidate();         // something new
+        foundPsd = spec.averaged(); foundSegs = spec.segments();
+        foundFine = nspec.averaged(); foundFineSegs = nspec.segments();
+        raw.clear();
         mode = kHunt;
         logf("carrier found: %.3f Msym/s, %+.0f kHz from the centre", rs / 1e6, r.centerHz / 1e3);
     }
@@ -486,34 +588,57 @@ struct DvbsReceiver::Impl {
             // DVB-S first: its test is a fourth-power estimate and one sync search, while the DVB-S2 header hunt (fitHeader over every
             // gain and code, the VL-SNR hunt) is the dearest part of acquiring; a DVB-S signal now skips it (CPU over the first 1.5 s of a
             // 1 Msym/s DVB-S signal 0.29 -> 0.13 s per second, DVB-S2 lock and thresholds unchanged; 3.9 sensitivity pass D)
-            if (tryDvbs() || tryDvbs2()) { huntFails = 0; return; }
+            if (tryDvbs() || tryDvbs2()) { huntFails = 0; forgetCandidate(); return; }
             // The spectrum gives the symbol rate to a percent or two at best, and in noise the timing loop cannot pull in much more than that:
             // after a few attempts the rate is moved a little and the front end starts again
             if (++huntFails >= 3 && huntBuf.size() >= 150000) {
                 static const double d[6] = {0.012, -0.012, 0.024, -0.024, 0.036, -0.036};
                 const double f = ditherIdx < 6 ? d[ditherIdx] : 0.0;
-                ditherIdx = (ditherIdx + 1) % 7;
+                ditherIdx = retry ? 0 : (ditherIdx + 1) % 7;
                 if (ditherIdx == 0) {
                     huntCycles++;
                     // a whole round of rates found nothing: the carrier may have been measured on something else (the noise before the
                     // signal came up, a neighbour): the spectrum is measured again, and the hunt goes on where it is
                     keptCycles = huntCycles; keptCenterHz = front.config().centerHz; keptRate = rsNominal;
                     mode = kSearch;
-                    spec.reset(); nspec.reset(); raw.clear();
+                    retry = false;
+                    rest(keptCenterHz, rsNominal);
+                    spec.reset(); nspec.reset(); raw.clear(); quietLooks = 0; setNarrowRest(false);
                     huntBuf.clear(); huntSinceTry = 0;
                     logf("no frames at %.3f Msym/s: measuring the spectrum again", rsNominal / 1e6);
                     return;
                 }
-                huntFails = 0;
-                DvbsFront::Config c = front.config();
-                c.symbolRate = rsNominal * (1.0 + f);
-                front.configure(c);
-                front.setTimingLoop(0.02, 0.707);
-                rsUsed = c.symbolRate;
-                symTotal = 0; timingNarrow = false; recentred = false;
-                huntBuf.clear(); huntSinceTry = 0;
+                huntAt(rsNominal * (1.0 + f));
             }
         }
+    }
+
+    // the hunt goes on at another symbol rate
+    void huntAt(double rate) {
+        huntFails = 0;
+        DvbsFront::Config c = front.config();
+        c.symbolRate = rate;
+        front.configure(c);
+        front.setTimingLoop(0.02, 0.707);
+        rsUsed = rate;
+        symTotal = 0; timingNarrow = false; recentred = false;
+        huntBuf.clear(); huntSinceTry = 0;
+    }
+
+    // The width of a weak carrier, or of one that came up in the middle of the look, is wrong by several percent, more than the timing loop pulls in.
+    // Its cyclic line was too weak in the short piece at the end of the look: it is looked for in a longer one while the hunt goes on.
+    void findLine(const cf32* x, size_t n) {
+        const double centre = front.config().centerHz;
+        const bool narrow = fs / (4.0 * 1.35 * rsNominal) >= 2;
+        raw.insert(raw.end(), x, x + n);
+        if (raw.size() < (narrow ? kRawKeep : (size_t)kCyclicN)) return;
+        const double rc = cyclicRateNarrow(raw, fs, centre, rsNominal);
+        std::vector<cf32>().swap(raw);
+        lineWanted = false;
+        if (rc <= 0 || std::fabs(rc / rsNominal - 1) < 0.002) return;
+        logf("symbol rate %.4f Msym/s from the spectrum's width, %.4f from its cyclic line", rsNominal / 1e6, rc / 1e6);
+        rsNominal = rc; ditherIdx = 0;
+        huntAt(rc);
     }
 
     bool tryDvbs2() {
@@ -801,6 +926,57 @@ struct DvbsReceiver::Impl {
         (void)otherBytesJudged;
     }
 
+    // ------------------------------------------------------------------------ the input, a block at a time
+    // The input that cyclicRate() needs is kept only when a look is about to end: copying all of it cost more than the wide spectrum.
+    void keepRaw(const cf32* x, size_t n) {
+        const bool narrowEnds = narrowWanted(0) && nspec.samplesTo(narrowRest ? kLookSegments / 2 : kLookSegments) <= kRawKeep;
+        if (manualRs.load() > 0 || !(narrowEnds || spec.samplesTo(kLookSegments) <= (size_t)kCyclicN + 2 * block)) { raw.clear(); return; }
+        raw.insert(raw.end(), x, x + n);
+        if (raw.size() > kRawKeep + kRawKeep / 4) raw.erase(raw.begin(), raw.end() - (std::ptrdiff_t)kRawKeep);   // trimmed now and then, not at every block
+    }
+
+    void input(const cf32* x, size_t n) {
+        // A NaN or infinite sample (a broken file) would stay in the AGC power of the symbol timer, whose loop then runs away: such samples, and
+        // values no radio gives, count as silence.
+        if (!allUsable(reinterpret_cast<const float*>(x), 2 * n)) {
+            clean.assign(x, x + n);
+            for (cf32& v : clean) if (!(std::fabs(v.real()) <= kMaxInput && std::fabs(v.imag()) <= kMaxInput)) v = cf32(0, 0);
+            x = clean.data();
+        }
+        inputCount += n;
+        if (mode == kSearch) {
+            if (resting && inputCount >= restUntil) { wake(); retry = true; }
+            keepRaw(x, n);
+            spec.push(x, n);
+            if (narrowWanted(manualRs.load())) nspec.push(x, n);
+            doSearch();
+            if (mode != kSearch) std::vector<cf32>().swap(raw);
+        } else {
+            spec.push(x, n);
+            if (lineWanted) {
+                if (mode == kHunt) findLine(x, n);
+                else { lineWanted = false; std::vector<cf32>().swap(raw); }
+            }
+            size_t off = 0;
+            if (const uint64_t idle = huntIdleSamples()) {   // hunting after a failed attempt: what the next one will not look at goes by
+                off = (size_t)std::min<uint64_t>(idle, n);
+                huntSinceTry += (uint64_t)((double)off * rsUsed / fs);
+                huntSkipSamples += off;
+                huntSkipped = true;
+            }
+            if (off < n) {
+                if (huntSkipped) { huntSkipped = false; huntBuf.clear(); }
+                runFront(x + off, n - off);
+            }
+        }
+        cidFeed(x, n);
+        if (inputCount >= reportAt) {
+            reportAt = inputCount + (uint64_t)(0.25 * fs);
+            if (mode != kSearch && spec.segments() >= 8) { measure(); spec.reset(); }
+            publish();
+        }
+    }
+
     // ------------------------------------------------------------------------ telemetry
     void publish() {
         DvbsTelemetry t;
@@ -954,8 +1130,8 @@ void DvbsReceiver::configure(double inputRateHz) {
     p_->spec.configure(inputRateHz, 4096);
     p_->spec.setStride((size_t)std::max(4096.0, inputRateHz * 0.004));
     const int nn = narrowFftSize(inputRateHz);
-    p_->nspec.configure(inputRateHz, nn);
-    p_->nspec.setStride(2 * (size_t)nn);   // every other block: half the CPU of the search, 48 segments in about 1.3 s at 10 Msps and 1.6 s at 2 Msps
+    p_->nspec.configure(inputRateHz, nn);  // every other block (setNarrowRest): 48 segments in about 1.3 s at 10 Msps and 1.6 s at 2 Msps
+    p_->block = inputRateHz >= 20e6 ? 65536 : 16384;   // at most 8 ms
     p_->resetState();
 }
 bool DvbsReceiver::ready() const { return p_->fs >= dvbsTuning().minSampleRate - 1; }
@@ -1023,6 +1199,7 @@ void DvbsReceiver::setComputeMode(int m) { p_->computeMode = m; p_->s2.setComput
 void DvbsReceiver::setBlocking(bool b) { p_->blocking = b; }
 void DvbsReceiver::flush() {
     Impl& I = *p_;
+    if (!I.part.empty()) { I.input(I.part.data(), I.part.size()); I.part.clear(); }
     if (I.mode == Impl::kS1) {
         I.s1th.post([&I] { if (I.s1.started()) { I.s1.flushPending(); I.s1pk.clear(); I.s1.takePackets(I.s1pk); I.deliver(); } });
         I.s1th.sync();
@@ -1048,53 +1225,13 @@ void DvbsReceiver::feed(const cf32* x, size_t n) {
         I.resetState();
         I.seq = keep;
     }
-    // a NaN or infinite sample (a broken file) would stay in the AGC power of the symbol timer, whose loop then runs away and reads outside its
-    // buffer: such samples count as silence. Check raw exponent bits in a branchless auto-vectorizable loop.
-    {
-        const uint32_t* raw = reinterpret_cast<const uint32_t*>(x);
-        const size_t nf = n * 2;
-        uint32_t bad = 0;
-        for (size_t i = 0; i < nf; i++) bad |= ((raw[i] & 0x7F800000u) == 0x7F800000u);
-        if (bad) {
-            I.clean.assign(x, x + n);
-            for (cf32& v : I.clean) if (!std::isfinite(v.real() + v.imag())) v = cf32(0, 0);
-            x = I.clean.data();
-        }
-    }
-    I.inputCount += n;
-    I.spec.push(x, n);
-    if (I.mode == Impl::kSearch) {
-        I.nspec.push(x, n);
-        I.raw.insert(I.raw.end(), x, x + n);
-        if (I.raw.size() > kRawKeep + kRawKeep / 4) I.raw.erase(I.raw.begin(), I.raw.end() - (std::ptrdiff_t)kRawKeep);   // trimmed now and then, not at every block
-        I.doSearch();
-        if (I.mode != Impl::kSearch) std::vector<cf32>().swap(I.raw);
-    }
-    else {
-        size_t off = 0;
-        if (const uint64_t idle = I.huntIdleSamples()) {   // hunting after a failed attempt: what the next one will not look at goes by
-            const size_t k = (size_t)std::min<uint64_t>(idle, n);
-            off = k;
-            I.huntSinceTry += (uint64_t)((double)k * I.rsUsed / I.fs);
-            I.huntSkipSamples += k;
-            I.huntSkipped = true;
-        }
-        if (off < n) {
-            if (I.huntSkipped) { I.huntSkipped = false; I.huntBuf.clear(); }
-            I.runFront(x + off, n - off);
-        }
-    }
-    I.cidFeed(x, n);
-    if (I.inputCount >= I.reportAt) {
-        I.reportAt = I.inputCount + (uint64_t)(0.25 * I.fs);
-        if (I.mode != Impl::kSearch && I.spec.segments() >= 8) {
-            I.spec.setPick(I.pickOn.load(), I.pickHz.load());
-            I.specRes = I.spec.analyse();
-            I.surveyUpdate();
-            I.spec.display(I.psdDb, 512);
-            I.spec.reset();
-        }
-        I.publish();
+    // Blocks of one size: what the receiver does and when must not depend on how the caller cuts the input
+    while (n > 0) {
+        if (I.part.empty() && n >= I.block) { I.input(x, I.block); x += I.block; n -= I.block; continue; }
+        const size_t k = std::min(n, I.block - I.part.size());
+        I.part.insert(I.part.end(), x, x + k);
+        x += k; n -= k;
+        if (I.part.size() == I.block) { I.input(I.part.data(), I.block); I.part.clear(); }
     }
 }
 
