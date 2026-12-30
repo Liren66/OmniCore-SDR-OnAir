@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+// Copyright (C) RocketGod (RocketGod-git), Mayhem Mobile
+// Copyright (C) Chang Yuhao
 // PlutoSDR USB-IIO receiver adapted from SDR Pro's bench-tested implementation
 // (https://github.com/chang2005/SDRPro, GPL-3.0). SDR Pro's PlutoSdr.kt is an
 // extract of Mayhem Mobile's PlutoSdr.kt (https://github.com/RocketGod-git/mayhem-mobile,
@@ -60,6 +62,9 @@ object PlutoSdr {
     @Volatile private var targetRateHz = 2_400_000
     @Volatile private var targetGainDb = 30
     @Volatile private var hwAgc = false
+    /** The gain the board's own AGC holds, dB, read once a second while it is on; NaN while it is not known. */
+    @Volatile var agcGainDb = Double.NaN
+        private set
     @Volatile private var tuneHz = tuneRange(null, "")
     @Volatile private var refusedHz = 0L   // the last frequency asked for that the board does not tune; it stays at appliedFreq
     @Volatile private var onNotice: (PlutoNotice) -> Unit = {}
@@ -95,6 +100,7 @@ object PlutoSdr {
         stopping.clear()
         this.onNotice = onNotice
         blocksOut = 0
+        agcGainDb = Double.NaN
         appliedRate = 0
         appliedFreq = 0
         Thread({ run(connection, device, onStatus) }, "onair-pluto-rx").apply {
@@ -456,8 +462,7 @@ object PlutoSdr {
     private var controlSaid: String? = null
     private val controlLock = Any()
     private var controlExecutor: ExecutorService? = null
-    @Volatile private var pumpOn = false
-    private var pumpThread: Thread? = null
+    private var pump: PlutoPump? = null
     private var debugBuffers = 0
 
     private val converter = IqOut { samples, length ->
@@ -551,7 +556,8 @@ object PlutoSdr {
                 for (pipe in pipes) pipe.halt()
                 if (streamOpen) pipeRequest(PIPE_CLOSE, streamPipeIndex, within(100).toInt())
                 pipeRequest(PIPE_RESET, 0, within(100).toInt())
-                stopPump(within(200))
+                pump?.stop(within(200))
+                pump = null
                 drainAndClose(connection, pipes.flatMap { it.liveRequests() }, within(100))
             }.onFailure { error -> log("clean-up: ${error.message ?: error.javaClass.simpleName}") }
             pipes = emptyList()
@@ -611,40 +617,33 @@ object PlutoSdr {
     }
 
     private fun startPump(connection: UsbDeviceConnection) {
-        pumpOn = true
-        pumpThread = Thread({
-            var failures = 0
-            while (pumpOn) {
-                val outcome = runCatching { connection.requestWait(100L) }
-                val error = outcome.exceptionOrNull()
-                if (error is TimeoutException) continue
-                if (error != null) {
-                    pipes.forEach { it.fail("USB reads failed: ${error.message}") }
-                    break
+        val own = pipes   // this session's: a pump that ends late must not fail the next one's
+        var failures = 0
+        pump = PlutoPump("onair-pluto-usb") {
+            val outcome = runCatching { connection.requestWait(100L) }
+            val error = outcome.exceptionOrNull()
+            val request = outcome.getOrNull()
+            when {
+                error is TimeoutException -> true
+                error != null -> {
+                    own.forEach { it.fail("USB reads failed: ${error.message}") }
+                    false
                 }
-                val request = outcome.getOrNull()
-                if (request == null) {
-                    if (++failures >= 100) {
-                        pipes.forEach { it.fail("USB reads keep failing; the Pluto may have been unplugged") }
-                        break
-                    }
+                request != null -> {
+                    failures = 0
+                    (request.clientData as? Pipe)?.done(request)
+                    true
+                }
+                ++failures >= 100 -> {
+                    own.forEach { it.fail("USB reads keep failing; the Pluto may have been unplugged") }
+                    false
+                }
+                else -> {
                     runCatching { Thread.sleep(2) }
-                    continue
+                    true
                 }
-                failures = 0
-                (request.clientData as? Pipe)?.done(request)
             }
-        }, "onair-pluto-usb").apply {
-            isDaemon = true
-            priority = Thread.MAX_PRIORITY
-            start()
         }
-    }
-
-    private fun stopPump(timeoutMs: Long) {
-        pumpOn = false
-        runCatching { pumpThread?.join(timeoutMs) }
-        pumpThread = null
     }
 
     private fun bringUp() {
@@ -824,7 +823,7 @@ object PlutoSdr {
             fresh = true
         }
         ask()
-        var lastStatus = 0L
+        var lastGainRead = 0L
         log("streaming ${"%.3f".format(appliedFreq / 1e6)} MHz at ${"%.3f".format(outputRate / 1e6)} Msps, ${samples} samples/buffer")
         while (outstanding) {
             val reply = pipe.count(maskWords, bytes)
@@ -865,17 +864,15 @@ object PlutoSdr {
             if (remaining <= 0) outstanding = false
             controlFatal?.let { throw IOException(it) }
             syncControl()
-            kickControl(onStatus)
+            val now = System.currentTimeMillis()
+            val gainDue = hwAgc && now - lastGainRead > 1000
+            if (gainDue) lastGainRead = now
+            kickControl(gainDue, onStatus)
             if (ending == null) {
                 if (stopping.requested) ending = Ending.STOP
                 else if (clampRate(targetRateHz) != appliedRate) ending = Ending.RATE
             }
             ask()
-            val now = System.currentTimeMillis()
-            if (now - lastStatus > 1000) {
-                lastStatus = now
-                onStatus("$label · ${"%.3f".format((applied?.freqHz ?: targetFreqHz) / 1e6)} MHz")
-            }
         }
         pipe.write("CLOSE $rxId\r\n")
         val closed = runCatching { pipe.count(maskWords).n }.getOrDefault(-5)
@@ -929,14 +926,18 @@ object PlutoSdr {
         return stays
     }
 
-    private fun kickControl(onStatus: (String) -> Unit) {
-        if (controlBusy.get() || !pending()) return
+    /** Applies what the receiver asks for, and reads the AGC's gain when [readGain], on the control thread. */
+    private fun kickControl(readGain: Boolean, onStatus: (String) -> Unit) {
+        if (controlBusy.get() || !(readGain || pending())) return
         val executor = controlExecutor ?: return
         if (!controlBusy.compareAndSet(false, true)) return
         try {
             executor.execute {
                 try {
-                    runCatching { applyRx(false, onStatus) }
+                    runCatching {
+                        if (pending()) applyRx(false, onStatus)
+                        if (readGain && applied?.hwAgc == true) agcGainDb = parseGain(optional { attr("INPUT", "voltage0", "hardwaregain") }) ?: Double.NaN
+                    }
                         .onSuccess { controlSaid = null }
                         .onFailure { error ->
                             if (error is IioRefused) {
@@ -974,6 +975,7 @@ object PlutoSdr {
         if (retuned || had == null || had.gainDb != want.gainDb || had.hwAgc != want.hwAgc) {
             if (had == null || had.hwAgc != want.hwAgc) {
                 write("INPUT", "voltage0", "gain_control_mode", if (want.hwAgc) "slow_attack" else "manual")
+                agcGainDb = Double.NaN
             }
             if (!want.hwAgc) {
                 write("INPUT", "voltage0", "hardwaregain", want.gainDb.coerceIn(gainMin, gainMax).toString())

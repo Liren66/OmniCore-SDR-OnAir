@@ -33,6 +33,7 @@ import io.github.adswill.onair.settings.SettingsStore
 import io.github.adswill.onair.usb.RadioNative
 import io.github.adswill.onair.usb.pluto.PlutoNotice
 import io.github.adswill.onair.usb.pluto.PlutoSdr
+import io.github.adswill.onair.usb.pluto.PlutoStatusLog
 import io.github.adswill.onair.usb.pluto.plutoStopCause
 import io.github.adswill.onair.usb.pluto.shownAfterRefusal
 import kotlinx.coroutines.CoroutineScope
@@ -305,6 +306,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
         val shift = shiftHz(s)
         engine.shiftHz = shift
         val pluto = if (s.source == SourceKind.USB) radios.plutoFor(s) else null
+        engine.boardGain = if (pluto != null) ({ PlutoSdr.agcGainDb }) else null
         if (pluto != null) {
             val hardware = radios.usbHardware(pluto)
             if (hardware == null) {
@@ -321,8 +323,9 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
 
             val session = PlutoSession()
             plutoSession = session
+            val statusLog = PlutoStatusLog()
             val status: (String) -> Unit = { message ->
-                AppLog.i("pluto", message)
+                if (statusLog.isNew(message)) AppLog.i("pluto", message)
                 plutoStopCause(message)?.let { cause -> scope.launch { plutoFailed(session, cause) } }
             }
             val notice: (PlutoNotice) -> Unit = { n ->
@@ -549,14 +552,12 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
             if (it.source == SourceKind.SPYSERVER) it.copy(spyGainIndex = db.toInt(), agc = agc)
             else it.copy(gainDb = db, agc = agc)
         }
-        if (_settings.value.source == SourceKind.USB &&
-            radios.plutoFor(_settings.value) != null &&
-            RadioNative.loaded
-        ) {
-            RadioNative.nativePlutoAgc(agc)
-        }
+        val pluto = _settings.value.let { it.source == SourceKind.USB && radios.plutoFor(it) != null }
         engine.agc = agc
-        if (engine.ready) engine.post("setGain") { if (it.running()) it.setGain(db, agc) }
+        if (engine.ready) engine.post("setGain") {
+            if (it.running()) it.setGain(db, agc)
+            if (pluto) RadioNative.nativePlutoAgc(agc)   // after the gain: when the AGC goes off, the board gets the gain it held (db), not an older one
+        }
     }
 
     fun setBiasTee(on: Boolean) {

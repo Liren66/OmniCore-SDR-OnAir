@@ -19,7 +19,7 @@ struct IqPushControl {
 };
 
 // The rate the platform receives at (Hz) and a fresh, empty buffer of about `seconds` of IQ, at most iqPushMaxFrames. Call before the
-// source starts.
+// source starts (it does so itself when the rate is another one).
 constexpr size_t iqPushMaxFrames = 4u << 20;   // 16 MB: half a second at 8 Msps, more than a phone's USB port delivers
 void iqPushConfigure(int sampleRate, double seconds = 0.5);
 int iqPushRate();                       // 0 until configured
@@ -30,6 +30,7 @@ size_t iqPushRead(float* interleaved, size_t maxFrames);
 size_t iqPushAvailable();
 uint64_t iqPushDropped();
 void iqPushReset();                     // empties the buffer (the rate stays)
+void iqPushRelease();                   // frees the buffer (the source does it when it stops): frames that still come are ignored until iqPushConfigure
 
 // The settings requested by the receiver; the platform driver polls these and applies them to the radio.
 void iqPushSetControl(double centerHz, double sampleRate, double gainDb);

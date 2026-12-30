@@ -267,7 +267,6 @@ RFN(jint, nativePlutoPush)(JNIEnv* e, jobject, jshortArray samples, jint length)
 RFN(void, nativePlutoAgc)(JNIEnv*, jobject, jboolean on) { iqPushSetHardwareAgc(on == JNI_TRUE); }
 
 RFN(void, nativePlutoConfigure)(JNIEnv*, jobject, jint rate, jdouble centerHz, jdouble gainDb, jboolean agc) {
-    if (rate > 0) iqPushConfigure(rate);
     iqPushSetControl(centerHz, rate, gainDb);
     iqPushSetHardwareAgc(agc == JNI_TRUE);
 }

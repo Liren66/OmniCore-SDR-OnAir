@@ -4,7 +4,9 @@ OnAir for Android can receive from an ADALM-Pluto (AD936x) directly over USB OTG
 claims the board's USB IIO interface, configures it with the IIO text protocol and reads IQ over the bulk endpoint. No
 root access, no libiio, no USB Ethernet mode and no IP address are needed.
 
-Verified on a Redmi K70E with an ADALM-Pluto Rev.B and with a PlutoSDR Nano in AD9364 mode (70 MHz - 6 GHz).
+The first version of this driver, by its contributor Chang Yuhao, was verified on a Redmi K70E with an ADALM-Pluto Rev.B and
+with a PlutoSDR Nano in AD9364 mode (70 MHz - 6 GHz). The driver has been changed a lot since (16-bit samples, start, stop,
+gain, error messages) and **the present version is still to be confirmed on a board**.
 
 This page also summarizes the alternative USB Ethernet (ECM) setup from the community tutorial for apps that talk to
 the Pluto over TCP/IP, for example SDR++ for Android or `iio_info` on a computer.
@@ -13,7 +15,7 @@ the Pluto over TCP/IP, for example SDR++ for Android or `iio_info` on a computer
 
 | Path | Used by | Pluto configuration | Status |
 | --- | --- | --- | --- |
-| Direct USB OTG (USB IIO) | OnAir for Android | none; stock IIO-over-USB firmware (AD9364 mode optional, see below) | implemented, receive only, verified on Redmi K70E with ADALM-Pluto Rev.B and PlutoSDR Nano |
+| Direct USB OTG (USB IIO) | OnAir for Android | none; stock IIO-over-USB firmware (AD9364 mode optional, see below) | implemented, receive only; the contributor's first version was verified on a Redmi K70E with an ADALM-Pluto Rev.B and a PlutoSDR Nano, the present one is still to be confirmed on a board |
 | USB Ethernet (ECM) | IP-based apps (SDR++ for Android, libiio clients) | `usb_ethernet_mode=ecm`, optionally a static `ipaddr` | not used by OnAir; setup summarized below, not verified on the test phone |
 
 ## 1. Direct USB OTG (recommended for OnAir)
@@ -23,7 +25,7 @@ the Pluto over TCP/IP, for example SDR++ for Android or `iio_info` on a computer
 - A USB-C OTG adapter and a USB data cable (charge-only cables do not carry data).
 - The phone is the USB host; connect the cable to the Pluto's USB data port.
 - If the phone has an OTG switch in its settings, turn it on.
-- An ADALM-Pluto or PlutoSDR Nano running firmware with the stock IIO USB interface (v0.30 or newer; v0.39 was tested).
+- An ADALM-Pluto or PlutoSDR Nano running firmware with the stock IIO USB interface (v0.30 or newer; v0.39 was tested with the first version).
   The app reads the tuning range, sample-rate range and gain range from the board when reception starts.
 
 ### Steps
@@ -71,8 +73,11 @@ Notes:
 ### Limits
 
 - Receive only.
-- Up to 6 Msps: at 16 bits for I and for Q, that is about what the board's USB 2 link carries. A mode that fits into less
-  runs at a lower rate.
+- Up to 6 Msps: at 16 bits for I and for Q, that is about what the board's USB 2 link carries. With the sample rate on
+  automatic, every mode that works at 6 Msps or less runs at 6 Msps at most (ISDB-T at 6, DAB and FM below). A mode that
+  needs more (DVB-T/T2, ATSC, ATSC 3.0) keeps its own rate of 8 to 10 Msps, so samples are lost and it may not decode.
+- With AGC on, the board regulates the gain itself and the slider shows the gain it holds, read once a second. When you turn
+  AGC off, the board stays at the gain shown.
 - Tuning range: the range the board reports. It is 325 MHz - 3.8 GHz in the stock AD9363 mode, so FM broadcast, air band
   and DAB need the AD9364 mode (see above) or a converter.
 - One Pluto at a time (the app runs one receiver session).
@@ -105,6 +110,9 @@ Notes:
 
 ### What was verified
 
+All of this was done by the contributor with the first version of the driver. The present version has only been checked
+without a board (unit tests of its logic); reception, retuning, gain, AGC, stop and restart are still to be confirmed on one.
+
 Phone: Redmi K70E (`2311DRK48C`), Android 17 (API 37), HyperOS `V816`, not rooted.
 
 | Radio | Firmware / mode | Tuning range | Verified |
@@ -112,7 +120,7 @@ Phone: Redmi K70E (`2311DRK48C`), Android 17 (API 37), HyperOS `V816`, not roote
 | ADALM-Pluto Rev.B (Z7010-AD9364) | `v0.39-dirty`, stock IIO over USB | 70 MHz - 6 GHz (AD9364) | USB enumeration and permission, IIO start-up, 2.0 and 2.4 Msps continuous streaming, retuning from 162 MHz to 99.002706 MHz, FM demodulator lock (SNR about 24-26 dB), clean FM audio at 99.0 MHz, stop and restart, manual gain and AGC |
 | PlutoSDR Nano (AD9363) | AD9364 mode enabled (`attr_name=compatible`, `attr_val=ad9364`) | 70 MHz - 6 GHz (read from the board) | USB OTG start-up, the 70 MHz - 6 GHz range reported by the board and shown by the app, reception |
 
-- Not verified: the ECM path below on this phone, Pluto boards other than the Rev.B and the Nano, sample rates above
+- Not verified with either version: the ECM path below on this phone, Pluto boards other than the Rev.B and the Nano, sample rates above
   the tested range, transmit (not supported).
 
 ## 2. USB Ethernet (ECM): for IP-based apps
@@ -175,7 +183,7 @@ Notes:
   actually uses; an address outside it will not be reachable.
 - After switching to ECM, Windows may no longer recognize the Pluto's USB network adapter; restore `rndis` as above.
 - OnAir talks to the USB IIO interface, not to the USB network adapter, so these settings are not required for OnAir.
-  The ECM path was not part of the verification on the Redmi K70E.
+  The ECM path was not part of the first version's verification on the Redmi K70E.
 - The original tutorial used an unrooted Xiaomi Mi 11 Lite. USB Ethernet behavior depends on the phone's ROM and
   Android version, so test it on your device.
 

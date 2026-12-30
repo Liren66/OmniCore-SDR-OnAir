@@ -121,6 +121,8 @@ static void whilePushing() {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         ring.lastWrite(offered, ns, last);
         CHECK(offered == end, "nothing reaches the ring after stop %d", i);
+        const auto late = frames(0, 100);
+        CHECK(iqPushRate() == 0 && iqPushWrite(late.data(), 100) == 0 && iqPushAvailable() == 0, "stop %d frees the buffer, a late push is ignored", i);
         ring.clear();
     }
     run = false;

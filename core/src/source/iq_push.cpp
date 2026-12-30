@@ -121,6 +121,15 @@ void iqPushReset() {
     s.dropped = 0;
 }
 
+void iqPushRelease() {
+    PushState& s = state();
+    std::lock_guard<std::mutex> lk(s.mu);
+    std::vector<int16_t>().swap(s.samples);
+    s.head = 0;
+    s.count = 0;
+    s.rate = 0;   // the next start configures it again
+}
+
 void iqPushSetControl(double centerHz, double sampleRate, double gainDb) {
     PushState& s = state();
     std::lock_guard<std::mutex> lk(s.mu);
@@ -167,6 +176,7 @@ public:
     void stop() override {
         run_ = false;
         if (th_.joinable()) th_.join();
+        if (ring_) iqPushRelease();   // only the source that was running: the buffer is shared
         ring_ = nullptr;
     }
 

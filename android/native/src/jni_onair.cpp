@@ -155,12 +155,13 @@ void applyModeTuning(Bridge& b, double wantRate) {
             }
             const bool rtl = b.sourceKind == kRtlTcp || (b.sourceKind == onair::kSrcUsb && b.dev.board == "rtlsdr");
             if (rtl && mt->minSampleRate <= 2.56e6 && t.sampleRate > 2.56e6) t.sampleRate = 2.4e6;
-            if (b.dev.board == "pluto-push") t.sampleRate = linkRateFor(b.dev, t, t.sampleRate, mt->minSampleRate);   // no faster than USB carries when the mode fits
             if (b.sourceKind == onair::kSrcSoundCard) t.sampleRate = 48000;   // the card's rate; the source interpolates for modes that want more
         }
         if (b.sub) applySubModeSynth(t.synth, *b.sub);
         break;
     }
+    // a PlutoSDR runs no faster than its USB link carries when the mode works at that rate; one that needs more keeps its own
+    if (b.dev.board == "pluto-push") t.sampleRate = linkRateFor(b.dev, t, t.sampleRate, minSampleRateFor(b.std, b.std == 6 ? t.isdbtBwMhz : t.bandwidthMhz));
     if (wantRate > 0) t.sampleRate = wantRate;
 }
 
@@ -473,7 +474,7 @@ FN(jboolean, nativeSpectrum)(JNIEnv* e, jobject, jfloatArray out, jdoubleArray m
     e->SetFloatArrayRegion(out, 0, m, v.data());
     const double md[4] = {b.eng.captureCentreHz(), b.eng.sampleRate(), f.stats.rmsDbfs, f.stats.clipFraction};
     e->SetDoubleArrayRegion(meta, 0, 4, md);
-    if (b.agcOn && b.eng.running() && b.dev.isGeneric()) {
+    if (b.agcOn && b.eng.running() && b.dev.isGeneric() && b.dev.board != "pluto-push") {   // a PlutoSDR's AGC runs on the board
         if (b.dev.board == "spyserver" && (b.gainMax == 0 || !spyServerStatus(b.dev).canControl)) return JNI_TRUE;
         GainSetting g = genericGain((int)std::lround(b.tune.gainDb), b.gainMax);
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();

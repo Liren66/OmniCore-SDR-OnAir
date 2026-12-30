@@ -10,6 +10,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 class PlutoLogicTest {
@@ -61,6 +63,44 @@ class PlutoLogicTest {
         assertEquals("the Pluto's USB service is not answering", plutoStopCause(PLUTO_STOPPED + "the Pluto's USB service is not answering."))
         assertNull(plutoStopCause("PlutoSDR · AD9363A · 433.920 MHz"))
         assertNull(plutoStopCause("PlutoSDR · initialising"))
+    }
+
+    @Test fun statusIsLoggedWhenItsTextChanges() {
+        val log = PlutoStatusLog()
+        val lines = listOf(
+            "PlutoSDR · initialising", "PlutoSDR · AD9363A · 433.920 MHz", "PlutoSDR · AD9363A · 433.920 MHz",
+            "PlutoSDR · AD9363A · 868.300 MHz", "PlutoSDR stopped: READBUF: timed out (-110)",
+        )
+        assertEquals(listOf(lines[0], lines[1], lines[4]), lines.filter { log.isNew(it) })
+        assertTrue(PlutoStatusLog().isNew(lines[4]))   // the next session has its own
+    }
+
+    @Test fun gainAttribute() {
+        assertEquals(71.0, parseGain("71.000000 dB")!!, 0.0)
+        assertEquals(-3.0, parseGain(" -3.000000 dB\n")!!, 0.0)
+        assertNull(parseGain(null))
+        assertNull(parseGain("dB"))
+    }
+
+    @Test fun lateUsbPumpEndsWithItsOwnSession() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val oldTurns = AtomicInteger()
+        val old = PlutoPump("old") { oldTurns.incrementAndGet(); entered.countDown(); release.await(); true }
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        old.stop(20)   // it is still inside its turn
+        val newTurns = AtomicInteger()
+        val next = PlutoPump("next") { newTurns.incrementAndGet(); Thread.sleep(1); true }
+        release.countDown()
+        old.stop(5000)
+        val seen = newTurns.get()
+        Thread.sleep(100)
+        assertEquals("the old pump went on in the next session", 1, oldTurns.get())
+        assertTrue("the next pump stopped with the old one", newTurns.get() > seen)
+        next.stop(5000)
+        val end = newTurns.get()
+        Thread.sleep(50)
+        assertEquals(end, newTurns.get())
     }
 
     /** What the check says over [seconds] of blocks that arrive every 20 ms. */

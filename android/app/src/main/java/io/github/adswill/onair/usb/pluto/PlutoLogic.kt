@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+// Copyright (C) RocketGod (RocketGod-git), Mayhem Mobile
+// Copyright (C) Chang Yuhao
 // The parts of PlutoSdr.kt that need no Android class, so that plain unit tests run them. IqOut and the range parsing are
 // adapted from the same source as that file: SDR Pro's bench-tested implementation (https://github.com/chang2005/SDRPro,
 // GPL-3.0), an extract of Mayhem Mobile's PlutoSdr.kt (https://github.com/RocketGod-git/mayhem-mobile, GPL-3.0,
@@ -38,6 +40,26 @@ internal const val PLUTO_STOPPED = "PlutoSDR stopped: "
 /** The cause in such a status line; null for every other line. */
 internal fun plutoStopCause(status: String): String? =
     if (status.startsWith(PLUTO_STOPPED)) status.removePrefix(PLUTO_STOPPED).trim().trimEnd('.') else null
+
+/**
+ * Which of a session's status lines are worth a line in the log: those whose text is another one than before. The numbers in it run
+ * (every tuning step has its own frequency) and do not count. Called on several threads.
+ */
+internal class PlutoStatusLog {
+    private var last = ""
+
+    @Synchronized fun isNew(status: String): Boolean {
+        val text = NUMBER.replace(status, "#")
+        return (text != last).also { last = text }
+    }
+
+    private companion object {
+        val NUMBER = Regex("""\d+(\.\d+)?""")
+    }
+}
+
+/** The gain in an IIO "71.000000 dB" attribute. */
+internal fun parseGain(value: String?): Double? = value?.trim()?.substringBefore(' ')?.toDoubleOrNull()?.takeIf { it.isFinite() }
 
 private val RANGE3 = Regex("""^\[\s*(-?[\d.]+)\s+[-\d.]+\s+(-?[\d.]+)\s*]$""")
 
@@ -164,6 +186,25 @@ internal class PlutoStop {
         private const val TURN_MS = 100L
         private const val NEVER = Long.MAX_VALUE
         fun nowMs(): Long = System.nanoTime() / 1_000_000
+    }
+}
+
+/**
+ * The thread that repeats [turn] for one session, until [stop] or until [turn] returns false. One that is late to end sees its own
+ * stop only: the next session's pump has a flag of its own.
+ */
+internal class PlutoPump(name: String, private val turn: () -> Boolean) {
+    @Volatile private var on = true
+    private val thread = Thread({ while (on && turn()) Unit }, name).apply {
+        isDaemon = true
+        priority = Thread.MAX_PRIORITY
+        start()
+    }
+
+    /** Asks it to end and waits up to [timeoutMs] for that. */
+    fun stop(timeoutMs: Long) {
+        on = false
+        runCatching { thread.join(timeoutMs) }
     }
 }
 
