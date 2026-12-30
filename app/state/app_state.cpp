@@ -620,6 +620,7 @@ static void fastRowsIngest(App& a) {
 static void zoomIngest(App& a, double now, float dt) {
     // not while the window is minimised or covered (no one sees it: the transform's CPU is saved)
     const bool unseen = gWindow && (glfwGetWindowAttrib(gWindow, GLFW_ICONIFIED) || ::power::windowOccluded(gWindow));
+    a.engine.setSpectrumSharp(a.wfSharp && !a.wf.fast() && !unseen);
     const bool want = a.specZoomFft && a.zd.wanted(now) && a.engine.running() && !unseen;
     if (want) a.engine.setSpectrumZoom(a.zd.reqOffHz, a.zd.reqSpanHz, a.zd.reqPx, (size_t)std::max(512, a.specZoomMaxBins));
     else a.engine.setSpectrumZoom(0, 0, 0);
@@ -757,8 +758,11 @@ void ingestSpectrum(App& a) {
     }
     // frames the screen did not take (it drew slower than they came): the row is repeated for them, so the picture keeps its true speed (#246)
     const int missed = a.wf.rowsPerSec <= 0 ? specaxis::missedRows(prevSeq, f.seq) : 0;
+    static std::vector<float> sharpRow;   // the merged row (dsp/sharp_row.h); after a missed frame nothing is lowered: it may have held the burst
+    const bool merged = a.wfSharp && !f.sharp.empty();
+    if (merged) { const double hz = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate; sharpRow.resize(n); dect2::sharp::apply(f.sharp, a.specView.data(), n, sharpRow.data(), a.specPerHz ? spipe::perHzOffset(hz, n) : 0.f, specaxis::missedRows(prevSeq, f.seq) == 0); }
     if (a.wf.fast()) fastRowsIngest(a);   // the rows come from the engine's own short transforms, in batches
-    else if (a.wf.offer(a.specView, now, missed)) {
+    else if (a.wf.offer(merged ? sharpRow : a.specView, now, missed)) {
         const int k = a.wf.slow() ? 1 : 1 + missed;   // one time stamp per row, spread over the gap
         const double t0 = a.wf.pushT > 0 && a.wf.pushT < now ? a.wf.pushT : now;
         for (int i = 1; i <= k; i++) a.wf.stamp(t0 + (now - t0) * i / k);

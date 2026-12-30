@@ -346,7 +346,7 @@ void Engine::analysisLoop() {
             } else autoSelect(rxTel_, dvbt && rxTel_.dvbt.tpsOk);
         }
         if (analyzer_.takeFrame(f)) {
-            if (src_ && !f.dbfs.empty()) { static thread_local WideLine wl; if (src_->wideSpectrum(f.dbfs.size(), wl) && wl.db.size() == f.dbfs.size()) f.dbfs = wl.db; }   // a KiwiSDR: its own waterfall, not the 12 kHz of IQ
+            if (src_ && !f.dbfs.empty()) { static thread_local WideLine wl; if (src_->wideSpectrum(f.dbfs.size(), wl) && wl.db.size() == f.dbfs.size()) { f.dbfs = wl.db; f.sharp.clear(); } }   // a KiwiSDR: its own waterfall, not the 12 kHz of IQ
             {
                 std::lock_guard<std::mutex> lk(specMu_);
                 spec_ = f;

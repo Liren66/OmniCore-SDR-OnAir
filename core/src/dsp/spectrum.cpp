@@ -67,6 +67,8 @@ struct Worker {
     std::vector<cf32> fring;
     std::vector<float> fwin, fre, fim, facc, frow;
     int winType = 0;
+    sharp::ShortSide shorts;   // setSharp
+    bool sharpOn = false;
     void reload(size_t nn, double sampleRate, int wt, double maxOverlap) {
         if (n != nn || window.size() != nn || winType != wt) {   // (a reset with the same size keeps the window)
             n = nn; log2n = (int)std::lround(std::log2((double)n)); winType = wt;
@@ -102,6 +104,8 @@ struct SpectrumAnalyzer::Impl {
     size_t fastBins = 0; double fastDt = 0;   // of the rows on the queue (set with them)
     std::vector<float> fastOut;
     std::mutex mu;   // the worker thread feeds, the analysis thread takes frames and resets
+    bool sharpOn = false;
+    std::vector<float> shortSum; size_t shortCount = 0; bool shortRaise = true;   // the short transforms of the frame being made
     Worker w;
 };
 
@@ -141,6 +145,11 @@ size_t SpectrumAnalyzer::takeFastRows(std::vector<float>& rows, size_t& bins, do
     rows.swap(s.fastOut);   // the caller's old buffer becomes the next queue: no allocation in the steady state
     bins = s.fastBins; dt = s.fastDt;
     return s.fastBins ? rows.size() / s.fastBins : 0;
+}
+
+void SpectrumAnalyzer::setSharp(bool on) {
+    std::lock_guard<std::mutex> lk(p_->mu);
+    p_->sharpOn = on;
 }
 
 void SpectrumAnalyzer::setSampleRate(double fs) {
@@ -200,7 +209,7 @@ void SpectrumAnalyzer::feed(const cf32* x, size_t n) {
     Worker& w = s.w;
     size_t maxBlocks, curN;
     uint64_t gen;
-    bool doFft;
+    bool doFft, sharpOn;
     double fsNow = 0, maxOv = -1;
     int winType = 0;
     uint64_t reqGen;
@@ -253,13 +262,18 @@ void SpectrumAnalyzer::feed(const cf32* x, size_t n) {
         s.count += n;
 
         maxBlocks = s.maxBlocks.load(std::memory_order_relaxed);
-        doFft = s.transform.load();
+        doFft = s.transform.load(); sharpOn = s.sharpOn;
         gen = s.gen; curN = n_;
         fsNow = s.sampleRate; winType = s.window; maxOv = s.maxOverlap;
         reqGen = s.reqGen; reqRps = s.reqRps; reqFs = s.reqFs;
     }
     if (!doFft) { w.pending.clear(); return; }
-    if (w.gen != gen) { w.reload(curN, fsNow, winType, maxOv); w.gen = gen; }
+    const bool again = w.gen != gen;
+    if (again) { w.reload(curN, fsNow, winType, maxOv); w.gen = gen; }
+    if (again || w.sharpOn != sharpOn) {
+        w.sharpOn = sharpOn;
+        if (sharpOn && w.overlap) w.shorts.setup(w.n, w.hop, w.fs, w.pos); else w.shorts.stop();
+    }
     // fast rows: their own transforms; the frames below are not touched
     if (w.fastGen != reqGen) {
         w.fastGen = reqGen; w.rps = reqRps;
@@ -325,9 +339,10 @@ void SpectrumAnalyzer::feed(const cf32* x, size_t n) {
             size_t take = n - used;
             if (endAt > w.pos) take = (size_t)std::min<uint64_t>(take, endAt - w.pos);
             for (size_t k = 0; k < take;) {
-                const size_t at = (size_t)((w.pos + k) % N), run = std::min(take - k, N - at);
+                const size_t at = (size_t)((w.pos + k) % N), run = std::min({take - k, N - at, w.shorts.on() ? w.shorts.maxRun() : N});
                 std::copy(x + used + k, x + used + k + run, w.ring.begin() + (long)at);
                 k += run;
+                if (w.shorts.on()) w.shorts.run(w.ring.data(), w.pos + k);
             }
             w.pos += take; used += take;
             if (w.pos >= endAt) {
@@ -335,6 +350,10 @@ void SpectrumAnalyzer::feed(const cf32* x, size_t n) {
                     const size_t at = (size_t)(w.pos % N);
                     windowFft(w.ring.data() + at, N - at, w.ring.data(), at, w.window.data(), w.re.data(), w.im.data(), w.log2n);
                     add();
+                }
+                if (w.shorts.on()) {   // also when the frame was full: a burst in that time belongs to the row
+                    std::lock_guard<std::mutex> lk(s.mu);
+                    if (w.gen == s.gen) w.shorts.flush(s.shortSum, s.shortCount, s.shortRaise);
                 }
                 w.nextAt += w.hop;
                 if (w.nextAt < (double)w.pos) w.nextAt = (double)w.pos + w.hop;
@@ -394,7 +413,7 @@ void SpectrumAnalyzer::setWindow(int type) {
     if (p_->window == type) return;
     p_->window = type;
     std::fill(p_->accum.begin(), p_->accum.end(), 0.f);
-    p_->blocks = 0; p_->gen++;
+    p_->blocks = 0; p_->shortCount = 0; p_->shortSum.clear(); p_->gen++;
 }
 int SpectrumAnalyzer::window() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->window; }
 
@@ -431,6 +450,7 @@ void SpectrumAnalyzer::resize(size_t fftSize) {
     if (pw == n_) return;
     n_ = pw;
     s.accum.assign(n_, 0.f);
+    s.shortSum.clear(); s.shortCount = 0;
     s.blocks = 0; s.gen++;   // the feeding thread sets up for the new size (its partial block is dropped)
 }
 
@@ -438,6 +458,7 @@ void SpectrumAnalyzer::reset() {
     Impl& s = *p_;
     std::lock_guard<std::mutex> lk(s.mu);
     std::fill(s.accum.begin(), s.accum.end(), 0.f);
+    s.shortSum.clear(); s.shortCount = 0;
     s.gen++;   // (the partial block of the feeding thread goes too)
     s.blocks = 0; s.sumSq = s.sumI = s.sumQ = 0; s.peak = 0; s.count = s.clip = 0;
     std::fill(std::begin(s.hist), std::end(s.hist), 0u);
@@ -455,6 +476,11 @@ bool SpectrumAnalyzer::takeFrame(SpectrumFrame& out) {
     float* o = out.dbfs.data(); const float* ac = s.accum.data();
     for (size_t i = 0; i < h; i++) o[i] = fastDb(std::max(ac[i + h] * inv, 1e-14f));
     for (size_t i = h; i < n_; i++) o[i] = fastDb(std::max(ac[i - h] * inv, 1e-14f));
+    if (s.sharpOn && s.shortCount > 0 && s.blocks > 0) {
+        const size_t k = s.shortSum.size();
+        sharp::merge(ac, n_, inv, s.shortSum.data(), k, 1.0f / ((float)s.shortCount * (float)k * (float)k), out.sharp, s.shortRaise);
+    } else out.sharp.clear();
+    s.shortSum.clear(); s.shortCount = 0;
     out.stats.peak = s.peak;
     out.stats.rmsDbfs = 10.0f * std::log10(std::max(s.sumSq / (double)s.count, 1e-12));
     out.stats.clipFraction = (float)s.clip / (float)s.count;

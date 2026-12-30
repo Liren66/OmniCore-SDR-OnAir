@@ -518,6 +518,7 @@ struct App {
     int specWheelAction = 0;  // mouse wheel on the spectrum: 0 tunes in the VFO band and zooms elsewhere, 1 tunes anywhere, 2 zooms anywhere
     bool specSmoothZoom = true;// the wheel zoom eases in over a few frames
     int specSnapHz = 0;        // a click tunes to a multiple of this (0: the mode's own step)
+    bool wfSharp = true;       // rows merged from a long and short transforms (dsp/sharp_row.h)
     bool wfLowPass = false;    // the waterfall's 2D noise reduction (off by default)
     // 4.0 display resolution (docs/WATERFALL-4.0.md): the zoom spectrum (a bin per pixel when zoomed in; on by default), its bin cap, the
     // window of the display transforms (specwin::Type), the overlap of long transforms (-1: automatic), the resolution readout, and the
