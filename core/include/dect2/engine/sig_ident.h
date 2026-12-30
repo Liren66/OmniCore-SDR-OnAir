@@ -89,6 +89,8 @@ struct Features {
 // The features as one row of numbers (logarithms of frequencies and times, NaN where a feature was not found): what sig_likeness.h compares and
 // what tools/recog_bench.cpp --features writes for tools/fit_likeness.py
 std::vector<float> featureVector(const Features& f);
+// off: the scores are those of the rules alone (what --features writes, so that a table is not fitted on the answers of the one before)
+void useLikeness(bool on);
 
 // one row per measured feature, for the "why" view and the text form: (what, value), English
 std::vector<std::pair<std::string, std::string>> featureRows(const Features& f);

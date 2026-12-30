@@ -307,7 +307,7 @@ bool parse(const std::string& line, Row& r) {
 
 bool isTruth(const Mode& m, const sigid::Candidate& c) { return c.modeId == m.modeId && (m.subId.empty() || c.subId == m.subId); }
 
-// one line per region on the signal: mode, sub-mode, SNR, how many regions, overlap with the truth, the names the identifier gave with their scores, the features
+// one line per region on the signal: mode, sub-mode, SNR, how many regions, the names the identifier gave with the scores of the rules alone, the features
 void printFeatures(FILE* f, const Mode& m, double snr, const std::vector<specx::Proposal>& ps, double rf, double lo, double hi) {
     std::vector<const specx::Proposal*> on;
     for (const specx::Proposal& p : ps) if (p.rfHz - rf + 0.5 * p.bwHz >= lo && p.rfHz - rf - 0.5 * p.bwHz <= hi) on.push_back(&p);
@@ -484,6 +484,7 @@ int main(int argc, char** argv) {
     FILE* fo = out ? fopen(out, "w") : stdout;
     if (!fo) { fprintf(stderr, "cannot write %s\n", out); return 2; }
     FILE* ff = features ? fopen(features, "w") : nullptr;
+    if (features) sigid::useLikeness(false);
     if (features && !ff) { fprintf(stderr, "cannot write %s\n", features); return 2; }
     fprintf(fo, "%s\n", kHeader);
     using Clock = std::chrono::steady_clock;

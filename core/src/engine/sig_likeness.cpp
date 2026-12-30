@@ -11,17 +11,17 @@ namespace dect2 {
 namespace sigid {
 
 constexpr double kOutlier = 0.12;       // the share of values that follow no rule: what one odd feature can cost
-constexpr double kSpan = 25, kPoor = 60;   // log-likelihood: behind the best by kSpan is no likeness; the best itself worse than usual by kPoor is none either
+constexpr double kSpan = 10, kPoor = 24;   // log-likelihood: behind the best by kSpan is no likeness; the best itself worse than usual by kPoor is none either
 
 static double logLikelihood(const Likeness& k, const std::vector<float>& v) {
     double ll = 0;
     for (int j = 0; j < kLikeFeatures; j++) {
         const double p = k.present[j] / 100;
-        if (std::isnan(v[(size_t)j])) { ll += kLikeWeight[j] * std::log(1 - p); continue; }
+        if (std::isnan(v[(size_t)j])) { ll += kLikeFound[j] * std::log(1 - p); continue; }
         const double u = (v[(size_t)j] - k.mid[j]) / k.spread[j], g = (1 - kOutlier) * std::exp(-0.5 * u * u) / (k.spread[j] * 2.5066) * kLikeRange[j] + kOutlier;
-        ll += kLikeWeight[j] * std::log(p * g);
+        ll += kLikeFound[j] * std::log(p) + kLikeWeight[j] * std::log(g);
     }
-    return ll + 2 * std::log(k.mods[(size_t)v[kLikeFeatures] & 15] / 100);
+    return ll + kLikeMods * std::log(k.mods[(size_t)v[kLikeFeatures] & 15] / 100);
 }
 
 std::vector<LikeScore> likeness(const std::vector<float>& v, double& good) {

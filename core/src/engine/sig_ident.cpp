@@ -21,6 +21,7 @@
 #include "dect2/rfi/display_emission.h"
 #include "dect2/specx/specx_measure.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cctype>
@@ -875,8 +876,10 @@ const char* shapeName(int s) {
 // s the candidate's score, s1 the best score, s2 the runner-up's. A high score with a close runner-up is not a confident answer, and a middling
 // score with nothing near it is not either. The reliability table of the test shows whether the numbers are honest (they are, to about 6 points).
 // + b4 g, g 0 .. 1: how well the signal fits any mode that was ever measured (likeness()); a stranger is not named with confidence
-constexpr double kB0 = -4.39, kB1 = 0.87, kB2 = 5.09, kB3 = 5.94, kB4 = 2.76;
-constexpr double kLikeShare = 0.7;       // the likeness against the rules in the score
+constexpr double kB0 = -7.42, kB1 = -4.07, kB2 = 5.09, kB3 = 6.85, kB4 = 10.69;
+static std::atomic<bool> likenessOn{true};
+void useLikeness(bool on) { likenessOn = on; }
+constexpr double kLikeShare = 0.91;       // the likeness against the rules in the score
 constexpr double kUnknownBelow = 0.30;   // the best candidate is not credible enough: "I do not know" (of the answers given at that level and above, two thirds were right on the test signals)
 constexpr double kLikelyFrom = 0.60;     // and a runner-up under half as likely
 
@@ -1427,7 +1430,9 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
     sharedMs = elapsedMs(t0);
     double likeGood = 0;
     const std::vector<LikeScore> likes = likeness(featureVector(f), likeGood);
+    if (!likenessOn) likeGood = 0;
     if (sync[SyncSsb]) likeGood *= 0.5;   // speech: no test signal is an SSB voice, so a likeness to one of them is worth less
+    const bool byPilot = f.fmPilot && likeGood > 0 && likeGood < 0.8;
     auto likeOf = [&](const Known& k) {   // 0 .. 1; -1: no test signal of it was ever measured
         for (const LikeScore& l : likes) if (!std::strcmp(l.modeId, k.modeId) && !std::strcmp(l.subId, k.subId)) return l.like;
         return -1.0;
@@ -1573,8 +1578,11 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
             c.score = std::max(0.0, std::min(100.0, 100.0 * sc / std::max(mx, 70.0)));   // a mode with few measurable traits cannot reach the top: little evidence is little evidence
             if (like >= 0) {   // the rules and the likeness of all features together
                 // a signal like none of the test signals is left to the rules, and a frame sync that was found is not argued with
-                const double share = kLikeShare * likeGood, both = (1 - share) * c.score + share * 100 * like;
+                const double rules = c.score, share = kLikeShare * likeGood, both = (1 - share) * c.score + share * 100 * like;
                 c.score = c.syncHits >= 2 ? std::max(c.score, both) : both;
+                // a signal unlike all test signals with a 19 kHz stereo pilot is FM broadcast (or HD Radio, on the same station)
+                if (byPilot && !std::strcmp(k.modeId, "fm")) c.score = std::max(c.score, 80 + 0.2 * rules);
+                else if (byPilot && std::strcmp(k.modeId, "hdr")) c.score *= 0.7;
                 c.evidence.push_back(F("all measured features together: %.0f %% like its test signals", 100 * like));
             }
             if (c.score >= 20) R.cands.push_back(c);
@@ -1648,7 +1656,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
             std::stable_sort(R.cands.begin(), R.cands.end(), byScore);
         }
         if (R.cands.size() > 6) R.cands.resize(6);
-        calibrate(R, likeGood);
+        calibrate(R, byPilot ? 1.0 : likeGood);
         // ---- the summary line
         std::string s = modName(f.mod);
         if (f.mod == ModOfdm && f.ofdmTuSec > 0) {
@@ -1789,7 +1797,7 @@ std::vector<float> featureVector(const Features& f) {
     log(f.ampRings);
     for (double p : f.profile) num(true, p);
     log(f.discStd); log(f.discKurt); log(f.envLineHz); num(true, f.envLineDb); log(f.discLineHz); num(true, f.discLineDb); log(f.slowLineHz); num(true, f.slowLineDb);
-    log(f.toneHz); num(true, f.toneShare); num(true, f.levelLowDb); num(true, f.levelHighDb); num(true, f.flatTop); num(true, f.mod);
+    log(f.toneHz); num(true, f.toneShare); num(true, f.levelLowDb); num(true, f.levelHighDb); num(true, f.flatTop); num(true, std::min(f.snrDb, 40.0)); num(true, f.mod);
     return v;
 }
 
