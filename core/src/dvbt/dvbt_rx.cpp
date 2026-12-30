@@ -183,7 +183,7 @@ struct DvbtReceiver::Impl {
     static constexpr int64_t kStartAwake = (int64_t)(0.25 * kSec);   // awake without any sign of a signal: after configure(),
     static constexpr int64_t kLookAwake = (int64_t)(0.25 * kSec);    // after a look that found something
     static constexpr int64_t kLostAwake = (int64_t)(5 * kSec);       // and after a signal that was received (a fade)
-    static constexpr int64_t kFirstTry = (int64_t)(2 * kSec), kNextTry = (int64_t)(1 * kSec);   // awake with a prefix but no TPS: not DVB-T, or far too weak
+    static constexpr int64_t kFirstTry = (int64_t)(2 * kSec), kNextTry = (int64_t)(1 * kSec);   // awake with a prefix but no continual pilots: not DVB-T, or far too weak
     static constexpr double kLookEvery = 0.2, kPause = 0.4;   // the longest time between two looks (unless one look is longer), and what is left alone after a try
     static constexpr size_t kMostKept = 3u << 20;    // input samples; a rate that needs more for one look does not rest
     PrefixLook looker;
@@ -191,7 +191,7 @@ struct DvbtReceiver::Impl {
     size_t lookLen = 0, restEvery = 0, restNeed = 0;   // input samples
     std::vector<cf32> kept, lookBuf;
     int64_t quiet = 0, awakeFor = kStartAwake;       // native samples without a sign of a signal, and how many of them are waited for
-    int64_t tried = 0, tryFor = kFirstTry;           // native samples awake without TPS since the last look that found nothing
+    int64_t tried = 0, tryFor = kFirstTry;           // native samples awake without TPS or pilots since the last look that found nothing
     int64_t pauseLeft = 0;                           // the same answer again is left alone for a while
     uint64_t taken = 0;                              // input samples so far: the end of what is kept
     PrefixLook::Answer before;                       // of the last look in this pause
@@ -214,7 +214,9 @@ struct DvbtReceiver::Impl {
     void restCheck(int64_t n) {
         if (!canRest) return;
         if (tpsOk) { quiet = tried = 0; awakeFor = kLostAwake; tryFor = kLostAwake + kFirstTry; nothing = 0; return; }
-        tried += n;
+        // continual pilots at a whole carrier offset: this is DVB-T, and only an undamaged frame of its TPS is missing (impulses or a pulsed
+        // interferer hit most of them). Another start would wait for the same frame, and miss those that go by in the pause
+        if (state == 0 || !intLocked) tried += n;
         quiet = state == 0 && agreeCount == 0 ? quiet + n : 0;
         if (tried >= tryFor && fn > kSec / 4) {   // in a narrow channel a try takes so long that a pause of kPause saves nothing
             // a prefix, or something like it, that brings no TPS: another service, or a signal far below what decodes
@@ -963,6 +965,9 @@ struct DvbtReceiver::Impl {
             }
         }
         const double etot = dotRow(cr.data(), cr.data(), P);
+        // An arrangement that explains hardly anything of the measured correlation (0.9 and more is usual, 0.4 under strong impulses) is no answer:
+        // a burst sat in the symbols of this look. The window put there, thousands of samples off, never saw another pilot
+        if (bestScore < 0.2 * etot) return;
         // A weak path beside the cut hardly changes the fit: where the correlation cannot tell two arrangements apart (the difference is within
         // its own noise), the one that fits the guard interval best is right far more often than the one that fits the noise best.
         {

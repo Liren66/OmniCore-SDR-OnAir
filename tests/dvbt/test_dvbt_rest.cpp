@@ -159,6 +159,39 @@ int main() {
         f.feed(&sig, 0, 16384); f.rx.flush();
         CHECK(f.good + 400 >= ref.good, "on the next channel: %zu good", f.good);
     }
+    // ---- a pulsed interferer (4 ms in every 46.5 ms, narrow, +10 dB): it damages most TPS frames, so some starts wait long for theirs; but none
+    // may put its window by a look at the channel that a burst has spoilt, which then never received a packet
+    {
+        const std::vector<cf32> sig = makeSignal(dvbt::k8K, dvbt::kGi32, 1.6);
+        size_t least = SIZE_MAX, sum = 0;
+        for (int i = 0; i < 12; i++) {
+            std::vector<cf32> x((size_t)(0.6 * kRate)); x.insert(x.end(), sig.begin(), sig.end());
+            std::mt19937 r((uint32_t)(20 + i)); dect2::normal_distribution<float> bd(0, 1);
+            const double a = std::exp(-M_PI * 200e3 / kRate), g = std::sqrt(10 * (1 - a * a) / 2), per = 0.0465;
+            cf32 z = 0;
+            for (size_t k = 0; k < x.size(); k++) {
+                if (std::fmod((double)k / kRate + per * i / 12, per) >= 0.004) continue;
+                const float u = bd(r), v = bd(r);
+                z = (float)a * z + cf32(u, v);
+                x[k] += z * cf32(std::polar(g, 2 * M_PI * std::fmod(3e6 / kRate * (double)k, 1.0)));
+            }
+            Feeder f; f.feed(&x, 0, 16384); f.rx.flush();
+            printf("8K 1/32 with bursts, start %d: %zu good, the first %.3f s after the start\n", i, f.good, f.firstAt - 0.6);
+            least = std::min(least, f.good); sum += f.good;
+        }
+        printf("8K 1/32 with bursts: %zu good, at least %zu\n", sum, least);
+        CHECK(least > 1000, "8K 1/32 with bursts: a start with only %zu good packets", least);   // 2173; with the spoilt look 392 (start 3)
+    }
+    // ---- interference that hits every TPS frame for longer than a try, then stops: the pilots show that it is DVB-T, so no pause follows the try
+    {
+        std::vector<cf32> x((size_t)(0.6 * kRate)); const std::vector<cf32> sig = makeSignal(dvbt::k8K, dvbt::kGi32, 2.7);
+        x.insert(x.end(), sig.begin(), sig.end());
+        const double stop = 2.7;
+        for (size_t k = 0; k < (size_t)(stop * kRate); k++) if (std::fmod((double)k / kRate, 0.04) < 0.008) x[k] += gNoise[(k * 7) % gNoise.size()] * 10.f;
+        Feeder f; f.feed(&x, 0, 16384); f.rx.flush();
+        printf("8K 1/32 after 2.1 s of strong bursts: %zu good, the first %.3f s after their end\n", f.good, f.firstAt - stop);
+        CHECK(f.good > 500 && f.firstAt - stop < 0.25, "after strong bursts: %zu good, the first %.3f s after their end", f.good, f.firstAt - stop);
+    }
     // ---- another service of the same mode and guard, tried and left alone, then DVB-T in its place: not more than half a second later than at once
     {
         const std::vector<cf32> sig = makeSignal(dvbt::k2K, dvbt::kGi32, 0.7);
