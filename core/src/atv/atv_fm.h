@@ -32,14 +32,14 @@ public:
     // (i = v, q = its Hilbert transform: a real signal alone would leave the image of the mixer, at twice the subcarrier, folded into the band).
     // All three are delayed by the same number of samples.
     const float* v() const { return v_.data(); }
-    const float* i() const { return i_.data(); }
+    const float* i() const { return v_.data(); }
     const float* q() const { return q_.data(); }
 
 private:
     double fs_ = 0, fv_ = 0;
     int decim_ = 1;
     bool syncLow_ = true;
-    cf32 prev_ = cf32(1, 0);
+    float prev_[2] = {1, 0};                 // the sample before
     int emphLines_ = 0;
     AtvVideoEmphasis emph_;
     bool keepRaw_ = false;
@@ -47,8 +47,9 @@ private:
     size_t phase_ = 0;                       // input samples to skip before the next output
     std::vector<float> taps_;                // symmetric low-pass, padded with zeros to a multiple of 8
     int nTaps_ = 0;                          // the length of taps_ (a multiple of 8)
-    std::vector<float> buf_, out_;           // discriminator output with the history in front of it; the low-passed video samples
-    std::vector<float> hist_, v_, i_, q_;    // the video samples with the history the Hilbert filter reaches back to; the outputs
+    std::vector<float> buf_;                 // discriminator output with the history in front of it
+    size_t bufN_ = 0;                        // how much of buf_ is in use
+    std::vector<float> hist_, v_, q_;        // the video samples with the history the Hilbert filter reaches back to; the outputs
     std::vector<float> hil_;                 // the Hilbert filter, odd lags only: hil_[j] is the weight at lag 2 j + 1
 };
 

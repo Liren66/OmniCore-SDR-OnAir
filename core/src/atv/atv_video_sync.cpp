@@ -478,8 +478,11 @@ bool AtvVideo::Impl::analyseThr(const std::vector<float>& a, Acq& r) const {
     const size_t n = a.size();
     std::vector<float> sub;
     for (size_t k = 0; k < n; k += 5) sub.push_back(a[k]);
-    std::sort(sub.begin(), sub.end());
-    const double lo = sub[(size_t)(sub.size() * 0.02)], hi = sub[(size_t)(sub.size() * 0.997)];
+    const std::ptrdiff_t kl = (std::ptrdiff_t)(sub.size() * 0.02), kh = (std::ptrdiff_t)(sub.size() * 0.997);
+    std::nth_element(sub.begin(), sub.begin() + kh, sub.end());
+    const double hi = sub[(size_t)kh];
+    std::nth_element(sub.begin(), sub.begin() + kl, sub.begin() + kh + 1);
+    const double lo = sub[(size_t)kl];
     if (hi - lo < 1e-9) return false;
     // the rasters to look for: all of them, or the one of the system the user chose
     int g0 = 0, g1 = 2;
