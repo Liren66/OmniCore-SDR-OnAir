@@ -65,7 +65,7 @@ constexpr size_t kS2Window = 262144;
 constexpr size_t kCellsMax = 2048;
 constexpr int kLookSegments = 48;           // segments of a spectrum the search looks at
 constexpr int kQuietLooks = 3;              // looks without a carrier after which the finer spectrum rests
-constexpr double kFirstRest = 1.0, kLongestRest = 16.0;   // seconds a candidate without frames is left alone, doubled every time
+constexpr double kFirstRest = 1.0, kLongestRest = 4.0;   // seconds a candidate without frames is left alone, doubled every time
 constexpr float kMaxInput = 1e6f;           // a sample beyond this is not a signal
 
 double snapRollOff(double a) {
@@ -259,6 +259,7 @@ struct DvbsReceiver::Impl {
     std::vector<double> foundPsd, foundFine;               // the two spectra it was found in
     int foundSegs = 0, foundFineSegs = 0;
     bool resting = false, retry = false;
+    bool rose = false;                                     // it got stronger during the hunt: its place and rate were measured in more noise than there is now
     unsigned s2Hunts = 0;                                  // attempts of the DVB-S2 frame search
     int misfits = 0, fineMisfits = 0;                      // looks in a row with something that cannot be received, in the two spectra
     int misfitLooks() const { return restSecs > 0 ? 1 : 3; }   // after a rest one look is enough
@@ -270,6 +271,11 @@ struct DvbsReceiver::Impl {
         spec.setReference({}, 0); nspec.setReference({}, 0);
     }
     void forgetCandidate() { wake(); retry = false; restSecs = 0; misfits = fineMisfits = 0; foundSegs = foundFineSegs = 0; }
+    // a signal that comes up slowly, or by less than another carrier would: all rates are tried again
+    void gotStronger() {
+        logf("the carrier at %+.0f kHz got stronger: trying it again", 0.5 * (restLo + restHi) / 1e3);
+        forgetCandidate();
+    }
     void rest(double centerHz, double rate) {
         if (foundSegs + foundFineSegs == 0) return;
         restSecs = restSecs > 0 ? std::min(kLongestRest, 2 * restSecs) : kFirstRest;
@@ -420,6 +426,7 @@ struct DvbsReceiver::Impl {
     void doSearch() {
         if (spec.segments() < kLookSegments) return;
         measure();
+        if (resting && spec.risen(restLo, restHi)) gotStronger();
         if (resting && spec.hasReference()) {
             specRes = spec.analyseChange();
             if (specRes.zscore < 5.f) spec.updateReference(restLo, restHi);
@@ -471,7 +478,11 @@ struct DvbsReceiver::Impl {
     bool searchNarrow() {
         if (nspec.segments() < (narrowRest ? kLookSegments / 2 : kLookSegments)) return false;
         nspec.setPick(pickOn.load(), pickHz.load());
+        if (resting && !spec.hasReference() && nspec.risen(restLo, restHi)) gotStronger();     // found in this spectrum
         const bool change = resting && nspec.hasReference();
+        // The hunt may have begun when this spectrum had a few segments only. Over so noisy a reference noise passes for a carrier, whose hunt then takes
+        // seconds: the first look goes into the reference. What comes up during it the wide spectrum sees.
+        if (change && nspec.referenceSegments() < kLookSegments * 2 / 3) { nspec.updateReference(restLo, restHi); nspec.reset(); return false; }
         const SpectrumResult r = change ? nspec.analyseChange() : nspec.analyse();
         if (change && r.zscore < 5.f) nspec.updateReference(restLo, restHi);
         if (narrowRest && r.zscore >= 5.6f && r.zscore < 8.f) { setNarrowRest(false); quietLooks = 0; return false; }   // goes on collecting
@@ -534,6 +545,8 @@ struct DvbsReceiver::Impl {
         if (resting) forgetCandidate();         // something new
         foundPsd = spec.averaged(); foundSegs = spec.segments();
         foundFine = nspec.averaged(); foundFineSegs = nspec.segments();
+        spec.setReference(foundPsd, foundSegs);
+        rose = false;
         raw.clear();
         mode = kHunt;
         logf("carrier found: %.3f Msym/s, %+.0f kHz from the centre", rs / 1e6, r.centerHz / 1e3);
@@ -590,6 +603,14 @@ struct DvbsReceiver::Impl {
             // gain and code, the VL-SNR hunt) is the dearest part of acquiring; a DVB-S signal now skips it (CPU over the first 1.5 s of a
             // 1 Msym/s DVB-S signal 0.29 -> 0.13 s per second, DVB-S2 lock and thresholds unchanged; 3.9 sensitivity pass D)
             if (tryDvbs() || tryDvbs2()) { huntFails = 0; return; }
+            if (rose) {                            // not where it was looked for: measured again
+                logf("the carrier at %+.0f kHz got stronger: measuring the spectrum again", front.config().centerHz / 1e3);
+                rose = false;
+                keptCycles = 0;
+                forgetCandidate();
+                searchAgain();
+                return;
+            }
             // The spectrum gives the symbol rate to a percent or two at best, and in noise the timing loop cannot pull in much more than that:
             // after a few attempts the rate is moved a little and the front end starts again
             if (++huntFails >= 3 && huntBuf.size() >= 150000) {
@@ -601,17 +622,21 @@ struct DvbsReceiver::Impl {
                     // a whole round of rates found nothing: the carrier may have been measured on something else (the noise before the
                     // signal came up, a neighbour): the spectrum is measured again, and the hunt goes on where it is
                     keptCycles = huntCycles; keptCenterHz = front.config().centerHz; keptRate = rsNominal;
-                    mode = kSearch;
-                    retry = false;
                     rest(keptCenterHz, rsNominal);
-                    spec.reset(); nspec.reset(); raw.clear(); quietLooks = 0; setNarrowRest(false);
-                    huntBuf.clear(); huntSinceTry = 0;
+                    searchAgain();
                     logf("no frames at %.3f Msym/s: measuring the spectrum again", rsNominal / 1e6);
                     return;
                 }
                 huntAt(rsNominal * (1.0 + f));
             }
         }
+    }
+
+    void searchAgain() {
+        mode = kSearch;
+        retry = false;
+        spec.reset(); nspec.reset(); raw.clear(); quietLooks = 0; setNarrowRest(false);
+        huntBuf.clear(); huntSinceTry = 0;
     }
 
     // the hunt goes on at another symbol rate
@@ -975,6 +1000,11 @@ struct DvbsReceiver::Impl {
         cidFeed(x, n);
         if (inputCount >= reportAt) {
             reportAt = inputCount + (uint64_t)(0.25 * fs);
+            if (mode == kHunt && !rose && spec.segments() >= kLookSegments * 2 / 3) {
+                const double c = front.config().centerHz;
+                rose = spec.risen(c - 0.5 * rsNominal, c + 0.5 * rsNominal);
+                if (rose) huntCycles = 0;           // the attempts follow each other fast again
+            }
             if (mode != kSearch && spec.segments() >= 8) { measure(); spec.reset(); }
             publish();
         }

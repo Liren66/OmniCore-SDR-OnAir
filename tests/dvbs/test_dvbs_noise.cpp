@@ -1,14 +1,17 @@
 // The search for a DVB-S/S2 carrier in noise: a weak or strong signal that comes up after noise, with a steady carrier and the DC spike of a radio
-// beside it; noise that is not flat, whose false carrier must rest; the same result however the caller cuts the input; a reset receiver that does what
+// beside it, or that rises slowly from under its threshold; noise that is not flat, whose false carrier must rest; the same result however the caller cuts the input; a reset receiver that does what
 // a new one does; samples that are none; and the weakest DVB-S2X carrier in the spectrum. Simulated signals only.
 #include "dect2/dvbs/dvbs_testkit.h"
 #include "../../core/src/dvbs/dvbs_spec.h"
 #include "../common/jobs.h"
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -46,6 +49,30 @@ static std::vector<cf32> make(const Input& in) {
         if (in.hump) { lp1 += 0.3f * (z - lp1); lp2 += 0.3f * (lp1 - lp2); z += 0.19f * lp2; }
         const double w = -2 * M_PI * 0.31 * (double)i;
         x[i] += z + cf32((float)(A * std::cos(w) + in.dc * sd), (float)(A * std::sin(w) + in.dc * sd));
+    }
+    return x;
+}
+
+// A signal of rs that is there from the start, `below` dB under its threshold, and from second t0 on rises to 1.5 dB over it within `over` seconds
+struct Rise { double below, t0, over; double threshold() const { return t0 + over * below / (below + 1.5); } };
+static std::vector<cf32> makeRise(double rs, double fs, const Rise& up, double secs, unsigned seed) {
+    RunConfig rc = makeRun(2, kQpsk, 3, rs, fs, 200, secs);
+    rc.sig.tx.rollOff = 0.20; rc.sig.seed = seed;
+    uint64_t pn = 0;
+    rc.sig.ts = [&](uint8_t* p) { testPacket(pn++, p); };
+    DvbsSignal sg(rc.sig);
+    std::vector<cf32> x((size_t)(fs * secs));
+    for (size_t i = 0; i < x.size(); i += 65536) sg.generate(&x[i], std::min<size_t>(65536, x.size() - i));
+    double P = 0;
+    for (size_t i = 100000; i < 200000; i++) P += std::norm(x[i]);
+    const double esn0 = s2QefEsN0(0, 3, false) - up.below;
+    std::mt19937_64 g(seed * 1000 + 5);
+    std::normal_distribution<float> nd(0.f, (float)std::sqrt(P / 1e5 * fs / rs / std::pow(10.0, esn0 / 10) / 2));
+    float a = 1;
+    for (size_t i = 0; i < x.size(); i++) {
+        const double t = (double)i / fs - up.t0;
+        if (i % 1024 == 0) a = (float)std::pow(10.0, (up.below + 1.5) * (t <= 0 ? 0 : t >= up.over ? 1 : t / up.over) / 20);
+        x[i] = a * x[i] + cf32(nd(g), nd(g));
     }
     return x;
 }
@@ -131,6 +158,80 @@ int main() {
         for (const cf32& z : sig) x.push_back(z * g);
         const Seen s = run(x, fs, rs);
         CHECK(s.good > 200 && s.bad == 0 && s.lost(rs) < 0.9, "a signal on the resting candidate: lock after %.2f s, %d good, %d bad", s.lost(rs), (int)s.good, (int)s.bad);
+    });
+    // The same false carrier for longer: a person turning a dish waits 4 s for the next try at most
+    jobs.add([] {
+        const double fs = 2e6, rs = 0.5e6;
+        const Seen n = run(make({rs, fs, 0, 32.0, 0, 3, 0, 0.3, true}), fs, rs);
+        double longest = 0, end = -1;
+        int tries = 0;
+        for (const auto& l : n.log) {
+            if (l.second.find("no frames") != std::string::npos) end = l.first;
+            else if (end >= 0 && l.second.find("carrier found") != std::string::npos) { longest = std::max(longest, l.first - end); tries++; end = -1; }
+        }
+        if (end >= 0) longest = std::max(longest, 32.0 - end);
+        CHECK(tries >= 4 && longest > 3 && longest < 5.5, "a false carrier: %d tries, %.2f s without one", tries, longest);
+    });
+    // A dish being turned: a signal under the threshold that rises, in one step and slowly, 1.5 dB under it (frame headers are seen there) and 7 dB (only
+    // the spectrum shows it, and it rests). The best of three: headers followed under the threshold end in a wrong lock now and then.
+    for (const Rise up : {Rise{1.5, 6, 0}, Rise{1.5, 3, 10}, Rise{7, 9, 0}, Rise{7, 3, 17}}) {
+        auto late = std::make_shared<std::array<std::atomic<double>, 3>>();
+        auto left = std::make_shared<std::atomic<int>>(3);
+        for (unsigned seed = 1; seed <= 3; seed++) jobs.add([=] {
+            const double fs = 2e6, rs = 0.5e6;
+            const Seen s = run(makeRise(rs, fs, up, up.threshold() + 2.5, seed), fs, rs);
+            (*late)[seed - 1] = s.good ? s.lost(rs) - up.threshold() : 99;
+            if (--*left) return;
+            const double best = std::min({(*late)[0].load(), (*late)[1].load(), (*late)[2].load()});
+            CHECK(best < 0.6, "a signal rising from %.1f dB under the threshold within %.0f s: first packet %.2f s after it", up.below, up.over, best);
+        });
+    }
+    // Hunting goes on for up to 13 s at the place and rate measured when the signal was weakest: a rise during the hunt ends it
+    jobs.add([] {
+        const double fs = 2e6, rs = 0.5e6;
+        const Seen s = run(makeRise(rs, fs, {7, 10, 17}, 23, 10), fs, rs);
+        double longest = 0, from = -1;
+        for (const auto& l : s.log) {
+            if (from >= 0) longest = std::max(longest, l.first - from);
+            from = l.second.find("carrier found") != std::string::npos ? l.first : -1;
+        }
+        if (from >= 0) longest = std::max(longest, 23 - from);
+        CHECK(longest < 6, "a rising signal was hunted for %.2f s where it had been found", longest);
+    });
+    // The spectrum of a resting candidate: a rise too slow for one look to show it is seen against the level at the start of the rest; noise, a gain that
+    // changes, a steady carrier and a fall are no rise.
+    jobs.add([] {
+        const double fs = 2e6;
+        std::mt19937_64 g(5);
+        std::normal_distribution<float> nd(0.f, 0.1f);
+        std::vector<cf32> x(4096);
+        SpectrumEstimator e;
+        e.configure(fs);
+        cf32 l1(0, 0), l2(0, 0);
+        const auto look = [&](float level, float gain, float tone) {
+            e.reset();
+            for (int s = 0; s < 48; s++) {
+                for (int i = 0; i < 4096; i++) {
+                    l1 += 0.4f * (cf32(nd(g), nd(g)) - l1); l2 += 0.4f * (l1 - l2);
+                    x[(size_t)i] = gain * (cf32(nd(g), nd(g)) + level * l2 + tone * cf32((float)std::cos(0.2 * i), (float)std::sin(0.2 * i)));
+                }
+                e.push(x.data(), x.size());
+            }
+        };
+        const auto rests = [&] { look(1.f, 1.f, 0.f); e.setReference(e.averaged(), e.segments()); };
+        rests();
+        int wrong = 0, noticed = 0, risenAt = 0;
+        for (int l = 0; l < 300; l++) { look(1.f, 1.f + 0.01f * (float)l, l % 2 ? 0.5f : 0.f); wrong += e.risen(-50e3, 50e3); if (l % 2 == 0) e.updateReference(-50e3, 50e3); }
+        CHECK(wrong == 0, "a rise without one in %d of 300 looks", wrong);
+        rests();
+        for (int l = 1; l <= 400 && !risenAt; l++) {             // 0.01 dB more at every look
+            look((float)std::pow(10.0, 0.01 * l / 20), 1.f, 0.f);
+            const SpectrumResult r = e.analyseChange();
+            noticed += r.zscore >= 8.f;
+            if (e.risen(-50e3, 50e3)) risenAt = l;
+            if (r.zscore < 5.f) e.updateReference(-50e3, 50e3);
+        }
+        CHECK(risenAt >= 70 && risenAt <= 250 && !noticed, "a slow rise is seen after %d looks (0: never), %d looks showed it by themselves", risenAt, noticed);
     });
     // the caller's block sizes
     jobs.add([] {

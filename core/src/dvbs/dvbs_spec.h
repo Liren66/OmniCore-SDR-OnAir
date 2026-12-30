@@ -2,6 +2,7 @@
 #pragma once
 #include "dect2/common/ring.h"
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace dect2 {
@@ -48,15 +49,21 @@ public:
     // spectrum divided by it, in which only what changed stands out.
     void setReference(std::vector<double> psd, int segments);
     bool hasReference() const { return refSegs_ > 0; }
+    int referenceSegments() const { return refSegs_; }
     SpectrumResult analyseChange() const;
     // After a look without a change: the reference is averaged with it, or is replaced by it when the band loHz to hiHz fell (a signal that went)
     void updateReference(double loHz, double hiHz);
+    // The band loHz to hiHz against the rest of the spectrum, compared with what setReference() was given: the averaged reference follows a slow rise,
+    // this one does not. True from kRiseDb on, and only when the noise of the two spectra does not explain it.
+    bool risen(double loHz, double hiHz) const;
 
 private:
     double fs_ = 10e6;
     int n_ = 4096, log2n_ = 12;
-    std::vector<double> acc_, ref_;
-    int refSegs_ = 0;
+    std::vector<double> acc_, ref_, start_;
+    int refSegs_ = 0, startSegs_ = 0;
+    std::pair<int, int> bins(double loHz, double hiHz) const;   // first and last bin of a band
+    double bandChange(double loHz, double hiHz) const;          // this spectrum over start_ in the band, 1: as it was
     std::vector<double> overReference() const;
     std::vector<float> win_, re_, im_;
     std::vector<cf32> part_;      // a segment being collected

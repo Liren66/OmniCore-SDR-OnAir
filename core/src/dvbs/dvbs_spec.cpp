@@ -73,6 +73,7 @@ std::vector<SpectrumResult> SpectrumEstimator::analyseAll(int maxCarriers) const
 void SpectrumEstimator::setReference(std::vector<double> psd, int segments) {
     ref_ = std::move(psd);
     refSegs_ = (int)ref_.size() == n_ ? segments : 0;
+    start_ = ref_; startSegs_ = refSegs_;
 }
 
 namespace {
@@ -96,9 +97,34 @@ SpectrumResult SpectrumEstimator::analyseChange() const {
     return analysePsd(overReference(), fs_, std::max(1, (int)((double)s * refSegs_ / (s + refSegs_))), pickHz_, pick_);   // both spectra are noisy
 }
 
+std::pair<int, int> SpectrumEstimator::bins(double loHz, double hiHz) const {
+    return {std::max(0, (int)(loHz / fs_ * n_ + n_ / 2)), std::min(n_ - 1, (int)(hiHz / fs_ * n_ + n_ / 2))};
+}
+
+namespace {
+constexpr double kRiseDb = 0.7;
+}
+
+// Medians: a steady carrier that comes up is no rise, nor is a neighbour. Outside the band stands for the gain of the radio; a carrier that fills the
+// input leaves nothing there, and its level counts as it is.
+double SpectrumEstimator::bandChange(double loHz, double hiHz) const {
+    const auto [a, b] = bins(loHz, hiHz);
+    std::vector<double> in, out;
+    for (int k = 0; k < n_; k++) (k >= a && k <= b ? in : out).push_back(acc_[(size_t)k] / segs_ / std::max(1e-30, start_[(size_t)k]));
+    if (in.empty()) return 1;
+    return medianOf(std::move(in)) / (out.size() * 20 < (size_t)n_ ? 1.0 : std::max(1e-30, medianOf(std::move(out))));
+}
+
+bool SpectrumEstimator::risen(double loHz, double hiHz) const {
+    if (startSegs_ <= 0 || segs_ <= 0) return false;
+    const auto [a, b] = bins(loHz, hiHz);
+    const double sd = 1.25 * std::sqrt((1.0 / segs_ + 1.0 / startSegs_) / std::max(1, b - a + 1));     // of a median over the band
+    return bandChange(loHz, hiHz) > std::max(std::pow(10.0, kRiseDb / 10), 1 + 5 * sd);
+}
+
 void SpectrumEstimator::updateReference(double loHz, double hiHz) {
     const std::vector<double> d = overReference();
-    const int a = std::max(0, (int)(loHz / fs_ * n_ + n_ / 2)), b = std::min(n_ - 1, (int)(hiHz / fs_ * n_ + n_ / 2));
+    const auto [a, b] = bins(loHz, hiHz);
     double m = 0;
     for (int k = a; k <= b; k++) m += d[(size_t)k];
     if (b > a && m / (b - a + 1) < 0.94) { setReference(averaged(), segs_); return; }
