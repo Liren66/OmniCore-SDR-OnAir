@@ -26,6 +26,8 @@ namespace {
 using dect2::math::kPi;
 constexpr double kOut = 4e6;                     // the demodulators' rate: 4 samples per bit of the LE 1M PHY
 constexpr int kSps = 4, kMean = 160;
+constexpr int kLag = 120;                        // a bit is sliced against the mean of the kMean samples that end this much after it: from the first address bit on they are
+                                                 // the packet's own. With the samples before the bit it is the noise before the packet, and an offset of 100 kHz loses the address.
 constexpr int kBlock = 256;                      // 4 Msps samples of a channel made at a time, at most
 constexpr int kKeep = 12288;                     // samples of the past that stay: the longest BIS subevent with the widest search (10 300), and seedBig's 8000
 constexpr float kHzUnit = 2;                     // the frequencies are integers in this unit: exact sums, and room for 4 x kMean of the largest
@@ -35,6 +37,19 @@ constexpr int kSps2 = 2;                         // LE 2M: 2 Msym/s in a 4 Msps 
 constexpr int kStartOff2 = 95;                   // the same for the 2M PHY (16 + 31 bits at 2 samples, plus half a bit)
 constexpr int kStartOff = 158;                   // preamble start to the sample read for the last access address bit (8 + 31 bits at kSps, plus half a bit)
 constexpr int kLostEvents = 150;                 // BIG events without a good PDU before the timing lock is dropped
+
+// The bits of a packet after its access address, which gave the frequency of the ones and that of the zeros. Their middle follows the carrier slowly
+// (over about 1 / kTrack bits; Bluetooth allows 50 kHz of drift in a packet); a click of the discriminator counts for no more than a wrong bit.
+struct BitSlicer {
+    static constexpr double kTrack = 1.0 / 256;
+    double mid, half;
+    BitSlicer(double one, double zero) : mid((one + zero) / 2), half((one - zero) / 2) {}
+    bool operator()(double v) {
+        const bool one = v > mid;
+        mid += kTrack * std::clamp(v - mid - (one ? half : -half), -half, half);
+        return one;
+    }
+};
 
 struct SyncAddr { uint32_t aa, crc; int bc; };   // bc: index into the broadcast table (-1 for the advertising address)
 
@@ -252,7 +267,7 @@ struct AuracastReceiver::Impl {
         }
     }
 
-    // cnt samples (a multiple of 64): their frequency, the smoothing, the slicer against the running mean, and the access addresses in the hard bits
+    // cnt samples (a multiple of 64): their frequency, the smoothing, the slicer against a mean around each bit, and the access addresses in the hard bits (kLag late)
     void demod(Chan& c, int cnt) {
         const size_t o = (size_t)(done - base);
         int32_t* s = c.sm.data() + o;
@@ -264,21 +279,22 @@ struct AuracastReceiver::Impl {
         std::memmove(c.yi.data(), c.yi.data() + cnt, sizeof(float) * (size_t)(left + 1));
         ble::rotate(c.yr.data(), c.yi.data(), c.turn.real(), c.turn.imag(), left + 1);
         int32_t cmp[kBlock + 64];              // below 0: a one
-        c.mean = ble::slice(s, kMean, c.mean, cmp, cnt);
+        c.mean = ble::slice(s, kMean, kLag, c.mean, cmp, cnt);
         for (int j = 0; j < cnt; j += 64) {
+            const int64_t p0 = done + j - kLag;    // the position of bit 0
             const uint64_t w = ble::signBits64(cmp + j), h1 = c.hard[1], h0 = c.hard[0];
             c.hard[0] = h1; c.hard[1] = w;
             for (;;) {                          // the earliest position any of the addresses ends at, the first of them if several do
                 int first = 64, which = -1;
                 for (size_t a = 0; a < aas.size(); a++) {
                     uint64_t one, hit = ble::matchAddress(aas[a].aa, w, h1, h0, one);
-                    const int64_t from = std::max<int64_t>(c.skipUntil, kMean + 1) - (done + j);
+                    const int64_t from = std::max<int64_t>(c.skipUntil, kMean + 1) - p0;
                     if (from >= 64) hit = 0; else if (from > 0) hit &= ~0ull << from;
                     if (hit && std::countr_zero(hit) < first) { first = std::countr_zero(hit); which = (int)a; }
                 }
                 if (which < 0) break;
-                c.cands.push_back({done + j + first, which});
-                c.skipUntil = done + j + first + kSps;
+                c.cands.push_back({p0 + first, which});
+                c.skipUntil = p0 + first + kSps;
             }
         }
     }
@@ -310,20 +326,21 @@ struct AuracastReceiver::Impl {
             if (m1 - m0 > bestEye) { bestEye = m1 - m0; best = p; m1b = m1; m0b = m0; }
         }
         if (best < 0 || bestEye < 2 * 60e3) return;
-        const double thr = (m1b + m0b) / 2;
-        auto byteAt = [&](int i) {   // data byte i after the access address
+        BitSlicer bit(m1b, m0b);
+        auto byteAt = [&](int i) {   // data byte i after the access address: one after the other
             int v = 0;
-            for (int b = 0; b < 8; b++) if (at(best + (int64_t)(i * 8 + b + 1) * kSps) > thr) v |= 1 << b;
+            for (int b = 0; b < 8; b++) if (bit(at(best + (int64_t)(i * 8 + b + 1) * kSps))) v |= 1 << b;
             return v;
         };
         if (best + (int64_t)(2 * 8 + 1) * kSps >= done) return;
-        uint8_t hdr[2] = {(uint8_t)byteAt(0), (uint8_t)byteAt(1)};
+        const uint8_t raw[2] = {(uint8_t)byteAt(0), (uint8_t)byteAt(1)};
+        uint8_t hdr[2] = {raw[0], raw[1]};
         ble::whiten(hdr, 2, c.idx);
         if ((hdr[0] & 0x0F) != 7) return;
         const int total = 2 + hdr[1] + 3;
         if (best + (int64_t)(total * 8 + 1) * kSps >= done) return;
         std::vector<uint8_t> pdu((size_t)total);
-        for (int i = 0; i < total; i++) pdu[(size_t)i] = (uint8_t)byteAt(i);
+        for (int i = 0; i < total; i++) pdu[(size_t)i] = i < 2 ? raw[i] : (uint8_t)byteAt(i);
         ble::whiten(pdu.data(), pdu.size(), c.idx);
         const uint32_t crc = (uint32_t)pdu[(size_t)total - 3] | (uint32_t)pdu[(size_t)total - 2] << 8 | (uint32_t)pdu[(size_t)total - 1] << 16;
         if (ble::crc24(pdu.data(), (size_t)total - 3, sa.crc) != crc) return;
@@ -519,16 +536,17 @@ struct AuracastReceiver::Impl {
             bestEye = m1 - m0; best = p; m1b = m1; m0b = m0;
         }
         if (best < 0) return false;
-        const double thr = (m1b + m0b) / 2;
-        auto byteAt = [&](int i) { int v = 0; for (int b = 0; b < 8; b++) if (at(best + (double)((i * 8 + b + 1) * sps)) > thr) v |= 1 << b; return v; };
-        uint8_t hdr[2] = {(uint8_t)byteAt(0), (uint8_t)byteAt(1)};
+        BitSlicer bit(m1b, m0b);
+        auto byteAt = [&](int i) { int v = 0; for (int b = 0; b < 8; b++) if (bit(at(best + (double)((i * 8 + b + 1) * sps)))) v |= 1 << b; return v; };
+        const uint8_t raw[2] = {(uint8_t)byteAt(0), (uint8_t)byteAt(1)};
+        uint8_t hdr[2] = {raw[0], raw[1]};
         ble::whiten(hdr, 2, curCh);
         const int len = hdr[1];
         if (len > maxLen) return false;
         const int total = 2 + len + 3;
         if (best + (double)((total * 8 + 1) * sps) + 1 >= (double)c.end) return false;
         std::vector<uint8_t> pdu((size_t)total);
-        for (int i = 0; i < total; i++) pdu[(size_t)i] = (uint8_t)byteAt(i);
+        for (int i = 0; i < total; i++) pdu[(size_t)i] = i < 2 ? raw[i] : (uint8_t)byteAt(i);
         ble::whiten(pdu.data(), pdu.size(), curCh);
         const uint32_t crc = (uint32_t)pdu[(size_t)total - 3] | (uint32_t)pdu[(size_t)total - 2] << 8 | (uint32_t)pdu[(size_t)total - 1] << 16;
         if (ble::crc24(pdu.data(), (size_t)total - 3, crcInit) != crc) return false;

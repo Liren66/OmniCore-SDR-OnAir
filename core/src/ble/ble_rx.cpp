@@ -256,7 +256,7 @@ struct BleReceiver::Impl {
         ble::box(fz + 3, s, cnt);
         std::memmove(fz, fz + cnt, 3 * sizeof fz[0]);
         int32_t cmp[kBlock];                   // below 0: a one
-        mean = ble::slice(s, kMean, mean, cmp, cnt);
+        mean = ble::slice(s, kMean, 0, mean, cmp, cnt);
         for (int j = 0; j < cnt; j += 64) {
             const uint64_t w = ble::signBits64(cmp + j), h1 = hard[1], h0 = hard[0];
             hard[0] = h1; hard[1] = w;
