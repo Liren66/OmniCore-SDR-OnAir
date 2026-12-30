@@ -14,6 +14,7 @@
 #include "native_common.h"
 #include "dect2/source/atten_map.h"
 #include <cerrno>
+#include <utility>
 #include <functional>
 #include <map>
 
@@ -482,13 +483,17 @@ protected:
             iio().channel_enable(i_);
             if (cs8_) iio().channel_disable(q_); else iio().channel_enable(q_);
             if (dual_) { iio().channel_enable(i2_); iio().channel_enable(q2_); }
-            // Queue 8 buffers to ride out a late reader.
-            if (iio().device_set_kernel_buffers_count) iio().device_set_kernel_buffers_count(rx_, kKernelBuffers);
             // over a network every refill is a round trip to iiod: a buffer of ~25 ms keeps 16 Msps and more flowing (#114); USB keeps 64k
             block_ = uri_.rfind("ip:", 0) == 0 ? netBlock(rate_) : kBlock;
             if (!tryOpenFast(s)) {
                 createBuffer();
-                if (!buf_) { DIAG_ERROR(133414, "The PlutoSDR receive buffer could not be allocated, so the receiver is not started."); err = "PlutoSDR: cannot allocate the sample buffer"; return false; }
+                if (!buf_) {
+                    const std::string why = bufErrno_ ? iio().text(bufErrno_) : std::string("no reason given");
+                    DIAG_ERROR(133414, "The PlutoSDR receive buffer could not be allocated (%s), so the receiver is not started.", why.c_str());
+                    err = "PlutoSDR: cannot allocate the sample buffer: " + why;
+                    if (bufErrno_ == EBUSY) err += ". Another program, or one that ended without closing it, is receiving from this Pluto: close it, or restart the Pluto";
+                    return false;
+                }
             }
             radio_->rxRate = rate_;
             radio_->rxFir = firOn_;
@@ -750,8 +755,24 @@ private:
         }
     }
     void createBuffer() {
-        buf_ = iio().device_create_buffer(rx_, block_, false);
-        if (!buf_ && block_ > kBlock) buf_ = iio().device_create_buffer(rx_, block_ = kBlock, false);
+        // 8 buffers queued ride out a late reader. A radio that has no memory for them (it is one piece for all of them) may have it for less (#1122)
+        const size_t wanted = block_;
+        bufErrno_ = 0;
+        size_t before = 0;
+        const std::pair<size_t, unsigned> sizes[] = {{wanted, kKernelBuffers}, {kBlock, kKernelBuffers}, {kBlock, 4}, {kBlock / 4, 4}};
+        for (const auto& [block, count] : sizes) {
+            if (block * count == before) continue;
+            before = block * count;
+            if (iio().device_set_kernel_buffers_count) iio().device_set_kernel_buffers_count(rx_, count);
+            errno = 0;
+            buf_ = iio().device_create_buffer(rx_, block_ = block, false);
+            if (buf_) {
+                if (bufErrno_) DIAG(133415, "The PlutoSDR had no memory for the receive buffers wanted, so it runs with %u of %zu samples: gaps are likelier at high rates.", count, block);
+                return;
+            }
+            bufErrno_ = errno ? errno : bufErrno_;
+            if (bufErrno_ == EBUSY) return;      // in use: a smaller one is refused too
+        }
     }
     piiod_stream fast_{};
     bool fastActive_ = false;
@@ -767,6 +788,7 @@ private:
     // the power of two of samples that holds ~25 ms at rate, 64k to 1M
     static size_t netBlock(double rate) { size_t b = kBlock; while (b < ((size_t)1 << 20) && (double)b < rate * 0.025) b <<= 1; return b; }
     size_t block_ = kBlock;           // the samples per buffer in use
+    int bufErrno_ = 0;                // why the last receive buffer was refused
     std::string uri_;
     std::string serial_;   // USB: finds the radio again when its URI changed
     IioApi::iio_context* ctx_ = nullptr;
