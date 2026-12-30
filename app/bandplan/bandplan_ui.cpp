@@ -83,6 +83,13 @@ bool bandPlanServiceAt(const App& a, double hz, std::string& service, double& wi
     return true;
 }
 
+double bandPlanStepAt(const App& a, double hz) {
+    const bp::Plan* p = activePlan(a);
+    const bp::Band* best = nullptr;
+    if (p) for (const bp::Band& b : p->bands) if (b.contains(hz) && (!best || b.endHz - b.startHz < best->endHz - best->startHz)) best = &b;
+    return best ? best->stepHz : 0;
+}
+
 bool bandPlanBoundsAt(const App& a, double hz, double& loHz, double& hiHz, double& stepHz, std::string& bandName) {
     const bp::Plan* p = activePlan(a);
     if (!p) return false;

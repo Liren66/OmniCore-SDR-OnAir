@@ -43,9 +43,7 @@ bool freqStepArrow(const char* id, ImGuiDir dir);
 
 namespace {
 
-const double kSteps[] = {10, 100, 1000, 2500, 5000, 6250, 8333.333333, 9000, 10000, 12500, 15000, 25000, 50000, 100000};
-const char* const kStepNames[] = {"10 Hz", "100 Hz", "1 kHz", "2.5 kHz", "5 kHz", "6.25 kHz", "8.33 kHz", "9 kHz", "10 kHz", "12.5 kHz", "15 kHz", "25 kHz", "50 kHz", "100 kHz"};
-constexpr int kNumSteps = (int)(sizeof kSteps / sizeof *kSteps);
+using genlayout::kSteps; using genlayout::kStepNames; using genlayout::kNumSteps;
 const double kDeemph[] = {0, 50, 75, 750};
 const char* const kDeemphNames[] = {"off", "50 us", "75 us", "750 us"};
 
@@ -116,7 +114,7 @@ bool live(const App& a) { return a.rx.standard == (isSw(a) ? 213 : 56); }   // t
 const dect2::GeneralTelemetry& T(const App& a) { return isSw(a) ? a.rx.shortwave.general : a.rx.general; }
 dect2::GeneralReceiver& grx(App& a) { return isSw(a) ? a.engine.shortwave().general() : a.engine.general(); }
 
-const int kDefStep[dect2::GenDemodCount] = {9, 12, 2, 1, 1, 1, 1, 2, 1};   // 12.5 kHz NFM, 50 kHz WFM, 1 kHz AM, 100 Hz SSB / CW / DSB / CW-L, 1 kHz RAW
+const double kDefStepHz[dect2::GenDemodCount] = {12500, 50000, 1000, 100, 100, 100, 100, 1000, 100};   // 12.5 kHz NFM, 50 kHz WFM, 1 kHz AM, 100 Hz SSB / CW / DSB / CW-L, 1 kHz RAW
 
 void load() {
     if (S.loaded) return;
@@ -126,7 +124,9 @@ void load() {
     for (int d = 0; d < dect2::GenDemodCount; d++) {
         char k[24];
         snprintf(k, sizeof k, "genWidth%d", d); S.width[d] = dect2::generalClampWidth(d, p.getD(k, dect2::generalDefaultWidth(d)));
-        snprintf(k, sizeof k, "genStep%d", d); S.step[d] = (int)std::clamp(p.getI(k, kDefStep[d]), 0L, (long)kNumSteps - 1);
+        snprintf(k, sizeof k, "genStep%d", d);   // before 5.9: the place in the list
+        double st = p.has(k) ? genlayout::oldStepHz(p.getI(k, 0)) : kDefStepHz[d];
+        snprintf(k, sizeof k, "genStepHz%d", d); S.step[d] = genlayout::stepIndex(p.getD(k, st));
     }
     S.sqOn = p.getB("genSqOn", true); S.sqAuto = p.getB("genSqAuto", true); S.sqDb = (float)p.getD("genSqDb", -60);
     S.sqTone = p.getB("genSqTone", false); S.tone = p.getS("genTone", "88.5");
@@ -163,7 +163,7 @@ void save() {
     for (int d = 0; d < dect2::GenDemodCount; d++) {
         char k[24];
         snprintf(k, sizeof k, "genWidth%d", d); p.setD(k, S.width[d]);
-        snprintf(k, sizeof k, "genStep%d", d); p.setI(k, S.step[d]);
+        snprintf(k, sizeof k, "genStepHz%d", d); p.setD(k, kSteps[S.step[d]]);
     }
     p.setB("genSqOn", S.sqOn); p.setB("genSqAuto", S.sqAuto); p.setD("genSqDb", S.sqDb);
     p.setB("genSqTone", S.sqTone); p.setS("genTone", S.tone);
@@ -495,13 +495,19 @@ void fmVoicePresetsUi(App& a) {
     }
 }
 
+// the tuning step the band plan gives for the band at hz (#1115); a band without one leaves the step alone
+void useBandStep(const App& a, double hz) {
+    const int i = genlayout::bandStepIndex(bandPlanStepAt(a, hz));
+    if (i >= 0) S.step[S.demod] = i;
+}
+
 // medium wave and the shortwave broadcast bands (kHz: the band centre, or a common frequency): the AM broadcast entry's tune list
 void broadcastPresetsUi(App& a) {
     static const struct { const char* name; double khz; } kPre[] = {{"MW 531", 531}, {"MW 999", 999}, {"MW 1368", 1368}, {"MW 1566", 1566}};
     ImGui::TextDisabled(tr("presets"));
     for (const auto& pr : kPre) {
         nxt(4);
-        if (ImGui::SmallButton(pr.name)) { S.chanOff = 0; tuneFreq(a, pr.khz / 1e3); S.lastDial = a.freqMhz; save(); }
+        if (ImGui::SmallButton(pr.name)) { S.chanOff = 0; useBandStep(a, pr.khz * 1e3); tuneFreq(a, pr.khz / 1e3); S.lastDial = a.freqMhz; save(); }
     }
     size_t nsw = 0;
     const dect2::SwBand* sw = dect2::swBroadcastBands(nsw);
@@ -511,7 +517,7 @@ void broadcastPresetsUi(App& a) {
         if (ImGui::SmallButton(sw[i].name)) {
             setDemod(dect2::GenAm); S.chanOff = 0;
             S.width[dect2::GenAm] = dect2::kSwAmWidthHz;
-            S.step[dect2::GenAm] = 4;   // 5 kHz
+            S.step[dect2::GenAm] = genlayout::stepIndex(5000);
             if (!S.amAuto) S.amDet = 1;
             tuneFreq(a, dect2::swBandCentreKhz(sw[i]) / 1e3); S.lastDial = a.freqMhz; save();
         }
@@ -1014,6 +1020,7 @@ void autoDemodTick(App& a) {
     if (!pk.ok) { S.autoWhy = band.empty() ? "no band plan entry here: unchanged" : band + ": no rule, unchanged"; return; }
     setDemod(pk.demod);
     S.width[pk.demod] = dect2::generalClampWidth(pk.demod, pk.widthHz);
+    useBandStep(a, hz);
     char w[96];
     snprintf(w, sizeof w, "%s, %s %.4g kHz", pk.why, dect2::generalDemodName(pk.demod), S.width[pk.demod] / 1e3);
     S.autoWhy = (band.empty() ? std::string() : band + ": ") + w;
