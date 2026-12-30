@@ -3,8 +3,9 @@
 
 // BTSC stereo and SAP: see atv_btsc.h. Compander values from FCC OET Bulletin 60, section B(c).
 #include "dect2/atv/atv_btsc.h"
+#include "atv_fm_kernels.h"
+#include "atv_sound_kernels.h"
 #include "dect2/common/stable_random.h"
-#include "dect2/dsp/dsp_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -60,9 +61,9 @@ double gainQ(double f) {
     return std::abs(a * a * a / ((-(f / 7.66) * (f / 7.66) + j * f / 7.31 + 1.0) * (j * f / 26.9 + 1.0) * (j * f / 3.92 + 1.0)));
 }
 
-// a symmetric low-pass FIR. The last samples are kept twice, one length apart, so that they always lie in one piece for the filter kernel
+// a symmetric low-pass FIR that keeps every D-th output. push() room for a block, fill it, run()
 struct Fir {
-    std::vector<float> taps, hist; size_t pos = 0;
+    std::vector<float> taps, buf;               // the last taps - 1 samples, then the block
     void design(double cutoff, int n) {   // cutoff: cycles per sample
         taps.resize((size_t)n);
         double sum = 0;
@@ -73,11 +74,15 @@ struct Fir {
             taps[(size_t)i] = (float)(s * w); sum += s * w;
         }
         for (auto& v : taps) v = (float)(v / sum);
-        hist.assign(2 * (size_t)n, 0); pos = 0;
+        reset();
     }
-    void push(float v) { hist[pos] = hist[pos + taps.size()] = v; if (++pos == taps.size()) pos = 0; }
-    float out() const { float a = 0; desamp(hist.data() + pos, 1, taps.data(), &a, 1, (int)taps.size()); return a; }
-    void reset() { std::fill(hist.begin(), hist.end(), 0.f); pos = 0; }
+    float* push(size_t n) { buf.resize(taps.size() - 1 + n); return buf.data() + taps.size() - 1; }
+    // the block in the buffer, a multiple of D long, to n / D outputs, each at the last of its D samples; without o only the history is kept
+    void run(size_t n, int D, float* o) {
+        if (o) fmvec::decimFir(buf.data() + D - 1, taps.data(), (int)taps.size(), D, o, n / (size_t)D);
+        std::copy(buf.end() - (std::ptrdiff_t)(taps.size() - 1), buf.end(), buf.begin());
+    }
+    void reset() { buf.assign(taps.size() - 1, 0.f); }
 };
 }   // namespace
 
@@ -164,17 +169,19 @@ struct BtscRx::Impl {
     std::vector<float> ifTaps, ifI, ifQ, ifOutI, ifOutQ;   // the channel filter: the last taps - 1 mixed samples, then this call's
     size_t ifPhase = 0;                              // samples since its last output
     std::complex<double> mix{1, 0};                  // the mixer to the carrier, turned from sample to sample
-    std::vector<float> devs;                         // the deviation in this call
-    std::complex<float> prev{1, 0};
+    std::vector<cf32> ifOut;
+    std::vector<float> devs, wait;                   // the deviation in this call; what waits for a full group of kGroup
+    float prevI = 1, prevQ = 0;
+    static constexpr size_t kGroup = 16, kBlock = 1024;   // the pilot loop's oscillator is steered once a group; groups worked on at a time, samples
     double fsDisc = 384000;
     // pilot loop
-    double ph = 0, frq = 0, pI = 0, pQ = 0, pilotT = 0; bool pilot = false; double pAmp = 0;
+    std::complex<double> osc{1, 0}; double frq = 0, pI = 0, pQ = 0, pilotT = 0; bool pilot = false; double pAmp = 0;
     // L+R, L-R, SAP filters at 192 kHz
-    Fir lpMain, lpSub, lpOut1, lpOut2, sapI, sapQ, sapOut; size_t cnt = 0, cnt2 = 0;
+    Fir lpMain, lpSub, lpOut1, lpOut2, sapI, sapQ, sapOut;
     double dm = 0;                                   // de-emphasis state
     double dmA = 0, rate2 = 192000, outStep = 4, outPos = 0; float o1p = 0, o2p = 0;
     BtscCompander comp, compSap;
-    double sapPh = 0; std::complex<float> sapPrev{1, 0}; double sapLvl = 0, sapNoise = 0; bool sap = false; double sapAvg = 0; double sapT = 0;
+    std::complex<double> sapOsc{1, 0}; float sapPrevI = 1, sapPrevQ = 0; bool sap = false; double sapAvg = 0; double sapT = 0;
     float subAvg = 0;
     BtscStatus st;
     void configure(double f) {
@@ -188,95 +195,117 @@ struct BtscRx::Impl {
         reset();
     }
     void reset() {
-        ifPhase = 0; prev = {1, 0}; ph = 0; frq = 2 * kPi * kFh / fsDisc; pI = pQ = 0; pilot = false; pilotT = 0; mix = 1; devs.clear();
+        ifPhase = 0; prevI = 1; prevQ = 0; osc = 1; wait.clear(); frq = 2 * kPi * kFh / fsDisc; pI = pQ = 0; pilot = false; pilotT = 0; mix = 1; devs.clear();
         ifI.assign(ifTaps.empty() ? 0 : ifTaps.size() - 1, 0.f); ifQ = ifI; lpMain.reset(); lpSub.reset(); lpOut1.reset(); lpOut2.reset(); sapI.reset(); sapQ.reset(); sapOut.reset();
-        cnt = cnt2 = 0; outPos = 0; o1p = o2p = 0; dm = 0; comp.reset(); compSap.reset(); sapPh = 0; sapPrev = {1, 0}; sapAvg = 0; sapT = 0; sap = false; st = BtscStatus(); subAvg = 0; sapLvl = sapNoise = 0;
+        outPos = 0; o1p = o2p = 0; dm = 0; comp.reset(); compSap.reset(); sapOsc = 1; sapPrevI = 1; sapPrevQ = 0; sapAvg = 0; sapT = 0; sap = false; st = BtscStatus(); subAvg = 0;
     }
     void process(const cf32* x, size_t n, double carrierHz, bool wantSap, std::vector<float>& l, std::vector<float>& r) {
         devs.clear();
         if (!n) return;
         const size_t base = ifTaps.size() - 1;
         ifI.resize(base + n); ifQ.resize(base + n);
-        // the carrier to 0 Hz: a double phasor every 256 samples, single precision between them
-        const std::complex<double> turn = std::polar(1.0, -2 * kPi * carrierHz / fs);
-        const cf32 turnF((float)turn.real(), (float)turn.imag());
-        for (size_t i = 0; i < n;) {
-            const size_t m = std::min<size_t>(256, n - i);
-            cf32 o((float)mix.real(), (float)mix.imag());
-            float *di = ifI.data() + base + i, *dq = ifQ.data() + base + i;
-            for (size_t k = 0; k < m; k++) {
-                const float a = x[i + k].real(), b = x[i + k].imag();
-                di[k] = a * o.real() - b * o.imag(); dq[k] = a * o.imag() + b * o.real();
-                o = cf32(o.real() * turnF.real() - o.imag() * turnF.imag(), o.real() * turnF.imag() + o.imag() * turnF.real());
-            }
-            mix *= std::polar(1.0, std::arg(turn) * (double)m);
-            i += m;
-        }
-        mix /= std::abs(mix);
+        sndvec::turn(x, n, mix, std::polar(1.0, -2 * kPi * carrierHz / fs), ifI.data() + base, ifQ.data() + base);
         // the channel filter keeps every dec-th sample
         const size_t first = (size_t)dec - 1 - ifPhase, cnt0 = first < n ? (n - first + (size_t)dec - 1) / (size_t)dec : 0;
         ifPhase = (ifPhase + n) % (size_t)dec;
         if (cnt0) {
             ifOutI.resize(cnt0); ifOutQ.resize(cnt0);
-            desamp(ifI.data() + first, dec, ifTaps.data(), ifOutI.data(), (int)cnt0, (int)ifTaps.size());
-            desamp(ifQ.data() + first, dec, ifTaps.data(), ifOutQ.data(), (int)cnt0, (int)ifTaps.size());
+            sndvec::farFir(ifI.data() + first, (size_t)dec, ifTaps.data(), ifTaps.size(), ifOutI.data(), cnt0);
+            sndvec::farFir(ifQ.data() + first, (size_t)dec, ifTaps.data(), ifTaps.size(), ifOutQ.data(), cnt0);
         }
         std::copy(ifI.end() - (std::ptrdiff_t)base, ifI.end(), ifI.begin()); std::copy(ifQ.end() - (std::ptrdiff_t)base, ifQ.end(), ifQ.begin());
-        for (size_t j = 0; j < cnt0; j++) {
-            const std::complex<float> v(ifOutI[j], ifOutQ[j]);
-            const float dphi = std::arg(v * std::conj(prev)); prev = v;
-            devs.push_back(dphi / (2 * (float)kPi) * (float)fsDisc);
-            step(devs.back(), wantSap, l, r);
+        ifOut.resize(cnt0); devs.resize(cnt0 + 8);            // (the discriminator writes in eights)
+        for (size_t j = 0; j < cnt0; j++) ifOut[j] = cf32(ifOutI[j], ifOutQ[j]);
+        fmvec::discriminate(ifOut.data(), cnt0, prevI, prevQ, devs.data());
+        devs.resize(cnt0);
+        const float hz = (float)(fsDisc / (2 * kPi));
+        for (float& v : devs) v *= hz;
+        wait.insert(wait.end(), devs.begin(), devs.end());
+        size_t at = 0;
+        while (wait.size() - at >= kGroup) {
+            const size_t m = std::min(kBlock, (wait.size() - at) / kGroup * kGroup);
+            decode(wait.data() + at, m, wantSap, l, r);
+            at += m;
         }
+        wait.erase(wait.begin(), wait.begin() + (std::ptrdiff_t)at);
     }
-    void step(float dev, bool wantSap, std::vector<float>& l, std::vector<float>& r) {   // dev: instantaneous deviation, Hz
-        // pilot loop: integrate the deviation against the local oscillator (loop bandwidth about 4 Hz)
-        const double c = std::cos(ph), s = std::sin(ph);
-        pI += 0.0006 * (dev * c - pI); pQ += 0.0006 * (dev * -s - pQ);
-        const double err = std::atan2(pQ, std::max(1e-6, pI));
-        const double wn = 2 * kPi * 8 / fsDisc;
-        if (pI * 2 > 1500) frq += wn * wn * err; else frq += 0.0002 * (2 * kPi * kFh / fsDisc - frq);
-        ph = std::fmod(ph + frq + 1.4 * wn * err, 2 * kPi);
-        pAmp = 2 * std::hypot(pI, pQ);
-        const bool strong = pAmp > 1500 && std::fabs(pQ) < 0.4 * pI && std::fabs(frq * fsDisc / (2 * kPi) - kFh) < 80;
-        if (strong) { pilotT += 1 / fsDisc; if (pilotT > 0.15) pilotT = 0.15; } else { pilotT -= 1 / fsDisc; if (pilotT < 0) pilotT = 0; }
-        if (!pilot && pilotT > 0.1) pilot = true;
-        if (pilot && pilotT < 0.02) pilot = false;
-        // the subcarrier: twice the pilot phase, DSB-SC with the sine at phase 2 theta (the pilot is cos here)
-        const double c2 = c * c - s * s;   // (cos of twice the phase the deviation was compared with)
-        // the pilot is taken out first (it sits just above the audio band, and the sub channel's level detectors would follow it)
-        const float clean = pilot ? dev - (float)(2 * pI * c + 2 * pQ * s) : dev;
-        lpMain.push(clean); lpSub.push((float)(2 * clean * c2));
-        // SAP: mix 5 fH (locked to the pilot when it is there) to baseband
-        double sw = pilot ? 5 * ph : sapPh; if (!pilot) sapPh = std::fmod(sapPh + 2 * kPi * 5 * kFh / fsDisc, 2 * kPi);
-        sapI.push((float)(dev * std::cos(sw))); sapQ.push((float)(-dev * std::sin(sw)));
-        if (++cnt < 2) return;   // 384 kHz (or so) to 192 kHz
-        cnt = 0;
-        const float main0 = lpMain.out() / (float)kMainDev;
-        dm += dmA * (main0 - dm);
-        const float y = lpSub.out() / (float)kSubDev;
-        subAvg += 0.001f * (std::fabs(y) - subAvg);
-        const float x = pilot ? comp.expand(y) : 0.f;
-        const std::complex<float> sv(sapI.out(), sapQ.out());
-        const float sf = std::arg(sv * std::conj(sapPrev)) / (2 * (float)kPi) * (float)(fsDisc / 2); sapPrev = sv;
-        const double smag = std::abs(sv);
-        sapAvg += 0.002 * (smag - sapAvg);
-        const bool sapOn = sapAvg > 1500;
-        if (sapOn) { sapT = std::min(0.15, sapT + 2 / fsDisc); } else sapT = std::max(0.0, sapT - 2 / fsDisc);
-        if (!sap && sapT > 0.1) sap = true; if (sap && sapT < 0.02) sap = false;
-        const float sy = sf / (float)kSapDev;
-        sapOut.push(sy);
-        const float sapX = sap ? compSap.expand(sapOut.out()) : 0.f;
-        const float L = (float)(dm + x), R = (float)(dm - x);   // 25 kHz of main channel is full scale in both, as in the mono sound
-        lpOut1.push(wantSap && sap ? sapX : L); lpOut2.push(wantSap && sap ? sapX : R);
-        const float o1 = lpOut1.out(), o2 = lpOut2.out();
-        outPos += 1.0;
-        while (outPos >= outStep) {    // 48 kHz: linear between the samples of the band-limited signal
-            outPos -= outStep;
-            const float fr = (float)(1.0 - outPos);
-            l.push_back(o1p + fr * (o1 - o1p)); r.push_back(o2p + fr * (o2 - o2p));
+
+    // m samples of the deviation (Hz), whole groups, at most kBlock
+    void decode(const float* dev, size_t m, bool wantSap, std::vector<float>& l, std::vector<float>& r) {
+        bool pil[kBlock / kGroup], sapAt[kBlock / 2];
+        float *fm = lpMain.push(m), *fs2 = lpSub.push(m), *fi = sapI.push(m), *fq = sapQ.push(m);
+        const double wn = 2 * kPi * 8 / fsDisc, f0 = 2 * kPi * kFh / fsDisc;
+        const std::complex<double> sapTurn = std::polar(1.0, 5 * f0);
+        for (size_t g = 0; g < m; g += kGroup) {
+            // the pilot loop: the deviation against the local oscillator (loop bandwidth about 4 Hz, so one steering for 16 samples is plenty)
+            const double err = std::atan2(pQ, std::max(1e-6, pI)), k = (double)kGroup;
+            if (pI * 2 > 1500) frq += k * wn * wn * err; else frq += k * 0.0002 * (f0 - frq);
+            const std::complex<double> turn = std::polar(1.0, frq + 1.4 * wn * err);
+            pAmp = 2 * std::hypot(pI, pQ);
+            const bool strong = pAmp > 1500 && std::fabs(pQ) < 0.4 * pI && std::fabs(frq * fsDisc / (2 * kPi) - kFh) < 80;
+            pilotT = strong ? std::min(0.15, pilotT + k / fsDisc) : std::max(0.0, pilotT - k / fsDisc);
+            if (!pilot && pilotT > 0.1) pilot = true;
+            if (pilot && pilotT < 0.02) pilot = false;
+            pil[g / kGroup] = pilot;
+            double c = osc.real(), s = osc.imag(), a = sapOsc.real(), b = sapOsc.imag();
+            const double tr = turn.real(), ti = turn.imag(), ur = sapTurn.real(), ui = sapTurn.imag(), take = pilot ? 2.0 : 0.0;
+            for (size_t i = g; i < g + kGroup; i++) {
+                const double d = dev[i];
+                pI += 0.0006 * (d * c - pI); pQ += 0.0006 * (d * -s - pQ);
+                // the subcarrier: twice the pilot phase, DSB-SC with the sine at phase 2 theta (the pilot is cos here)
+                const double c2 = c * c - s * s, s2 = 2 * c * s;
+                // the pilot is taken out first (it sits just above the audio band, and the sub channel's level detectors would follow it)
+                const float clean = (float)(d - take * (pI * c + pQ * s));
+                fm[i] = clean; fs2[i] = (float)(2 * clean * c2);
+                // SAP: mix 5 fH (locked to the pilot when it is there) to baseband
+                const double c4 = c2 * c2 - s2 * s2, s4 = 2 * c2 * s2;
+                const double c5 = pilot ? c4 * c - s4 * s : a, s5 = pilot ? s4 * c + c4 * s : b;
+                fi[i] = (float)(d * c5); fq[i] = (float)(-d * s5);
+                const double cn = c * tr - s * ti, an = a * ur - b * ui;
+                s = c * ti + s * tr; c = cn; b = a * ui + b * ur; a = an;
+            }
+            const double n1 = 1.5 - 0.5 * (c * c + s * s), n2 = 1.5 - 0.5 * (a * a + b * b);
+            osc = {c * n1, s * n1}; sapOsc = {a * n2, b * n2};
         }
-        o1p = o1; o2p = o2;
+        // 384 kHz (or so) to 192 kHz
+        const size_t h = m / 2;
+        float mainY[kBlock / 2], subY[kBlock / 2], svI[kBlock / 2], svQ[kBlock / 2], sf[kBlock / 2 + 8], sapY[kBlock / 2], o1[kBlock / 2], o2[kBlock / 2];
+        cf32 sv[kBlock / 2];
+        lpMain.run(m, 2, mainY); lpSub.run(m, 2, subY); sapI.run(m, 2, svI); sapQ.run(m, 2, svQ);
+        for (size_t i = 0; i < h; i++) sv[i] = cf32(svI[i], svQ[i]);
+        fmvec::discriminate(sv, h, sapPrevI, sapPrevQ, sf);
+        float* fo = sapOut.push(h);
+        const float sapUnit = (float)(fsDisc / 2 / (2 * kPi) / kSapDev);
+        for (size_t i = 0; i < h; i++) fo[i] = sf[i] * sapUnit;
+        bool anySap = false;
+        for (size_t i = 0; i < h; i++) {
+            const double smag = std::sqrt(svI[i] * svI[i] + svQ[i] * svQ[i]);
+            sapAvg += 0.002 * (smag - sapAvg);
+            sapT = sapAvg > 1500 ? std::min(0.15, sapT + 2 / fsDisc) : std::max(0.0, sapT - 2 / fsDisc);
+            if (!sap && sapT > 0.1) sap = true;
+            if (sap && sapT < 0.02) sap = false;
+            sapAt[i] = sap; anySap = anySap || sap;
+        }
+        sapOut.run(h, 1, anySap ? sapY : nullptr);
+        float *f1 = lpOut1.push(h), *f2 = lpOut2.push(h);
+        for (size_t i = 0; i < h; i++) {
+            dm += dmA * (mainY[i] / (float)kMainDev - dm);
+            const float y = subY[i] / (float)kSubDev;
+            subAvg += 0.001f * (std::fabs(y) - subAvg);
+            const float x = pil[2 * i / kGroup] ? comp.expand(y) : 0.f, sapX = sapAt[i] ? compSap.expand(sapY[i]) : 0.f;
+            const bool second = wantSap && sapAt[i];
+            f1[i] = second ? sapX : (float)(dm + x); f2[i] = second ? sapX : (float)(dm - x);   // 25 kHz of main channel is full scale in both, as in the mono sound
+        }
+        lpOut1.run(h, 1, o1); lpOut2.run(h, 1, o2);
+        for (size_t i = 0; i < h; i++) {
+            outPos += 1.0;
+            while (outPos >= outStep) {    // 48 kHz: linear between the samples of the band-limited signal
+                outPos -= outStep;
+                const float fr = (float)(1.0 - outPos);
+                l.push_back(o1p + fr * (o1[i] - o1p)); r.push_back(o2p + fr * (o2[i] - o2p));
+            }
+            o1p = o1[i]; o2p = o2[i];
+        }
         st.pilot = pilot; st.sap = sap; st.pilotKhz = pAmp / 1e3; st.pilotErrHz = frq * fsDisc / (2 * kPi) - kFh; st.subLevel = subAvg;
     }
 };
