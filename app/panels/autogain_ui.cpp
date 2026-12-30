@@ -27,9 +27,8 @@ namespace ag = dect2::ag;
 
 namespace {
 
-// One user preference set, remembered gains and unit calibrations for the whole app; everything below it is per receiver (#450).
+// Remembered gains and unit calibrations for the whole app; everything below it is per receiver (#450).
 struct AgShared {
-    ag::AgSettings set;
     ag::GainMemory mem;
     ag::GainCalStore cals;
     bool loaded = false;
@@ -38,7 +37,8 @@ AgShared& shared() { static AgShared s; return s; }
 
 struct AgUi {
     ag::AutoGainController c;
-    ag::AgSettings& set = shared().set;
+    ag::AgSettings set;              // this radio's own targets and limits (#1051)
+    std::string setFor = "?";        // the radio they were loaded for
     ag::GainMemory& mem = shared().mem;
     bool& loaded = shared().loaded;
     std::string ctx;                 // radio | mode | width | rate: a new one configures the controller afresh
@@ -87,37 +87,44 @@ bool radioOk(const App& a) {
 }
 
 std::string calKey(const DeviceInfo& d) { return d.serial.empty() ? d.name : d.serial; }
+// The targets and limits of Auto gain belong to a radio: "ag.<name>.<radio>", and what was set for every radio before 5.9 ("ag.<name>") until then
+template <class F> void eachSetting(ag::AgSettings& v, F f) {
+    f("ag.headroom", v.headroomDb, -1.0); f("ag.maxgain", v.maxGainDb, 1e9); f("ag.step", v.stepDb, 0.0); f("ag.speed", v.loopSpeed, 1.0);
+    f("ag.settle", v.settleSec, 0.8); f("ag.measure", v.measureSec, 1.2); f("ag.saferise", v.safeRiseDb, -1.0);
+}
+std::string radioOf(const App& a) { return a.devIdx >= 0 && a.devIdx < (int)a.devices.size() ? radioKeyOf(a.devices[(size_t)a.devIdx]) : std::string(); }
+void loadRadioSet(const App& a, AgUi& s) {
+    const std::string rk = radioOf(a);
+    if (rk == s.setFor) return;
+    s.setFor = rk;
+    auto& p = plat::prefs();
+    const std::string t = "." + rk;
+    eachSetting(s.set, [&](const char* k, double& v, double def) { v = p.getD((k + t).c_str(), p.getD(k, def)); });
+    s.set.metric = (ag::Metric)p.getI(("ag.metric" + t).c_str(), p.getI("ag.metric", 0));
+    s.set.imdProbeAuto = p.getB(("ag.imdprobe" + t).c_str(), p.getB("ag.imdprobe", false));
+    s.set.v2 = p.getB(("ag.v2" + t).c_str(), p.getB("ag.v2", true));
+}
+void saveRadioSet(AgUi& s) {
+    if (s.setFor.empty() || s.setFor == "?") return;
+    auto& p = plat::prefs();
+    const std::string t = "." + s.setFor;
+    eachSetting(s.set, [&](const char* k, double& v, double) { p.setD((k + t).c_str(), v); });
+    p.setI(("ag.metric" + t).c_str(), (long)s.set.metric);
+    p.setB(("ag.imdprobe" + t).c_str(), s.set.imdProbeAuto);
+    p.setB(("ag.v2" + t).c_str(), s.set.v2);
+    p.flush();
+}
 void loadSettings() {
     AgShared& s = shared();
     if (s.loaded) return;
     s.loaded = true;
     auto& p = plat::prefs();
-    s.set.headroomDb = p.getD("ag.headroom", -1);
-    s.set.maxGainDb = p.getD("ag.maxgain", 1e9);
-    s.set.stepDb = p.getD("ag.step", 0);
-    s.set.loopSpeed = p.getD("ag.speed", 1);
-    s.set.settleSec = p.getD("ag.settle", 0.8);
-    s.set.measureSec = p.getD("ag.measure", 1.2);
-    s.set.safeRiseDb = p.getD("ag.saferise", -1);
-    s.set.metric = (ag::Metric)p.getI("ag.metric", 0);
-    s.set.imdProbeAuto = p.getB("ag.imdprobe", false);
-    s.set.v2 = p.getB("ag.v2", true);
     s.mem.parse(p.getS("ag.mem", ""));
     s.cals.parse(p.getS("ag.cal", ""));
 }
 void saveSettings() {
     AgShared& s = shared();
     auto& p = plat::prefs();
-    p.setD("ag.headroom", s.set.headroomDb);
-    p.setD("ag.maxgain", s.set.maxGainDb);
-    p.setD("ag.step", s.set.stepDb);
-    p.setD("ag.speed", s.set.loopSpeed);
-    p.setD("ag.settle", s.set.settleSec);
-    p.setD("ag.measure", s.set.measureSec);
-    p.setD("ag.saferise", s.set.safeRiseDb);
-    p.setI("ag.metric", (long)s.set.metric);
-    p.setB("ag.imdprobe", s.set.imdProbeAuto);
-    p.setB("ag.v2", s.set.v2);
     p.setS("ag.mem", s.mem.serialise());
     p.setS("ag.cal", s.cals.serialise());
     p.flush();
@@ -164,6 +171,7 @@ ag::AgInput input(App& a) {
 void syncContext(App& a) {
     AgUi& s = S(a);
     loadSettings();
+    loadRadioSet(a, s);
     const DeviceInfo& d = a.devices[(size_t)a.devIdx];
     const double fs = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate;
     const std::string ctx = radioKeyOf(d) + "|" + std::to_string(engineStd(a)) + "|" + std::to_string((long)(a.tune.signalBwMhz() * 1e6)) + "|" + std::to_string((long)fs) + "|" + ag::bandIdFor(a.freqMhz * 1e6);
@@ -459,7 +467,7 @@ void advancedPopup(App& a, bool running) {
         }
         ImGui::TreePop();
     }
-    if (changed) { saveSettings(); ag::AgSettings x = s.set; x.mode = s.run; s.c.setSettings(x); }
+    if (changed) { saveRadioSet(s); ag::AgSettings x = s.set; x.mode = s.run; s.c.setSettings(x); }
     ImGui::EndPopup();
 }
 
@@ -652,6 +660,7 @@ bool manualStageControls(App& a, bool vertical) {
 void autogainControl(App& a, bool vertical, bool running) {
     AgUi& s = S(a);
     loadSettings();
+    loadRadioSet(a, s);
     const int cur = !radioOk(a) ? 0 : s.oneShot == ag::AgMode::Once ? 2 : s.oneShot == ag::AgMode::Safe ? 3 : a.agcOn ? 1 : 0;
     ImGui::AlignTextToFramePadding();
     if (vertical) {   // the label column of the gain rows; the box fills the row up to the settings cog

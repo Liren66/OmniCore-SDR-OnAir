@@ -341,7 +341,22 @@ std::map<std::string, std::string> savedRadioSettings(const std::string& key) {
     r.erase("gainsplit");   // Auto gain's split choice is never kept between runs (#870; older versions saved it)
     return r;
 }
+void followRadioGain(App& a) {
+    const bool have = a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && !serverRadio(a);   // a server keeps the gain of its own radio
+    const std::string key = have ? radioKeyOf(a.devices[(size_t)a.devIdx]) : std::string();
+    const auto load = [](const std::string& k) { return plat::prefs().getS(("radioGain." + k).c_str(), ""); };
+    if (!a.gainTrack.started) {   // the radio and gains of the last run
+        a.gainTrack.started = true;
+        const std::string last = plat::prefs().getS("gainRadio", "");
+        if (radiogain::decode(load(last), a.gainTrack.seen)) a.gainTrack.key = last;
+    }
+    radiogain::Gains g{a.tune.lnaDb, a.tune.vgaDb, a.tune.gainDb, a.tune.ampOn, a.agcOn};
+    const bool mine = radiogain::follow(a.gainTrack, key, g, load, [](const std::string& k, const std::string& v) { plat::prefs().setS(("radioGain." + k).c_str(), v); });
+    a.tune.lnaDb = g.lna; a.tune.vgaDb = g.vga; a.tune.gainDb = g.gain; a.tune.ampOn = g.amp; a.agcOn = g.agc;
+    if (mine) { const DeviceInfo& d = a.devices[(size_t)a.devIdx]; a.gainDev = d.board + ":" + (d.serial.empty() ? d.name : d.serial); }   // not the first gain of an unknown radio
+}
 void syncRadioSettings(App& a) {
+    followRadioGain(a);
     const bool have = a.devIdx >= 0 && a.devIdx < (int)a.devices.size();
     const std::string key = have ? radioKeyOf(a.devices[a.devIdx]) : std::string();
     // the rate limits as the settings make them (an rtl_tcp server set to another radio than an RTL-SDR): after a rescan and a change too

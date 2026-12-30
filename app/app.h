@@ -18,6 +18,7 @@
 #include "i18n/i18n.h"
 #include "ui/mode_groups.h"
 #include "state/fm_saved.h"
+#include "state/radio_gain.h"
 #include "state/recdir.h"
 
 #define GLFW_INCLUDE_NONE
@@ -630,6 +631,7 @@ struct App {
     double scanHarvestT = 0;
     bool agcOn = false;
     std::string gainDev;   // the radio a.tune.gainDb was set for (board:serial); another radio starts at its own sensible gain
+    radiogain::Tracker gainTrack;   // each radio's own gain (state/radio_gain.h)
     double autoBwMhz = 0;       // the mode's own (standard) bandwidth, set by applyBandwidth() before a custom one is applied
     double autoRateHz = 0;      // the mode's own radio rate ("Auto" of the sample-rate control), set by applyBandwidth()
     double chosenRateHz = 0;    // the rate chosen for this mode on this radio and applied by applyBandwidth() (0 = Auto)
@@ -1075,6 +1077,7 @@ void saveBiasTee(const App& a);   // toolbar_source.cpp: the "Sample rate" contr
 // The radio's own settings (DeviceInfo::settings, TuneSettings::radio), saved per radio: the key a radio is saved under, loading the
 // selected radio's values into a.tune.radio when another radio was chosen, saving them after a change
 std::string radioKeyOf(const DeviceInfo& d);
+void followRadioGain(App& a);   // each radio keeps its own gain: saves the one it had, brings the new one's back (state/radio_gain.h)
 void syncRadioSettings(App& a);
 std::map<std::string, std::string> savedRadioSettings(const std::string& key);   // of any radio of the list, by radioKeyOf()
 void saveRadioSettings(const App& a);

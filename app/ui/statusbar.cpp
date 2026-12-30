@@ -297,6 +297,7 @@ void statusBar(App& a) {
 }
 
 void gainControl(App& a) {
+    followRadioGain(a);   // stopped too: a gain set before Start belongs to the radio chosen then
     if (!a.engine.running() || a.devices[a.devIdx].kind == DeviceInfo::File) { a.sweep = GainSweep(); return; }
     const DeviceInfo& cd = a.devices[a.devIdx];
     const bool generic = cd.isGeneric();
