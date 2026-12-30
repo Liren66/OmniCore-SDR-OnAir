@@ -91,6 +91,27 @@ int main() {
         CHECK(r.size() == 2, "two neighbours at %.0f dB: %zu regions, expected 2", snr, r.size());
         for (const Region& g : r) CHECK(std::fabs(std::fabs(g.centreHz) - 56e3) < 6e3, "two neighbours at %.0f dB: one at %.0f Hz", snr, g.centreHz);
     }
+    {   // two tones 40 kHz apart, 500 changes a second, nothing between them: one is up while the other is down
+        Samples x = noise(n, 20);
+        std::mt19937 bits(21);
+        double ph = 0;
+        bool up = false;
+        for (size_t i = 0; i < n; i++) {
+            if (i % 2000 == 0) up = bits() & 1;
+            ph = std::fmod(ph + 2 * 3.14159265358979 * (up ? 170e3 : 130e3) / fs, 2 * 3.14159265358979);
+            x[i] += std::polar(0.5f, (float)ph);
+        }
+        const std::vector<Region> r = findRegions(x.data(), n, fs);
+        CHECK(r.size() == 1, "two tones of one signal: %zu regions, expected 1", r.size());
+        if (!r.empty()) CHECK(r[0].loHz < 130.5e3 && r[0].hiHz > 169.5e3 && r[0].hiHz - r[0].loHz < 60e3, "two tones of one signal: %.0f to %.0f", r[0].loHz, r[0].hiHz);
+    }
+    {   // the same distance, but two senders: each with its own times and its own level
+        Samples x = noise(n, 22);
+        for (size_t k = 0; k < 8; k++) addBand(x, fs, 130e3, 12e3, 20, 40000 + k * 230000, 140000 + k * 230000, 23 + (uint32_t)k);
+        for (size_t k = 0; k < 5; k++) addBand(x, fs, 170e3, 12e3, 12, 90000 + k * 370000, 290000 + k * 370000, 33 + (uint32_t)k);
+        const std::vector<Region> r = findRegions(x.data(), n, fs);
+        CHECK(r.size() == 2, "two senders side by side: %zu regions, expected 2", r.size());
+    }
     for (uint32_t s = 0; s < 12; s++) {
         const double rate = s % 3 == 0 ? 48e3 : s % 3 == 1 ? 1e6 : 5e6;
         const Samples x = noise((size_t)std::min(rate * captureSeconds(rate), 1.5e6), 100 + s);

@@ -25,7 +25,7 @@ double passLevel(double values, double z) { const double c = 1 / (9 * values), k
 double significance(double mean, double values) { const double c = 1 / (9 * values); return (std::cbrt(mean) - 1 + c) / std::sqrt(c); }
 
 const double kZ = 6.2;            // about 3e-10 per tested average; a capture has 1e6 to 2e7 of them, neighbours far from independent
-const double kZBurst = 6.8;       // the grid is tested at every time as well
+const double kZBurst = 7.0;       // the grid is tested at every time as well
 const double kEnbw = 2.0;         // of the window, in bins: so many neighbouring bins are one independent value
 
 struct Window {                   // Blackman-Harris: a strong signal must not leak over a weak one
@@ -108,6 +108,40 @@ std::vector<float> coarseDb(const Fine& f, size_t R, double enbw) {
         db[i] = (float)dB(a * level);
     }
     return db;
+}
+
+// The floor when a signal fills most of the span: the line through the lower half of the bins then lies in the signal. Looked for are flat
+// stretches well below that line that reach an end of the span. A wide plateau in the very middle is the radio's own filter, not a signal.
+void lowerFloor(const std::vector<float>& db, specx::Floor& fl) {
+    const long N = (long)db.size(), M = 64, L = N / M;
+    if (L < 8) return;
+    std::vector<double> m((size_t)M);
+    for (long k = 0; k < M; k++) {                                  // the median of a block: a line in it does not count
+        std::vector<float> b(db.begin() + k * L, db.begin() + (k + 1) * L);
+        std::nth_element(b.begin(), b.begin() + L / 2, b.end());
+        m[(size_t)k] = b[(size_t)L / 2];
+    }
+    auto run = [&](long from, long dir, double& level) {            // blocks from this end on that stay flat
+        double s = m[(size_t)from]; long c = 1;
+        while (c < M && std::fabs(m[(size_t)(from + dir * c)] - s / c) < 0.7) { s += m[(size_t)(from + dir * c)]; c++; }
+        level = s / c;
+        return c;
+    };
+    double a = 0, b = 0;
+    const long left = run(0, 1, a), right = run(M - 1, -1, b);
+    const bool l = left >= 2 && left < M / 2 && a < fl.at((double)(left * L / 2)) - 1.2, r = right >= 2 && right < M / 2 && b < fl.at((double)(N - right * L / 2)) - 1.2;
+    if (!l && !r) return;
+    if (l && r && std::fabs(a - b) > 3) return;
+    const double low = l && r ? (a * left + b * right) / (left + right) : l ? a : b;
+    long up = 0, first = M, last = -1;
+    for (long k = 0; k < M; k++) if (m[(size_t)k] > low + 1.5) { up++; first = std::min(first, k); last = k; }
+    if (up > M * 85 / 100 && std::labs(first - (M - 1 - last)) <= 1) return;
+    for (long k = 0; k < M; k++) if (m[(size_t)k] < low - 1.5) return;   // something lower still: not the floor
+    fl.b = l && r ? (b - a) / (N - (left + right) * L / 2.0) : 0;
+    fl.a = (l && r ? a - fl.b * left * L / 2 : low);
+    double acc = 0; long c = 0;                                     // to the mean, as fitFloor does
+    for (long k = 0; k < N; k++) { const double d = db[(size_t)k] - fl.at((double)k); if (((l && k < left * L) || (r && k >= N - right * L)) && d < 4) { acc += lin(d); c++; } }
+    if (c) fl.a += dB(acc / c);
 }
 
 // What stands strongDb over the floor, each run widened to where the smoothed level meets the floor again: the skirts of a wide signal are below
@@ -206,7 +240,7 @@ std::vector<Span> weakRuns(const std::vector<float>& q, double values, std::vect
 }
 
 // A short signal: its bins in the grid and the spectra in which it is on
-struct Burst { Span f; std::vector<char> on; size_t nOn = 0; std::vector<float> q; };
+struct Burst { Span f; std::vector<char> on; size_t nOn = 0; std::vector<float> q, a; bool timed = true; };   // q: its spectrum while on; a: its level in every spectrum of the grid
 
 // The spectra in which bins [lo, hi] of the grid are up (ref: the quiet level of each bin)
 std::vector<char> onTimes(const Grid& g, const std::vector<float>& ref, long lo, long hi, double level, size_t& count) {
@@ -311,19 +345,59 @@ std::vector<Burst> bursts(const Grid& g, const std::vector<float>& ref, std::vec
     return out;
 }
 
-// The same for a piece the mean spectrum showed: false when it is on all the time (or too weak in one spectrum to tell)
-bool timing(const Grid& g, double floorLevel, Span f, Burst& b) {
+// The level of a piece over the floor in every spectrum
+std::vector<float> profile(const Grid& g, double floorLevel, Span f) {
     std::vector<float> a(g.T);
-    double r = 0;
-    for (long i = f.lo; i <= f.hi; i++) r += floorLevel;
-    for (size_t t = 0; t < g.T; t++) { const float* p = g.row(t); double s = 0; for (long i = f.lo; i <= f.hi; i++) s += p[i]; a[t] = (float)(s / r); }
+    const float k = (float)(1 / (floorLevel * (f.hi - f.lo + 1)));
+    for (size_t t = 0; t < g.T; t++) { const float* p = g.row(t); float s = 0; for (long i = f.lo; i <= f.hi; i++) s += p[i]; a[t] = s * k; }
+    return a;
+}
+
+// When a piece of the mean spectrum is on: false when it is on all the time (or too weak in one spectrum to tell)
+bool timing(Burst& b) {
+    const std::vector<float>& a = b.a;
+    const size_t T = a.size();
     std::vector<float> o = a;
-    std::nth_element(o.begin(), o.begin() + (long)(o.size() - 1 - o.size() / 50), o.end());
-    const double top = o[o.size() - 1 - o.size() / 50], values = std::max(1.0, (f.hi - f.lo + 1) / kEnbw), lvl = std::max(1 + 0.25 * (top - 1), passLevel(values, 2.5));
+    std::nth_element(o.begin(), o.begin() + (long)(T - 1 - T / 50), o.end());
+    const double top = o[T - 1 - T / 50], values = std::max(1.0, (b.f.hi - b.f.lo + 1) / kEnbw), lvl = std::max(1 + 0.25 * (top - 1), passLevel(values, 2.5));
     if (top < 1.5 * lvl) return false;
-    b.f = f; b.on.assign(g.T, 0); b.nOn = 0;
-    for (size_t t = 0; t < g.T; t++) if (a[t] > lvl) { b.on[t] = 1; b.nOn++; }
-    return b.nOn < g.T * 0.8;
+    b.on.assign(T, 0); b.nOn = 0;
+    for (size_t t = 0; t < T; t++) if (a[t] > lvl) { b.on[t] = 1; b.nOn++; }
+    return b.nOn < T * 0.8;
+}
+
+// How the levels of two pieces go together in time, -1 to 1
+double together(const std::vector<float>& a, const std::vector<float>& b) {
+    double ma = 0, mb = 0, aa = 0, bb = 0, ab = 0;
+    const size_t T = a.size();
+    for (size_t t = 0; t < T; t++) { ma += a[t]; mb += b[t]; }
+    ma /= T; mb /= T;
+    for (size_t t = 0; t < T; t++) { const double x = a[t] - ma, y = b[t] - mb; aa += x * x; bb += y * y; ab += x * y; }
+    return ab / std::sqrt(std::max(1e-30, aa * bb));
+}
+
+// The same for the times in which at least one of the two is up: the tones of a signal that is itself on and off
+double whileOn(const std::vector<float>& a, const std::vector<float>& b) {
+    std::vector<float> s(a.size());
+    for (size_t t = 0; t < s.size(); t++) s[t] = a[t] + b[t];
+    std::vector<float> o = s;
+    std::nth_element(o.begin(), o.begin() + (long)(o.size() * 49 / 50), o.end());
+    const float lvl = 2 + 0.4f * (o[o.size() * 49 / 50] - 2);
+    std::vector<float> x, y;
+    for (size_t t = 0; t < s.size(); t++) if (s[t] > lvl) { x.push_back(a[t]); y.push_back(b[t]); }
+    return x.size() < 100 ? 0 : together(x, y);
+}
+
+// How surely b is there only while x is on (as the z of a normal variable; 0 when a good part of it is there without x)
+double onlyWith(const Burst& x, const std::vector<float>& b) {
+    double on = 0, off = 0, sq = 0;
+    const size_t T = b.size(), nOff = T - x.nOn;
+    if (x.nOn < 2 || nOff < 8) return 0;
+    for (size_t t = 0; t < T; t++) if (x.on[t]) on += b[t]; else { off += b[t]; sq += (double)b[t] * b[t]; }
+    on /= (double)x.nOn; off /= (double)nOff;
+    const double sd = std::sqrt(std::max(1e-12, sq / nOff - off * off));
+    if (off - 1 > 0.3 * (on - 1)) return 0;
+    return (on - off) / (sd * std::sqrt(1.0 / x.nOn + 1.0 / nOff));
 }
 
 // One found piece: its band in bins of the fine spectrum and its mean level over the floor there
@@ -331,7 +405,7 @@ struct Piece { long lo, hi; double level; bool strong; int burst; int time = -1;
 
 // Pieces of one signal are joined: (a) the level between two pieces does not come back to the floor; (b) they are on and off at the same times;
 // (c) two alike lie at the same distance on both sides of a different one (sidebands, tones around a carrier). Two alike beside each other with
-// the floor between them are two signals.
+// the floor between them are two signals. (d) and (e): evidenceJoin.
 void joinPieces(std::vector<Piece>& p, const std::vector<float>& q, double values, const std::vector<Burst>& bs) {
     std::vector<double> cum(q.size() + 1, 0.0);
     for (size_t i = 0; i < q.size(); i++) cum[i + 1] = cum[i] + q[i];
@@ -361,6 +435,7 @@ void joinPieces(std::vector<Piece>& p, const std::vector<float>& q, double value
             if (!one && a.time >= 0 && b.time >= 0 && gap <= 2 * (wa + wb)) {
                 const Burst &x = bs[(size_t)a.time], &y = bs[(size_t)b.time];
                 size_t both = 0;
+                if (x.timed && y.timed)
                 for (size_t t = 0; t < x.on.size(); t++) both += x.on[t] && y.on[t];
                 one = both >= 4 && both > 0.7 * (x.nOn + y.nOn - both);
             }
@@ -372,6 +447,74 @@ void joinPieces(std::vector<Piece>& p, const std::vector<float>& q, double value
             const bool alike = std::fabs(dB(a.level / b.level)) < 2 && std::min(wa, wb) > 0.7 * std::max(wa, wb) && std::labs(g1 - g2) <= 2 + std::max(wa, wb) / 5;
             const bool other = std::fabs(dB(c.level / a.level)) > 6 || wc > 2 * wa || wa > 2 * wc;
             if (alike && other && std::max(g1, g2) <= wa + wc) { merge(i, i + 2); again = true; }
+        }
+    }
+}
+
+// The bursts of one sender that changes the channel: the same level and length, never two at once
+bool hops(const Burst& x, const Burst& y) {
+    if (!x.timed || !y.timed || !x.nOn || !y.nOn) return false;
+    double lx = 0, ly = 0;
+    size_t both = 0, rx = 0, ry = 0;
+    for (size_t t = 0; t < x.on.size(); t++) {
+        if (x.on[t]) { lx += x.a[t]; rx += !t || !x.on[t - 1]; }
+        if (y.on[t]) { ly += y.a[t]; ry += !t || !y.on[t - 1]; }
+        both += x.on[t] && y.on[t];
+    }
+    const double a = (double)x.nOn / rx, b = (double)y.nOn / ry;    // spectra per burst
+    return rx + ry >= 3 && both * 10 <= std::min(x.nOn, y.nOn) && std::fabs(dB(lx / x.nOn / (ly / y.nOn))) < 2 && std::fabs(a - b) <= std::max(1.0, 0.3 * std::max(a, b));
+}
+
+// (d) Two of the same level and width: one is up exactly while the other is down (the tones of a keyed signal), or both rise and fall together.
+// Or the hops of one sender.
+// (e) A weak one that is there only while a much stronger one is on, or one of a pair at the same distance on both sides of a much stronger one:
+// the skirts and lines of that signal.
+void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double grid) {
+    for (bool again = true; again && p.size() > 1;) {
+        again = false;
+        std::sort(p.begin(), p.end(), [](const Piece& a, const Piece& b) { return a.lo < b.lo; });
+        auto put = [&](size_t i, size_t j) {                        // everything from i to j is one; it keeps the timing of its strongest part
+            size_t m = i;
+            for (size_t k = i; k <= j; k++) if (p[k].level * (p[k].hi - p[k].lo + 1) > p[m].level * (p[m].hi - p[m].lo + 1)) m = k;
+            Piece o = p[m];
+            for (size_t k = i; k <= j; k++) { o.lo = std::min(o.lo, p[k].lo); o.hi = std::max(o.hi, p[k].hi); o.strong |= p[k].strong; if (p[k].burst < 0) o.burst = -1; }
+            p[i] = o;
+            p.erase(p.begin() + (long)i + 1, p.begin() + (long)j + 1);
+            again = true;
+        };
+        for (size_t i = 0; i < p.size() && !again; i++) for (size_t j = i + 1; j < p.size() && !again; j++) {
+            if (p[i].time < 0 || p[j].time < 0) continue;
+            const Burst &x = bs[(size_t)p[i].time], &y = bs[(size_t)p[j].time];
+            const double wa = p[i].hi - p[i].lo + 1, wb = p[j].hi - p[j].lo + 1, gap = p[j].lo - p[i].hi, d = std::fabs(dB((p[i].level - 1) / std::max(1e-3, p[j].level - 1)));
+            if (gap > 12 * std::max({wa, wb, grid})) continue;
+            const double r = together(x.a, y.a), z = std::fabs(r) * std::sqrt((double)x.a.size());
+            bool clear = true;                                      // nothing stronger of its own between them
+            for (size_t k = i + 1; k < j; k++) clear &= p[k].level < std::max(p[i].level, p[j].level);
+            if (!clear) continue;
+            if (d < 3 && std::min(wa, wb) > 0.4 * std::max(wa, wb) && ((r < -0.3 && z > 7) || whileOn(x.a, y.a) < -0.7)) put(i, j);
+            else if (z > 7 && ((r > 0.6 && gap < 4 * std::max({wa, wb, grid})) || (r > 0.35 && z > 12 && gap < std::max(0.5 * std::max(wa, wb), 2 * grid)))) put(i, j);
+            else if (gap < 6 * std::max({wa, wb, grid}) && std::min(wa, wb) > 0.5 * std::max(wa, wb) && hops(x, y)) put(i, j);
+        }
+        for (size_t i = 0; i < p.size() && !again; i++) for (size_t j = 0; j < p.size() && !again; j++) {   // j: the strong one
+            if (i == j || p[i].time < 0 || p[j].time < 0) continue;
+            const Burst &x = bs[(size_t)p[j].time], &y = bs[(size_t)p[i].time];
+            const double far = std::max(p[i].lo - p[j].hi, p[j].lo - p[i].hi), w = std::max((double)(p[j].hi - p[j].lo + 1), grid);
+            const double top = *std::max_element(x.a.begin(), x.a.end());
+            if (x.timed && far < 12 * w && top * (x.f.hi - x.f.lo + 1) > 4 * *std::max_element(y.a.begin(), y.a.end()) * (y.f.hi - y.f.lo + 1) && onlyWith(x, y.a) > 4) { p.erase(p.begin() + (long)i); again = true; }
+        }
+        for (size_t i = 0; i + 1 < p.size() && !again; i++) {       // a thin weak one at the foot of a wide one: where its skirt meets the floor
+            const double wa = p[i].hi - p[i].lo + 1, wb = p[i + 1].hi - p[i + 1].lo + 1, gap = p[i + 1].lo - p[i].hi;
+            const Piece &big = wa > wb ? p[i] : p[i + 1], &thin = wa > wb ? p[i + 1] : p[i];
+            if (std::min(wa, wb) < 0.12 * std::max(wa, wb) && gap < 0.1 * std::max(wa, wb) && thin.level - 1 < 0.8 * (big.level - 1)) put(i, i + 1);
+        }
+        for (size_t c = 1; c + 1 < p.size() && !again; c++) for (size_t i = 0; i < c && !again; i++) for (size_t j = c + 1; j < p.size() && !again; j++) {
+            const double mid = 0.5 * (p[c].lo + p[c].hi), l = mid - 0.5 * (p[i].lo + p[i].hi), r = 0.5 * (p[j].lo + p[j].hi) - mid, wc = p[c].hi - p[c].lo + 1;
+            const double wa = p[i].hi - p[i].lo + 1, wb = p[j].hi - p[j].lo + 1;
+            if (p[c].level * wc < 4 * std::max(p[i].level * wa, p[j].level * wb) || p[c].level < std::max(p[i].level, p[j].level) || std::fabs(dB(p[i].level / p[j].level)) > 2.5 || std::min(wa, wb) < 0.5 * std::max(wa, wb)) continue;
+            if (std::fabs(l - r) > std::min(0.03 * (l + r), 4 + 0.25 * wc + 0.25 * std::max(wa, wb)) || l > 100 * std::max(wc, grid / 4)) continue;
+            bool clear = true;
+            for (size_t k = i + 1; k < j; k++) clear &= k == c || p[k].level * 4 < p[c].level;
+            if (clear) put(i, j);
         }
     }
 }
@@ -393,7 +536,8 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
     const std::vector<float> db = coarseDb(fine, R, enbw);
     specx::SpecView v;
     v.db = db.data(); v.n = (int)N; v.binHz = fs / N; v.f0Hz = -fs / 2; v.enbw = enbw;
-    const specx::Floor fl = specx::fitFloor(v);
+    specx::Floor fl = specx::fitFloor(v);
+    lowerFloor(db, fl);
     // 1. the strong ones; lines up to 1.5 kHz apart are one signal (a tone-modulated FM carrier is a comb), and so are parts an eighth of their
     // width apart, but not two wide ones of the same width with the floor between them: those are two channels
     std::vector<Span> strong;
@@ -446,7 +590,6 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
     };
     for (const Span& r : strong) cover(v.freq((double)r.lo), v.freq((double)r.hi), std::max(4 * v.binHz, 0.15 * (r.hi - r.lo) * v.binHz));
     cover(0, 0, 3 * fs / Nf);
-    for (size_t i = 0; i < Nf; i++) dbf[i] = (float)dB(q[i] * enbw / Nf);
     vf.db = dbf.data();
     specx::Floor flat; flat.a = dB(enbw / Nf); flat.b = 0;
     std::vector<Piece> pieces;
@@ -472,18 +615,21 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
     }
     // 3. what is left of the fine spectrum
     for (const Span& r : weakRuns(q, (double)fine.segs, used, lin(strongDb / 4))) piece(r.lo, r.hi, false, -1);
-    for (Piece& p : pieces) {                                       // when is it on? Nothing to tell from one that always is
-        if (p.time >= 0) continue;
+    if (pieces.size() > 1) for (Piece& p : pieces) {                                       // when is it on? Nothing to tell from one that always is
+        if (p.time >= 0) { Burst& b = bs[(size_t)p.time]; b.a = profile(grid, lin(fl.at((double)p.lo / R)) * toFine, b.f); continue; }
         Burst b;
-        if (!timing(grid, lin(fl.at((double)p.lo / R)) * toFine, {std::clamp((p.lo + (long)Q / 2) / (long)Q, 0l, (long)Ng - 1), std::clamp((p.hi + (long)Q / 2) / (long)Q, 0l, (long)Ng - 1)}, b)) continue;
+        b.f = {std::clamp((p.lo + (long)Q / 2) / (long)Q, 0l, (long)Ng - 1), std::clamp((p.hi + (long)Q / 2) / (long)Q, 0l, (long)Ng - 1)};
+        b.a = profile(grid, lin(fl.at((double)p.lo / R)) * toFine, b.f);
+        b.timed = timing(b);
         p.time = (int)bs.size(); bs.push_back(std::move(b));
     }
     joinPieces(pieces, q, (double)fine.segs, bs);
+    evidenceJoin(pieces, bs, (double)Q);
     std::vector<float> dbg(Ng);
     for (const Piece& p : pieces) {
         const double lo = vf.freq((double)p.lo), hi = vf.freq((double)p.hi);
         if (p.strong) { add(v, lo, hi, 1, nullptr); continue; }
-        if (p.burst < 0) { add(vf, lo - vf.binHz, hi + vf.binHz, 1, &flat); continue; }
+        if (p.burst < 0) { for (long i = std::max(0l, p.lo - 4); i <= std::min((long)Nf - 1, p.hi + 4); i++) dbf[(size_t)i] = (float)dB(q[(size_t)i] * enbw / Nf); add(vf, lo - vf.binHz, hi + vf.binHz, 1, &flat); continue; }
         const Burst& b = bs[(size_t)p.burst];                     // measured while it is on
         for (size_t i = 0; i < Ng; i++) dbg[i] = (float)dB(b.q[i] * enbw / Ng);
         specx::SpecView vg;
