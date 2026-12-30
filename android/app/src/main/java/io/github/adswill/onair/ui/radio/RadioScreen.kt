@@ -236,6 +236,7 @@ private fun TunerRows(vm: ReceiverViewModel, s: Settings) {
     RateRow(vm, s, st)
     GainRows(vm, s, st)
     if (st.caps.biasTee) CheckRow(stringResource(R.string.bias_tee), s.biasTee, { vm.setBiasTee(it) })
+    CheckRow(stringResource(R.string.only_tuned), s.onlyTuned, { vm.setOnlyTuned(it) }, help = stringResource(R.string.only_tuned_help))
     val radio = s.radioFor(s.source)
     for (rs in st.caps.settings) SettingRow(vm, s.source, radio, rs)
 }

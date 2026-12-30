@@ -47,6 +47,8 @@ data class Settings(
     val gainDb: Double = 30.0,
     val agc: Boolean = false,
     val biasTee: Boolean = false,
+    /** Decode only the channel at the dial, nothing else of the capture (#1061). */
+    val onlyTuned: Boolean = false,
     /** 0 = the mode's own rate. */
     val rateHz: Double = 0.0,
     val colormap: Int = 4,
@@ -129,6 +131,7 @@ class SettingsStore(ctx: Context) {
         val gain = floatPreferencesKey("gain")
         val agc = booleanPreferencesKey("agc")
         val bias = booleanPreferencesKey("bias")
+        val onlyTuned = booleanPreferencesKey("onlyTuned")
         val rate = floatPreferencesKey("rate")
         val colormap = intPreferencesKey("colormap")
         val minDb = floatPreferencesKey("minDb")
@@ -193,6 +196,7 @@ class SettingsStore(ctx: Context) {
             gainDb = p[K.gain]?.toDouble() ?: d.gainDb,
             agc = p[K.agc] ?: d.agc,
             biasTee = p[K.bias] ?: d.biasTee,
+            onlyTuned = p[K.onlyTuned] ?: d.onlyTuned,
             rateHz = p[K.rate]?.toDouble() ?: d.rateHz,
             colormap = p[K.colormap] ?: d.colormap,
             minDb = p[K.minDb] ?: d.minDb,
@@ -253,6 +257,7 @@ class SettingsStore(ctx: Context) {
         put(K.gain, s.gainDb.toFloat(), old.gainDb.toFloat())
         put(K.agc, s.agc, old.agc)
         put(K.bias, s.biasTee, old.biasTee)
+        put(K.onlyTuned, s.onlyTuned, old.onlyTuned)
         put(K.rate, s.rateHz.toFloat(), old.rateHz.toFloat())
         put(K.colormap, s.colormap, old.colormap)
         put(K.minDb, s.minDb, old.minDb)
