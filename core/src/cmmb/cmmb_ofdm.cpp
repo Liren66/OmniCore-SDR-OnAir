@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 namespace dect2::cmmb {
@@ -381,7 +382,7 @@ struct FrontEndState {
     RationalResampler rs;
     bool rsOk = false;
     std::vector<cf32> buf;      // the stream at 10 MHz
-    long base = 0;               // the index of buf[0] in the stream
+    int64_t base = 0;            // the index of buf[0] in the stream (64 bits everywhere: a long of 32 is full after 214 s)
     Fft fft;
     std::shared_ptr<SyncState> sync;   // the beacon search (the same one Sync::find uses)
     std::vector<cf32> work;
@@ -390,7 +391,7 @@ struct FrontEndState {
     std::vector<cf32> rot;      // the slot with the carrier offset taken out (the time domain)
     double cfoHz = 0;
     int scramblerOption = 0;     // the option of 5.6 that the front end divides out
-    long lastSync = -1;          // the index of the last sync in the stream
+    int64_t lastSync = -1;       // the index of the last sync in the stream
     double clockPpm = 0;         // the measured drift of the radio's clock (not fed back)
     bool tracked = false;
     double trackedCfoHz = 0.0;
@@ -401,7 +402,7 @@ struct FrontEndState {
     void consume(size_t drop, size_t slotLen) {
         if (drop == 0 || drop > avail()) return;
         bufHead += drop;
-        base += (long)drop;
+        base += (int64_t)drop;
         if (bufHead == buf.size()) {
             buf.clear();
             bufHead = 0;
@@ -423,6 +424,7 @@ struct FrontEndState {
         trackedCfoHz = 0.0;
     }
 };
+static_assert(std::is_same_v<decltype(FrontEndState::base), int64_t> && std::is_same_v<decltype(FrontEndState::lastSync), int64_t>, "stream positions are 64 bits on every system");
 
 namespace {
 
@@ -670,7 +672,7 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
     enum class TrackResult { Done, Wait, Fallback };
     auto tryTracked = [&]() -> TrackResult {
         if (!st.tracked || st.lastSync < 0) return TrackResult::Fallback;
-        const long expected = st.lastSync + (long)slotLen - st.base;
+        const int64_t expected = st.lastSync + (int64_t)slotLen - st.base;
         if (expected >= 0 && st.avail() < (size_t)expected + slotLen) return TrackResult::Wait;   // wait for the full slot before dropping tracking
         if (expected >= 0 && trackBeacon(*st.sync, st.ptr(), st.avail(), st.trackedCfoHz, (int)expected, slotStart)) {
             cfoFinal = st.trackedCfoHz;
@@ -695,10 +697,10 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
 
     removeClockDrift();
 
-    const long syncAbs = st.base + slotStart;
+    const int64_t syncAbs = st.base + slotStart;
     if (st.lastSync >= 0) {
-        const long drift = syncAbs - st.lastSync - (long)slotLen;
-        if (std::labs(drift) < 2000) st.clockPpm = (double)drift * 1e6 / (double)slotLen;
+        const int64_t drift = syncAbs - st.lastSync - (int64_t)slotLen;
+        if (std::llabs(drift) < 2000) st.clockPpm = (double)drift * 1e6 / (double)slotLen;
     }
     st.lastSync = syncAbs;
     st.cfoHz = cfoFinal;
