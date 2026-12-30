@@ -275,7 +275,7 @@ static void sameCases() {
     CHECK(got[0].size() > 30 * 126 && got[0] == got[1], "bits in groups: %zu and %zu bytes", got[0].size(), got[1].size());
 }
 
-// ---- carriers far off, fades ----
+// ---- carriers far off and moving, fades, the time of a new search ----
 static void addNoise(std::vector<cf32>& v, size_t n, float sigma, uint32_t seed) {
     std::mt19937 rng(seed);
     std::normal_distribution<float> nd(0.f, sigma);
@@ -303,6 +303,16 @@ static void farOffCases() {
         printf("  AWS after 0.3 s of noise: %llu frames in 1.2 s\n", (unsigned long long)ok);
         CHECK(ok >= 100, "AWS after noise: %llu frames", (unsigned long long)ok);
     }
+    {   // a whole pass: the carrier goes from 2950 Hz above to 2950 Hz below; at 205 kHz the receiver works at 68 kHz
+        WxsatGenConfig g; g.profile = kWxNoaaDsb; g.rate = 205e3; g.snrDb = 10; g.cfoHz = 2950; g.driftHzPerS = -59; g.clockPpm = 20; g.seed = 3;
+        WxsatGenerator gen(g);
+        WxsatReceiver rx(kWxNoaaDsb); rx.configure(g.rate);
+        std::vector<cf32> b(20500);
+        for (int i = 0; i < 1000; i++) { gen.generate(b.data(), b.size()); rx.feed(b.data(), b.size()); }
+        const WxsatTelemetry t = telOf(rx);
+        printf("  DSB over a pass: %llu frames, snr %.1f, cfo %.0f\n", (unsigned long long)t.blocksOk, t.snrDb, t.cfoHz);
+        CHECK(t.blocksOk >= 990 && t.snrDb > 7 && std::fabs(t.cfoHz + 2950) < 100, "DSB over a pass: %llu frames, snr %.1f, cfo %.0f", (unsigned long long)t.blocksOk, t.snrDb, t.cfoHz);
+    }
 }
 
 static void fadeCases() {
@@ -320,6 +330,21 @@ static void fadeCases() {
         }
         printf("  AWS after a fade of 10 ms: %d frames or more in the last 0.15 s\n", least);
         CHECK(least >= 15, "AWS after a fade: %d frames in the last 0.15 s", least);
+    }
+    // the time of the next search counts from the last frame, not from the block the caller gave it in
+    const double fs = 4e6;
+    const std::vector<cf32> sig = signalOf(kWxAws, fs, 0.85, 8, 9e3, 3);   // the last frame just after 0.8 s: 1.3 - 0.8 is a little over half a second in a double
+    for (double gap : {0.57, 0.63}) {
+        std::vector<cf32> v = sig;
+        addNoise(v, (size_t)(gap * fs), sigmaOf(sig), 6);
+        v.insert(v.end(), sig.begin(), sig.begin() + 1800000);
+        WxsatReceiver a(kWxAws), b(kWxAws);
+        a.configure(fs); b.configure(fs);
+        a.feed(v.data(), v.size());
+        for (size_t i = 0; i < v.size(); i += 777) b.feed(&v[i], std::min<size_t>(777, v.size() - i));
+        const WxsatTelemetry x = telOf(a), y = telOf(b);
+        CHECK(x.blocksOk > 50 && x.blocksOk == y.blocksOk && x.cfoHz == y.cfoHz && x.snrDb == y.snrDb, "a gap of %.2f s: %llu frames whole, %llu in small blocks; cfo %.3f, %.3f", gap,
+              (unsigned long long)x.blocksOk, (unsigned long long)y.blocksOk, x.cfoHz, y.cfoHz);
     }
 }
 

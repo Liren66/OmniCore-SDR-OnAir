@@ -113,6 +113,7 @@ public:
     // carrier. A look that wakes the demodulator without a frame sync within kGiveUp ends in a rest, longer each time up to kRestMax.
     bool lineGate = false;
     bool synced = false;                  // set by the owner while it holds the frame sync
+    uint64_t seen = 0;                    // input samples up to the end of the chunk in work, counted from configure()
     uint64_t gateSkipped = 0;             // input samples let go by (tests)
     std::vector<std::pair<float, float>> cons;
     size_t consPos = 0;
@@ -126,6 +127,7 @@ public:
         decRate = rate / ratio;
         if (ratio > 1) fir_.design(ratio, 0.5 / ratio * 0.95);
         spsNom_ = decRate / sym;
+        seen = 0;
         bank_.design((std::max(4, (int)std::ceil(4 * spsNom_)) + 1) & ~1, [&](double t) { return dsp::rrc(t / spsNom_, alpha); });
         // loop bandwidths per symbol
         loopGains(m == Pm ? 0.004 * (spsNom_ / 4.0) : 0.005, 0.707, cA_, cB_);
@@ -149,13 +151,13 @@ public:
         for (size_t i = 0; i < n;) {
             if (skip_) {   // the gate: no signal, this stretch goes by (it starts and ends between two chunks)
                 const size_t k = (size_t)std::min<uint64_t>(skip_, n - i);
-                skip_ -= k; gateSkipped += k; i += k;
+                skip_ -= k; gateSkipped += k; seen += k; i += k;
                 continue;
             }
-            if (in_.empty() && n - i >= kChunk) { chunk(x + i, sink); i += kChunk; continue; }
+            if (in_.empty() && n - i >= kChunk) { seen += kChunk; chunk(x + i, sink); i += kChunk; continue; }
             const size_t k = std::min(n - i, kChunk - in_.size());
             in_.insert(in_.end(), x + i, x + i + k);
-            i += k;
+            i += k; seen += k;
             if (in_.size() == kChunk) { chunk(in_.data(), sink); in_.clear(); }
         }
     }
@@ -166,6 +168,7 @@ private:
     static constexpr double kLineMin = 40;
     static constexpr int kGateSkip = 7;
     static constexpr double kGiveUp = 0.04, kRestMax = 0.16;   // s
+    static constexpr double kPmStep = 0.02;    // phase modulation: the most the carrier may turn a sample before the mixer takes it over (rad)
     static constexpr double kAcqStep = 0.15;   // of the symbol rate
     static constexpr float kAbsurd = 1e8f;
     uint64_t skip_ = 0, since_ = 0;       // since_: input samples since the last frame sync
@@ -202,7 +205,7 @@ private:
         if (ratio_ == 1) { const size_t at = to.size(); to.resize(at + kChunk); mixer_.mix(x, kChunk, to.data() + at); }
         else { mixed_.resize(kChunk); mixer_.mix(x, kChunk, mixed_.data()); fir_.block(mixed_.data(), kChunk, to); }
         if (!acquired) { if (acq_.size() >= (size_t)kAcq) { acquire(); acq_.clear(); } return; }
-        if (mod == Pm) carrierPm(); else recentre();
+        if (mod == Pm) { recentre(pm_, 0, kPmStep); carrierPm(); } else recentre(buf_, pos_, 0.001 * 2 * kPi / spsNom_);
         size_t n = 0;
         const size_t most = (size_t)((double)buf_.size() / (spsNom_ * 0.99)) + 2 * M;
         if (outI_.size() < most) { outI_.resize(most); outQ_.resize(most); }
@@ -428,11 +431,12 @@ private:
 
     // The matched filter sees the samples before the carrier loop: when the loop has moved (Doppler over a pass), its frequency goes into the
     // coarse offset, and the samples already mixed are turned to match, so that neither the phase nor the filter's band jumps.
-    void recentre() {
-        if (std::fabs(freq_) * spsNom_ < 0.001 * 2 * kPi) return;
-        const double f = freq_, end = (double)buf_.size();
-        for (size_t k = 0; k < buf_.size(); k++) { const double w = f * (end - (double)k); buf_[k] *= cfp((float)std::cos(w), (float)std::sin(w)); }
-        phase_ = std::remainder(phase_ + f * (end - pos_), 2 * kPi);
+    // Phase modulation: the loop comes before the filter, here it keeps the angles in a block of eight samples small (carrierPm's series).
+    void recentre(std::vector<cfp>& s, double at, double most) {   // at: where in s phase_ belongs to
+        if (std::fabs(freq_) < most) return;
+        const double f = freq_, end = (double)s.size();
+        for (size_t k = 0; k < s.size(); k++) { const double w = f * (end - (double)k); s[k] *= cfp((float)std::cos(w), (float)std::sin(w)); }
+        phase_ = std::remainder(phase_ + f * (end - at), 2 * kPi);
         cfoCoarse += f * decRate / (2 * kPi);
         freq_ = 0;
         updateStep();
@@ -714,7 +718,7 @@ struct WxsatReceiver::Impl {
     }
 
     // ---- frames ----
-    void good() { newLock = newLock || !tel.frameLock; tel.blocksOk++; tel.asmHits++; lastGood = now(); }
+    void good() { newLock = newLock || !tel.frameLock; tel.blocksOk++; tel.asmHits++; lastGood = (double)dem.seen / std::max(1.0, rate); }   // not now(): that is where the caller's block began
 
     void frame(const uint8_t* f) {
         switch (P) {
