@@ -56,6 +56,40 @@ int main() {
         printf("wide=%d signals found %d/12, text ok %d/12, listed %zu, cpu %.2f s for 40 s (%.0f %% of one core)\n", mode, found, textOk, t.signals.size(), cpu, cpu / 40 * 100);
         if (mode == 0) CHECK(found <= 5 && textOk <= 5, "off: heard signals outside +-7 kHz (%d)", found);
     }
+    {   // whole span: Listen plays the picked signal, the pitch and "single frequency" reach its decoder, and off is silent (#1113)
+        for (int on = 0; on < 2; on++) {
+            CwGenConfig c;
+            c.rate = rate; c.dialOffsetHz = off; c.seed = 7;
+            for (double hz : {-61000.0, 31400.0}) { CwGenSignal s; s.offsetHz = hz; s.wpm = 20; s.snrDb = 28; s.text = "CQ TEST"; s.pauseSec = 1; c.signals.push_back(s); }
+            CwGenerator g(c);
+            CwReceiver r;
+            r.setSilent(true); r.setWide(true); r.configure(rate); r.setSignalOffset(off);
+            r.setSidetone(on == 1); r.setSidetoneHz(500); r.setSingle(true);
+            std::vector<float> tone;
+            r.setSidetoneTap([&](const float* p, size_t n) { tone.insert(tone.end(), p, p + n); });
+            std::vector<cf32> x(240000);
+            CwTelemetry t; uint64_t seq = 0;
+            for (int k = 0; k < 80; k++) {
+                g.generate(x.data(), x.size());
+                if (k == 10) r.setFocusHz(31400);
+                r.feed(x.data(), x.size());
+                CwTelemetry tt;
+                if (r.telemetry(tt, seq)) { seq = tt.seq; t = std::move(tt); }
+            }
+            double e = 0; int up = 0, keyed = 0;
+            for (float v : tone) e += (double)v * v;
+            for (size_t i = 0; i + 80 <= tone.size(); i += 80) {   // 10 ms at full tone: its rising zero crossings
+                float m = 0; int z = 0;
+                for (size_t j = i; j < i + 80; j++) { m = std::max(m, std::fabs(tone[j])); z += j > 0 && tone[j - 1] < 0 && tone[j] >= 0; }
+                if (m > 0.29f) { keyed++; up += z; }
+            }
+            const double rms = tone.empty() ? 0 : std::sqrt(e / tone.size()), hz = keyed ? up / (keyed * 0.01) : 0;
+            printf("whole span, listen %d: rms %.3f, %zu samples, about %.0f Hz, %zu signals\n", on, rms, tone.size(), hz, t.signals.size());
+            if (on) { CHECK(rms > 0.02, "whole span: no tone (rms %.3f)", rms); CHECK(hz > 420 && hz < 580, "whole span: pitch %.0f Hz", hz); }
+            else CHECK(tone.empty(), "whole span: a tone although Listen is off");
+            CHECK(t.signals.size() == 1, "whole span, single frequency: %zu signals", t.signals.size());
+        }
+    }
     printf(fails ? "FAILED\n" : "OK\n");
     return fails ? 1 : 0;
 }
