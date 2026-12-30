@@ -3293,7 +3293,7 @@ if(DECT2_BUILD_TESTS)
   target_link_libraries(test_autogain_matrix PRIVATE dect2core)
   add_test(NAME autogain_matrix COMMAND test_autogain_matrix --quick)   # 3.7: every mode class on every radio through acquisition, interferer, retune, mode switch, idle and bursty channels (docs/AUTOGAIN-3.7.md)
   if(NOT MSVC)
-    set_source_files_properties(tests/dvbs/test_dvbs_symtimer.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")   # it compares kernels bit by bit: GCC on ARM would fuse the plain one
+    set_source_files_properties(tests/dvbs/test_dvbs_symtimer.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off" SKIP_PRECOMPILE_HEADERS ON)   # it compares kernels bit by bit: GCC on ARM would fuse the plain one, and a precompiled header brings its own setting back
   endif()
   add_executable(test_autogain_collapse tests/source/test_autogain_collapse.cpp)
   target_link_libraries(test_autogain_collapse PRIVATE dect2core)
