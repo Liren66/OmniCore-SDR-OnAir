@@ -493,6 +493,7 @@ struct WxsatReceiver::Impl {
     wxsat::MwrDecoder mwr;
     wxsat::HirsDecoder hirs;
     double lastGood = 0, lastAcq = 0, tStart = 0;
+    bool newLock = false;   // the first frame since a report without frame sync: shown at once, not at the next report
     int64_t nIn = 0, nextPub = 0;
 
     // pictures
@@ -693,7 +694,7 @@ struct WxsatReceiver::Impl {
     }
 
     // ---- frames ----
-    void good() { tel.blocksOk++; tel.asmHits++; lastGood = now(); }
+    void good() { newLock = newLock || !tel.frameLock; tel.blocksOk++; tel.asmHits++; lastGood = now(); }
 
     void frame(const uint8_t* f) {
         switch (P) {
@@ -1050,6 +1051,8 @@ struct WxsatReceiver::Impl {
                 dem.feed(x, k, [this](const float* I, const float* Q) { symbols(I, Q); });
                 x += k; n -= k; nIn += (int64_t)k;
                 if (nIn >= nextPub) { nextPub = nIn + (int64_t)(kPubSec * rate); report(); }
+                else if (newLock) report();
+                newLock = false;
             }
             return;
         }
