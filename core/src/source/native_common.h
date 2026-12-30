@@ -826,7 +826,10 @@ const char* hpsdr2BoardName(int board);
 std::string hpsdr2Detail(const Hpsdr2Info& i);
 std::vector<unsigned char> hpsdr2GeneralPacket(uint32_t seq);   // the port fields left at the radio's defaults
 std::vector<unsigned char> hpsdr2DdcSpecificPacket(uint32_t seq, int adcs, unsigned ddcMask, int rateKhz);
-std::vector<unsigned char> hpsdr2HighPriorityPacket(uint32_t seq, bool run, double ddc0Hz, int attenuationDb);
+std::vector<unsigned char> hpsdr2HighPriorityPacket(uint32_t seq, bool run, double ddc0Hz, int attenuationDb, uint32_t alex0 = 0);
+// The relays of the radio's filter board ("Alex 0", 32 bits) for receiving loHz..hiHz on antenna socket 1 to 3: the antenna, and the receive filter
+// that lets the whole range through (the bypass when none does, or when autoFilter is off). Never the transmit relay (bit 27).
+uint32_t hpsdr2AlexWord(int board, double loHz, double hiHz, int antenna, bool autoFilter);
 uint32_t hpsdr2PhaseWord(double hz);
 bool hpsdr2ParseIq(const unsigned char* b, size_t n, uint32_t& seq, std::vector<cf32>& out);
 bool hpsdr2ParseStatus(const unsigned char* b, size_t n, bool& ptt, int& adcOverload);

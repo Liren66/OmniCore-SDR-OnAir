@@ -7,11 +7,12 @@ Add one under Network radios, type "ANAN / OpenHPSDR (Protocol 2)": Search finds
 - Discovery (broadcast or by address), with the board name, MAC and firmware shown. A radio streaming to another program is reported as in use.
 - One receiver (DDC0) at the tuned frequency, 48, 96, 192, 384, 768 or 1536 ksps, 24-bit samples, up to 61.44 MHz.
 - The gain control is the step attenuator of ADC0 (0 to -31 dB; 0 is full sensitivity).
+- The antenna and filter relays of the radio: antenna socket 1 to 3, and the band filter for the frequency (none when the view covers two bands).
 - Lost network packets (sequence gaps) are counted and reported in plain words; ADC overload and a silent radio (3 s) are reported too, and the receiver reopens.
 
 ## Not done
 - Transmit: nothing is sent to the radio's transmit side, PTT is only read.
-- A second DDC, the preamp and alex filter selection, the 10 MHz reference.
+- A second DDC, the RX2 input, the 10 MHz reference.
 
 ## Untested on real hardware
 Written from the public specification and checked only against a fake radio (tests/net/test_hpsdr2.cpp). The packet byte positions (general
@@ -22,6 +23,10 @@ The first real ANAN-7000DLE (issue #939) was found but sent no samples: the clie
 on other sockets, while the radio sends everything back to the port the client's packets come from. Since 5.4 the General packet keeps the
 radio's default ports, one socket sends and receives, and the packets are told apart by the radio port they come from (1035 samples, 1025
 status), as open Protocol 2 programs do. The fake radio in the test now answers the same way.
+
+With that, samples came in but held only the converter's own noise: the relays of the filter board were never switched, so the receiver was
+connected to nothing. Since 5.9 byte 59 of the General packet turns the board on and bytes 1432 to 1435 of the high priority packet select the
+antenna and the receive filter. The bits and the band edges are from Appendix D of the Ethernet Protocol document, version 4.4.
 
 ## Where the packet layouts come from
 

@@ -48,6 +48,9 @@ struct FakeP2 {
     std::atomic<int> highPackets{0};
     std::atomic<bool> running{false};   // the run bit of the last high priority packet from the PC
     std::atomic<int> hostPort{0};          // where the General packet came from: everything goes back there
+    std::atomic<bool> boardOn{false};         // the General packet turned the filter board on
+    std::atomic<uint32_t> relays{0};          // its relays (a real radio hears nothing without an antenna relay and a filter or bypass relay)
+    bool antennaOn() const { return boardOn && (relays & 7u << 24) && (relays & 0x107Eu) && !(relays & 1u << 27); }
     std::atomic<int> generalPortFields{-1};   // the sum of the port fields of the General packet (0: the radio's defaults)
     std::thread th, sender;
     sock_t sb = kBadSock, sd = kBadSock, sh = kBadSock, tx = kBadSock;
@@ -78,6 +81,7 @@ struct FakeP2 {
                 int sum = 0;
                 for (int k = 5; k <= 22; k++) sum += b[k];
                 generalPortFields = sum;
+                boardOn = (b[59] & 1) != 0;
                 hostPort = ntohs(from.sin_port);
             }
             n = recvfrom(sd, (char*)b, sizeof b, 0, (sockaddr*)&from, &fl);
@@ -87,6 +91,7 @@ struct FakeP2 {
                 running = (b[4] & 1) != 0;
                 phase = (uint32_t)b[9] << 24 | (uint32_t)b[10] << 16 | (uint32_t)b[11] << 8 | b[12];
                 att = b[1443];
+                relays = (uint32_t)b[1432] << 24 | (uint32_t)b[1433] << 16 | (uint32_t)b[1434] << 8 | b[1435];
                 highPackets++;
             }
         }
@@ -165,6 +170,22 @@ static void testPackets() {
     const uint32_t pw = (uint32_t)h[9] << 24 | (uint32_t)h[10] << 16 | (uint32_t)h[11] << 8 | h[12];
     CHECK(h.size() == 1444 && (h[4] & 1) && pw == (uint32_t)std::llround(7.1e6 * 4294967296.0 / 122.88e6) && h[1443] == 12);
     CHECK(!(native::hpsdr2HighPriorityPacket(1, false, 7.1e6, 99)[4] & 1) && native::hpsdr2HighPriorityPacket(1, true, 1e6, 99)[1443] == 31);
+    // the filter board (#939): one antenna relay and one receive path at every frequency, never the transmit relay
+    {
+        constexpr uint32_t ant1 = 1u << 24, ant3 = 1u << 26, bypass = 1u << 12;
+        const auto w = [](int board, double mhz, int ant = 1, bool filt = true) { return native::hpsdr2AlexWord(board, mhz * 1e6 - 96e3, mhz * 1e6 + 96e3, ant, filt); };
+        CHECK(w(5, 1.8) == (ant1 | 1u << 6) && w(5, 3.6) == (ant1 | 1u << 5) && w(5, 7.1) == (ant1 | 1u << 4) && w(5, 14.2) == (ant1 | 1u << 1));
+        CHECK(w(10, 24.9) == (ant1 | 1u << 2) && w(10, 50.1) == (ant1 | 1u << 3) && w(5, 0.6) == (ant1 | bypass) && w(5, 11.0) == (ant1 | bypass));
+        CHECK(w(5, 7.1, 3) == (ant3 | 1u << 4) && w(5, 7.1, 1, false) == (ant1 | bypass) && w(5, 7.1, 9) == w(5, 7.1, 3));
+        CHECK(w(3, 7.1) == (ant1 | 1u << 5 | 1u << 21) && w(3, 14.2) == (ant1 | 1u << 1 | 1u << 20) && w(1, 0.6) == (ant1 | bypass | 1u << 23) && w(4, 50.1) == (ant1 | 1u << 3 | 1u << 29));
+        for (int board : {0, 1, 2, 3, 4, 5, 6, 10})
+            for (double f = 0.05; f < 61; f += 0.05) {
+                const uint32_t v = w(board, f), rx = v & 0x107Eu, low = v & 0xE0F00000u;
+                if ((v & 1u << 27) || !rx || (rx & (rx - 1)) || (low & (low - 1)) || !(v & 7u << 24)) { CHECK(!"the relays at this frequency"); break; }
+            }
+        const auto hp = native::hpsdr2HighPriorityPacket(1, true, 7.1e6, 0, 0x01000010u);
+        CHECK(hp[1432] == 1 && hp[1433] == 0 && hp[1434] == 0 && hp[1435] == 0x10 && hp[1428] == 0 && hp[1429] == 0);
+    }
     const auto g = native::hpsdr2GeneralPacket(0);
     int portFields = 0;
     for (int k = 5; k <= 22; k++) portFields += g[k];
@@ -213,6 +234,7 @@ static void testStream() {
     }
     src->stop();
     CHECK(fake.rateKhz == 192);
+    CHECK(fake.antennaOn());              // the radio's antenna and filter relays were switched (#939: only noise without them)
     CHECK(fake.generalPortFields == 0);   // the radio keeps its default ports, so the samples come back to the port the client sends from
     CHECK(fake.phase == (uint32_t)std::llround(7.1e6 * 4294967296.0 / 122.88e6) && fake.att == 12 && fake.highPackets > 0);
     CHECK(got.size() >= 20000);
