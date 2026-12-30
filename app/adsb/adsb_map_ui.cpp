@@ -433,9 +433,9 @@ void mapView(App& a, ImVec2 size) {
     if (on && S.jamLayer) drawJam(dl, p0, size);
     drawHorizon(dl);   // the theoretical range outline (adsb_horizon_ui.cpp)
     if (on) {
-        const bool lite = rcaps::lowPowerDraw();   // low-power drawing: no trails, paths ahead or wind arrows (gfx/render_caps.h)
+        const bool lite = rcaps::lowPowerDraw();   // low-power drawing: no trails or paths ahead (gfx/render_caps.h)
         if (!lite) drawTrails(dl, t, p0, size);
-        if (S.winds && !lite) drawWinds(dl, t);
+        if (S.winds) drawWinds(dl, t);   // switched on by hand, and cheap: also with low-power drawing (#1086)
         drawAircraft(dl, t, p0, size, click, clicked, best, hit);
     }
     if (clicked) S.sel = hit ? hit->icao : 0xFFFFFFFFu;
