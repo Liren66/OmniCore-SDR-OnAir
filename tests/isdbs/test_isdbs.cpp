@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -180,7 +181,14 @@ static void testFrameCode(double snrDb) {
     viterbi(br.data() + 6, total - 6, (int)w1State(), (int)w1State(), forced.data() + 6, bits.data() + 6, states.data() + 6);
     int hdrErr = 0;
     for (int i = 6; i < kHeaderBits; i++) hdrErr += bits[(size_t)i] != hb[f][i];
-    size_t byteErr = 0, nBytes = 0;
+    // the same frame through the 16 bit decoder of the main signal
+    std::vector<Cost> cost((size_t)total);
+    std::vector<uint8_t> sign((size_t)total), di((size_t)total);
+    headerCosts(F, kHeaderBits, cost.data(), sign.data());
+    for (size_t g = 0; g < L.groups.size(); g++) groupCosts(L, (int)g, F, 0, L.groups[g].steps, &cost[(size_t)L.groups[g].step0], &sign[(size_t)L.groups[g].step0]);
+    headerCosts(F + kFrameSyms, 6, &cost[(size_t)L.totalSteps], &sign[(size_t)L.totalSteps]);
+    viterbi16(cost.data(), sign.data(), total, -1, (int)w1State(), di.data());
+    size_t byteErr = 0, nBytes = 0, byteErr16 = 0;
     for (size_t g = 0; g < L.groups.size(); g++) {
         const auto& G = L.groups[g];
         const auto& ref = sent[(size_t)f][g];
@@ -196,9 +204,20 @@ static void testFrameCode(double snrDb) {
         for (size_t k = 0; k < got.size(); k++) e += got[k] != ref[k];
         printf("  frame code %4.1f dB, %-10s %2d slots: %zu of %zu bytes wrong\n", snrDb, modName(G.mod), G.count, e, got.size());
         byteErr += e; nBytes += got.size();
+        size_t e16 = 0;
+        for (size_t k = 0; k < got.size(); k++) {
+            unsigned v = 0;
+            const uint8_t* d = &di[(size_t)G.step0 + k * (G.mod == kTc8psk23 ? 4 : 8)];
+            if (G.mod == kTc8psk23) for (int q = 0; q < 4; q++) v = (v << 2) | d[q];
+            else for (int q = 0; q < 8; q++) v = (v << 1) | d[q];
+            e16 += v != ref[k];
+        }
+        byteErr16 += e16;
     }
+    printf("  frame code %4.1f dB: float decoder %zu, 16 bit decoder %zu bytes wrong\n", snrDb, byteErr, byteErr16);
+    CHECK(byteErr16 <= byteErr + byteErr / 20 + 2, "16 bit decoder at %.1f dB: %zu bytes wrong, float %zu", snrDb, byteErr16, byteErr);
     if (snrDb > 100) CHECK(byteErr == 0 && hdrErr == 0, "noise-free frame: %zu byte errors, %d header bit errors", byteErr, hdrErr);
-    else CHECK(byteErr * 200 < nBytes, "frame at %.1f dB: %zu of %zu bytes wrong", snrDb, byteErr, nBytes);
+    else if (snrDb > 10) CHECK(byteErr * 200 < nBytes, "frame at %.1f dB: %zu of %zu bytes wrong", snrDb, byteErr, nBytes);
 }
 
 struct RunResult {
@@ -291,7 +310,103 @@ static void sweep() {
     }
 }
 
+// `frames` frames of 12 TC8PSK slots at the rate fs
+static std::vector<cf32> record(double fs, int frames, double snr = 14) {
+    GenConfig g = single(kTc8psk23, snr, 300e3, 5);
+    g.sampleRate = fs;
+    Generator gen(g);
+    std::vector<cf32> x((size_t)((double)frames * kFrameSeconds * fs));
+    gen.generate(x.data(), x.size());
+    return x;
+}
+struct Rx {
+    IsdbsReceiver rx;
+    std::vector<uint8_t> ts;
+    IsdbsTelemetry t;
+    explicit Rx(double fs) {
+        rx.configure(fs);
+        rx.setPacketCallback([this](const uint8_t* p, size_t c, double) { ts.insert(ts.end(), p, p + c * 188); });
+    }
+    const IsdbsTelemetry& tel() { rx.telemetry(t, 0); return t; }
+};
+
+// Samples that are not numbers, or absurdly large, while the receiver searches, has just locked, collects its first super-frame and
+// delivers packets: they may cost the frames they hit, nothing after them.
+static void testBroken() {
+    const double fs = 48e6, perFrame = kFrameSeconds * fs;
+    const std::vector<cf32> x = record(fs, 72);
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    const float values[] = {nan, inf, -inf, 1e25f, 1e38f};
+    const double stages[] = {0.2, 2.3, 7.5, 36.4};
+    for (float v : values) for (double at : stages) {
+        std::vector<cf32> y = x;
+        const size_t a = (size_t)(at * perFrame);
+        for (size_t i = 0; i < 300; i++) y[a + i] = i % 3 == 0 ? cf32(v, 0.1f) : i % 3 == 1 ? cf32(0.1f, v) : cf32(v, -v);
+        Rx m(fs);
+        const size_t late = (size_t)(56 * perFrame);
+        m.rx.feed(y.data(), late);
+        const uint64_t clean = m.tel().rsClean, failed = m.tel().rsFailed;
+        m.rx.feed(y.data() + late, y.size() - late);
+        const uint64_t c2 = m.tel().rsClean - clean, f2 = m.tel().rsFailed - failed;
+        CHECK(m.t.locked && c2 >= 96 && f2 == 0 && std::isfinite(m.t.snrDb), "samples of %g at frame %.1f: later locked %d, %llu packets clean, %llu failed", (double)v, at,
+              (int)m.t.locked, (unsigned long long)c2, (unsigned long long)f2);
+    }
+}
+
+// the same input cut into calls of any length gives the same packets
+static void testCuts() {
+    const std::vector<cf32> x = record(48e6, 40);
+    Rx whole(48e6), cut(48e6);
+    whole.rx.feed(x.data(), x.size());
+    std::mt19937 rng(5);
+    for (size_t i = 0; i < x.size();) {
+        const size_t most = i < 3000 ? 1 : (size_t)1 << (rng() % 17);   // one by one at first, then 1 to 65536
+        const size_t n = std::min(x.size() - i, 1 + rng() % most);
+        cut.rx.feed(&x[i], n);
+        i += n;
+    }
+    CHECK(whole.ts.size() >= 188 * 192 && whole.ts == cut.ts, "cut input: %zu packets, whole %zu", cut.ts.size() / 188, whole.ts.size() / 188);
+}
+
+static void testLostAndBack() {
+    const double fs = 48e6;
+    const std::vector<cf32> x = record(fs, 40);
+    std::mt19937 rng(6);
+    std::normal_distribution<float> nd(0.f, 0.14f);
+    std::vector<cf32> noise((size_t)(12 * kFrameSeconds * fs));
+    for (auto& v : noise) v = cf32(nd(rng), nd(rng));
+    for (int silent = 0; silent < 2; silent++) {
+        if (silent) std::fill(noise.begin(), noise.end(), cf32(0, 0));
+        Rx m(fs);
+        m.rx.feed(x.data(), x.size());
+        const size_t first = m.ts.size() / 188;
+        m.rx.feed(noise.data(), noise.size());
+        const bool gone = !m.tel().locked;
+        const uint64_t losses = m.t.syncLosses, before = m.t.rsClean;
+        m.rx.feed(x.data(), x.size());
+        m.rx.feed(x.data(), x.size() / 2);
+        const uint64_t clean = m.tel().rsClean - before;
+        CHECK(first >= 192 && gone && losses == 1 && clean >= 192, "%s in between: %zu packets, unlocked %d, %llu losses, %llu packets after", silent ? "silence" : "noise", first,
+              (int)gone, (unsigned long long)losses, (unsigned long long)clean);
+    }
+}
+
+// the rate changes while the signal runs; 96 Msample/s goes through the half-band filter
+static void testRateChange() {
+    Rx m(48e6);
+    for (double fs : {48e6, 57.72e6, 96e6, 40e6}) {
+        const std::vector<cf32> x = record(fs, 32);
+        if (fs != 48e6) { m.rx.feed(x.data(), x.size() / 8); m.rx.configure(fs); }   // the new rate comes first, the receiver hears of it later
+        m.ts.clear();
+        m.rx.feed(x.data(), x.size());
+        size_t bad = 0, gaps = 0;
+        const size_t good = countGood(m.ts, 0x40, "rate change", &bad, &gaps);
+        CHECK(good >= 192 && bad == 0 && gaps == 0 && m.tel().rsFailed == 0, "%.2f Msample/s: %zu good, %zu bad, %zu gaps", fs / 1e6, good, bad, gaps);
+    }
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && !strcmp(argv[1], "broken")) { testBroken(); printf("%s\n", g_fail ? "FAILED" : "all ok"); return g_fail ? 1 : 0; }
     setvbuf(stdout, nullptr, _IONBF, 0);   // unbuffered: a crash on the Windows runner (segfault seen in CI) must not swallow the progress lines
     if (argc > 1 && !strcmp(argv[1], "sweep")) { sweep(); return 0; }
     if (argc > 4 && !strcmp(argv[1], "one")) {   // one case: test_isdbs one <mod 1..7> <Es/N0 dB> <carrier Hz>
@@ -305,6 +420,7 @@ int main(int argc, char** argv) {
     printf("-- frame coding loop (FrameEncoder -> Viterbi)\n");
     testFrameCode(200);
     testFrameCode(11);
+    testFrameCode(7.5);
 
     printf("-- receiver, hierarchical signal, clean\n");
     {
@@ -451,6 +567,12 @@ int main(int argc, char** argv) {
         CHECK(good > 1500 && bad == 0, "after the noise: %zu good %zu bad", good, bad);
         CHECK(firstAt > 0 && firstAt < (uint64_t)(0.12 * fs), "first packets %.3f s after the signal started", firstAt / fs);
     }
+
+    printf("-- receiver, broken samples, cut input, lost signal, rate change\n");
+    testBroken();
+    testCuts();
+    testLostAndBack();
+    testRateChange();
 
     printf("%s\n", g_fail ? "FAILED" : "all ok");
     return g_fail ? 1 : 0;
