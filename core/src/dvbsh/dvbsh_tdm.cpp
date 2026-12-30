@@ -430,23 +430,25 @@ struct TdmReceiver::Impl {
             return false;
         }
         // frequency: phase steps between the 20-symbol blocks of the fields (coarse), then between the two fields of each slot
-        std::complex<double> c1(0, 0), c2(0, 0);
+        std::complex<double> c0(0, 0), c1(0, 0), c2(0, 0);   // c0: between the halves of the blocks
         for (int s = 0; s < 4; s++) {
             cf32 zf[2] = {cf32(0, 0), cf32(0, 0)};
             for (int f = 0; f < 2; f++) {
                 cf32 zb[4];
                 for (int b = 0; b < 4; b++) {
                     const int o = f * (kPilotField + kSubSlot) + b * 20;
-                    cf32 z(0, 0);
-                    for (int i = 0; i < 20; i++) z += sy[(size_t)(best + s * kSlotSymbols + o + i)] * std::conj(pref[(size_t)(o + i)]);
-                    zb[b] = z;
+                    cf32 z[2] = {cf32(0, 0), cf32(0, 0)};
+                    for (int i = 0; i < 20; i++) z[i / 10] += sy[(size_t)(best + s * kSlotSymbols + o + i)] * std::conj(pref[(size_t)(o + i)]);
+                    c0 += std::complex<double>(z[1] * std::conj(z[0]));
+                    zb[b] = z[0] + z[1];
                 }
                 for (int b = 0; b + 1 < 4; b++) c1 += std::complex<double>(zb[b + 1] * std::conj(zb[b]));
                 zf[f] = zb[0] + zb[1] + zb[2] + zb[3];
             }
             c2 += std::complex<double>(zf[1] * std::conj(zf[0]));
         }
-        const double wc = std::arg(c1) / 20.0;
+        // near the end of the range a block turns by half a cycle, and forward looks like backward: the halves tell
+        const double wc = std::arg(c1) / 20.0 + 2 * kPi / 20 * std::round((std::arg(c0) / 10.0 - std::arg(c1) / 20.0) / (2 * kPi / 20));
         // refine with the 1088-symbol spacing: remove the coarse turn, take the residual
         const double res = std::remainder(std::arg(c2) - wc * (kPilotField + kSubSlot), 2 * kPi);
         w = wc + res / (kPilotField + kSubSlot);
@@ -535,16 +537,17 @@ struct TdmReceiver::Impl {
         const long long need = s + kSlotSymbols + kPilotField + 4;
         if (need > syBase + (long long)sy.size()) return false;
         if (slotIdx == 0 && !havePrevField) { ncoRef = s; ncoPh = 0; }
-        if (badFields > 0) {   // a blockage: is it over, and has the grid moved?
+        bool blocked = badFields > 0;
+        if (blocked) {   // is it over, and has the grid moved? (a single field is too often found in noise to tell)
             int move = 0;
-            if (findFields(s, move)) { badFields = 0; settle = std::max(settle, kSettle); if (move != 0) { slotStart += move; return true; } }
+            if (findFields(s, move)) { blocked = false; badFields = 0; settle = std::max(settle, kSettle); if (move != 0) { slotStart += move; return true; } }
         }
         const Field f1 = fieldAt(s, 0), f2 = fieldAt(s + kPilotField + kSubSlot, 1), f3 = fieldAt(s + kSlotSymbols, 0);
-        const bool ok1 = f1.there, ok2 = f2.there, ok3 = f3.there, good = ok1 && ok2 && ok3;
+        const bool ok1 = !blocked && f1.there, ok2 = !blocked && f2.there, ok3 = !blocked && f3.there, good = ok1 && ok2 && ok3;
         double p1 = f1.phase(), p2 = f2.phase(), p3 = f3.phase();
         // A blockage (a bridge, a tunnel: what the long time interleaver is for): the slot grid, the frequency, the symbol clock and the levels
         // are held (flywheel), so that the de-interleaver keeps its alignment and the code words come back after it: for two seconds, or for the
-        // length of the interleaver (at most ten seconds); after that it is empty, and a new start is as quick
+        // length of the interleaver (at most ten seconds), after which there is nothing left in it to keep
         if (!ok1 && !ok2) {
             if (++badFields > std::max({50.0, 2 * secondSlots(), std::min(interleaverSlots(), 10 * secondSlots())})) { dropSlots(); return true; }
             steer(0);
