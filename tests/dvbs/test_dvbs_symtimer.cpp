@@ -136,7 +136,7 @@ int main() {
         }
         printf("merged filter, loop %.3f: %.1f dB from the two passes, error of the symbols %.2f dB against %.2f dB\n", bnT, 10 * std::log10(best), 10 * std::log10(ea / 25000), 10 * std::log10(eb / 25000));
         CHECK(10 * std::log10(best) < -35, "merged filter: %.1f dB away", 10 * std::log10(best));
-        CHECK(ea < eb * 1.012, "merged filter: symbol error %.4g against %.4g", ea / 25000, eb / 25000);
+        CHECK(ea < eb * 1.02, "merged filter: symbol error %.4g against %.4g", ea / 25000, eb / 25000);
     }
 
     // the equalizer with fixed taps against the plain sum

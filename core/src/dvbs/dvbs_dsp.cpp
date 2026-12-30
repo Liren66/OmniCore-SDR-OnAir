@@ -470,7 +470,8 @@ void PolyResampler::process(const SplitBuf& in, size_t n, SplitBuf& out) {
 
 // ============================================================================ matched filter and timing loop
 // Interpolator for matched filtered symbols at two samples per symbol: the least mean square error for a raised cosine spectrum, whose
-// autocorrelation is the raised cosine pulse. With 8 taps the error is 54 dB below the signal or less at every roll-off up to 0.35.
+// autocorrelation is the raised cosine pulse, plus a little white noise. The noise term lowers the gain outside the signal's band: without it 3 to 4 %
+// more of the packets were lost just above the threshold of QPSK 3/4. The error at the worst instant is about 35 dB below the signal.
 static std::vector<float> matchedInterpolator(double alpha, int phases) {
     constexpr int n = 8;
     auto rc = [alpha](double t) {
@@ -480,7 +481,7 @@ static std::vector<float> matchedInterpolator(double alpha, int phases) {
     double l[n][n] = {};                 // Cholesky factor
     for (int i = 0; i < n; i++)
         for (int j = 0; j <= i; j++) {
-            double v = rc(0.5 * (i - j)) + (i == j ? 1e-6 : 0.0);
+            double v = rc(0.5 * (i - j)) + (i == j ? 6e-3 : 0.0);
             for (int k = 0; k < j; k++) v -= l[i][k] * l[j][k];
             l[i][j] = i == j ? std::sqrt(v) : v / l[j][j];
         }
