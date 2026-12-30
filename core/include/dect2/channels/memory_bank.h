@@ -36,7 +36,7 @@ struct Memory {
     bool amp = false;
     double gainDb = 0;             // a radio with one gain control
     std::map<std::string, std::string> options;   // mode options as key=value (memory_options registry in the app)
-    std::string group, tags;       // group: one heading in the panel; tags: free words separated by commas
+    std::string group, tags;       // group: a heading in the panel, or a path of them ("City/Fire", group_path.h); tags: free words separated by commas
     std::string notes;
     uint32_t colour = 0;           // 0xRRGGBB, 0: none
     int64_t lastUsed = 0;          // unix time of the last recall (0: never)
@@ -53,7 +53,7 @@ struct MemoryQuery {
     uint64_t loHz = 0, hiHz = 0;   // hiHz 0: no upper limit
     std::string tag;               // one tag (whole word, case-insensitive)
     std::string mode;              // mode id
-    std::string group;
+    std::string group;             // with every group below it ("A" also finds "A/B": group_path.h)
     bool favouritesOnly = false;
 };
 

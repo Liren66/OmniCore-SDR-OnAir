@@ -7,6 +7,7 @@
 // WHAT it is given and what is written back after a hit or a lockout.
 #pragma once
 #include "scan_list.h"
+#include "../../core/include/dect2/channels/group_path.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -41,7 +42,7 @@ inline bool inScope(const Row& r, const Params& p) {
     if (p.skipLocked && r.lockout) return false;
     switch (p.scope) {
     case Scope::All: return true;
-    case Scope::Group: return r.group == p.group;
+    case Scope::Group: return dect2::grouppath::isUnder(r.group, p.group);   // with the groups below it
     case Scope::Range: return r.mhz >= p.loMhz - 1e-9 && r.mhz <= p.hiMhz + 1e-9;
     case Scope::Starred: return r.star;
     case Scope::Fast: return false;

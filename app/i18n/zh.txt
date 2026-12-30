@@ -17047,3 +17047,10 @@ Key number (1 to 255)	密钥编号（1 至 255）
 Encrypted (basic privacy): enter the key number of this system in Voice keys	已加密（基本加密）：请在语音密钥中输入此系统的密钥编号
 Encrypted (basic privacy): several of your keys fit, set the talkgroup of each	已加密（基本加密）：您有多个密钥适用，请为每个密钥设置通话组
 About this key	关于此密钥
+Parent/Child	上级/下级
+Sub-groups	子分组
+A "/" puts a group inside another: Public Safety/City/Fire. With a blank beside it (Fire / EMS) the "/" is part of the name.	“/”把一个分组放进另一个分组：Public Safety/City/Fire。旁边有空格时（Fire / EMS），“/”是名称的一部分。
+Click to fold or open this group, Shift and a click for every group. The right click scans, renames or deletes it. Drag a memory or a group onto it to move it there.	单击可折叠或展开此分组，按住 Shift 单击则作用于所有分组。右键单击可扫描、重命名或删除它。将存储或分组拖到其上即可移入。
+Scan group (%d)	扫描分组 (%d)
+Rename group...	重命名分组...
+Delete group (%d memories)	删除分组（%d 个存储）

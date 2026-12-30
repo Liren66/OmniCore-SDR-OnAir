@@ -3,6 +3,7 @@
 
 // MemoryBank: add / update / remove / reorder / search / sort, duplicate detection and the recall order. The files are in memory_io.cpp.
 #include "dect2/channels/memory_bank.h"
+#include "dect2/channels/group_path.h"
 #include "dect2/common/str.h"
 #include <algorithm>
 #include <cctype>
@@ -140,7 +141,7 @@ std::vector<size_t> MemoryBank::view(const MemoryQuery& q, MemorySort sort, bool
         if (q.hiHz && m.freqHz > q.hiHz) continue;
         if (!q.tag.empty() && !hasWord(m.tags, q.tag)) continue;
         if (!mode.empty() && str::lower(m.mode) != mode) continue;
-        if (!group.empty() && str::lower(m.group) != group) continue;
+        if (!group.empty() && !grouppath::isUnder(str::lower(m.group), group)) continue;
         if (!text.empty()) {
             bool hit = str::lower(m.name).find(text) != std::string::npos || str::lower(m.notes).find(text) != std::string::npos ||
                        str::lower(m.tags).find(text) != std::string::npos || str::lower(m.group).find(text) != std::string::npos ||
