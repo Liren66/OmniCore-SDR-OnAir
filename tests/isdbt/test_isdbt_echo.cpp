@@ -32,7 +32,14 @@ int main() {
             if (fed < from) return;
             for (size_t i = 0; i < n; i++) (!(q[i * 188 + 1] & 0x80) && checkCountingPacket(q + i * 188) ? good : bad)++;
         });
-        while (fed < y.size()) { const size_t n = std::min<size_t>(40000, y.size() - fed); rx.feed(&y[fed], n); fed += n; }
+        // The samples come much faster than on the air, and the decoder thread may be up to 256 symbols behind on a busy machine: flush() waits for
+        // it, so that the count begins and ends at the same symbol everywhere
+        while (fed < y.size()) {
+            const size_t n = std::min<size_t>(40000, y.size() - fed);
+            if (fed < from && fed + n >= from) rx.flush();
+            rx.feed(&y[fed], n); fed += n;
+        }
+        rx.flush();
         const bool ok = bad == 0 && good >= packetsPerFrame(p.mode, p.layer[0]) / 2;
         std::printf("%s  %s: %ld good, %ld bad packets\n", ok ? "ok  " : "FAIL", c.name, good, bad); fails += !ok;
     }
