@@ -2729,12 +2729,6 @@ Found %.0f Hz (match %.0f %%)	找到 %.0f Hz（匹配度 %.0f %%）
 Nothing speech-like found. Try again while someone is talking.	没有找到类似语音的结果。请在有人说话时重试。
 Not encryption: it only mirrors the sound. Encrypted traffic is never touched.	这不是加密：声音只是被镜像翻转。加密的通信绝不会被处理。
 No sound reached the descrambler: tune a voice signal first.	没有声音到达解扰器：请先调谐到语音信号。
-Antenna socket	天线插座
-The antenna socket on the back of the radio that is received.	接收所用的电台背面天线插座。
-Receive filter	接收滤波器
-Auto switches in the radio's own band filter for the frequency, and none when the view covers two bands. Off always receives without one.	自动：按频率接入电台自带的波段滤波器，视图跨越两个波段时不接入。关闭：始终不使用滤波器接收。
-Auto (by frequency)	自动（按频率）
-Off (everything passes)	关闭（全部通过）
 Baseband filter	基带滤波器
 Custom filter	自定义滤波器
  ended	 已结束
