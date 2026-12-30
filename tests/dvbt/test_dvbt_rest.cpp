@@ -123,6 +123,21 @@ int main() {
         }
     }
 
+    // ---- impulses of 50 us in a weak signal: the timing window followed a peak to and fro at the same symbol, a hundred thousand times over
+    // (0.4 s of signal took 17 s and 118 s of processor time in these two)
+    {
+        const std::vector<cf32> sig = makeSignal(dvbt::k2K, dvbt::kGi8, 0.4);
+        for (unsigned seed : {108u, 287u}) {
+            std::vector<cf32> x = sig;
+            std::mt19937 r(seed); dect2::normal_distribution<float> n(0, 1);
+            for (size_t i = 2000 + r() % 90000; i + 457 < x.size(); i += 30000 + r() % 90000) for (size_t k = 0; k < 457; k++) { const float a = n(r), b = n(r); x[i + k] += cf32(a, b) * 70.710678f; }
+            for (cf32& v : x) { const float a = n(r), b = n(r); v += cf32(a, b) * 0.11f; }
+            Feeder f; const double t = processCpuSecs(); f.feed(&x, 0, 16384); f.rx.flush(); const double c = processCpuSecs() - t;
+            printf("impulses in a weak signal, %u: %.2f s of processor time, %zu good\n", seed, c, f.good);
+            CHECK(c < 5, "%.1f s of processor time for 0.4 s of signal", c);
+        }
+    }
+
     // ---- a signal after a rest: as many packets as without the noise before it, and the first one as early
     for (int m = 0; m < 2; m++) {
         const std::vector<cf32> sig = makeSignal(m ? dvbt::k8K : dvbt::k2K, m ? dvbt::kGi4 : dvbt::kGi32, m ? 0.6 : 0.3);

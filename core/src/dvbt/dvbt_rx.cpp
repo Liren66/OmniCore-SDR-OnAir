@@ -102,6 +102,7 @@ struct DvbtReceiver::Impl {
     bool mirror = false;          // the input is conjugated on the way in (set when the mirrored pilot pattern wins)
     int intSymbols = 0;
     uint64_t absSym = 0;          // symbols processed since lock
+    uint64_t followedSym = UINT64_MAX;   // the symbol at which the window last followed the timing peak (resync())
     int back = 0;
     std::unique_ptr<Fft> fft;
     std::vector<cf32> fbuf;
@@ -296,7 +297,7 @@ struct DvbtReceiver::Impl {
 
     void reset() {
         state = 0; mode = gi = -1; N = G = K = 0; symStart = 0; epsFrac = 0; intShift = 0; intLocked = false; rhoAvg = 0; lowRun = 0; streaming = false; phaseCheck = false; postResync = 0;
-        intScore.clear(); intSymbols = 0; absSym = 0; fft.reset(); agreeCount = 0; agreeMode = agreeGi = -1; acqLastEnd = 0; searchSamples = 0;
+        intScore.clear(); intSymbols = 0; absSym = 0; followedSym = UINT64_MAX; fft.reset(); agreeCount = 0; agreeMode = agreeGi = -1; acqLastEnd = 0; searchSamples = 0;
         tpsBitsSeen.clear(); tpsBase = 0; prevTps.clear(); prevCp.clear(); prevValid = false; prevWin = INT64_MIN; tpsOk = false; tpsFailures = 0; secSinceTps = 0;
         for (int i = 0; i < 4; i++) { hypVotes[i] = 0; hypScore[i] = 0; }
         grid.clear(); gridAge.clear(); cpRef.clear(); cpRefValid = false; gridFilled = 0;
@@ -404,7 +405,7 @@ struct DvbtReceiver::Impl {
         // a radio 50 ppm off at 860 MHz is 43 kHz away: 38 carriers in 8K at 8 MHz, 62 at 5 MHz. Search +-55 kHz.
         intRange = std::max(20, (int)std::ceil(55e3 / (fn / N)));
         intScore.assign((size_t)(2 * intRange + 1), 0.0); intScoreM.assign(intScore.size(), 0.0); intSymbols = 0; intLocked = false; intShift = 0;
-        tpsBitsSeen.clear(); tpsBase = 0; prevValid = false; prevWin = INT64_MIN; tpsOk = false; absSym = 0;
+        tpsBitsSeen.clear(); tpsBase = 0; prevValid = false; prevWin = INT64_MIN; tpsOk = false; absSym = 0; followedSym = UINT64_MAX;
         grid.assign((size_t)(K + 2) / 3 + 1, cf32(0, 0)); gridAge.assign(grid.size(), 255);
         cpRef.assign(continualPilots(mode).size(), cf32(1, 0)); cpRefValid = false; gridFilled = 0; cpHist = 0; ceStats = 0; ceAlpha = 1; ceDelayKnown = false; protoReset();
         for (int i = 0; i < 4; i++) { hypVotes[i] = 0; hypScore[i] = 0; }
@@ -589,6 +590,10 @@ struct DvbtReceiver::Impl {
                 // the TPS differential follow its known phase ramp) and carry on, without the hold and the checks that follow a sample loss.
                 // (a gap of whole symbols plus a few samples looks the same: the scattered pilots of the next good symbol tell, and only then
                 // does the full recovery run)
+                // Once per symbol: two peaks of the same strength a few samples apart (a burst in the guard interval) would send the window to
+                // and fro at the same symbol for ever.
+                if (followedSym == absSym) return true;
+                followedSym = absSym;
                 symStart += off; placedShift = off; edgeRun = 0; phaseCheck = true; phaseCheckLight = true;
                 if (getenv("DECT2_DEBUG")) fprintf(stderr, "  [dbg] timing peak moved by %d samples at sym %llu: window follows\n", off, (unsigned long long)absSym);
                 return true;
