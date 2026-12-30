@@ -7767,3 +7767,29 @@ Record TV	TV kaydet
 Separate files	Ayrı dosyalar
 One file with both	İkisi tek dosyada
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Aldığınız görüntüyü ve sesi kaydeder. Görüntü .mkv dosyasında MPEG-2'dir; ses, Ses kaydet yanında seçildiği gibi WAV veya FLAC'tır.
+Driver transmit settings	Sürücünün gönderim ayarları
+Loading driver settings...	Sürücü ayarları yükleniyor...
+This driver lists no transmit settings of its own.	Bu sürücü kendi gönderim ayarlarını listelemez.
+The driver's own transmit settings show up here once this radio has been opened once.	Sürücünün kendi gönderim ayarları, bu radyo bir kez açıldıktan sonra burada görünür.
+A transmit setting of the radio's SoapySDR driver (%s).	Radyonun SoapySDR sürücüsünün bir gönderim ayarı (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (SoapySDR sürücüsü ayarı %s, cihaz genelinde)
+%s (SoapySDR driver setting %s, transmit)	%s (SoapySDR sürücüsü ayarı %s, gönderim)
+Low-noise amplifier	Düşük gürültülü yükselteç
+Variable-gain amplifier	Değişken kazançlı yükselteç
+Transimpedance amplifier	Transimpedans yükselteci
+Programmable-gain amplifier	Programlanabilir kazançlı yükselteç
+RF amplifier	RF yükselteci
+RF gain	RF kazancı
+IF gain	IF kazancı
+Baseband gain	Temel bant kazancı
+Mixer gain	Karıştırıcı kazancı
+Attenuator	Zayıflatıcı
+IF gain reduction	IF kazanç azaltması
+RF gain reduction (LNA state)	RF kazanç azaltması (LNA durumu)
+LNA gain	LNA kazancı
+Tuner gain	Tuner kazancı
+Output pad	Çıkış zayıflatıcısı
+Intermediate amplifier	Ara yükselteç
+Gain stage	Kazanç aşaması
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Radyo sürücüsünün bir gönderim kazanç öğesi (%s), dB cinsinden. Elle ayarlandığında genel kazançtan sonra yazılır ve genel kazancın bu aşamaya verdiğini geçersiz kılar; diğer aşamalar genel kazancı izlemeye devam eder. Başlatma ve yeniden ayarlamada sürücüye gönderilir.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	Radyonun SoapySDR sürücüsünün listelediği verici anten çıkışı. Başlatmada ve yeniden ayarlamada sürücüye gönderilir.

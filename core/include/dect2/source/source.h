@@ -76,6 +76,10 @@ struct RadioSetting {
     enum Type { Bool, Choice, Number, Text } type = Bool;   // Text: free text (a host, a port typed as text, a password)
     std::string key;                       // the key in TuneSettings::radio
     std::string label, help;               // what the app shows, and its tooltip
+    // OnAir's own texts when label/help is generated rather than taken verbatim from a driver: the app translates labelKey and appends
+    // labelSuffix, and translates helpFmt ("%s" filled from helpArgs). Empty: label/help is plain text.
+    std::string labelKey, labelSuffix, helpFmt;
+    std::vector<std::string> helpArgs;
     std::vector<std::string> values;       // Choice: the values the driver understands ...
     std::vector<std::string> names;        // ... and what the app shows for each
     double minV = 0, maxV = 0, step = 0;   // Number
@@ -187,6 +191,9 @@ struct DeviceInfo {
     std::string txName;                    // the name the TX window lists the radio under when one device has several receive entries (a USRP's inputs); "" = name
     std::string txGainNote;               // what the TX gain number means on this radio ("HackRF: 0-47 dB TX VGA, +14 dB with the amplifier")
     std::vector<RadioSetting> settings;    // the radio's own settings the app offers (TuneSettings::radio); empty for files and the test signal
+    // The radio's own transmit settings, gain stages and antenna output (SoapySDR drivers that list them), applied by the TX sink
+    // as TxTune::radio keys "txset.<driver key>", "txgain.<element>" and "txant"; empty for radios without them or before the radio has been opened once.
+    std::vector<RadioSetting> txSettings;
     bool isRadio() const { return kind == HackRF || kind == Soapy || kind == Native || kind == Hamlib || kind == Group; }
     bool isGeneric() const { return kind == Soapy || kind == Native || kind == Group; }   // one overall gain, a sample-rate range reported by the radio
     // A generic radio whose one gain runs from negative (attenuation) up to 0 only, or from negative through positive (attenuation, then its LNA)

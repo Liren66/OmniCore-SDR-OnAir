@@ -443,7 +443,7 @@ void stepSettings(App& a, TxUi& s, const DeviceInfo* radio, int conflict, const 
         ImGui::EndDisabled();
     }
     auto section = [](const char* name) { ImGui::Spacing(); ImGui::TextDisabled("%s", tr(name)); ImGui::Separator(); };
-    if (s.destKind == 0) { section(tr("Radio")); radioControlPanel(s, radio, running); externalPttPanel(a, s, running); }
+    if (s.destKind == 0) { section(tr("Radio")); radioControlPanel(a, s, radio, running); externalPttPanel(a, s, running); }
     section(tr("Schedule"));
     schedulePanel(s, running);
     section(tr("Other programs"));

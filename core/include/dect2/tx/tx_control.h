@@ -107,6 +107,9 @@ std::vector<std::pair<std::string, double>> txStageGains(const std::map<std::str
 // "PAD=40, IAMP=-3" into txgain.* keys of a radio map (the old txgain.* keys are removed); false when an item is not name=number
 bool txParseStageGains(const std::string& text, std::map<std::string, std::string>& radio);
 std::string txStageGainsText(const std::map<std::string, std::string>& radio);
+// The typed driver settings of a SoapySDR radio kept per radio by the app ("key=value" items separated by ';', empty values left out) and back.
+std::string txSetText(const std::map<std::string, std::string>& sets);
+std::map<std::string, std::string> txSetFromText(const std::string& text);
 
 // HackRF (OnAir's USB driver): rate as a fraction, MAX2837 filter (auto from the rate), TX VGA 0..47 dB, the +14 dB amplifier
 TxHwPlan hackrfTxPlan(const TxTune& t);

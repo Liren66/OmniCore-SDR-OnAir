@@ -8976,3 +8976,28 @@ Record TV	Įrašyti TV
 Separate files	Atskiri failai
 One file with both	Vienas failas su abiem
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Išsaugo gautą vaizdą ir garsą. Vaizdas yra MPEG-2 .mkv faile; garsas yra WAV arba FLAC, kaip pasirinkta prie Įrašyti garsą.
+Driver transmit settings	Tvarkyklės siuntimo nustatymai
+This driver lists no transmit settings of its own.	Ši tvarkyklė neturi savo siuntimo nustatymų.
+The driver's own transmit settings show up here once this radio has been opened once.	Tvarkyklės siuntimo nustatymai atsiras čia, kai šis radijas bus kartą atidarytas.
+A transmit setting of the radio's SoapySDR driver (%s).	Radijo SoapySDR tvarkyklės siuntimo nustatymas (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (SoapySDR tvarkyklės nustatymas %s, visam įrenginiui)
+%s (SoapySDR driver setting %s, transmit)	%s (SoapySDR tvarkyklės nustatymas %s, siuntimas)
+Low-noise amplifier	Mažo triukšmo stiprintuvas
+Variable-gain amplifier	Kintamo stiprinimo stiprintuvas
+Transimpedance amplifier	Transimpedanso stiprintuvas
+Programmable-gain amplifier	Programuojamo stiprinimo stiprintuvas
+RF amplifier	RF stiprintuvas
+RF gain	RF stiprinimas
+IF gain	IF stiprinimas
+Baseband gain	Bazinės juostos stiprinimas
+Mixer gain	Maišiklio stiprinimas
+Attenuator	Slopintuvas
+IF gain reduction	IF stiprinimo mažinimas
+RF gain reduction (LNA state)	RF stiprinimo mažinimas (LNA būsena)
+LNA gain	LNA stiprinimas
+Tuner gain	Derinimo stiprinimas
+Output pad	Išėjimo slopintuvas
+Intermediate amplifier	Tarpinis stiprintuvas
+Gain stage	Stiprinimo pakopa
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Vienas radijo tvarkyklės siuntimo stiprinimo elementas (%s), dB. Nustatytas rankiniu būdu įrašomas po bendrojo stiprinimo ir pakeičia, ką šiai pakopai duoda bendrasis stiprinimas; kitos pakopos toliau seka bendrąjį stiprinimą. Siunčiamas tvarkyklei paleidžiant ir perderinant.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	Radijo siuntimo antenos išvestis, kaip ją išvardija jo SoapySDR valdiklis. Siunčiama valdikliui paleidžiant ir perderinant.

@@ -177,6 +177,20 @@ static void plutoUsrpSoapyChecks() {
         CHECK(near(soapyTxPlan(t, 5e6, {}, {}).filterHz, 4.75e6, 1), "soapy automatic filter from the running rate");
         CHECK(soapyTxPlan(tune(433e6, 2e6, 500), 2e6, {}, {}).gains[0].second == 500, "soapy unknown range: the gain is passed as typed");
     }
+    // typed driver TX settings kept per radio as "key=value;key=value" text
+    {
+        const std::map<std::string, std::string> sets = {{"txset.tx_amp", "1"}, {"txset.tx_band", "high"}, {"txset.tx_note", "a=b c"}, {"txset.empty", ""}, {"txgain.TOTAL", "40"}};
+        const std::string txt = txSetText(sets);
+        CHECK(txt == "txgain.TOTAL=40;txset.tx_amp=1;txset.tx_band=high;txset.tx_note=a=b c", "tx settings text: %s", txt.c_str());
+        const std::map<std::string, std::string> want = {{"txgain.TOTAL", "40"}, {"txset.tx_amp", "1"}, {"txset.tx_band", "high"}, {"txset.tx_note", "a=b c"}};
+        CHECK(txSetFromText(txt) == want, "tx settings round trip");
+        const std::map<std::string, std::string> parsed = txSetFromText(" a =1;b=;=2;bad;c=x=y;d= spaced ");
+        const std::map<std::string, std::string> want2 = {{"a", "1"}, {"c", "x=y"}, {"d", " spaced "}};
+        CHECK(parsed == want2, "tx settings parse keeps values after the first '=' and drops empty keys and values");
+        CHECK(txSetText({}).empty() && txSetFromText("").empty(), "empty tx settings text");
+        const std::map<std::string, std::string> odd = {{"txset.pass", "a;b%c=d"}, {"k=y", "line\n2"}};
+        CHECK(txSetFromText(txSetText(odd)) == odd, "tx settings with ; %% = and a line break round trip");
+    }
 }
 
 // ---- transverter offset --------------------------------------------------------------------------------------------------------------------
