@@ -79,8 +79,7 @@ void updateTick(App& a) {
 bool updateOnExit(App& a) {
     if (!a.upd) return false;
     const Updater::Status st = a.upd->status();
-    if (st.phase != Updater::Phase::Ready || !a.updAuto) return false;
-    if (st.release.fromMirror && !st.release.officialVerified) return false;   // only the mirror vouches for it: installed only by the button, never by itself
+    if (!Updater::installsOnExit(st)) return false;
     std::string err;
     return a.upd->apply(false, &err);
 }

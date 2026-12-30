@@ -129,6 +129,11 @@ public:
         bool viaMirror = false;            // the last check was answered by the mirror
         bool mirrorUnverified = false;     // from the mirror and github.com could not confirm the checksum: needs the user's explicit yes
     };
+    // Closing the program puts a downloaded update in place, as the update window says, whether the download was automatic or by the button (#1054:
+    // with the automatic download off it said so and nothing happened). Not a package that only the mirror vouches for: that one by the button only.
+    static bool installsOnExit(const Status& s) {
+        return s.phase == Phase::Ready && !s.manualInstall && !(s.release.fromMirror && !s.release.officialVerified);
+    }
     explicit Updater(const std::string& currentVersion);
     ~Updater();
     const std::string& currentVersion() const { return current_; }
