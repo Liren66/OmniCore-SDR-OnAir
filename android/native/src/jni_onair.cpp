@@ -23,6 +23,7 @@
 #include "dect2/source/gain.h"
 #include "dect2/source/iq_file.h"
 #include "dect2/engine/mode_tuning.h"
+#include "dect2/engine/rate_choice.h"
 #include "dect2/engine/mode_registry.h"
 #include "dect2/net/netradio.h"
 #include "dect2/net/remote_api.h"
@@ -154,6 +155,7 @@ void applyModeTuning(Bridge& b, double wantRate) {
             }
             const bool rtl = b.sourceKind == kRtlTcp || (b.sourceKind == onair::kSrcUsb && b.dev.board == "rtlsdr");
             if (rtl && mt->minSampleRate <= 2.56e6 && t.sampleRate > 2.56e6) t.sampleRate = 2.4e6;
+            if (b.dev.board == "pluto-push") t.sampleRate = linkRateFor(b.dev, t, t.sampleRate, mt->minSampleRate);   // no faster than USB carries when the mode fits
             if (b.sourceKind == onair::kSrcSoundCard) t.sampleRate = 48000;   // the card's rate; the source interpolates for modes that want more
         }
         if (b.sub) applySubModeSynth(t.synth, *b.sub);
@@ -179,6 +181,8 @@ std::vector<RadioSetting> hackrfStageSettings() {
 // A SpyServer advertises discrete IQ rates at HELLO. Before that its desktop defaults
 // describe an Airspy R2, so leave the phone's controls empty until a probe or start.
 std::string tunerCaps(const DeviceInfo& d, const SpyServerStatus& spy) {
+    // a PlutoSDR runs at any rate, but only these arrive whole over its USB 2 cable: the list offers no faster one
+    if (d.board == "pluto-push") return ",\"sampleRates\":[500000,1000000,2000000,2400000,3000000,4000000,5000000,6000000]";
     // a radio with fixed rates only (HydraSDR 2.5, 5 and 10, Airspy): its own list instead of the usual one, which lacks 2.5 and 5 (#1098)
     bool fixed = d.board != "spyserver" && !d.rateRanges.empty();
     for (const auto& r : d.rateRanges) fixed = fixed && r.first == r.second && r.first > 0;

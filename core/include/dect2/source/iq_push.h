@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // IQ samples that the platform receives and pushes in (Android: the PlutoSDR USB-IIO driver in the app), for the
-// "pluto-push" source. One input for the whole process; thread-safe. Frames are interleaved 8-bit I/Q bytes in
-// unsigned offset-binary order, zero at 128, the same format as the other 8-bit USB radios. The byte container is
-// int8_t only because that is the existing push interface. Nothing here opens a USB device.
+// "pluto-push" source. One input for the whole process; every function may be called from any thread, also a reset or a
+// new rate while the platform is pushing. Frames are interleaved signed 16-bit I/Q, full scale 32768: a converter with
+// fewer bits (the Pluto's 12) is shifted up. Nothing here opens a USB device.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -18,12 +18,13 @@ struct IqPushControl {
     bool hardwareAgc = false;
 };
 
-// The rate the platform receives at (Hz) and a fresh, empty buffer of about `seconds` of IQ. Call before the source starts.
+// The rate the platform receives at (Hz) and a fresh, empty buffer of about `seconds` of IQ, at most iqPushMaxFrames. Call before the
+// source starts.
+constexpr size_t iqPushMaxFrames = 4u << 20;   // 16 MB: half a second at 8 Msps, more than a phone's USB port delivers
 void iqPushConfigure(int sampleRate, double seconds = 0.5);
 int iqPushRate();                       // 0 until configured
-// Appends interleaved 8-bit I/Q bytes in unsigned offset-binary order (zero at 128); when the buffer is full the oldest frames are dropped
-// (counted in iqPushDropped). Returns the frames kept.
-size_t iqPushWrite(const int8_t* interleaved, size_t frames);
+// Appends frames; when the buffer is full the oldest ones are dropped (counted in iqPushDropped). Returns the frames kept.
+size_t iqPushWrite(const int16_t* interleaved, size_t frames);
 // Up to maxFrames frames that have arrived, oldest first, as interleaved floats in -1..1; 0 when none.
 size_t iqPushRead(float* interleaved, size_t maxFrames);
 size_t iqPushAvailable();

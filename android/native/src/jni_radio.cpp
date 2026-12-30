@@ -12,6 +12,7 @@
 #include <dlfcn.h>
 #include <algorithm>
 #include <string>
+#include <mutex>
 #include <vector>
 
 #include "dect2/source/audio_push.h"
@@ -70,6 +71,20 @@ std::string radioJson(const DeviceInfo& d, const std::string& usbName, const std
     return base.substr(0, base.size() - 1) + extra + "}";
 }
 
+// What a PlutoSDR said about itself when it was opened (nativePlutoReport). Until then: an AD9363 as delivered, 325 MHz to 3.8 GHz. Only an
+// AD9364-type or unlocked board tunes 70 MHz to 6 GHz, and it says so.
+struct PlutoReport {
+    std::string name;   // the registry name it belongs to
+    double minFreqHz = 325e6, maxFreqHz = 3.8e9, maxRateHz = 61.44e6, gainMinDb = 0, gainMaxDb = 73;
+};
+constexpr double kPlutoSteadyHz = 6e6;   // PlutoSdr.CLEAN_RATE: the fastest its USB 2 link carries whole (16-bit I and Q)
+std::mutex gPlutoMu;
+PlutoReport gPluto;
+PlutoReport plutoReport(const std::string& name) {
+    std::lock_guard<std::mutex> lk(gPlutoMu);
+    return gPluto.name == name ? gPluto : PlutoReport{};
+}
+
 // The drivers' entries of the radios in the registry, each paired with the registry name it came from
 struct UsbEntry { DeviceInfo dev; UsbFdRadio fd; };
 std::vector<UsbEntry> usbEntries(std::string& err) {
@@ -88,13 +103,14 @@ std::vector<UsbEntry> usbEntries(std::string& err) {
             d.serial = r.serial;
             d.board = "pluto-push";
             d.nativeArgs = r.name;
-            d.minFreqHz = 70e6;
-            d.maxFreqHz = 6e9;
+            const PlutoReport p = plutoReport(r.name);
+            d.minFreqHz = p.minFreqHz;
+            d.maxFreqHz = p.maxFreqHz;
             d.minRateHz = 200e3;
-            d.maxRateHz = 61.44e6;
-            d.steadyRateHz = 6e6;
-            d.gainMinDb = 0;
-            d.gainMaxDb = 73;
+            d.maxRateHz = p.maxRateHz;
+            d.steadyRateHz = kPlutoSteadyHz;
+            d.gainMinDb = p.gainMinDb;
+            d.gainMaxDb = p.gainMaxDb;
             d.canReceive = true;
             out.push_back({d, r});
             continue;
@@ -234,14 +250,15 @@ RFN(jint, nativeAudioPush)(JNIEnv* e, jobject, jfloatArray samples, jint frames)
     return (jint)audioPushWrite(tmp.data(), (size_t)nf);
 }
 
-// interleaved signed 8-bit I/Q (zero at 128) from the app's PlutoSDR USB-IIO driver. Called on its receive thread.
-RFN(jint, nativePlutoPush)(JNIEnv* e, jobject, jbyteArray samples, jint length) {
+// interleaved signed 16-bit I/Q (full scale 32768) from the app's PlutoSDR USB-IIO driver; length counts values. Called on its receive thread.
+RFN(jint, nativePlutoPush)(JNIEnv* e, jobject, jshortArray samples, jint length) {
     if (!samples) return 0;
     const jsize len = std::min<jint>(length, e->GetArrayLength(samples));
     const jint frames = len / 2;
     if (frames <= 0) return 0;
-    std::vector<int8_t> tmp((size_t)frames * 2);
-    e->GetByteArrayRegion(samples, 0, frames * 2, reinterpret_cast<jbyte*>(tmp.data()));
+    static thread_local std::vector<int16_t> tmp;   // about 50 blocks a second
+    tmp.resize((size_t)frames * 2);
+    e->GetShortArrayRegion(samples, 0, frames * 2, tmp.data());
     return (jint)iqPushWrite(tmp.data(), (size_t)frames);
 }
 
@@ -253,6 +270,15 @@ RFN(void, nativePlutoConfigure)(JNIEnv*, jobject, jint rate, jdouble centerHz, j
     if (rate > 0) iqPushConfigure(rate);
     iqPushSetControl(centerHz, rate, gainDb);
     iqPushSetHardwareAgc(agc == JNI_TRUE);
+}
+
+// The ranges the opened board reported, for the radio list and the gain slider
+RFN(void, nativePlutoReport)(JNIEnv* e, jobject, jstring name, jdouble minHz, jdouble maxHz, jdouble maxRate, jdouble gainMin, jdouble gainMax) {
+    PlutoReport p;
+    p.name = jstr(e, name);
+    p.minFreqHz = minHz; p.maxFreqHz = maxHz; p.maxRateHz = maxRate; p.gainMinDb = gainMin; p.gainMaxDb = gainMax;
+    std::lock_guard<std::mutex> lk(gPlutoMu);
+    gPluto = p;
 }
 
 RFN(jstring, nativePlutoControl)(JNIEnv* e, jobject) {

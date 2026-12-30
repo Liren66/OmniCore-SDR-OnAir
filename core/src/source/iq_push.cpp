@@ -21,7 +21,7 @@ namespace {
 
 struct PushState {
     mutable std::mutex mu;
-    std::vector<int8_t> samples;
+    std::vector<int16_t> samples;   // two per frame
     size_t head = 0;
     size_t count = 0;
     int rate = 0;
@@ -47,7 +47,8 @@ void iqPushConfigure(int sampleRate, double seconds) {
     if (sampleRate <= 0) return;
     PushState& s = state();
     std::lock_guard<std::mutex> lk(s.mu);
-    const size_t frames = std::max<size_t>(32768, (size_t)std::llround(sampleRate * std::max(0.1, seconds)));
+    const double wanted = std::min((double)iqPushMaxFrames, sampleRate * std::max(0.1, seconds));
+    const size_t frames = std::max<size_t>(32768, (size_t)std::llround(wanted));
     s.samples.assign(frames * 2, 0);
     s.head = 0;
     s.count = 0;
@@ -61,7 +62,7 @@ int iqPushRate() {
     return s.rate;
 }
 
-size_t iqPushWrite(const int8_t* interleaved, size_t frames) {
+size_t iqPushWrite(const int16_t* interleaved, size_t frames) {
     if (!interleaved || frames == 0) return 0;
     PushState& s = state();
     std::lock_guard<std::mutex> lk(s.mu);
@@ -88,14 +89,14 @@ size_t iqPushRead(float* interleaved, size_t maxFrames) {
     std::lock_guard<std::mutex> lk(s.mu);
     const size_t n = std::min(maxFrames, s.count);
     if (n == 0) return 0;
-    const size_t bytes = n * 2;
-    const size_t first = std::min(bytes, s.samples.size() - s.head);
+    const size_t values = n * 2;
+    const size_t first = std::min(values, s.samples.size() - s.head);
     auto convert = [&](size_t src, size_t count, size_t dst) {
-        for (size_t i = 0; i < count; i++) interleaved[dst + i] = ((float)(uint8_t)s.samples[src + i] - 128.0f) / 128.0f;
+        for (size_t i = 0; i < count; i++) interleaved[dst + i] = (float)s.samples[src + i] / 32768.0f;
     };
     convert(s.head, first, 0);
-    if (first < bytes) convert(0, bytes - first, first);
-    s.head = (s.head + bytes) % s.samples.size();
+    if (first < values) convert(0, values - first, first);
+    s.head = (s.head + values) % s.samples.size();
     s.count -= n;
     return n;
 }
@@ -150,13 +151,11 @@ public:
 
     bool start(const TuneSettings& s, IqRing& ring, std::string& err) override {
         stop();
-        int rate = (int)std::lround(s.sampleRate > 0 ? s.sampleRate : 2.4e6);
+        (void)err;
+        const int rate = std::max(kMinRate, (int)std::lround(s.sampleRate > 0 ? s.sampleRate : 2.4e6));   // as the driver does, so sampleRate() is what arrives
         if (rate != iqPushRate()) iqPushConfigure(rate);
-        if (rate <= 0) {
-            err = "The PlutoSDR input rate is not configured";
-            return false;
-        }
         iqPushReset();
+        lastDropped_ = 0;
         iqPushSetControl(s.centerHz, rate, s.gainDb);
         rate_ = rate;
         ring_ = &ring;
@@ -201,6 +200,7 @@ private:
         }
     }
 
+    static constexpr int kMinRate = 200000;   // PlutoSdr.MIN_RATE: the slowest the driver decimates to
     DeviceInfo dev_;
     IqRing* ring_ = nullptr;
     double rate_ = 0;
