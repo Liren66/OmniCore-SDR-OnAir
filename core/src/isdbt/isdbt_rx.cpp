@@ -51,7 +51,7 @@ struct IsdbtReceiver::Impl {
     std::vector<cf32> raw;
     int64_t rawBase = 0, arrived = 0, pos = 0;  // input samples: of raw[0]; taken in whole blocks so far; the next one for the receiver
     bool resting = true, unseen = true;         // unseen: nothing published since the reset
-    int64_t lookAt = 0, awakeTo = 0;            // the next look; the end of the look that answered
+    int64_t lookAt = 0, wokenAt = 0, awakeTo = 0;   // the next look; the start and the end of the look that answered
     int misses = 0;
     std::vector<float> lagRe, lagIm, lagEn, foldRe, foldIm, foldEn, sumRe, sumIm, sumEn;
     std::atomic<int> tsbShown{0};
@@ -147,7 +147,7 @@ struct IsdbtReceiver::Impl {
         wantTsb = 0; tried3 = false;
         buf.clear(); base = 0; resampler.reset();
         raw.clear(); rawBase = arrived = pos = 0; unseen = true; setup++;
-        mixCand = {{0.0, false}, {0.0, true}}; candIdx = 0; mirror = false; setMix(0); estDone = false; estBuf.clear(); estPow.clear(); estBlocks = 0; estTries = 0; searchedSince = 0;
+        mixCand = {{0.0, false}, {0.0, true}}; candIdx = 0; mirror = false; setMix(0); estimateAgain(); searchedSince = 0;
         searchAgain();
         std::lock_guard<std::mutex> lk(mu);
         tel = RxTelemetry();   // nothing to report until new samples come: the last report is the old channel's (the numbers go on)
@@ -181,7 +181,7 @@ struct IsdbtReceiver::Impl {
     }
     void setTsb(int t) {
         tsb = t; tsbShown = t; setWidth(bw);
-        state = 0; agreeCount = 0; detect = 0; tmccOk = false; symStart = 0; searchedSince = 0; estDone = false; estPow.clear(); estBlocks = 0; estTries = 0;
+        state = 0; agreeCount = 0; detect = 0; tmccOk = false; symStart = 0; searchedSince = 0; estimateAgain();
         if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] ISDB-TSB: %d segment(s)\n", t);
     }
     // the IFFT rate follows the channel width; everything already resampled for the old one is dropped
@@ -196,8 +196,10 @@ struct IsdbtReceiver::Impl {
     }
 
     // The ISDB-T signal is a flat block of 13 segments (5.57 MHz): the box of that width with the most power in the averaged spectrum, if
-    // its edges stand clearly above what lies outside.
-    void estimateCentre(const cf32* x, size_t n) {
+    // its edges stand clearly above what lies outside. It is looked for where a look answered (automatic
+    // width: at every look), noise has no place. true: the receiver starts again with another place or width.
+    void estimateAgain() { estDone = false; estBuf.clear(); estPow.clear(); estBlocks = 0; estTries = 0; }
+    bool estimateCentre(const cf32* x, size_t n) {
         constexpr int F = 1024, kBlocks = 48;
         estBuf.insert(estBuf.end(), x, x + std::min(n, (size_t)F * kBlocks));
         if (estPow.empty()) estPow.assign(F, 0.0);
@@ -213,8 +215,9 @@ struct IsdbtReceiver::Impl {
             used += F; estBlocks++;
         }
         estBuf.erase(estBuf.begin(), estBuf.begin() + (long)used);
-        if (estBlocks < kBlocks) return;
+        if (estBlocks < kBlocks) return false;
         estDone = true; estBuf.clear(); estBuf.shrink_to_fit();
+        bool changed = false;
         std::vector<double> cum(F + 1, 0.0);
         for (int i = 0; i < F; i++) cum[(size_t)i + 1] = cum[(size_t)i] + estPow[(size_t)i];
         if (bwSet == 0) {
@@ -237,14 +240,14 @@ struct IsdbtReceiver::Impl {
             }
             if (m6 > 0 && pick != bw && !tmccOk) {
                 if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] spectrum: %d MHz wide\n", pick);
-                setWidth(pick); state = 0; agreeCount = 0; detect = 0; symStart = 0; searchedSince = 0;
+                setWidth(pick); state = 0; agreeCount = 0; detect = 0; symStart = 0; searchedSince = 0; changed = true;
             }
         }
         const int W = (int)std::lround(occupied(bw) / inRate * F);
-        if (W < 16 || W > F - 2) return;
+        if (W < 16 || W > F - 2) return changed;
         int best = -1; double bs = -1;
         for (int a = 0; a + W <= F; a++) { const double v = cum[(size_t)(a + W)] - cum[(size_t)a]; if (v > bs) { bs = v; best = a; } }
-        if (best < 0 || bs <= 0) return;
+        if (best < 0 || bs <= 0) return changed;
         const double inside = bs / W;
         const int e = std::max(2, W / 25);
         auto edgeOk = [&](int a0, int a1) {          // the band beside an edge: much weaker, or outside the input band
@@ -253,16 +256,19 @@ struct IsdbtReceiver::Impl {
             return (cum[(size_t)a1] - cum[(size_t)a0]) / (a1 - a0) < 0.25 * inside;
         };
         if (!edgeOk(best - e - 2, best - 2) || !edgeOk(best + W + 2, best + W + e + 2)) {
-            // no clear channel yet (silence or noise at the start of a recording): look again at later samples, a few times
+            // no clear channel yet (the signal has only just begun): look again at later samples, a few times
             if (++estTries < 16) { estDone = false; estPow.assign(F, 0.0); estBlocks = 0; }
-            return;
+            return changed;
         }
         const double hz = ((double)best + W / 2.0 - F / 2.0) * inRate / F;
         if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] spectrum: channel centre %.1f kHz\n", hz / 1e3);
-        if (std::fabs(hz) < 40e3) return;            // within the receiver's own frequency search
-        // with I and Q swapped the channel lies on the other side
-        mixCand = {{hz, false}, {0.0, false}, {-hz, true}, {0.0, true}};
-        if (!tmccOk) takeCandidate(0); else candIdx = mirror ? 3 : 1;   // still searching: the spectrum's guess first
+        // within the receiver's own frequency search of the place in use (with I and Q swapped the channel lies on the other side)
+        if (std::fabs((mirror ? -hz : hz) - mixHz) < 40e3) return changed;
+        if (std::fabs(hz) < 40e3) mixCand = {{0.0, false}, {0.0, true}};
+        else mixCand = {{hz, false}, {0.0, false}, {-hz, true}, {0.0, true}};
+        if (tmccOk) { candIdx = mirror ? mixCand.size() - 1 : mixCand.size() / 2 - 1; return changed; }
+        takeCandidate(0);   // still searching: the spectrum's guess first
+        return true;
     }
 
     // input conditioning: the guess of the channel's place, then the resampler
@@ -300,26 +306,31 @@ struct IsdbtReceiver::Impl {
         }
     }
     // all: also the last block, which is not complete
+    // A packet callback may reset or configure the receiver: then everything here is new and empty, and what called it goes no further.
     bool pump(bool all) {
+        const uint64_t mine = setup;
         const int64_t was = arrived, end = rawBase + (int64_t)raw.size();
         while (end - arrived >= (all ? 1 : (int64_t)kBlock)) {
             const size_t n = (size_t)std::min<int64_t>(end - arrived, (int64_t)kBlock);
-            if (!estDone) estimateCentre(raw.data() + (arrived - rawBase), n);
             arrived += (int64_t)n;
             // no lock for a long time with this guess of the channel's place (no cyclic prefix found, or the TMCC search keeps failing): the next one
             if (!tmccOk) { searchedSince += (int64_t)n; if (searchedSince > (int64_t)(3.0 * inRate)) nextCandidate(); }
             work();
+            if (setup != mine) return false;
         }
-        const int64_t keep = resting || state != 0 ? pos : pos - (int64_t)lookWindow();   // awake without a signal: enough for a look back
+        int64_t keep = resting || state != 0 ? pos : pos - (int64_t)lookWindow();   // awake without a signal: enough for a look back
+        if (!resting && !estDone) keep = std::min(keep, wokenAt);                   // the channel's place may still change: all of it again
+        keep = std::max(keep, rawBase);
         if (keep - rawBase > (int64_t)raw.size() / 2) { raw.erase(raw.begin(), raw.begin() + (ptrdiff_t)(keep - rawBase)); rawBase = keep; }
         return arrived != was;
     }
     // the receiver catches up with the input
     void work() {
-        for (;;) {
+        for (const uint64_t mine = setup; setup == mine;) {
             if (resting) { if (!rest()) return; continue; }
             if (pos >= arrived) return;
             const size_t n = (size_t)std::min<int64_t>(arrived - pos, (int64_t)kBlock);
+            if (!estDone && estimateCentre(raw.data() + (pos - rawBase), n)) { pos = wokenAt; searchAgain(); continue; }
             condition(raw.data() + (pos - rawBase), n);
             pos += (int64_t)n;
             symbolLoop();
@@ -334,12 +345,19 @@ struct IsdbtReceiver::Impl {
     bool rest() {
         if (arrived < lookAt + (int64_t)lookWindow()) return false;
         if (look(lookAt)) { wake(lookAt); return true; }
+        if (bwSet == 0) {   // with the wrong width no look answers: the spectrum may show the right one, and the same window is looked at again
+            const int64_t here = lookAt;
+            estimateAgain();
+            const bool changed = estimateCentre(raw.data() + (here - rawBase), lookWindow());
+            estimateAgain();
+            if (changed) { lookAt = here; return true; }
+        }
         pos = lookAt;   // this window stays: a signal may have begun in it
         lookAt += (int64_t)std::max(std::min(kLookSeconds * inRate, kLookMost), (double)lookWindow());
         return true;
     }
     void wake(int64_t at) {
-        resting = false; misses = 0; awakeTo = at + (int64_t)lookWindow();
+        resting = false; misses = 0; wokenAt = at; awakeTo = at + (int64_t)lookWindow();
         frontStart();
         agreeCount = 0;
     }
@@ -434,6 +452,7 @@ struct IsdbtReceiver::Impl {
                 if (misses >= kMisses && pos >= awakeTo) {   // nothing there: rest, from a look at the last samples on
                     pos = std::max(rawBase, pos - (int64_t)lookWindow());
                     searchAgain();
+                    estimateAgain();                 // the next signal may be somewhere else
                 }
                 break;
             }
@@ -451,11 +470,15 @@ struct IsdbtReceiver::Impl {
     // The end of the input: the block that is not complete, a last look at the end (a signal may have begun after the one before), and the
     // packets the decoder thread still has.
     void finish() {
+        const uint64_t mine = setup;
         pump(true);
+        if (setup != mine) return;
         const int64_t last = arrived - (int64_t)lookWindow();
         if (resting && last > pos && look(last)) { wake(last); work(); }
+        if (setup != mine) return;
         demod.drain();
         deliver();
+        if (setup != mine) return;
         publish();
     }
     void deliver() {
@@ -659,7 +682,10 @@ struct IsdbtReceiver::Impl {
         if (state == 1) { huntStore(); absSym++; }
         else {
             if (!tsb && (!ir || absSym % 4 == 0)) window.foldPrefix(&at(s), s);
-            processLocked(); absSym++;
+            const uint64_t mine = setup;
+            processLocked();
+            if (setup != mine) return false;
+            absSym++;
             if (state == 2) followPaths();
         }
         symbols++;
@@ -1006,7 +1032,9 @@ void IsdbtReceiver::feed(const cf32* x, size_t n) {
         const size_t k = std::min(n - i, kChunk);
         I.take(x + i, k);
         i += k;
-        if (I.pump(false) || I.unseen) I.publish();
+        const bool more = I.pump(false);
+        if (I.setup != was) return;
+        if (more || I.unseen) I.publish();
     }
 }
 

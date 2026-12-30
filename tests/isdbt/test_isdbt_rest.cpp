@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <thread>
 #include <vector>
@@ -153,6 +154,57 @@ int main() {
         printf("  ISDB-TSB mode %d after noise: at least %ld packets\n", mode, least);
         CHECK(least > 0, "ISDB-TSB locks after any length of noise");
         CHECK(uneven == 0, "the block size changes nothing for ISDB-TSB");
+    }
+    // a signal beside the middle of the input is found whenever it starts
+    for (double at : {0.115, 2.0}) for (double off : {-300e3, 900e3}) {
+        auto x = lead(at, sig, 10);
+        impair::shift(x, off, kRate);
+        const Result r = receive(x, 65536);
+        printf("  %.0f kHz off, start %.3f s: %ld packets\n", off / 1e3, at, r.good);
+        CHECK(r.good > 0, "a signal off the middle that starts after noise");
+    }
+    // reset() and configure() from the packet callback
+    for (int how = 0; how < 2; how++) {
+        const auto x = lead(0, sig, 20);
+        IsdbtReceiver rx;
+        rx.configure(kRate);
+        int calls = 0, starts = 0;
+        long after = 0;
+        rx.setPacketCallback([&](const uint8_t*, size_t n, double) {
+            after += (long)n;
+            if (++calls != 5 || starts == 2) return;
+            calls = 0; after = 0; starts++;
+            if (how) rx.configure(kRate, 6); else rx.reset();
+        });
+        for (int k = 0; k < 3; k++) for (size_t i = 0; i < x.size(); i += 65536) rx.feed(x.data() + i, std::min<size_t>(65536, x.size() - i));
+        rx.flush();
+        printf("  %s in the callback: %d times, %ld packets after\n", how ? "configure" : "reset", starts, after);
+        CHECK(starts == 2 && after > 0, "the receiver goes on after a start from its own callback");
+    }
+    // flush() itself hands over what the last symbols and the decoder thread still have, wherever the recording ends
+    {
+        const auto whole = lead(0, sig, 20);
+        long before = 0, all = 0, again = 0, expected = 0;
+        for (int cut = 0; cut < 8; cut++) {
+            const std::vector<cf32> x(whole.begin(), whole.begin() + (long)(2600000 + 6007 * cut));
+            IsdbtReceiver rx;
+            rx.configure(kRate);
+            long got = 0;
+            rx.setPacketCallback([&](const uint8_t*, size_t n, double) { got += (long)n; });
+            rx.feed(x.data(), x.size());
+            before += got;
+            rx.flush();
+            all += got;
+            rx.flush();
+            again += got;
+            const Result r = receive(x, 4096);
+            expected += r.good + r.bad;
+        }
+        printf("  flush: %ld packets, %ld before it\n", all, before);
+        const char* threads = std::getenv("DECT2_ISDBT_THREADS");
+        const bool alone = (threads && threads[0] == '0') || std::thread::hardware_concurrency() < 2;   // no decoder thread: nothing is left
+        CHECK((alone || all > before) && all == expected, "flush() delivers what is left");
+        CHECK(again == all, "a second flush() has nothing more");
     }
     printf(fails ? "isdbt rest: FAILED\n" : "isdbt rest: ok\n");
     return fails ? 1 : 0;
