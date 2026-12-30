@@ -5,6 +5,7 @@
 #include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/rrc.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -82,6 +83,22 @@ struct Rrc {
     }
 };
 
+constexpr size_t kCheck = 1024;
+inline bool nonFinite(float v) { return (std::bit_cast<uint32_t>(v) & 0x7F800000u) == 0x7F800000u; }
+inline bool allFinite(const cf32* x, size_t n) {
+    const float* f = reinterpret_cast<const float*>(x);
+    uint32_t most = 0;
+    for (size_t i = 0; i < 2 * n; i++) most = std::max(most, std::bit_cast<uint32_t>(f[i]) & 0x7F800000u);
+    return most != 0x7F800000u;
+}
+inline void zeroNonFinite(cf32* x, size_t n) {
+    for (size_t at = 0; at < n; at += kCheck) {
+        const size_t end = std::min(n, at + kCheck);
+        if (allFinite(x + at, end - at)) continue;
+        for (size_t i = at; i < end; i++) if (nonFinite(x[i].real()) || nonFinite(x[i].imag())) x[i] = cf32(0, 0);
+    }
+}
+
 enum Mod { Pm, Bpsk, Qpsk, Oqpsk, Fsk };
 
 inline void loopGains(double bl, double zeta, double& a, double& b) {
@@ -149,19 +166,19 @@ public:
         carrierLock = 0; snrDb = 0; meanAbs_ = 0; varAbs_ = 0;
         cons.clear(); consPos = 0;
     }
+    size_t kept() const { return keep_.size(); }
     void reacquire() { acquired = (mod == Fsk); acq_.clear(); }
     double currentCfo() const { return cfoCoarse + freq_ * decRate / (2 * kPi); }
 
     template<class S> void feed(const cf32* x, size_t n, S&& sink) {
         while (resting && n > 0) {
             const size_t k = std::min(n, need_ - keep_.size());
-            keep_.insert(keep_.end(), x, x + k);
+            keep(x, k);
             x += k; n -= k; failLeft_ = std::max<int64_t>(0, failLeft_ - (int64_t)k);
             if (keep_.size() < need_) return;
             double off = 0;
             const double peak = look(keep_.data() + (keep_.size() - lookLen_), lookLen_, off);
-            const bool ignored = failLeft_ > 0 && std::fabs(off - failOff_) < kSamePlace && peak < 1.5 * failPeak_;
-            if (peak >= kGatePeak && !ignored) wake(off, peak, sink);
+            if (peak >= kGatePeak && !ignored(off, peak)) wake(off, peak, sink);
             else {   // the end stays: a signal may have begun in it, too short to show
                 keep_.erase(keep_.begin(), keep_.end() - (std::ptrdiff_t)lookLen_);
                 need_ = lookLen_ + roundLen_;
@@ -171,7 +188,7 @@ public:
         if (!canRest || !watch) { if (canRest) { keep_.clear(); toWatch_ = 0; gone = 0; } run(x, n, sink); return; }
         while (n > 0) {
             size_t k = (size_t)std::min<int64_t>((int64_t)n, toWatch_);
-            if (toWatch_ == 0) { k = std::min(n, lookLen_ - keep_.size()); keep_.insert(keep_.end(), x, x + k); } else toWatch_ -= (int64_t)k;
+            if (toWatch_ == 0) { k = std::min(n, lookLen_ - keep_.size()); keep(x, k); } else toWatch_ -= (int64_t)k;
             run(x, k, sink);
             x += k; n -= k;
             if (keep_.size() < lookLen_) continue;
@@ -184,8 +201,25 @@ public:
         }
     }
 
+    // The recording ends: what is kept since the last look gets one too. whole: nothing but these samples was ever fed; they are
+    // demodulated in any case when they are too few for a look. Without a line nothing changes, more samples may follow.
+    template<class S> void flush(bool whole, S&& sink) {
+        if (!resting || keep_.empty() || keep_.size() == lookLen_) return;   // that one was looked at
+        const size_t n = std::min(keep_.size(), lookLen_);
+        double off = 0;
+        const double peak = look(keep_.data() + (keep_.size() - n), n, off);
+        if (n < lookLen_ && whole) wake(off, peak, sink);
+        else if (peak >= (n < lookLen_ ? kGateShort : kGatePeak) && !ignored(off, peak)) wake(off, peak, sink);
+    }
+
 private:
     static constexpr double kSamePlace = 2000;   // Hz
+    static constexpr double kGateShort = 20;     // fewer transforms to average: the peaks of noise are higher
+    bool ignored(double off, double peak) const { return failLeft_ > 0 && std::fabs(off - failOff_) < kSamePlace && peak < 1.5 * failPeak_; }
+    void keep(const cf32* x, size_t n) {
+        keep_.insert(keep_.end(), x, x + n);
+        zeroNonFinite(keep_.data() + (keep_.size() - n), n);
+    }
     template<class S> void wake(double off, double peak, S&& sink) {
         cfoCoarse = off; linePeak = peak; lineOff_ = off; startLoops();
         resting = false; acquired = true;
@@ -195,8 +229,19 @@ private:
         keep_.clear(); toWatch_ = 0;
     }
 
+    // a NaN or an infinite sample would stay in the filters and the loops for good
     template<class S> void run(const cf32* x, size_t n, S&& sink) {
         worked += n;
+        cf32 clean[kCheck];
+        for (size_t k; n > 0; x += k, n -= k) {
+            k = std::min(n, kCheck);
+            const cf32* from = x;
+            if (!allFinite(x, k)) { std::copy(x, x + k, clean); zeroNonFinite(clean, k); from = clean; }
+            loops(from, k, sink);
+        }
+    }
+
+    template<class S> void loops(const cf32* x, size_t n, S&& sink) {
         for (size_t i = 0; i < n; i++) {
             rot_ *= step_;
             if (((++renorm_) & 4095) == 0) rot_ /= std::abs(rot_);
@@ -313,11 +358,11 @@ private:
         const int maxBin = (int)(0.45 * N);
         int best = 0;
         for (int k = -maxBin; k <= maxBin; k++) if (bin(k) > bin(best)) best = k;
-        double near = 0;
-        for (int d = kGuard + 1; d <= kNear; d++) near += bin(best - d) + bin(best + d);
+        double side = 0;
+        for (int d = kGuard + 1; d <= kNear; d++) side += bin(best - d) + bin(best + d);
         const double l = bin(best - 1), c = bin(best), r = bin(best + 1), d = 2 * c - l - r;
         off = (best + (d > 0 ? 0.5 * (r - l) / d : 0)) * decRate / N / mult;
-        return c / std::max(1e-9, near / (2 * (kNear - kGuard)));
+        return c / std::max(1e-9, side / (2 * (kNear - kGuard)));
     }
 
     // Bins that stand far above their neighbours are carriers (a modulated signal is flat over so few bins)
