@@ -25,39 +25,47 @@ inline bool envOn(const char* name) { const char* v = getenv(name); return v && 
 class CarrierInterference {
 public:
     CarrierInterference() : off_(envOn("DECT2_OFDM_NO_ERASE")) {}
-    void reset(int K) { pw_.assign((size_t)K, 0.f); nz_.assign((size_t)K, 0.f); cnt_.assign((size_t)K, 0); lastErased_ = 0; }
+    void reset(int K) { st_.assign((size_t)K, {}); lastErased_ = 0; }
     bool enabled() const { return !off_; }
     void setEnabled(bool on) { off_ = !on; }
     // eq: equalised cells of one symbol; n0: their noise variance per real dimension (raised in place); idx: carrier of each cell (null: 0..n-1)
     void apply(const std::complex<float>* eq, float* n0, const int* idx, int n, int K) {
+        run(n, K, [&](int i) { return idx ? idx[i] : i; }, [&](int i, int) { return eq[i]; }, [&](int i, int) -> float& { return n0[i]; });
+    }
+    // the same with eq and n0 indexed by carrier: only the n carriers in idx are looked at
+    void applyAt(const std::complex<float>* eq, float* n0, const int* idx, int n, int K) {
+        run(n, K, [&](int i) { return idx[i]; }, [&](int, int k) { return eq[k]; }, [&](int, int k) -> float& { return n0[k]; });
+    }
+private:
+    template <class Idx, class Eq, class N0>
+    void run(int n, int K, Idx idx, Eq eq, N0 n0At) {
         if (off_) return;
-        if ((int)pw_.size() != K) reset(K);
+        if ((int)st_.size() != K) reset(K);
         int erased = 0;
         for (int i = 0; i < n; i++) {
-            const int k = idx ? idx[i] : i;
-            if (k < 0 || k >= K || n0[i] > 1e3f) continue;   // an already erased cell tells nothing about the carrier
-            const float p = std::norm(eq[i]), nz = 2.f * n0[i];
-            const float lim = 40.f * (1.f + nz);
-            const uint16_t c = cnt_[(size_t)k];
-            const float a = std::max(kAlpha, 1.f / (float)(c + 1));
-            pw_[(size_t)k] += a * (std::min(p, lim) - pw_[(size_t)k]);
-            nz_[(size_t)k] += a * (nz - nz_[(size_t)k]);
-            if (c < 65000) cnt_[(size_t)k] = (uint16_t)(c + 1);
-            if (c < kWarm) continue;
-            const float expect = 1.f + nz_[(size_t)k];
-            const float ratio = pw_[(size_t)k] / expect;
-            if (ratio < kThresh) continue;
-            if (ratio > kErase) { n0[i] = 1e6f; erased++; }
-            else { n0[i] += 0.5f * (pw_[(size_t)k] - expect); erased++; }
+            const int k = idx(i);
+            if (k < 0 || k >= K) continue;
+            float& n0 = n0At(i, k);
+            if (n0 > 1e3f) continue;   // an already erased cell tells nothing about the carrier
+            Carrier& c = st_[(size_t)k];
+            const float nz = 2.f * n0, p = std::min(std::norm(eq(i, k)), 40.f * (1.f + nz));
+            const float a = c.cnt >= kSettled ? kAlpha : 1.f / (float)(c.cnt + 1);
+            c.pw += a * (p - c.pw);
+            c.nz += a * (nz - c.nz);
+            if (c.cnt < kSettled && c.cnt++ < kWarm) continue;
+            const float expect = 1.f + c.nz;
+            if (c.pw < kThresh * expect) continue;
+            if (c.pw > kErase * expect) n0 = 1e6f;
+            else n0 += 0.5f * (c.pw - expect);
+            erased++;
         }
         lastErased_ = erased;
     }
-private:
     static constexpr float kAlpha = 1.f / 32.f, kThresh = 1.6f, kErase = 10.f;
-    static constexpr uint16_t kWarm = 24;
+    static constexpr uint16_t kWarm = 24, kSettled = 31;   // from the 32nd cell on the average has its full length
     bool off_ = false;
-    std::vector<float> pw_, nz_;
-    std::vector<uint16_t> cnt_;
+    struct Carrier { float pw = 0, nz = 0; uint32_t cnt = 0; };   // slow averages of a carrier and the cells seen so far
+    std::vector<Carrier> st_;
     int lastErased_ = 0;
 };
 
