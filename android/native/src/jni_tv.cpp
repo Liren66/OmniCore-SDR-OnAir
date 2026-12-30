@@ -183,7 +183,7 @@ std::string mhegNormalizeKey(std::string p) {
 // Caller holds gMhegMu (invoked synchronously by MhegEngine). Exact normalized lookup only.
 bool mhegFetch(const std::string& path, std::vector<uint8_t>& out) {
     auto it = gMheg.files.find(mhegNormalizeKey(path));
-    if (it == gMheg.files.end()) return false;
+    if (it == gMheg.files.end() || it->second.data.size() > MhegLimits().fileBytes) return false;   // the engine refuses a larger file: do not copy it first
     out = it->second.data;
     return true;
 }
@@ -292,11 +292,15 @@ std::string mhegRenderJson() {
     o += ",\"fh\":" + std::to_string(r.focusH);
     o += ",\"ops\":[";
     constexpr size_t kMaxFrameBytes = 32u << 20;
-    constexpr size_t kMaxTextBytes = 64u << 10;
-    size_t frameUsed = 0;
+    // The app parses this text several times a second and measures it on its interface thread.
+    constexpr size_t kMaxTextBytes = 4u << 10;           // one object
+    constexpr size_t kMaxFrameTextBytes = 256u << 10;    // all objects, as escaped for JSON
+    constexpr size_t kMaxOps = 1000;
+    size_t frameUsed = 0, textUsed = 0, opsSent = 0;
     bool first = true;
     for (const auto& op : r.ops) {
         if (op.w <= 0 || op.h <= 0) continue;   // skip 0x0 hidden data-buffer objects
+        if (++opsSent > kMaxOps) break;
         if (!first) o += ',';
         first = false;
         const int kCode = op.kind == MhegDrawOp::Rectangle ? 0 : op.kind == MhegDrawOp::Text ? 1 : 2;
@@ -314,7 +318,7 @@ std::string mhegRenderJson() {
             std::string key;
             bool missing = op.missing;
             if (!op.image.empty()) {
-                std::string candKey = std::to_string(op.object) + ":" + op.ref + ":" + std::to_string(mhegHash(op.image));
+                std::string candKey = std::to_string(op.image.size()) + ":" + std::to_string(mhegHash(op.image));   // the content only: the page chooses the name and could change it on every step
                 const size_t keyLen = jsonEscapedLen(candKey.data(), candKey.size());
                 if (op.image.size() <= kMaxFrameBytes - frameUsed &&
                     keyLen <= kMaxFrameBytes - frameUsed - op.image.size()) {
@@ -333,9 +337,9 @@ std::string mhegRenderJson() {
             if (!missing && !op.text.empty()) {
                 const size_t take = utf8PrefixLen(op.text.data(), op.text.size(), kMaxTextBytes);
                 const size_t escLen = jsonEscapedLen(op.text.data(), take);
-                if (escLen <= kMaxFrameBytes - frameUsed) {
+                if (escLen <= kMaxFrameTextBytes - textUsed) {
                     text.assign(op.text.data(), take);
-                    frameUsed += escLen;
+                    textUsed += escLen;
                 } else {
                     missing = true;
                 }

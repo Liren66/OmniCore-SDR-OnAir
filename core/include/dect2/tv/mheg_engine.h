@@ -30,6 +30,7 @@ struct MhegLimits {
     size_t fileBytes = 4u << 20;    // one carousel file
     size_t frameBytes = 32u << 20;  // total text and bitmap bytes in one rendered frame
     size_t stepBytes = 64u << 20;   // total bytes copied or rendered in one step()
+    size_t fetchBytes = 64u << 20;  // carousel bytes read from one step() to the next (every read counts as 64 KB or more), and the bytes kept of them
     int transitionsPerStep = 8;     // scene changes in one step()
 };
 
@@ -43,7 +44,8 @@ struct MhegStats { uint64_t events = 0, actions = 0, linksFired = 0, unsupported
 
 class MhegEngine {
 public:
-    // path as in the carousel ("a", "s1", "img/p.png"): false when the file is not (yet) there
+    // path as in the carousel ("a", "s1", "img/p.png"): false when the file is not (yet) there. A file above
+    // MhegLimits::fileBytes is refused: the callback should check that before it copies. A path that failed is not asked for again until invalidateFiles().
     using Fetch = std::function<bool(const std::string& path, std::vector<uint8_t>& out)>;
     explicit MhegEngine(Fetch fetch, MhegLimits lim = MhegLimits());
     ~MhegEngine();

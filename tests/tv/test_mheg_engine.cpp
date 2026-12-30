@@ -5,6 +5,7 @@
 // event loops, damaged BER). Synthetic only: no real UK application was available.
 #include "dect2/common/png.h"
 #include "dect2/tv/mheg_engine.h"
+#include "../../app/panels/mheg_pictures.h"
 #include "mheg_gen.h"
 #include <map>
 using namespace dect2;
@@ -67,6 +68,7 @@ int main() {
         MhegEngine e(fetchFrom(m));
         CHECK(e.start("a", 0) && e.running(), "divide by -1: running");
         e.step(10);
+        CHECK(e.variableText("s1", 4) == std::to_string(INT64_MIN), "lowest / -1 wraps to itself, got '%s'", e.variableText("s1", 4).c_str());
         CHECK(e.variableText("s1", 6) == "-42" && e.variableText("s1", 5) == "0", "42 / -1 gives '%s', lowest %% -1 gives '%s'", e.variableText("s1", 6).c_str(), e.variableText("s1", 5).c_str());
     }
     {   // a missing scene file: the application runs, the scene is empty, the failure is counted
@@ -674,6 +676,75 @@ int main() {
             CHECK(eOv.start("a", 0), "oversized OriginalValue app started");
             CHECK(eOv.variableText("a", 1).size() == (64u << 10), "OriginalValue OctetString capped at 64 KB (got %zu)", eOv.variableText("a", 1).size());
         }
+    }
+    {   // LockScreen takes a snapshot of every object: the objects count as actions
+        auto locks = [](int rects, int pairs) {
+            std::vector<MhegNode> items, acts;
+            for (int i = 1; i <= rects; i++) items.push_back(cons(2, 25, {ext("a", i), ints2(76, 10, 10), ints2(77, 0, 0)}));
+            for (int i = 0; i < pairs; i++) { acts.push_back(cons(2, 167, {})); acts.push_back(cons(2, 224, {})); }
+            std::map<std::string, std::vector<uint8_t>> m;
+            m["a"] = mhegEncode(cons(2, 0, {ext("a", 0), cons(2, 8, std::move(items)), cons(2, 5, std::move(acts))}));
+            MhegEngine e(fetchFrom(m));
+            return e.start("a", 0) && e.running();
+        };
+        CHECK(locks(1000, 5), "a few LockScreens of 1000 objects are fine");
+        CHECK(!locks(1000, 200), "200 LockScreens of 1000 objects stop the application");
+    }
+    {   // a file that is too large, or missing, is asked for once until the carousel changes
+        std::map<std::string, std::vector<uint8_t>> m;
+        std::map<std::string, int> asked;
+        auto setRef = [](int obj, const std::string& ref) { return cons(2, 193, {integer(obj), cons(0, 16, {octets(ref)})}); };
+        std::vector<MhegNode> acts;
+        for (int i = 0; i < 10; i++) { acts.push_back(setRef(1, "huge")); acts.push_back(setRef(2, "none")); }
+        m["huge"] = std::vector<uint8_t>(20u << 20, 'H');
+        m["a"] = mhegEncode(cons(2, 0, {ext("a", 0), cons(2, 8, {cons(2, 29, {ext("a", 1), ints2(76, 9, 9)}), cons(2, 29, {ext("a", 2), ints2(76, 9, 9)})}), cons(2, 5, acts)}));
+        auto get = fetchFrom(m);
+        MhegEngine e([&](const std::string& p, std::vector<uint8_t>& out) { asked[p]++; return get(p, out); });
+        CHECK(e.start("a", 0), "start");
+        for (int i = 1; i < 6; i++) { e.step((uint64_t)i); CHECK(e.render().ops.size() == 2, "both texts drawn"); }
+        CHECK(asked["huge"] == 1 && asked["none"] == 1, "asked once each, got %d and %d", asked["huge"], asked["none"]);
+        m["none"] = bytes("here now");
+        e.invalidateFiles(); e.step(10);
+        CHECK(asked["huge"] == 2 && asked["none"] == 2 && texts(e.render()) == "[][here now]", "asked again when the carousel changed: %d %d %s", asked["huge"], asked["none"], texts(e.render()).c_str());
+    }
+    {   // reads are limited in each step, and what was not looked for comes in the next one
+        std::map<std::string, std::vector<uint8_t>> m;
+        std::vector<MhegNode> items;
+        for (int i = 1; i <= 3000; i++) items.push_back(cons(2, 29, {ext("a", i), ints2(76, 9, 9), refc("f" + std::to_string(i))}));
+        m["a"] = mhegEncode(cons(2, 0, {ext("a", 0), cons(2, 8, std::move(items))}));
+        m["f3000"] = bytes("last");
+        int asked = 0;
+        bool last = false;
+        auto get = fetchFrom(m);
+        MhegEngine e([&](const std::string& p, std::vector<uint8_t>& out) { asked++; last = last || p == "f3000"; return get(p, out); });
+        CHECK(e.start("a", 0) && e.running(), "start");
+        CHECK(asked <= 2100 && !last, "reads of the start and its step are limited, got %d", asked);
+        for (int i = 1; i < 6; i++) { asked = 0; e.step((uint64_t)i); CHECK(asked <= 1024, "reads of one step are limited, got %d", asked); }
+        CHECK(last && e.running(), "the last file was looked for in a later step");
+    }
+    {   // pictures of a page: known by content, limited in bytes, no decoding on every frame
+        struct Tex { int* live; explicit Tex(int* l) : live(l) { ++*live; } ~Tex() { --*live; } };
+        int live = 0, decodes = 0, side = 4096;
+        auto decode = [&](const std::vector<uint8_t>& f, int& w, int& h) { decodes++; if (f[0] == 0xFF) return std::unique_ptr<Tex>(); w = h = side; return std::make_unique<Tex>(&live); };
+        auto file = [](int n) { return std::vector<uint8_t>{(uint8_t)(n & 127), (uint8_t)(n >> 7), 1}; };
+        MhegPictures<Tex> c;
+        for (int i = 0; i < 200; i++) { c.beginFrame(); auto* p = c.get(file(1), decode); CHECK(p && p->tex && p->w == 4096, "picture there"); }
+        CHECK(decodes == 1 && live == 1 && c.bytes() == (64u << 20), "same content decoded once, got %d", decodes);
+        for (int i = 0; i < 40; i++) { c.beginFrame(); c.get(file(1 + i % 2), decode); }
+        CHECK(decodes == 2 && live == 1, "two large pictures that take turns are not decoded on every frame, got %d", decodes);
+        for (int i = 0; i < 70; i++) { c.beginFrame(); c.get(file(2), decode); }
+        c.beginFrame();
+        CHECK(c.get(file(2), decode)->tex && live == 1 && decodes == 3, "the second one gets the room when the first is no longer used");
+        const std::vector<uint8_t> bad = {0xFF, 0, 1};
+        for (int i = 0; i < 10; i++) { c.beginFrame(); CHECK(!c.get(bad, decode)->tex, "not a picture"); }
+        CHECK(decodes == 4, "a damaged picture is tried once");
+        side = 1024;   // 4 MB each
+        for (int i = 0; i < 6000; i++) { c.beginFrame(); c.get(file(10 + i), decode); if (c.bytes() > (64u << 20) || live > 16 || c.entries() > 4096) { CHECK(false, "over the limit at %d: %d textures", i, live); break; } }
+        side = 4096; decodes = 0;
+        MhegPictures<Tex> d;
+        d.beginFrame();
+        for (int i = 0; i < 100; i++) d.get(file(i), decode);
+        CHECK(decodes == 1, "one frame decodes at most the limit, got %d", decodes);
     }
     return testSummary("mheg_engine");
 }

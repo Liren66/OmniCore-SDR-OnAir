@@ -198,7 +198,8 @@ struct MhegEngine::Impl {
     mutable bool haveLockedFrame = false;
     mutable MhegRender lockedFrame;
     mutable std::map<std::string, std::shared_ptr<const std::vector<uint8_t>>> files;
-    mutable std::set<std::string> missingFiles;
+    mutable std::set<std::string> missingFiles;   // paths that failed, until the carousel changes
+    mutable size_t cachedBytes = 0, fetchLeft = 0;
 
     void note(const std::string& s) { if (logv.size() < 200) logv.push_back(s); }
 
@@ -211,11 +212,17 @@ struct MhegEngine::Impl {
     std::shared_ptr<const std::vector<uint8_t>> getFileRef(const std::string& path) const {
         auto it = files.find(path);
         if (it != files.end()) return it->second;
-        if (!fetch) return nullptr;
+        if (!fetch || fetchLeft == 0 || path.size() > 1024 || missingFiles.count(path)) return nullptr;
         std::vector<uint8_t> d;
-        if (!fetch(path, d) || d.size() > lim.fileBytes) return nullptr;
+        const bool ok = fetch(path, d) && d.size() <= lim.fileBytes;
+        fetchLeft -= std::min(fetchLeft, std::max<size_t>(d.size(), 64u << 10));   // a failed read costs too: the callback searches the whole carousel
+        if (!ok) {
+            if (missingFiles.size() >= 2 * lim.objects + 1024) missingFiles.clear();   // more than the objects of both groups, so waiting objects do not push each other out
+            missingFiles.insert(path);
+            return nullptr;
+        }
         auto sp = std::make_shared<const std::vector<uint8_t>>(std::move(d));
-        if (files.size() < 256) files[path] = sp;
+        if (files.size() < 256 && cachedBytes + sp->size() <= lim.fetchBytes) { files[path] = sp; cachedBytes += sp->size(); }
         return sp;
     }
 
@@ -328,8 +335,8 @@ struct MhegEngine::Impl {
             if (q.size() >= lim.queue) { note("event queue full, event dropped"); return; }
             Event e; e.gid = g.gid; e.obj = o.num; e.type = evContentAvailable; e.contentGen = o.contentGen;
             q.push_back(std::move(e));
-        } else {
-            needContentCheck = true;
+        } else if (fetchLeft == 0) {
+            needContentCheck = true;   // not looked for yet: the next step does it. A missing file waits for invalidateFiles()
         }
     }
     void checkAllPendingContent() {
@@ -693,6 +700,10 @@ bool getInt(const MhegNode& n, Group* ctx, int64_t& out) {
         }
         case 167: {   // LockScreen: snapshot the last visible frame until matching UnlockScreen
             if (lockCount == 0) {
+                // the snapshot goes through every object: each one costs an action
+                const size_t cost = (app ? app->order.size() : 0) + (sc ? sc->order.size() : 0);
+                if (cost > (size_t)std::max(0, actionsLeft)) { note("too many actions in one step, application stopped"); run = false; break; }
+                actionsLeft -= (int)cost;
                 size_t used = 0;
                 const size_t budget = std::min(lim.frameBytes, stepBytesLeft);
                 lockedFrame = renderRaw(budget, used);
@@ -1072,7 +1083,7 @@ bool getInt(const MhegNode& n, Group* ctx, int64_t& out) {
     }
     void step(uint64_t t) {
         now = t;
-        actionsLeft = lim.actionsPerStep; eventsLeft = lim.eventsPerStep; transLeft = lim.transitionsPerStep; stepBytesLeft = lim.stepBytes;
+        actionsLeft = lim.actionsPerStep; eventsLeft = lim.eventsPerStep; transLeft = lim.transitionsPerStep; stepBytesLeft = lim.stepBytes; fetchLeft = lim.fetchBytes;
         if (!run) return;
         checkAllPendingContent();
         for (Group* g : {app.get(), sc.get()}) {
@@ -1110,6 +1121,7 @@ bool MhegEngine::start(const std::string& entry, uint64_t nowMs) {
     Impl& s = *p_;
     s.app.reset(); s.sc.reset(); s.q.clear(); s.keys.clear(); s.clicks.clear(); s.run = false; s.now = nowMs;
     s.needContentCheck = false; s.lockCount = 0; s.haveLockedFrame = false;
+    s.missingFiles.clear(); s.fetchLeft = s.lim.fetchBytes;
     auto g = s.loadGroup(normId(entry), false);
     if (!g) return false;
     s.app = std::move(g);
@@ -1121,7 +1133,7 @@ bool MhegEngine::start(const std::string& entry, uint64_t nowMs) {
 }
 void MhegEngine::key(int code) { if (p_->run && p_->keys.size() < 64) p_->keys.push_back(code); }
 void MhegEngine::click(int x, int y) { if (p_->run && p_->clicks.size() < 16) p_->clicks.push_back({x, y}); }
-void MhegEngine::invalidateFiles() { p_->files.clear(); p_->needContentCheck = true; }
+void MhegEngine::invalidateFiles() { p_->files.clear(); p_->missingFiles.clear(); p_->cachedBytes = 0; p_->needContentCheck = true; }
 void MhegEngine::step(uint64_t nowMs) { p_->step(nowMs); }
 bool MhegEngine::running() const { return p_->run; }
 std::string MhegEngine::scene() const { return p_->sc ? p_->sc->id : std::string(); }
