@@ -2,6 +2,7 @@
 // beside it, or that rises slowly from under its threshold; noise that is not flat, whose false carrier must rest; the same result however the caller cuts the input; a reset receiver that does what
 // a new one does; samples that are none; and the weakest DVB-S2X carrier in the spectrum. Simulated signals only.
 #include "dect2/dvbs/dvbs_testkit.h"
+#include "../../core/src/dvbs/dvbs_s2rx.h"
 #include "../../core/src/dvbs/dvbs_spec.h"
 #include "../common/jobs.h"
 #include <algorithm>
@@ -24,14 +25,14 @@ static std::atomic<int> fails{0};
 #define CHECK(c, ...) do { if (!(c)) { jprintf("FAIL: "); jprintf(__VA_ARGS__); jprintf("\n"); fails++; } } while (0)
 
 // `wait` seconds of noise, then a QPSK 1/2 signal of rs in the same noise. hump: the noise is 1.5 dB stronger in a quarter of the band.
-struct Input { double rs, fs, esn0, wait, secs; unsigned seed; double cw, dc; bool hump; };
+struct Input { double rs, fs, esn0, wait, secs; unsigned seed; double cw, dc; bool hump; bool pilots = false; double cfo = 0; };
 static std::vector<cf32> make(const Input& in) {
     const size_t W = (size_t)(in.fs * in.wait), N = (size_t)(in.fs * in.secs);
     std::vector<cf32> x(W + N);
     float sd = 0.1f;
     if (N) {
         RunConfig rc = makeRun(2, kQpsk, 3, in.rs, in.fs, 200, in.secs);
-        rc.sig.tx.rollOff = 0.20; rc.sig.seed = in.seed;
+        rc.sig.tx.rollOff = 0.20; rc.sig.seed = in.seed; rc.sig.tx.pilots = in.pilots; rc.sig.cfoHz = in.cfo;
         uint64_t pn = 0;
         rc.sig.ts = [&](uint8_t* p) { testPacket(pn++, p); };
         DvbsSignal sg(rc.sig);
@@ -198,6 +199,28 @@ int main() {
             CHECK(best < 0.6, "a signal rising from %.1f dB under the threshold within %.0f s: first packet %.2f s after it", up.below, up.over, best);
         });
     }
+    // The same with a clock that slips more than forty symbols within a frame, and with a carrier frequency that one header alone gives too far off
+    for (unsigned seed : {8u, 23u, 94u, 102u, 108u, 118u}) jobs.add([seed] {
+        const bool pilots = seed > 100;
+        const Seen s = run(make({0.5e6, 2e6, pilots ? 1.2 : 1.3, 0, 1.5, seed % 100, 0, 0, false, pilots, pilots ? 20e3 : 0}), 2e6, 0.5e6, 65536);
+        CHECK(s.good > 100 && s.lost(0.5e6) < 0.5, "0.5 Msym/s from the start%s, seed %u: lock after %.2f s, %d good", pilots ? ", pilots" : "", seed % 100, s.lost(0.5e6), (int)s.good);
+    });
+    // Locks that decode nothing: a limited number of searches in a row, each asked for once however many frames are still in the decoders, then one every
+    // few seconds, and all of them again once the signal is stronger
+    jobs.add([] {
+        S2Searches q;
+        const auto locks = [&](int n, bool guess, double over, double sinceLock) {
+            int searches = 0;
+            for (int i = 0; i < n; i++) {
+                if (q.ask(true, guess, over, sinceLock)) searches++;
+                for (int late = 0; late < 60; late++) if (q.ask(false, guess, over + 2, sinceLock)) searches += 100;
+            }
+            return searches;
+        };
+        const int guess = locks(20, true, 0.2, 0.5), sure = locks(20, false, 0.2, 0.5), later = locks(20, true, 0.2, 6), stronger = locks(20, true, 1.2, 0.5);
+        CHECK(guess == S2Searches::kGuess && sure == S2Searches::kSure, "searches in a row: %d and %d", guess, sure);
+        CHECK(later == 20 && stronger == S2Searches::kGuess, "searches later: %d of 20, of a stronger signal: %d", later, stronger);
+    });
     // Near its threshold a signal that is there from the start: the symbol clock slips in the first frames, and the carrier frequency has to come from a
     // later one. Left to the loop it is up to a dozen cycles per frame off, and nothing decodes for one or two seconds.
     {

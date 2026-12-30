@@ -364,7 +364,7 @@ struct DvbsReceiver::Impl {
         huntBuf.clear(); huntSinceTry = 0;
         s1th.stop();
         s1.reset(); s1Symbols = 0; s1Mark = 0; s1Lost = false;
-        s2.stop();
+        s2.forgetSearches();
         packets = 0; packetsBad = 0;
         lockSinceInput = 0; tsLockFlag = false;
         { std::lock_guard<std::mutex> lk(cellMu); cells.clear(); cellPos = 0; }

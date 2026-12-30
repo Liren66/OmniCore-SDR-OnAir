@@ -861,15 +861,92 @@ struct S2Rx::Impl {
     // One frame of the window can be spoilt although the signal is good: over the first ones the symbol clock still settles, and a symbol it slips in the
     // middle leaves no word of the code at any frequency. The next frames are tried then, before the frequency is left to the loop, which starts up to a
     // dozen cycles per frame off and creeps to the right one over seconds.
-    bool acquireByHeaders(const S2HuntResult& h, const cf32* win, size_t n, S2HuntResult& out) {
-        S2HuntResult from = h;
-        for (int f = 0; f < 5; f++) {
+    // from: the header the next frame to try starts with. False with more set: it is still to come, the headers so far were all where they should be.
+    bool acquireByHeaders(S2HuntResult& from, const cf32* win, size_t n, int frames, S2HuntResult& out, bool& more) {
+        more = false;
+        for (int f = 0; f < frames; f++) {
             size_t nextPos = 0;
             if (acquireByFrame(from, win, n, out, nextPos)) return true;
             if (nextPos <= from.firstPos) return false;
             from.firstPos = nextPos;
+            // before it settles the clock of a weak signal can slip dozens of symbols in a frame
+            const size_t at = nextPos;
+            more = headerAt(from, win);
+            for (size_t d = 1; d <= kSlipReach && !more; d++) {
+                from.firstPos = at + d; more = from.firstPos + 95 <= n && headerAt(from, win);
+                if (!more && at > d) { from.firstPos = at - d; more = headerAt(from, win); }
+            }
+            if (!more) return false;
         }
         return false;
+    }
+
+    static constexpr size_t kSlipReach = 200;
+
+    // The carrier frequency from all the headers seen so far. One header at 1 dB gives it to 0.0025 rad/symbol, and the frames are searched only
+    // 0.006 either side: one signal in fifty or so is outside of that.
+    static constexpr int kFreqSteps = 16;
+    double hdrPower[2 * kFreqSteps + 1] = {}, hdrPhi = 0;
+    size_t hdrLast = 0;
+    void addHeader(const cf32* z90, bool inv, const cf32* ref) {
+        for (int j = -kFreqSteps; j <= kFreqSteps; j++) {
+            cf32 acc(0, 0);
+            for (int k = 0; k < 90; k++) acc += (inv ? std::conj(z90[k]) : z90[k]) * std::polar(1.0f, (float)(-(hdrPhi + j * 0.001) * k)) * std::conj(ref[k]);
+            hdrPower[j + kFreqSteps] += std::norm(acc);
+        }
+    }
+    double headerFreq() const {
+        const int b = (int)(std::max_element(std::begin(hdrPower), std::end(hdrPower)) - std::begin(hdrPower));
+        double f = b - kFreqSteps;
+        if (b > 0 && b < 2 * kFreqSteps) {
+            const double x = hdrPower[b - 1], y = hdrPower[b], z = hdrPower[b + 1], den = x - 2 * y + z;
+            if (den < 0) f += 0.5 * (x - z) / den;
+        }
+        return hdrPhi + 0.001 * f;
+    }
+
+    // Whether there is a header like the last one at h.firstPos: the frames may be of several lengths
+    static bool headerAt(const S2HuntResult& h, const cf32* win) {
+        cf32 ref[90], acc(0, 0);
+        double e = 0;
+        s2PlHeader(h.modcod, h.shortFrame, h.pilots, ref);
+        for (int k = 0; k < 90; k++) {
+            const cf32 z = h.inverted ? std::conj(win[h.firstPos + (size_t)k]) : win[h.firstPos + (size_t)k];
+            acc += z * std::polar(1.0f, (float)(-h.phi * k)) * std::conj(ref[k]);
+            e += std::norm(z);
+        }
+        return std::abs(acc) > 0.45 * std::sqrt(90.0 * e);      // 0.6 at -2.4 dB, about 0.2 without a header
+    }
+
+    // No frame of the window gave the frequency: the next ones are tried as they come in (the clock is settled by then), before it is left to the loop.
+    static constexpr int kAwaitFrames = 4;
+    bool awaiting = false;
+    int awaitTries = 0;
+    S2HuntResult awaitFrom;                  // firstPos: the header of the next frame to try, in awaitWin
+    size_t awaitFirst = 0;                   // the header of the first one
+    std::vector<cf32> awaitWin;              // the window and what came in since
+
+    void awaitFrames(const cf32* z, size_t n) {
+        awaitWin.insert(awaitWin.end(), z, z + n);
+        // with the whole reach of the search for the header after it: the result must not depend on how the input is cut
+        const size_t need = (size_t)s2PlsFrameSymbols(s2PlsValue(awaitFrom.modcod, awaitFrom.shortFrame, awaitFrom.pilots && !o.sfPil_.load())) + kSlipReach + 110;
+        while (awaiting && awaitWin.size() >= awaitFrom.firstPos + need) {
+            S2HuntResult r;
+            bool more = false;
+            const bool ok = acquireByHeaders(awaitFrom, awaitWin.data(), awaitWin.size(), 1, r, more);
+            if (!ok && more && ++awaitTries < kAwaitFrames) continue;
+            awaiting = false;
+            verified = ok;
+            if (!ok) {
+                r = awaitFrom;
+                r.phi = headerFreq(); r.lastPos = r.firstPos; r.firstPos = awaitFirst;
+                r = acquireByLoop(r, awaitWin.data(), awaitWin.size());
+            }
+            begin(r);
+            const std::vector<cf32> w = std::move(awaitWin);
+            awaitWin.clear();
+            feedBlock(w.data() + r.pos, w.size() - r.pos);
+        }
     }
 
     // nextPos: the header after the frame that was tried, when there is one
@@ -883,7 +960,7 @@ struct S2Rx::Impl {
         auto zAt = [&](size_t i) { return inv ? std::conj(win[i]) : win[i]; };        if (h.firstPos + (size_t)L + 95 > n) return false;
         cf32 ref[90];
         s2PlHeader(h.modcod, h.shortFrame, h.pilots, ref);
-        const double w0 = h.phi;
+        double w0 = h.phi;
         auto headerSum = [&](size_t q, double w) {
             cf32 acc(0, 0);
             for (int k = 0; k < 90; k++) acc += zAt(q + (size_t)k) * std::polar(1.0f, (float)(-w * k)) * std::conj(ref[k]);
@@ -907,6 +984,10 @@ struct S2Rx::Impl {
             pq[t] = (size_t)bq;
         }
         nextPos = pq[1];
+        if (hdrLast != pq[0]) addHeader(win + pq[0], inv, ref);
+        S2HuntResult nx = h;
+        nx.firstPos = hdrLast = pq[1];
+        if (headerAt(nx, win)) { addHeader(win + pq[1], inv, ref); w0 = headerFreq(); }
         // the symbols between the two headers: one frame plus what the clock slipped
         const int D = (int)(pq[1] - pq[0]);
         const cf32 s1 = headerSum(pq[0], w0), s2 = headerSum(pq[1], w0);
@@ -1018,7 +1099,7 @@ struct S2Rx::Impl {
 
     S2HuntResult acquire(const S2HuntResult& h, const cf32* win, size_t n) {
         plNDetected = 0;
-        verified = false;
+        verified = false; awaiting = false; awaitWin.clear();
         if (h.headers < 2 || h.firstPos + 90 >= n) return h;
         plN = o.plCode_.load() < 0 ? 0 : o.plCode_.load();
         if (o.plCode_.load() < 0 && h.pilots && !o.sfPil_.load()) {
@@ -1038,8 +1119,18 @@ struct S2Rx::Impl {
         S2HuntResult r;
         verified = true;
         if (acquireVl(h, win, n, r)) return r;
-        if (acquireByHeaders(h, win, n, r)) return r;
+        S2HuntResult from = h;
+        std::fill(std::begin(hdrPower), std::end(hdrPower), 0.0); hdrPhi = h.phi; hdrLast = 0;
+        bool more = false;
+        if (acquireByHeaders(from, win, n, 5, r, more)) return r;
         verified = false;
+        if (more) {
+            awaiting = true; awaitTries = 0;
+            awaitWin.assign(win, win + n);
+            awaitFrom = from; awaitFrom.phi = headerFreq(); awaitFirst = from.firstPos;
+            { std::lock_guard<std::mutex> lk(statMu); st = S2Stats(); st.plScramblingCode = plN; }
+            return r;
+        }
         return acquireByLoop(h, win, n);
     }
 
@@ -1256,6 +1347,7 @@ struct S2Rx::Impl {
     }
 
     void feedBlock(const cf32* z, size_t n) {
+        if (awaiting) { awaitFrames(z, n); return; }
         const bool inv = o.inverted_.load();
         // Only engage the thinned block carrier loop on high-rate carriers (>=10 Msym/s);
         // fastRun itself also requires good SNR (sg2 < 0.25, ~3 dB Es/N0).
@@ -1548,11 +1640,8 @@ struct S2Rx::Impl {
     int isiFirst = -1, isiLastSel = -1;
     std::vector<uint8_t> outPk;
     bool roLow = false;
-    static constexpr int kRelocks = 3;
-    int relockLeft = kRelocks;               // searches again after locks that decode nothing (kept over begin(); a decoded frame refills it, and a signal that gets strong enough)
-    static constexpr int kGuessRelocks = 8;
-    int guessLeft = kGuessRelocks;           // the same for locks on a guessed frequency of a signal that is strong enough
-    double relockOver = -99;                 // the strongest signal, in dB over its threshold, that was given up so
+    S2Searches searches;
+    double lockSyms = 0;                     // symbols of the frames since the lock
     std::atomic<bool> verified{false};       // the acquisition saw code words at the frequency it chose; if not, the frequency is a guess
 
     void deposit(Result&& r) {
@@ -1583,6 +1672,7 @@ struct S2Rx::Impl {
     void processResult(const Result& r) {
         pendingSyms += r.frameSyms;
         statSyms += r.frameSyms;
+        lockSyms += r.frameSyms;
         if (statSyms >= 2.0 * std::max(1.0, o.symbolRate_)) {   // the useful bit rate of every stream over the last two seconds
             std::lock_guard<std::mutex> lk(statMu);
             for (auto& kv : st.streams) { kv.second.bps = kv.second.winBits / ((double)statSyms / std::max(1.0, o.symbolRate_)); kv.second.winBits = 0; }
@@ -1596,7 +1686,7 @@ struct S2Rx::Impl {
             if (r.dropped) { st.fecBad++; st.dropped++; st.consecutiveBad++; }
             else if (r.ok) {
                 st.fecOk++; st.consecutiveBad = 0;
-                relockLeft = kRelocks; guessLeft = kGuessRelocks; relockOver = -99;
+                searches = S2Searches();
                 if (r.f32Saved) f32SavedCnt++;
                 st.ldpcIterAvg = st.ldpcIterAvg == 0 ? r.iters : 0.9 * st.ldpcIterAvg + 0.1 * r.iters;
                 st.ldpcOnGpu = r.gpu; if (r.gpu) st.ldpcGpuFrames++;
@@ -1609,14 +1699,10 @@ struct S2Rx::Impl {
                 // (a signal below the threshold of its MODCOD keeps its MER and constellation display between the tries).
                 // 16 frames: near the threshold the first few frames after a good lock fail while the loops settle, and a search then costs more
                 // A lock on a guessed frequency, taken when the signal was too weak to check it, is left sooner once the signal is strong enough to
-                // decode, and the searches before that are no reason to give up. A signal that stays as it is gets a limited number of them.
+                // decode.
                 const double over = r.vlIdx >= 0 ? -99 : st.merDb - s2QefEsN0(r.mod, r.rate, r.sh);
                 const bool guess = !verified.load() && over > -1;
-                if (st.fecOk == 0 && st.consecutiveBad >= (guess ? 6 : 16)) {
-                    if (over > relockOver + 0.7) { relockLeft = kRelocks; guessLeft = kGuessRelocks; }
-                    int& left = guess ? guessLeft : relockLeft;
-                    if (left > 0) { left--; relock = true; relockOver = std::max(relockOver, over); }
-                }
+                if (st.fecOk == 0 && st.consecutiveBad >= (guess ? 6 : 16)) relock = searches.ask(o.tracking_.load(), guess, over, lockSyms / std::max(1.0, o.symbolRate_));
             }
             const uint64_t tot = st.fecOk + st.fecBad;
             if (tot > 0 && (tot % 10000) == 0) {
@@ -1630,7 +1716,7 @@ struct S2Rx::Impl {
             }
         }
         if (!fecLog.empty()) log(fecLog);
-        if (relock && o.tracking_.load()) {
+        if (relock) {
             log("DVB-S2: headers locked but no frame decoded: searching for the carrier again");
             o.lost_ = true; o.tracking_ = false;
         }
@@ -1737,7 +1823,7 @@ void S2Rx::start(const S2HuntResult& h, const cf32* win, size_t n) {
     stop();
     I.startWorkers();
     I.roLow = false;
-    I.carry.clear(); I.haveCarry = false; I.havePrevCrc = false; I.pendingSyms = 0; I.isiFirst = -1; I.isiLastSel = -1;
+    I.carry.clear(); I.haveCarry = false; I.havePrevCrc = false; I.pendingSyms = 0; I.lockSyms = 0; I.isiFirst = -1; I.isiLastSel = -1;
     I.seqNext = 0; I.nextOut = 0; I.results.clear();
     I.resetPilotEq();
     inverted_ = h.inverted;
@@ -1751,9 +1837,15 @@ void S2Rx::start(const S2HuntResult& h, const cf32* win, size_t n) {
     I.th.post([this, &I, h, copy = std::move(copy)]() {
         const size_t m = copy.size();
         const S2HuntResult h2 = I.acquire(h, copy.data(), m);
+        if (I.awaiting) return;
         I.begin(h2);
         I.feedBlock(copy.data() + h2.pos, m - h2.pos);
     });
+}
+
+void S2Rx::forgetSearches() {
+    stop();
+    p_->searches = S2Searches();
 }
 
 void S2Rx::push(const cf32* z, size_t n) {
