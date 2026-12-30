@@ -619,7 +619,7 @@ struct SondeReceiver::Impl {
         if (!f.serial.empty()) s.serial = f.serial;
         if (f.hasTime) { s.hasTime = true; s.unixTime = f.unixTime; }
         if (f.hasPos) {
-            s.hasPos = true; s.lat = f.lat; s.lon = f.lon; s.altM = f.altM;
+            s.hasPos = true; s.lat = f.lat; s.lon = f.lon; s.altM = f.altM; s.altRef = f.altRef; s.geoidM = f.geoidM;
             s.maxAltM = std::max(s.maxAltM, f.altM);
             if (tNow - r->lastTrackT >= 0.8 * r->trackStepS) {
                 SondeTrackPoint tp;

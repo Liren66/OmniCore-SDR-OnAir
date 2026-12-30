@@ -57,6 +57,8 @@ struct SondeInfo {
     double sondeAheadS = 0;      // how far the sonde's own time runs ahead of unixTime (RS41: GPS - UTC = 18 s), for the SondeHub upload only
     bool hasPos = false;
     double lat = 0, lon = 0, altM = 0;
+    int altRef = 0;              // SondeFix::altRef, geoidM: the height as the sonde sent it is altM + geoidM
+    double geoidM = 0;
     bool hasVel = false;
     double vSpeed = 0, hSpeed = 0, headingDeg = 0;    // m/s up, m/s along the ground, degrees from north
     int sats = -1;               // satellites used by the sonde's GPS, -1 unknown

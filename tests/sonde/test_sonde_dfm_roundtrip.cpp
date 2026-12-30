@@ -38,6 +38,7 @@ static int checkAll(const std::vector<SondeFix>& out, const SondeTruth& t, int v
         CHECK(f.serial == t.serial || (variant == 6 && f.serial == t.serial), "%s: serial %s vs %s", what, f.serial.c_str(), t.serial.c_str());
         CHECK(f.hasPos && std::fabs(f.lat - t.lat) < 6e-8 && std::fabs(f.lon - t.lon) < 6e-8, "%s: lat/lon %.8f %.8f", what, f.lat, f.lon);
         CHECK(std::fabs(f.altM - t.altM) < 0.0051, "%s: alt %.3f vs %.3f", what, f.altM, t.altM);
+        CHECK(f.altRef == 1 ? std::fabs(f.geoidM - 20.0) < 0.0051 || f.geoidM == 0 : f.altRef == 2 && f.geoidM == 0, "%s: height reference %d, difference %.2f", what, f.altRef, f.geoidM);
         CHECK(f.hasVel && std::fabs(f.hSpeed - t.hSpeed) < 0.0051 && std::fabs(f.vSpeed - t.vSpeed) < 0.0051 && std::fabs(f.headingDeg - t.headingDeg) < 0.0051, "%s: velocity %.3f %.3f %.3f", what, f.hSpeed, f.vSpeed, f.headingDeg);
         CHECK(f.sats == t.sats, "%s: sats %d", what, f.sats);
         CHECK(f.hasTime && std::fabs(f.unixTime - t.unixTime) < 0.0011, "%s: time %.3f vs %.3f", what, f.unixTime, t.unixTime);

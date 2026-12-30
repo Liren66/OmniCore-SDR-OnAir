@@ -22,6 +22,8 @@ struct SondeFix {
     int corrected = 0;                  // symbols/bytes corrected by the frame's codes
     bool hasPos = false;
     double lat = 0, lon = 0, altM = 0;
+    int altRef = 0;                     // what the sonde sends its height above: 1 the GPS ellipsoid, 2 mean sea level, 0 not said here
+    double geoidM = 0;                  // altRef 1: ellipsoid height minus altM (a DFM sends both heights' difference, altM is sea level then)
     bool hasVel = false;
     double vSpeed = 0, hSpeed = 0, headingDeg = 0;
     int sats = -1;
