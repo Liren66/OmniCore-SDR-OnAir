@@ -45,6 +45,12 @@ public:
     // frame is worth.
     bool decodeFast8(const std::vector<float>& llr, int maxIter, std::vector<uint8_t>& hard, int* iters = nullptr, float alpha = 0.8125f, bool boxCorr = false, bool floatFallback = true) const;
 
+    // The parity checks on signs alone, 64 to a word: the first layer (of q) with a check that fails, -1 when `llr` (n values) is a code word as it is.
+    // A few microseconds for a DVB-S2 frame. Codes that do not consist of 360-groups: always 0.
+    int failedLayer(const float* llr) const;
+    // The same on packed bits (bit i of a 360-group: word i / 64, bit i % 64). inf: 13 words per information group, its 360 bits twice in a row
+    // (ldpcDouble360); par: 6 words per layer r, bit m = parity bit r + q m.
+    int failedLayerPacked(const uint64_t* inf, const uint64_t* par) const;
 private:
     bool decodeQ8Body(const std::vector<float>& llr, int maxIter, std::vector<uint8_t>& hard, int* iters, float alpha, int* unsat, bool boxCorr) const;
     bool decodeQ8Avx2(const std::vector<float>& llr, int maxIter, std::vector<uint8_t>& hard, int* iters, float alpha, int* unsat, bool boxCorr) const;
@@ -60,5 +66,14 @@ private:
     // information-bit edges for encoding: parity index p, info index d
     std::vector<int> encP_, encD_;
 };
+
+
+// 360 bits (6 words, the rest zero) -> the same bits twice in a row (13 words, the last one zero)
+inline void ldpcDouble360(const uint64_t w[6], uint64_t out[13]) {
+    for (int i = 0; i < 5; i++) out[i] = w[i];
+    out[5] = w[5] | w[0] << 40;
+    for (int i = 0; i < 6; i++) out[6 + i] = w[i] >> 24 | (i < 5 ? w[i + 1] << 40 : 0);
+    out[12] = 0;
+}
 
 } // namespace dect2
