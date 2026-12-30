@@ -4,7 +4,7 @@
 // The words the DTMB LDPC decoder passes without an iteration (their hard decisions are a codeword once the five punctured bits are solved), and
 // only those: every single parity check is seen to count, and damaged, erased, random and not-a-number input is not taken for clean. With an
 // iteration limit of 0 the decoder can only say ok through that shortcut. All of it for the float decoder and, where there is one, the fixed point
-// one, which must also give the same words as the float one on noise.
+// one, which must also give the same words as the float one on noise and, with its second try, on words whose bits differ greatly in strength.
 #include "dect2/dtmb/dtmb_ldpc.h"
 #include <cmath>
 #include <cstdio>
@@ -226,10 +226,50 @@ static void testWeakBits() {
     CHECK(lost <= lostRef + lostRef / 10, "the fixed point decoder loses %d words, float %d", lost, lostRef);
 }
 
+// Words whose bits differ so much in strength that 16 bits cannot hold them: decoded by the second try, in float
+static void testSecondTry() {
+    const size_t sentN = (size_t)kLdpcSent;
+    std::mt19937 rng(5900);
+    std::normal_distribution<float> nd(0.f, 1.f);
+    std::vector<float> llr(sentN);
+    // 1: interference pulses, 30 % of the symbols (2 bits each) at 35 dB and the rest near the threshold: the strong ones set the scale and the
+    //    weak ones are rounded away. 2: a carrier wave, 100 bits up to ten times as strong as the rest and half of them wrong: the totals grow to
+    //    the clip before the wrong ones are overruled.
+    for (int kind = 1; kind <= 2; kind++) {
+        const LdpcCode& code = ldpcCode(kind == 1 ? Rate::R08 : Rate::R04);
+        LdpcCode::Decoder fx(code), ref(code);
+        ref.setFixedPoint(false);
+        Word info((size_t)code.infoBits()), sent(sentN), out(info.size());
+        const int words = 200;
+        int lost = 0, lostRef = 0;
+        for (int n = 0; n < words; n++) {
+            for (auto& x : info) x = (uint8_t)(rng() & 1);
+            code.encode(info.data(), sent.data());
+            float a = 0.f;
+            for (size_t i = 0; i < sentN; i++) {
+                const float s = sent[i] ? -1.f : 1.f;
+                if (kind == 1) {
+                    if (i % 2 == 0) a = std::sqrt(std::pow(10.f, (rng() % 10 < 3 ? 35.f : 4.4f) / 10.f));   // signal / noise of a bit
+                    llr[i] = 2.f * a * (s * a + nd(rng));
+                } else llr[i] = s * (0.2f + 0.02f * (float)(rng() % 100));
+            }
+            if (kind == 2) for (int j = 0; j < 100; j++) {
+                const size_t i = rng() % sentN;
+                llr[i] = (rng() & 1 ? 10.f : -10.f) * (0.2f + 0.008f * (float)(rng() % 100));
+            }
+            lost += !fx.decode(llr.data(), out.data(), 60).ok || out != info;
+            lostRef += !ref.decode(llr.data(), out.data(), 60).ok || out != info;
+        }
+        printf("%s: %d of %d words lost, float %d\n", kind == 1 ? "30 % of the symbols strong" : "a few bits far stronger", lost, words, lostRef);
+        CHECK(lostRef < words / 5, "kind %d, level: %d", kind, lostRef);
+        CHECK(lost <= lostRef + words / 50, "kind %d: %d words lost, float %d", kind, lost, lostRef);
+    }
+}
+
 int main() {
     for (int r = 0; r < 3; r++)
         for (int fx = 0; fx <= (LdpcCode::Decoder::hasFixedPoint() ? 1 : 0); fx++) testRate((Rate)r, fx != 0);
-    if (LdpcCode::Decoder::hasFixedPoint()) testWeakBits();
+    if (LdpcCode::Decoder::hasFixedPoint()) { testWeakBits(); testSecondTry(); }
     printf(failures ? "dtmb_ldpcclean: %d FAILED\n" : "dtmb_ldpcclean: all passed\n", failures);
     return failures ? 1 : 0;
 }

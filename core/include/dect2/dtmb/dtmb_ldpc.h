@@ -41,7 +41,7 @@ public:
 
     struct Result { bool ok = false; int iterations = 0; };
     // Layered normalised min-sum decoder; one per thread. On ARM with NEON and on x86-64 with AVX2 it works in 16 bit fixed point (twice the
-    // lanes of float, issue #758); elsewhere, and with the two-minimum correction, in float.
+    // lanes of float, issue #758), with a second try in float for a word whose bits differ too much in strength for 16 bits; elsewhere, and with the two-minimum correction, in float.
     class Decoder {
     public:
         explicit Decoder(const LdpcCode& code);
@@ -56,12 +56,14 @@ public:
     private:
         bool cleanWord(const float* llr, uint8_t* info);
         Result decodeFixed(const float* llr, uint8_t* info, int maxIter, float alpha);
-        Result decodeBody(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr);
-        Result decodeAvx2(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr);
+        bool fixedUnfit(const float* llr) const;
+        Result decodeBody(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr, float clip);
+        Result decodeAvx2(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr, float clip);
         const LdpcCode& code_;
         std::vector<float> lv_, r_, q_;
         std::vector<int16_t> lv16_, r16_, q16_;
         bool fixed_ = true;
+        float scaleQ_ = 1.f;   // fixed point steps per LLR unit in the last decodeFixed
         std::vector<uint64_t> hard_;
     };
 

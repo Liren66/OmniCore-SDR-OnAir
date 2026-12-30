@@ -88,6 +88,7 @@ void signBits(const float* x, uint64_t* w) {
 // same value, so that total minus old message stays inside 16 bits.
 constexpr float kMeanQ = 256.f;    // 64 rounds the weak bits of 64QAM too coarsely: up to 0.03 dB
 constexpr int16_t kClipQ = 16000;
+constexpr float kWeakQ = 2.f;     // channel values under this many steps have lost their strength to the rounding, see Decoder::fixedUnfit
 constexpr int kColQ = 256;        // values kept per column: its 127 totals twice in a row and two spare
 
 // hard decisions of one column: bit i = total i is negative
@@ -469,19 +470,39 @@ DECT2_AVX2_TARGET LdpcCode::Result LdpcCode::Decoder::decodeFixed(const float* l
         const int16_t* u = &lv16_[(size_t)(c + j) * kColQ + (size_t)(Z - turn[c + j])];
         for (int i = 0; i < Z; i++) info[j * Z + i] = (uint8_t)(u[i] < 0);
     }
+    scaleQ_ = scale;
     return res;
+}
+
+// After decodeFixed has failed: whether the word was too much for 16 bits, so that float may still decode it. That is a word whose bits differ
+// greatly in reliability, and its values tell it apart from one that is only noisy, for which a second try would be a waste of time:
+// - many channel values rounded to almost nothing, because strong bits set the scale: 8 % of them (interference pulses on a strong signal: 7 to
+//   22 %; a signal at its threshold and noise: 1 %, with a 0 dB echo 4 to 7.6 %, where float gains next to nothing). Erased bits (exactly zero)
+//   lose nothing and do not count.
+// - many totals grown to near the clip without the checks being met (a carrier wave on a strong signal: over 1700; else none)
+DECT2_AVX2_TARGET bool LdpcCode::Decoder::fixedUnfit(const float* llr) const {
+    const float limit = kWeakQ / scaleQ_;
+    int weak = 0;
+    for (int i = 0; i < kLdpcSent; i++) { const float a = std::fabs(llr[i]); weak += (a < limit) & (a > 0.f); }
+    if (weak > kLdpcSent * 2 / 25) return true;
+    int high = 0;
+    for (int col = 0; col < 59; col++) {
+        const int16_t* u = &lv16_[(size_t)col * kColQ];
+        for (int i = 0; i < kLdpcZ; i++) high += (u[i] >= kClipQ / 2) | (u[i] <= -kClipQ / 2);
+    }
+    return high > kLdpcSent / 50;
 }
 #endif
 
 // The decoder body is compiled twice on x86-64 (baseline and AVX2 + FMA, picked at run time, see dect2/dsp/simd.h): the planar 128 lane loops below
 // are written to be vectorised by the compiler.
-DECT2_SIMD_MEMBER_BODY LdpcCode::Result LdpcCode::Decoder::decodeBody(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr) {
+DECT2_SIMD_MEMBER_BODY LdpcCode::Result LdpcCode::Decoder::decodeBody(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr, float clip) {
     const int c = code_.c_, e = code_.e_;
     constexpr int Z = kLdpcZ;
     // The a posteriori values are clipped far above their useful range. A tight clip (40 was tried) breaks the layered update, which subtracts
     // the stored check message from the clipped total: a word that had converged to its information bits could then diverge to the wrong
     // word within a few iterations (about 1 in 1000 words at 3 dB above the threshold).
-    constexpr float kClip = 1000.f;
+    const float kClip = clip;
     float* lvAll = lv_.data();
     for (int col = 0; col < 59; col++) {
         float* lv = &lv_[(size_t)col * 128];
@@ -607,7 +628,7 @@ DECT2_SIMD_MEMBER_BODY LdpcCode::Result LdpcCode::Decoder::decodeBody(const floa
     return res;
 }
 
-DECT2_AVX2_TARGET LdpcCode::Result LdpcCode::Decoder::decodeAvx2(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr) { return decodeBody(llr, info, maxIter, alpha, boxCorr); }
+DECT2_AVX2_TARGET LdpcCode::Result LdpcCode::Decoder::decodeAvx2(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr, float clip) { return decodeBody(llr, info, maxIter, alpha, boxCorr, clip); }
 
 LdpcCode::Result LdpcCode::Decoder::decode(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr) {
     Result res;
@@ -621,13 +642,18 @@ LdpcCode::Result LdpcCode::Decoder::decode(const float* llr, uint8_t* info, int 
         return res;
     }
     if (cleanWord(llr, info)) { res.ok = true; return res; }
+    float clip = 1000.f;
 #ifdef DTMB_LDPC_FIXED
-    if (fixed_ && !boxCorr && hasFixedPoint()) return decodeFixed(llr, info, maxIter, alpha);   // the correction needs the true LLR scale
+    if (fixed_ && !boxCorr && hasFixedPoint()) {   // the correction needs the true LLR scale
+        res = decodeFixed(llr, info, maxIter, alpha);
+        if (res.ok || !fixedUnfit(llr)) return res;
+        clip *= kMeanQ / scaleQ_;   // a second try, in float: with a clip of 1000 times the mean, as a strong signal reaches 1000 itself
+    }
 #endif
 #ifdef DECT2_X86_DISPATCH
-    if (cpuHasAvx2()) return decodeAvx2(llr, info, maxIter, alpha, boxCorr);
+    if (cpuHasAvx2()) return decodeAvx2(llr, info, maxIter, alpha, boxCorr, clip);
 #endif
-    return decodeBody(llr, info, maxIter, alpha, boxCorr);
+    return decodeBody(llr, info, maxIter, alpha, boxCorr, clip);
 }
 
 const LdpcCode& ldpcCode(Rate r) {
