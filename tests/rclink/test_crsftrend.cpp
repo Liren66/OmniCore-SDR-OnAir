@@ -28,5 +28,13 @@ int main() {
         t.add(1.0, -85.f);                                    // after a clear the first report is taken again
         CHECK(t.size() == 1 && t.values()[0] == -85.f, "a report after clear is sampled");
     }
+    {
+        RateRing r(10);
+        const auto sum = [&](double now) { float s = 0; for (const float v : r.series(now)) s += v; return s; };
+        r.count(4.5); r.count(5.1); r.count(4.9);
+        CHECK(sum(6.0) == 3 && r.series(5.0).back() == 2, "an event of the second before still counts there, got %.0f", sum(6.0));
+        r.count(1.0);
+        CHECK(sum(6.0) == 1, "a new capture starts the counts again, got %.0f", sum(6.0));
+    }
     return testSummary("crsftrend");
 }
