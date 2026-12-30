@@ -2,7 +2,7 @@
 // beside it; noise that is not flat, whose false carrier must rest; the same result however the caller cuts the input; a reset receiver that does what
 // a new one does; samples that are none; and the weakest DVB-S2X carrier in the spectrum. Simulated signals only.
 #include "dect2/dvbs/dvbs_testkit.h"
-#include "dvbs/dvbs_spec.h"
+#include "../../core/src/dvbs/dvbs_spec.h"
 #include "../common/jobs.h"
 #include <atomic>
 #include <cmath>
