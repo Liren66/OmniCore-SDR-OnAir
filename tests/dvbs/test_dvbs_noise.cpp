@@ -138,6 +138,17 @@ int main() {
         const Seen s = run(make({0.3e6, 10e6, s2QefEsN0(0, 3, false) + 0.7, at, 2.5, seed, -10, 0.3, false}), 10e6, 0);
         CHECK(s.good > 300 && s.bad == 0 && s.lost(0.3e6) < 2.0, "0.3 Msym/s, weak, from %.2f s, seed %u: lock after %.2f s, %d good, %d bad", at, seed, s.lost(0.3e6), (int)s.good, (int)s.bad);
     });
+    // One that comes up in the middle of a look is measured too wide or too narrow: only its cyclic line gives the rate, and at 1 dB of Es/N0 the first
+    // 26 ms of it show no line. Most of them must lock without the slow round of rates.
+    {
+        auto quick = std::make_shared<std::atomic<int>>(0);
+        auto left = std::make_shared<std::atomic<int>>(12);
+        for (double at : {1.04, 1.08, 1.12, 1.16}) for (unsigned seed = 1; seed <= 3; seed++) jobs.add([=] {
+            const Seen s = run(make({1e6, 10e6, s2QefEsN0(0, 3, false) + 0.7, at, 1.0, seed, -10, 0.3, false}), 10e6, 0);
+            if (s.bad == 0 && s.lost(1e6) < 0.6) ++*quick;
+            if (--*left == 0) CHECK(*quick >= 8, "1 Msym/s, weak, from the middle of a look: %d of 12 locked within 0.6 s", quick->load());
+        });
+    }
     jobs.add([] {
         const Seen s = run(make({2e6, 10e6, 13, 4.0, 1.0, 1, -10, 0.3, false}), 10e6, 0);
         CHECK(s.good > 900 && s.bad == 0 && s.lost(2e6) < 0.5, "2 Msym/s, strong: lock after %.2f s, %d good, %d bad", s.lost(2e6), (int)s.good, (int)s.bad);

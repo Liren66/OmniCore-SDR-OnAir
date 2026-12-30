@@ -268,6 +268,7 @@ struct DvbsReceiver::Impl {
     int misfitLooks() const { return restSecs > 0 ? 1 : 3; }   // after a rest one look is enough
     double restSecs = 0, restLo = 0, restHi = 0;
     uint64_t restUntil = 0;
+    size_t lineAt = 0;                                     // input samples until the next attempt at it
     bool lineWanted = false;                               // the rate is from the spectrum's width: its cyclic line is looked for during the hunt
     void wake() {
         resting = false;
@@ -670,13 +671,17 @@ struct DvbsReceiver::Impl {
     }
 
     // The width of a weak carrier, or of one that came up in the middle of the look, is wrong by several percent, more than the timing loop pulls in.
-    // Its cyclic line was too weak in the short piece at the end of the look: it is looked for in a longer one while the hunt goes on.
+    // Its cyclic line was too weak in the short piece at the end of the look: it is looked for in a new one while the hunt goes on, and in a longer one.
     void findLine(const cf32* x, size_t n) {
         const double centre = front.config().centerHz;
         const bool narrow = fs / (4.0 * 1.35 * rsNominal) >= 2;
+        if (raw.empty()) lineAt = narrow ? kRawKeep : (size_t)kCyclicN;
         raw.insert(raw.end(), x, x + n);
-        if (raw.size() < (narrow ? kRawKeep : (size_t)kCyclicN)) return;
-        const double rc = cyclicRateNarrow(raw, fs, centre, rsNominal);
+        if (raw.size() < lineAt) return;
+        const bool longer = lineAt == kRawKeep;             // 8 is safe there for the reason given in cyclicRateNarrow
+        const double rc = narrow ? cyclicRateNarrow(raw, fs, centre, rsNominal)
+                                 : cyclicRate(raw, fs, centre, rsNominal, longer ? (int)kRawKeep : kCyclicN, longer ? 8.f : 12.f);
+        if (rc <= 0 && lineAt < kRawKeep) { lineAt = kRawKeep; raw.reserve(kRawKeep + block); return; }
         std::vector<cf32>().swap(raw);
         lineWanted = false;
         rateSure = rc > 0;
