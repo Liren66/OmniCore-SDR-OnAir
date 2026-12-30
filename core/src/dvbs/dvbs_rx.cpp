@@ -219,12 +219,14 @@ struct DvbsReceiver::Impl {
     std::vector<cf32> sym, y;
     uint64_t symTotal = 0;
     bool timingNarrow = false, recentred = false;
+    bool timingTight = false;     // the loop of a receiver that follows frames (0.001), kept when the frames are lost
     double rsUsed = 0, rollUsed = 0.35;
     int rollSource = 0;
     // hunting
     std::vector<cf32> huntBuf;
     uint64_t huntSinceTry = 0;
     double rsNominal = 0;                       // the rate the spectrum (or the user) gave; hunts that fail try rates a little either side of it
+    bool rateSure = false;                                 // the symbol rate is from the carrier's cyclic line
     int huntFails = 0, ditherIdx = 0, huntCycles = 0;     // failed attempts at one rate, the rate in the dither list, complete lists tried
     bool huntSkipped = false;                              // input went by since the last symbols: the hunt buffer starts again
     int keptCycles = 0;                                    // huntCycles of the carrier hunted before the spectrum was measured again
@@ -297,7 +299,7 @@ struct DvbsReceiver::Impl {
         specRes = SpectrumResult();
         searchTries = 0;
         sym.clear(); y.clear();
-        symTotal = 0; timingNarrow = false; recentred = false;
+        symTotal = 0; timingNarrow = timingTight = false; recentred = false;
         huntBuf.clear(); huntSinceTry = 0;
         s1th.stop();
         s1.reset(); s1Symbols = 0; s1Mark = 0; s1Lost = false;
@@ -369,6 +371,7 @@ struct DvbsReceiver::Impl {
         const double manual = manualRs.load();
         const bool carrier = specRes.valid && specRes.zscore >= 8.f && specRes.fitRms < 2.5f;
         double rs = manual > 0 ? manual : specRes.rateHz;
+        bool sure = false;
         if (manual <= 0 && carrier) {
             double rc = cyclicRate(raw, fs, specRes.centerHz, rs);
             // No line within 0.6 to 1.25 times the width: the width may be too large (a carrier near the edge of a wide input, its far skirt
@@ -376,7 +379,7 @@ struct DvbsReceiver::Impl {
             if (rc <= 0) rc = cyclicRate(raw, fs, specRes.centerHz, rs, kCyclicN, 20.f, 0.4);
             if (rc > 0) {
                 if (std::fabs(rc / rs - 1) > 0.01) logf("symbol rate %.3f Msym/s from the spectrum's width, %.4f from its cyclic line", rs / 1e6, rc / 1e6);
-                rs = rc;
+                rs = rc; sure = true;
             }
         }
         const double maxRs = dvbsMaxSymbolRate(fs, rollHint.load() > 0 ? rollHint.load() : 0.05) * 1.02;
@@ -386,7 +389,7 @@ struct DvbsReceiver::Impl {
             searchTries++;
             return;
         }
-        startFront(specRes, rs);
+        startFront(specRes, rs, sure);
     }
 
     // a carrier too narrow for the search spectrum (or too weak in it): the finer spectrum, once it has enough segments
@@ -398,21 +401,22 @@ struct DvbsReceiver::Impl {
         const double manual = manualRs.load();
         if (!(r.valid && r.zscore >= 8.f && r.fitRms < 2.5f)) return false;
         double rs = manual > 0 ? manual : r.rateHz;
+        bool sure = false;
         if (manual <= 0) {
             const double rc = cyclicRateNarrow(raw, fs, r.centerHz, rs);
             if (rc > 0) {
                 if (std::fabs(rc / rs - 1) > 0.01) logf("symbol rate %.4f Msym/s from the spectrum's width, %.4f from its cyclic line", rs / 1e6, rc / 1e6);
-                rs = rc;
+                rs = rc; sure = true;
             }
         }
         const double maxRs = dvbsMaxSymbolRate(fs, rollHint.load() > 0 ? rollHint.load() : 0.05) * 1.02;
         if ((manual <= 0 && rs < dvbsMinAutoSymbolRate(fs)) || rs > maxRs) return false;
         specRes = r;
-        startFront(r, rs);
+        startFront(r, rs, sure);
         return true;
     }
 
-    void startFront(const SpectrumResult& r, double rs) {
+    void startFront(const SpectrumResult& r, double rs, bool sure) {
         double roll = 0.35;
         rollSource = 0;
         if (rollHint.load() > 0) { roll = rollHint.load(); rollSource = 1; }
@@ -424,10 +428,10 @@ struct DvbsReceiver::Impl {
         front.setThreaded(!blocking.load() && rs >= 12e6);
         front.setTimingLoop(0.02, 0.707);
         rsUsed = rs; rollUsed = roll;
-        symTotal = 0; timingNarrow = false; recentred = false;
+        symTotal = 0; timingNarrow = timingTight = false; recentred = false;
         huntBuf.clear(); huntSinceTry = 0;
         sfStrip.reset(); sfWasLocked = sfWasPilots = false;
-        rsNominal = rs; huntFails = 0; ditherIdx = 0;
+        rsNominal = rs; rateSure = sure; huntFails = 0; ditherIdx = 0;
         // the same carrier as before the spectrum was measured again: the hunt keeps its longer interval
         const bool same = keptCycles > 0 && std::fabs(r.centerHz - keptCenterHz) < 0.02 * rs && std::fabs(rs / keptRate - 1.0) < 0.02;
         huntCycles = same ? keptCycles : 0;
@@ -491,7 +495,7 @@ struct DvbsReceiver::Impl {
             // after a few attempts the rate is moved a little and the front end starts again
             if (++huntFails >= 3 && huntBuf.size() >= 150000) {
                 static const double d[6] = {0.012, -0.012, 0.024, -0.024, 0.036, -0.036};
-                const double f = ditherIdx < 6 ? d[ditherIdx] : 0.0;
+                const double f = ditherIdx < 6 && !rateSure ? d[ditherIdx] : 0.0;   // a rate from the cyclic line is exact: the clock loop only gets a new start
                 ditherIdx = (ditherIdx + 1) % 7;
                 if (ditherIdx == 0) {
                     huntCycles++;
@@ -510,7 +514,7 @@ struct DvbsReceiver::Impl {
                 front.configure(c);
                 front.setTimingLoop(0.02, 0.707);
                 rsUsed = c.symbolRate;
-                symTotal = 0; timingNarrow = false; recentred = false;
+                symTotal = 0; timingNarrow = timingTight = false; recentred = false;
                 huntBuf.clear(); huntSinceTry = 0;
             }
         }
@@ -522,6 +526,14 @@ struct DvbsReceiver::Impl {
         const cf32* w = huntBuf.data() + huntBuf.size() - n;
         const S2HuntResult h = s2Hunt(w, n, sfPilotsNow());
         if (!h.ok) return false;
+        // Below 0 dB the wide loop leaves an error in the clock that the narrow one takes many frames to work off, and the frames would be lost
+        // before that: the narrow loop settles first, on symbols that are not used, and the frames are looked for again
+        if ((h.modcod == 64 || h.modcod == 65) && h.snrDb < 0.f && !timingTight) {
+            front.setTimingLoop(0.001, 0.707);
+            timingNarrow = timingTight = true;
+            huntBuf.clear(); huntSinceTry = 0;
+            return true;
+        }
         s2.setSymbolRate(front.symbolRateNow());
         s2.setPlCode(plCode.load());
         s2.setIsi(isiSel.load());
@@ -559,6 +571,7 @@ struct DvbsReceiver::Impl {
         const bool highRate = front.config().symbolRate >= 10e6;
         // Narrow locked timing loop; 1-in-2 TED only on high-rate (>=10 Msym/s) 8PSK/APSK carriers.
         front.setTimingLoop(0.001, 0.707, highRate && haveMod && mod != kQpsk);
+        timingNarrow = timingTight = true;
         front.setEqualizerEnabled(highRate);
         front.unfreezeEqualizer();
         s2Symbols = 0;

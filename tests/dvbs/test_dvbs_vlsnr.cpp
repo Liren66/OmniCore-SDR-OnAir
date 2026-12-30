@@ -173,6 +173,18 @@ int main() {
                dvbsSummary(r.tel).c_str());
     }
 
+    // ---- the first lock on a very weak signal holds, wherever the carrier lies: the clock has settled before the frames are followed
+    for (int i = 0; i < 5; i++) {
+        const VlMode& m = vlMode(5);
+        RunConfig rc = makeRun(3, kQpsk, 0, 2e6, 4e6, m.esn0 + 4.0, 3.0);
+        rc.sig.tx.vlMode = 5; rc.sig.cfoHz = 20e3 + 290.0 * i;
+        const RunResult r = runCase(rc);
+        int lost = 0;
+        for (const auto& l : r.log) lost += l.find("synchronisation lost") != std::string::npos;
+        CHECK(lost == 0 && r.gaps == 0 && r.bad == 0, "%s, carrier %.0f Hz: lock lost %d times, %llu jumps in the counter", vlModeName(5), rc.sig.cfoHz, lost, (unsigned long long)r.gaps);
+        CHECK(r.firstPacketSecs > 0 && r.firstPacketSecs < 1.6, "%s, carrier %.0f Hz: first packet after %.2f s", vlModeName(5), rc.sig.cfoHz, r.firstPacketSecs);
+    }
+
     // ---- the low roll-offs of EN 302 307-2 table 2: the BBHEADER alternates RO = 11 with 00, 01, 10 for 0.15, 0.10, 0.05 (the receiver reports them as signalled)
     for (double ro : {0.15, 0.10, 0.05}) {
         RunConfig rc = makeRun(3, kQpsk, 0, 2e6, 4e6, 12.0, 5.0);
@@ -183,6 +195,19 @@ int main() {
               (unsigned long long)r.gaps, dvbsSummary(r.tel).c_str());
         CHECK(std::fabs(r.tel.rollOff - ro) < 0.011 && r.tel.rollOffSource >= 1, "S2X roll-off %.2f: reported %.2f (source %d)", ro, r.tel.rollOff, r.tel.rollOffSource);
         printf("S2X roll-off %.2f: %llu packets, reported %.2f (source %d)\n", ro, (unsigned long long)r.good, r.tel.rollOff, r.tel.rollOffSource);
+    }
+
+    // ---- how sure the first lock is: the weakest mode over many noises. A missed first try used to send the clock loop to six wrong symbol rates
+    // although the right one had been measured exactly, and 6 of the first 24 noises here had no packet within 2.5 s
+    if (only < 0) {
+        int missed = 0;
+        for (uint32_t seed = 49; seed < 67; seed++) {
+            RunConfig rc = makeRun(3, kQpsk, 0, 2e6, 4e6, vlMode(4).esn0 + 5.0, 2.5);
+            rc.sig.tx.vlMode = 4; rc.sig.cfoHz = 20e3; rc.sig.seed = seed;
+            if (runCase(rc).firstPacketSecs < 0) missed++;
+        }
+        CHECK(missed <= 3, "%s: %d of 18 signals gave no packet within 2.5 s", vlModeName(4), missed);
+        printf("%s: %d of 18 signals gave no packet within 2.5 s\n", vlModeName(4), missed);
     }
 
     printf(fails ? "dvbs vlsnr: FAILED (%d)\n" : "dvbs vlsnr: ok\n", fails);
