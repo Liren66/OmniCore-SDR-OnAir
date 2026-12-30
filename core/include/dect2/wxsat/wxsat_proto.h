@@ -5,6 +5,7 @@
 // Copyright (c) Aang23 and contributors, GPL-3.0. Written for OnAir; see THIRD_PARTY.md.
 #pragma once
 #include "wxsat_tel.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -48,8 +49,20 @@ public:
         }
         pushSlow(bit);
     }
+    // n bits (at most 32) at once, the first one at the top: the same as push() for each, a byte at a time inside a frame
+    void pushBits(uint32_t v, int n) {
+        while (n > 0) {
+            if (!(lock_ && pos_ >= syncBits_ && pos_ + 1 < frameBits_)) { push((int)(v >> --n & 1)); continue; }
+            const int room = 8 - (pos_ & 7), k = std::min(std::min(n, room), frameBits_ - 1 - pos_);
+            const uint32_t m = (1u << k) - 1, b = v >> (n - k) & m;
+            sr_ = sr_ << k | b;
+            frame_[(size_t)pos_ >> 3] |= (uint8_t)((inv_ ? b ^ m : b) << (room - k));
+            pos_ += k; n -= k;
+        }
+    }
     bool locked() const { return lock_; }
     bool inverted() const { return inv_; }
+    int position() const { return lock_ ? pos_ : -1; }   // of the next bit in the frame, -1 without a lock
     // Hold each frame until the sync word that follows it is found, and drop it when that sync is missing (a sync word with no
     // check of its own, found by chance in noise, gives no frame then). Off by default. Until a lock is proven, the first two sync
     // words together may have no more wrong bits than one sync word may later on, and a miss ends the try at once.
@@ -97,6 +110,10 @@ void msuMrBuildFrame(int line, std::vector<uint8_t>& f);
 // RDAS CADU: 1000 payload bytes from offset 24, the virtual channel in byte 5 or 11
 constexpr int kRdasPayload = 1000;
 int rdasVcid(const uint8_t cadu[kCadu]);
+// The channel number stands in the header twice, and in NRZ-M one wrong symbol turns 4 into 2. size: |soft value| (1 on average) of the
+// first kRdasSoft symbols of the frame; where the two copies differ, the one that needs the weaker symbols to be wrong gives way.
+constexpr int kRdasSoft = 96;
+int rdasVcid(const uint8_t cadu[kCadu], const float size[kRdasSoft]);
 void rdasBuildCadu(int vcid, uint32_t counter, const uint8_t payload[kRdasPayload], uint8_t cadu[kCadu]);
 struct MsuGsIr { int counter = 0, segment = 0; bool valid = false; std::vector<uint16_t> seg = std::vector<uint16_t>(kMsuGsIrChannels * 183); };
 void msuGsIrDecode(const uint8_t* f, MsuGsIr& out);
