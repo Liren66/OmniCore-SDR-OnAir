@@ -40,6 +40,7 @@ private:
     uint64_t count_ = 0;                       // symbols since the reset
     bool tracking_ = false;
     int dense_ = 0;                            // tracking: symbols still to go with the detector on every symbol
+    int middle_ = 0;                           // ... and after them with the middle loop bandwidth
 };
 
 // out[i] = in[i] * exp(-j (phase + i step)), n symbols

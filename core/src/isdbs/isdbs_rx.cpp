@@ -4,6 +4,7 @@
 // ISDB-S receiver, see isdbs_rx.h.
 #include "dect2/isdbs/isdbs_rx.h"
 #include "dect2/dsp/dsp_compat.h"
+#include "dect2/dsp/simd.h"
 #include "isdbs_fec.h"
 #include "isdbs_front.h"
 #include "dect2/fec/fec_proto.h"
@@ -56,45 +57,85 @@ inline double syncMetric(const cf32* y, cf32* c1 = nullptr, cf32* c2 = nullptr) 
     return e > 1e-9f ? (double)(r1 * r1 + i1 * i1 + r2 * r2 + i2 * i2) / (20.0 * e) : 0.0;
 }
 
-// first frame start in y (len symbols, at least 2 frames): the fixed header symbols at p and again one frame later
-SyncHit findSync(const cf32* y, size_t len) {
+// The first metric for many starts at once. The known symbols are +-1: with the sum and the difference of every two neighbours (and their
+// negatives) at hand, a correlation over 20 symbols is ten additions. re, im: kSyncBlock + kHeaderSyms symbols; r = |correlation|^2.
+constexpr int kSyncBlock = 256;
+struct SyncPairs { uint8_t kind[2][10]; };    // of symbols 2 i, 2 i + 1: 0 (+ +), 1 (+ -), 2 (- -), 3 (- +)
+const SyncPairs& syncPairs() {
+    static const SyncPairs t = [] {
+        SyncPairs v{};
+        for (int w = 0; w < 2; w++) for (int i = 0; i < 10; i++) {
+            const auto& a = w == 0 ? w1Tail() : w2Tail();
+            const bool x = a[(size_t)(2 * i)] < 0, y = a[(size_t)(2 * i + 1)] < 0;
+            v.kind[w][i] = (uint8_t)(x ? (y ? 2 : 3) : (y ? 1 : 0));
+        }
+        return v;
+    }();
+    return t;
+}
+DECT2_SIMD_BODY void syncBlockBody(const float* re, const float* im, const SyncPairs& sp, float* r) {
+    constexpr int M = kSyncBlock + kHeaderSyms;
+    float pair[2][4][M];
+    for (int c = 0; c < 2; c++) {
+        const float* x = c ? im : re;
+        for (int i = 0; i + 1 < M; i++) {
+            const float s = x[i] + x[i + 1], d = x[i] - x[i + 1];
+            pair[c][0][i] = s; pair[c][1][i] = d; pair[c][2][i] = -s; pair[c][3][i] = -d;
+        }
+    }
+    for (int p = 0; p < kSyncBlock; p += 8) {
+        Vec8f tot = {};
+        for (int w = 0; w < 2; w++) for (int c = 0; c < 2; c++) {
+            Vec8f acc = {};
+            for (int i = 0; i < 10; i++) {
+                Vec8f v;
+                DECT2_VEC_LOAD(v, &pair[c][sp.kind[w][i]][p + (w ? kW2TailPos : kW1TailPos) + 2 * i]);
+                acc += v;
+            }
+            tot += acc * acc;
+        }
+        DECT2_VEC_STORE(r + p, tot);
+    }
+}
+DECT2_AVX2_DISPATCH(void, syncBlock, (const float* re, const float* im, const SyncPairs& sp, float* r), (re, im, sp, r))
+
+// What |correlation|^2 has to reach at each start: a sum over the energies of the 40 symbols, which no carrier offset changes
+void syncLimits(const cf32* y, size_t n, std::vector<float>& lim) {
+    std::vector<double> sum(n + kHeaderSyms + 1);
+    for (size_t i = 0; i < n + kHeaderSyms; i++) sum[i + 1] = sum[i] + (double)std::norm(y[i]);
+    lim.resize(n);
+    for (size_t p = 0; p < n; p++) {
+        const double e = sum[p + kW1TailPos + 20] - sum[p + kW1TailPos] + sum[p + kW2TailPos + 20] - sum[p + kW2TailPos];
+        lim[p] = e > 1e-9 ? (float)(0.999 * kSyncThr * 20.0 * e) : 1e30f;   // a little low: syncMetric() decides
+    }
+}
+
+// First frame start in y (len symbols, at least 2 frames) with the carrier offset f: the fixed header symbols at p and again one frame
+// later. Only the first of the two frames is turned by the carrier, the second one just where the first fits.
+SyncHit findSync(const cf32* y, size_t len, double f, const std::vector<float>& lim) {
     SyncHit h;
     if (len < (size_t)kFrameSyms + kHeaderSyms + 1) return h;
     const size_t n = len - kFrameSyms - kHeaderSyms;
-    // the first metric for eight starts at a time, each one summed in the same order as syncMetric(): the loop over the eight vectorises
-    constexpr int B = 8;
-    const auto& a = w1Tail();
-    const auto& bt = w2Tail();
-    for (size_t p0 = 0; p0 < n; p0 += B) {
-        if (p0 + B > n) {
-            for (size_t p = p0; p < n; p++) {
-                const double m1 = syncMetric(y + p);
-                if (m1 < kSyncThr) continue;
-                const double m2 = syncMetric(y + p + kFrameSyms);
-                const double s = std::min(m1, m2);
-                if (s > h.score && s >= kSyncThr) { h.score = s; h.pos = (int)p; }
-            }
-            break;
-        }
-        float r1[B] = {}, i1[B] = {}, r2[B] = {}, i2[B] = {}, e[B] = {};
-        for (int i = 0; i < 20; i++) {
-            const float av = a[(size_t)i], bv = bt[(size_t)i];
-            const cf32* u0 = y + p0 + kW1TailPos + i;
-            const cf32* v0 = y + p0 + kW2TailPos + i;
-            for (int k = 0; k < B; k++) {
-                const cf32 u = u0[k], v = v0[k];
-                r1[k] += u.real() * av; i1[k] += u.imag() * av;
-                r2[k] += v.real() * bv; i2[k] += v.imag() * bv;
-                e[k] += std::norm(u) + std::norm(v);
-            }
-        }
-        for (int k = 0; k < B; k++) {
-            const double m1 = e[k] > 1e-9f ? (double)(r1[k] * r1[k] + i1[k] * i1[k] + r2[k] * r2[k] + i2[k] * i2[k]) / (20.0 * e[k]) : 0.0;
+    const SyncPairs& sp = syncPairs();
+    cf32 t[kSyncBlock + kHeaderSyms], u[kHeaderSyms];
+    float re[kSyncBlock + kHeaderSyms], im[kSyncBlock + kHeaderSyms], r[kSyncBlock];
+    for (size_t p0 = 0; p0 < n; p0 += kSyncBlock) {
+        const size_t here = std::min<size_t>(kSyncBlock, n - p0), have = here + kHeaderSyms;
+        // (the last kHeaderSyms symbols of the block before are its first ones here: the phase starts anew with every block, no metric minds)
+        derotate(y + p0, have, f, t);
+        for (size_t i = 0; i < have; i++) { re[i] = t[i].real(); im[i] = t[i].imag(); }
+        for (size_t i = have; i < (size_t)(kSyncBlock + kHeaderSyms); i++) re[i] = im[i] = 0;
+        syncBlock(re, im, sp, r);
+        int any = 0;
+        for (size_t k = 0; k < here; k++) any |= r[k] >= lim[p0 + k];
+        if (!any) continue;
+        for (size_t k = 0; k < here; k++) {
+            if (!(r[k] >= lim[p0 + k])) continue;
+            const double m1 = syncMetric(t + k);
             if (m1 < kSyncThr) continue;
-            const size_t p = p0 + (size_t)k;
-            const double m2 = syncMetric(y + p + kFrameSyms);
-            const double s = std::min(m1, m2);
-            if (s > h.score && s >= kSyncThr) { h.score = s; h.pos = (int)p; }
+            derotate(y + p0 + k + kFrameSyms, kHeaderSyms, f, u);
+            const double s = std::min(m1, syncMetric(u));
+            if (s > h.score && s >= kSyncThr) { h.score = s; h.pos = (int)(p0 + k); }
         }
     }
     return h;
@@ -295,10 +336,12 @@ struct IsdbsReceiver::Impl {
         if (grid) for (int k = 1; k <= 14; k++) { cands.push_back(k * 0.0048); cands.push_back(-k * 0.0048); }
         SyncHit best; double bestF = 0, bestQ = 0;
         std::vector<cf32> d(kSearchWin), fr(kFrameSyms);
+        std::vector<float> lim;
+        syncLimits(w, kSearchWin - kFrameSyms - kHeaderSyms, lim);
         for (double f : cands) {
-            derotate(w, kSearchWin, f, d.data());
-            const SyncHit h = findSync(d.data(), kSearchWin);
+            const SyncHit h = findSync(w, kSearchWin, f, lim);
             if (h.pos < 0) continue;
+            derotate(w, kSearchWin, f, d.data());
             for (int i = 0; i < kFrameSyms; i++) fr[(size_t)i] = d[(size_t)(h.pos + i)];
             double coh = 0;
             const double fres = refineCfo(fr.data(), &coh);

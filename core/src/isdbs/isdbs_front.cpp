@@ -18,7 +18,10 @@ constexpr int kPhases = 256;                 // filter positions per sample
 constexpr float kMaxIn = 1e6f;               // a component beyond this (or not a number) is not a signal: the sample counts as zero
 constexpr float kMaxOut = 8.f;               // symbols have unit power: nothing real is larger
 constexpr int kBlock = 8, kHeld = 4;         // tracking: one correction for kHeld blocks of kBlock symbols
-constexpr int kDenseSyms = 2 * kFrameSyms;   // the slow loop starts with the detector on every symbol for this long
+constexpr int kDenseSyms = 2 * kFrameSyms;   // the slow loop starts with the detector on every symbol for this long ...
+constexpr int kMiddleSyms = 4 * kFrameSyms;  // ... and narrows once more this long after that
+// Loop bandwidths times the symbol period. Narrowing in steps: what the wider loop left in the integrator must not become a slip.
+constexpr double kBnSearch = 0.01, kBnDense = 0.002, kBnMiddle = 0.0006, kBnTrack = 0.0002;
 
 DECT2_SIMD_BODY bool allUsableBody(const float* x, size_t n) {
     unsigned bad = 0;
@@ -185,7 +188,8 @@ void Front::setLoop(double bnT) {
 void Front::setTracking(bool on) {
     tracking_ = on;
     dense_ = on ? kDenseSyms : 0;
-    setLoop(on ? 0.002 : 0.01);
+    middle_ = 0;
+    setLoop(on ? kBnDense : kBnSearch);
 }
 
 void Front::process(const cf32* x, size_t n, std::vector<cf32>& out) {
@@ -255,7 +259,10 @@ void Front::symbols(std::vector<cf32>& out) {
             if (!(std::fabs(corr_) < 0.4)) { corr_ = 0; integ_ = 0; }
         }
         count_ += (uint64_t)held;
-        if (dense_ > 0 && (dense_ -= held) <= 0) setLoop(0.0005);   // a quarter of the looks, a quarter of the bandwidth: the same jitter
+        // a quarter of the looks needs at most a quarter of the bandwidth for the same jitter; at a tenth the reception is as good as with
+        // all the looks, and the loop still follows several kHz of clock movement
+        if (dense_ > 0) { if ((dense_ -= held) <= 0) { setLoop(kBnMiddle); middle_ = kMiddleSyms; } }
+        else if (middle_ > 0 && (middle_ -= held) <= 0) setLoop(kBnTrack);
     }
     clampAll(o, 2 * made);
     out.resize(base + made);
