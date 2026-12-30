@@ -13,6 +13,7 @@
 #include "../ui/kit/kit.h"
 #include "../app.h"
 #include "../ui/panel_layout.h"
+#include "../ui/steady_text.h"
 #include "../ui/touch.h"
 #include "../state/per_receiver.h"
 #include "../state/receivers.h"
@@ -712,7 +713,7 @@ void autogainControl(App& a, bool vertical, bool running) {
     }
 }
 
-void autogainMeters(App& a) {
+void autogainMeters(App& a, bool sidePanel) {
     AgUi& s = S(a);
     if (!radioOk(a) || !a.engine.running()) return;
     const ag::AgMeters& m = s.c.meters();
@@ -745,11 +746,19 @@ void autogainMeters(App& a) {
         if (ImGui::SmallButton(tr("Re-optimise"))) s.c.reoptimise();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Searches 4-6 gains again (about 3 s) and keeps the best one for this mode and band. Auto does this by itself at start, after a retune and in a new band."));
     }
-    if (s.run == ag::AgMode::Auto && s.set.v2 && !s.c.status().empty()) {   // "why this gain": what it is, what limits it, what the loop is doing
+    if (s.run == ag::AgMode::Auto && s.set.v2 && (sidePanel || !s.c.status().empty())) {   // "why this gain": what it is, what limits it, what the loop is doing
         ImGui::TextDisabled("%s", s.c.status().c_str());
     }
     const auto adv = s.c.advice();
-    if (!adv.empty()) {
+    if (sidePanel) {   // the controls are below: they stay where they are when a message comes, changes or goes (#1119)
+        const bool bad = !adv.empty() && (adv.front().kind == ag::Advice::Overload || adv.front().kind == ag::Advice::Intermod || adv.front().kind == ag::Advice::Compressed);
+        const std::string text = adv.empty() ? std::string() : std::string("(!) ") + tr(adv.front().text.c_str());
+        if (steadyText("##agadvice", 2, bad ? pal::badRed() : pal::warnAmber(), text.c_str()) && adv.size() > 1) {
+            ImGui::BeginTooltip();
+            for (const auto& x : adv) ImGui::BulletText("%s", tr(x.text.c_str()));
+            ImGui::EndTooltip();
+        }
+    } else if (!adv.empty()) {
         const std::string text = std::string("(!) ") + tr(adv.front().text.c_str());
         ImGui::SameLine(0, 8 * gUi);
         if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(text.c_str()).x) ImGui::NewLine();   // no room beside the figures: a line of its own, wrapped (#1028)
