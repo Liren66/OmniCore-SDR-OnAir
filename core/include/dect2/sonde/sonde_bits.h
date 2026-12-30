@@ -58,7 +58,7 @@ std::unique_ptr<SondeBitDecoder> makeM20Decoder();
 std::unique_ptr<SondeBitDecoder> makeLms6Decoder();
 std::unique_ptr<SondeBitDecoder> makeImetDecoder();     // iMet-1 / iMet-4
 std::unique_ptr<SondeBitDecoder> makeImet54Decoder();
-std::unique_ptr<SondeBitDecoder> makeMrzDecoder();
+std::unique_ptr<SondeBitDecoder> makeMrzDecoder(bool adcHumidity = false);   // adcHumidity: also work out a missing humidity from the raw reading (not proven yet, tests only)
 std::unique_ptr<SondeBitDecoder> makeMeiseiDecoder();   // iMS-100
 std::unique_ptr<SondeBitDecoder> makeGthDecoder();      // Chinese GTH family: HT03G-1U / GTH3 / GTH6 (2400 baud, 109 byte frames)
 
