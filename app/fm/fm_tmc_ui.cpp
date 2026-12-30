@@ -406,7 +406,9 @@ void fmTmcWindow(App& a) {
         if (beside) {
             float w = gMap.listW > 0 ? gMap.listW : room.x * 0.45f;
             w = std::clamp(w, 240 * gUi, std::max(240 * gUi, room.x - 260 * gUi));
+            ImGui::BeginGroup();   // one item: the list goes beside the map, not after the last line drawn on it
             mapView(fm.tmcMessages, ImVec2(room.x - w - 8 * gUi, std::max(120.f, room.y)));
+            ImGui::EndGroup();
             ImGui::SameLine(0, 0);
             ImGui::InvisibleButton("##tmcsplit", ImVec2(8 * gUi, std::max(120.f, room.y)));
             if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
