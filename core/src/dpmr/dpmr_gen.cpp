@@ -21,20 +21,28 @@ constexpr double kShapeRate = 48000.0;
 struct Builder {
     std::vector<int8_t>& s;
     std::vector<uint8_t>* sync;
+    dpmr::Form form;
     void sym(int v, bool isSync) { s.push_back((int8_t)v); if (sync) sync->push_back(isSync); }
     void syms(const int* v, int n, bool isSync) { for (int i = 0; i < n; i++) sym(v[i], isSync); }
     void bits(const uint8_t* b, int n) { for (int i = 0; i + 1 < n; i += 2) sym(dpmr::dibitToSym((b[i] << 1) | b[i + 1]), false); }
-    void block(const uint8_t* info, int nW) { uint8_t air[288]; dpmr::blockEncode(info, nW, air); bits(air, 12 * nW); }
-    void cc(int c) { int v[dpmr::kCcSym]; dpmr::ccSymbols(c, v); syms(v, dpmr::kCcSym, false); }
+    bool etsi() const { return form == dpmr::kFormEtsi; }
+    void block(const uint8_t* info, int nW, int pnFrom = 0) { uint8_t air[288]; dpmr::blockEncode(info, nW, air, form, pnFrom); bits(air, 12 * nW); }
+    void cc(int c) { int v[dpmr::kCcSym]; dpmr::ccSymbols(c, v, form); syms(v, dpmr::kCcSym, false); }
     void header(const dpmr::Header& h, int c, bool packet) {
         syms(packet ? dpmr::kFs4 : dpmr::kFs1, dpmr::kFsLong, true);
         uint8_t info[80];
-        dpmr::headerBits(h, info);
+        dpmr::headerBits(h, info, form);
         block(info, 10); cc(c); block(info, 10);
     }
-    void frameStart(int f, int c) { if (f % 2 == 0) syms(dpmr::kFs2, dpmr::kFsShort, true); else cc(c); }
-    void cch(const dpmr::Cch& x) { uint8_t info[48]; dpmr::cchBits(x, info); block(info, 6); }
-    void end(uint32_t own) {
+    void frameStart(int f, int c) { if (f % 2 == 0) syms(etsi() ? dpmr::kFs2Etsi : dpmr::kFs2, dpmr::kFsShort, true); else cc(c); }
+    void cch(const dpmr::Cch& x) { uint8_t info[48]; dpmr::cchBits(x, info, form); block(info, 6); }
+    void end(uint32_t own, int status = -1) {
+        if (etsi()) {
+            syms(dpmr::kFs3Etsi, dpmr::kFsShort, true);
+            dpmr::End e; e.type = status >= 0; e.status = std::max(0, status);
+            uint8_t air[dpmr::kEndBits]; dpmr::endEncodeEtsi(e, air); bits(air, dpmr::kEndBits);
+            return;
+        }
         syms(dpmr::kFs3, dpmr::kFsLong, true);
         dpmr::End e; e.own = own;
         uint8_t info[48]; dpmr::endBits(e, info); block(info, 6);
@@ -48,10 +56,40 @@ void dpmrKnownVoice(uint32_t fn, uint8_t out[72]) {
 }
 
 void dpmrTxSymbols(const DpmrGenTx& tx, std::vector<int8_t>& sym, std::vector<uint8_t>* isSync) {
-    Builder b{sym, isSync};
+    // packet data (type 3) is only built in the old form: the standard's packet frames are another layout, which the receiver does not read
+    const dpmr::Form form = tx.kind == DpmrGenTx::Packet ? dpmr::kFormOld : tx.form;
+    const bool etsi = form == dpmr::kFormEtsi;
+    Builder b{sym, isSync, form};
     for (int i = 0; i < 36; i++) b.sym(i % 2 ? -3 : 3, true);   // preamble (kept free of symbol errors, like the syncs)
     dpmr::Header h;
     h.called = tx.called; h.own = tx.own; h.callType = tx.callType; h.emergency = tx.emergency;
+    if (etsi && tx.kind == DpmrGenTx::Status) {   // status delivery (table 5.25): the code is in the end frame
+        h.commMode = dpmr::kData2; h.extra = 0x100;
+        b.header(h, tx.cc, false);
+        b.end(tx.own, tx.status & 31);
+        return;
+    }
+    if (etsi && tx.kind == DpmrGenTx::Message) {   // type 2 data, free text (format 2): 20 bytes a frame, complete superframes
+        h.commMode = dpmr::kData2; h.extra = 0x120;
+        b.header(h, tx.cc, false);
+        const int used = std::max(1, (int)(tx.text.size() + 19) / 20), frames = (used + 3) / 4 * 4;
+        for (int f = 0; f < frames; f++) {
+            b.frameStart(f, tx.cc);
+            const std::string part = f < used ? tx.text.substr((size_t)f * 20, 20) : std::string();
+            dpmr::Cch c; c.frame = f % 4; c.commMode = h.commMode; c.callType = h.callType; c.emergency = tx.emergency;
+            c.idPart = (int)((f % 4) < 2 ? (tx.called >> (f % 2 ? 0 : 12)) : (tx.own >> (f % 2 ? 0 : 12))) & 0xFFF;
+            c.slowData = (f < used ? 3u << 11 : 0u) | (2u << 7) | (f >= used - 1 ? 1u << 6 : 0u) | (uint32_t)part.size();
+            b.cch(c);
+            for (int k = 0; k < 4; k++) {
+                uint8_t by[5], info[48];
+                for (int i = 0; i < 5; i++) by[i] = (size_t)(5 * k + i) < part.size() ? (uint8_t)part[(size_t)(5 * k + i)] : 0;
+                dpmr::data2Bits(by, info);
+                b.block(info, 6, 72 * (k + 1));
+            }
+        }
+        b.end(tx.own);
+        return;
+    }
     if (tx.kind == DpmrGenTx::Status) {
         h.type = dpmr::kHdrStatus; h.commMode = dpmr::kData1; h.extra = tx.status;
         b.header(h, tx.cc, false);
@@ -80,13 +118,15 @@ void dpmrTxSymbols(const DpmrGenTx& tx, std::vector<int8_t>& sym, std::vector<ui
     uint32_t vfn = 0;
     for (int f = 0; f < n; f++) {
         b.frameStart(f, tx.cc);
-        dpmr::Cch c; c.frame = f % 4; c.commMode = dpmr::kVoice; c.callType = tx.callType; c.emergency = tx.emergency; c.slowData = 0x2A5A5;
+        dpmr::Cch c; c.frame = f % 4; c.commMode = dpmr::kVoice; c.callType = tx.callType; c.emergency = tx.emergency; c.slowData = etsi ? 0 : 0x2A5A5;   // the standard: zero without user data
         c.idPart = (int)((f % 4) < 2 ? (tx.called >> (f % 2 ? 0 : 12)) : (tx.own >> (f % 2 ? 0 : 12))) & 0xFFF;
         b.cch(c);
         uint8_t tch[288], pn[288];
         for (int v = 0; v < 4; v++) dpmrKnownVoice(vfn++, tch + 72 * v);
-        dpmr::pn9(pn, 288);
-        for (int i = 0; i < 288; i++) tch[i] ^= pn[i];
+        if (!etsi) {   // the standard does not scramble voice
+            dpmr::pn9(pn, 288);
+            for (int i = 0; i < 288; i++) tch[i] ^= pn[i];
+        }
         b.bits(tch, 288);
     }
     if (!tx.noEnd) b.end(tx.own);

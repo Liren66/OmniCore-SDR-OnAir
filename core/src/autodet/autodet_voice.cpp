@@ -220,7 +220,8 @@ const std::vector<RateSet>& rateSets() {
         RateSet r2{2400, false, false, 3000, {}};
         r2.pats.push_back({VoiceNxdn48, "NXDN frame sync word", std::vector<int>(nxdn::kFsw, nxdn::kFsw + nxdn::kFswSym), false, nxdn::kFrameSym});
         for (const int* p : {dpmr::kFs1, dpmr::kFs3, dpmr::kFs4}) r2.pats.push_back({VoiceDpmr, "dPMR frame sync", std::vector<int>(p, p + dpmr::kFsLong), false, 0});
-        r2.pats.push_back({VoiceDpmr, "dPMR frame sync 2", std::vector<int>(dpmr::kFs2, dpmr::kFs2 + dpmr::kFsShort), false, 2 * dpmr::kFrameSym});
+        for (const int* p : {dpmr::kFs2, dpmr::kFs2Etsi})
+            r2.pats.push_back({VoiceDpmr, "dPMR frame sync 2", std::vector<int>(p, p + dpmr::kFsShort), false, 2 * dpmr::kFrameSym});
         v.push_back(r2);
         RateSet rd{4800, false, true, 4000, {}};
         rd.pats.push_back({VoiceDstar, "D-STAR data sync", std::vector<int>(), true, dstar::kSuperframe * 96});
