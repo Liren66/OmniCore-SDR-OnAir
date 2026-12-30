@@ -634,6 +634,24 @@ static void zoomIngest(App& a, double now, float dt) {
     a.zd.fitRange(a.wf.autoTrack, a.wf.minDb, a.wf.maxDb, a.wf.autoBelow, a.wf.autoSpan, lo, hi, now);
 }
 
+// The signal density behind the trace (gfx/density.h): every frame, from the bins the trace is drawn from (the zoom spectrum's where they cover
+// the view, as in spectrumPlot), as they came: the trace's average would smear a burst.
+static void densityIngest(App& a, double now) {
+    if (!a.specDensity) { a.dens.off(); return; }
+    const double fsHz = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate, rc = radioCenterMhz(a);
+    static uint64_t zoomSeq = 0;
+    if (a.specZoomFft && a.zd.fresh(now) && a.zd.covers(a.dens.reqLo, a.dens.reqHi)) {
+        if (a.zd.lastSeq == zoomSeq) return;
+        zoomSeq = a.zd.lastSeq;
+        const float off = a.specPerHz ? spipe::perHzOffset(a.zd.plan.rateHz, a.zd.plan.bins) : 0.f;
+        a.dens.feed(a.zd.view.data(), a.zd.view.size(), a.zd.x0Mhz(), a.zd.dxMhz(), off, rc, a.specDensitySec, a.wf.paused, now);
+    } else {
+        const size_t n = a.specView.size();
+        const float off = a.specPerHz ? spipe::perHzOffset(fsHz, n) : 0.f;
+        a.dens.feed(a.specView.data(), n, rc - fsHz / 2e6, fsHz / 1e6 / (double)std::max<size_t>(1, n), off, rc, a.specDensitySec, a.wf.paused, now);
+    }
+}
+
 // An OnAir server as the radio (Engine::remoteActive): the app is the one that decides. Its mode and frequency go over the moment they change,
 // and again when the server's own status differs for a few seconds (a mode change there sets that mode's default frequency; another
 // listener may have tuned it).
@@ -748,6 +766,7 @@ void ingestSpectrum(App& a) {
     }
     zoomIngest(a, now, dt);
     a.zd.sync(a.wf.rows, a.wf.writeRow, a.wf.histC, !a.wf.fast(), now);   // the zoom rows beside the rows just written
+    densityIngest(a, now);
     roomsFeedRow(a.specView, a.wf.minDb, a.wf.maxDb);   // Live rooms (a flag check when not live)
     clipsui::feed(f.dbfs);   // radio clips: the retroactive history
     if (a.wf.autoTrack && !a.wf.paused && now - a.wf.trackT > 0.25) {

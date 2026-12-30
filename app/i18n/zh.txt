@@ -4036,6 +4036,10 @@ Min-hold line	最小保持线
 A line under the signals at the lowest level (the noise floor).	信号下方位于最低电平（噪声底）的线。
 Noise floor line	噪声底线
 A line at the noise floor with its level.	位于噪声底并标注电平的线。
+Signal density	信号密度
+Colour behind the spectrum line shows how often each level was there over the last moments: short bursts, hopping signals and a weak signal under a strong one stand out.	频谱线后方的颜色表示最近一段时间内各电平出现的频繁程度：短促突发、跳频信号以及强信号下的弱信号会清楚显现。
+Signal density time (seconds)	信号密度时间（秒）
+How long a single hit stays in the signal density.	单次出现在信号密度中保留的时长。
 Station names on the spectrum	频谱上的台名
 Names from the band plan, the frequency database, FM, DAB, DVB and the memories on the spectrum and the waterfall.	在频谱和瀑布图上显示来自频段规划、频率数据库、FM、DAB、DVB 和存储的名称。
 Spectrum line colour	频谱线颜色

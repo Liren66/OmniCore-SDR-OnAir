@@ -81,6 +81,7 @@
 using namespace dect2;
 
 #include "gfx/waterfall.h"
+#include "gfx/density.h"
 #include "gfx/zoom_detail.h"
 #include "vfo/vfo_state.h"
 
@@ -511,6 +512,9 @@ struct App {
     int ghostAutoH = 6;        // a rolling snapshot every this many hours while receiving (0 = off)
     int ghostKeep = 28;        // how many snapshots the rolling set keeps
     bool specNfMarker = false; // the noise-floor line with its level on the spectrum
+    bool specDensity = false;  // colour behind the trace: how much of the last moments each level was there (gfx/density.h)
+    float specDensitySec = 1.5f;   // how long a single hit stays in it, in seconds
+    density::Density dens;
     int specWheelAction = 0;  // mouse wheel on the spectrum: 0 tunes in the VFO band and zooms elsewhere, 1 tunes anywhere, 2 zooms anywhere
     bool specSmoothZoom = true;// the wheel zoom eases in over a few frames
     int specSnapHz = 0;        // a click tunes to a multiple of this (0: the mode's own step)

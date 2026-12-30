@@ -1490,6 +1490,15 @@ void specDisplayPopup(App& a) {
     ghostMenu(a, save);
     if (ImGui::Checkbox(tr("Peak markers"), &a.specPeaks)) save = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Frequency and level of the strongest peaks in view"));
+    if (ImGui::Checkbox(tr("Signal density"), &a.specDensity)) save = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Colour behind the spectrum line shows how often each level was there over the last moments: short bursts, hopping signals and a weak signal under a strong one stand out."));
+    if (a.specDensity) {
+        ImGui::SameLine(0, 8 * gUi);
+        ImGui::SetNextItemWidth(130 * gUi);
+        ImGui::SliderFloat("##denssec", &a.specDensitySec, 0.2f, 10.f, "%.1f s", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemDeactivatedAfterEdit()) save = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How long a single hit stays in the signal density."));
+    }
     {
         bool sc = plat::prefs().getB("scanDbOverlay", false);
         if (ImGui::Checkbox(tr("Shared channels"), &sc)) plat::prefs().setB("scanDbOverlay", sc);
@@ -2001,6 +2010,35 @@ static void drawToast(ImVec2 p) {
 static double gBinsPerPx = 1;   // FFT bins per pixel column of the spectrum as last drawn
 double specBinsPerPixel() { return gBinsPerPx; }
 
+// The signal density (gfx/density.h) behind the trace: the view asked for, and the picture of the frames so far where its own cells are, so it
+// stays under its frequencies and levels also on the frame the view moves and while paused. Row by row, as the texture sampling would blur the rows.
+static void densityDraw(App& a, const plt::Rect& vis, int px) {
+    static gfx::Image* img = nullptr;
+    static int maxCols = 0;
+    if (!a.specDensity || !gGfx) { if (img) { delete img; img = nullptr; } return; }
+    density::Density& d = a.dens;
+    if (img && !img->texture()) { delete img; img = nullptr; }   // lost with its GL context
+    if (!img) { maxCols = std::min(density::kMaxCols, gGfx->maxImageSize()); img = gGfx->createImage(maxCols, density::kRows, 0); d.allDirty = d.stale = true; }
+    d.request(vis.X.Min, vis.X.Max, std::min(px, maxCols - 1), vis.Y.Min, vis.Y.Max, glfwGetTime());
+    int y0, y1;
+    if (d.render(a.wf.lut, a.wf.lutGen, y0, y1)) img->update(0, y0, d.cols, y1 - y0, d.px.data() + (size_t)y0 * d.cols);
+    if (d.cols <= 0) return;
+    const ImVec2 pp = plt::GetPlotPos(), ps = plt::GetPlotSize();
+    const float fb = std::max(1.f, ImGui::GetIO().DisplayFramebufferScale.x);
+    auto snap = [fb](double v) { return (float)(std::round(v * fb) / fb); };   // whole screen pixels: a column is a pixel and stays sharp
+    const double pxMhz = ps.x / (vis.X.Max - vis.X.Min), pxDb = ps.y / (vis.Y.Max - vis.Y.Min);
+    const float x0 = snap(pp.x + (d.loMhz() - vis.X.Min) * pxMhz), x1 = snap(pp.x + (d.hiMhz() - vis.X.Min) * pxMhz), u1 = (float)d.cols / (float)maxCols;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(pp, ImVec2(pp.x + ps.x, pp.y + ps.y), true);
+    for (int r = 0; r < density::kRows; r++) {
+        const float yb = snap(pp.y + ps.y - (d.rowLoDb(r) - vis.Y.Min) * pxDb), yt = snap(pp.y + ps.y - (d.rowLoDb(r + 1) - vis.Y.Min) * pxDb);
+        if (yb <= pp.y || yt >= pp.y + ps.y || yb <= yt || d.rowEmpty(r)) continue;
+        const float v = ((float)r + 0.5f) / density::kRows;
+        dl->AddImage(img->texture(), ImVec2(x0, yt), ImVec2(x1, yb), ImVec2(0, v), ImVec2(u1, v));
+    }
+    dl->PopClipRect();
+}
+
 static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
     const bool dbm = a.specDbm;
     const float dbmOff = dbm ? dbmOffset(a) : 0.f;
@@ -2077,6 +2115,7 @@ static void spectrumPlot(App& a, ImVec2 size, int extraFlags) {
             // 4.0 (docs/WATERFALL-4.0.md): the view asks for the zoom spectrum; where it covers the view, the lines come from its real bins
             // (a bin per pixel or finer). Between bins sparser than pixels the line is straight (the old soft look: a cubic curve)
             a.zd.request(vis.X.Min, vis.X.Max, rc, lookPx, glfwGetTime());
+            densityDraw(a, vis, lookPx);
             const bool useZ = a.specZoomFft && a.zd.fresh(glfwGetTime()) && a.zd.covers(vis.X.Min, vis.X.Max);
             const int interp = a.wfSoft ? L.interp : slook::InterpLinear;
             auto traceAt = [&](const std::vector<float>& y, double tx0, double tdx, bool useMin, int smooth) {
