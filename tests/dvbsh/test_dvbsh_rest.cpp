@@ -79,6 +79,22 @@ int main() {
         std::printf("fade: %ld good, back after %.2f s\n", h.good, h.first - 2);
         CHECK(h.first > 0 && h.first - 2 < 0.8 && h.t.state == 4, "back %.2f s after the fade, state %d", h.first - 2, h.t.state);
     }
+    // the same for TDM, short and long, strong and near the threshold: the symbol clock and the slots are kept, so that packets are back once the
+    // interleaver (0.15 s here) has mostly signal in it. Before, the clock ran away on the noise and nothing came for two seconds or more
+    for (double fade : {0.1, 1.0}) for (double snr : {-1.5, 3.0}) {
+        const double end = 0.7 + fade;
+        const Heard h = hear(scene(fs, 0, end + 0.6, snr, 20e3, 1, 22, 0.7, fade), fs, 65536, end + 0.02);
+        std::printf("TDM, fade of %.1f s at %.1f dB: %ld good, back after %.2f s\n", fade, snr, h.good, h.first - end);
+        CHECK(h.first > 0 && h.first - end < 0.3 && h.t.state == 4 && h.t.tdm, "TDM back %.2f s after a fade of %.1f s at %.1f dB, state %d", h.first - end, fade, snr, h.t.state);
+    }
+    // the carrier first taken for one that is a whole turn between two pilot fields away: found and put right (before, no signalling field was
+    // ever read; which noise does this differs between processors)
+    {
+        const double lead = 0.4885;
+        const Heard h = hear(scene(fs, lead, 1.6, -1.5, 0, 1, 16), fs, 65536, lead);
+        std::printf("TDM, wrong carrier at first: %ld good, %ld bad, first after %.2f s\n", h.good, h.bad, h.first - lead);
+        CHECK(h.good > 600 && h.bad == 0 && h.t.state == 4, "wrong carrier at first: %ld good, %ld bad, state %d", h.good, h.bad, h.t.state);
+    }
     // the size of the blocks does not matter, and samples that are not numbers do no lasting harm
     {
         std::vector<cf32> x = scene(6e6, 0.13, 0.8, 6, 5e3, 0, 31);
