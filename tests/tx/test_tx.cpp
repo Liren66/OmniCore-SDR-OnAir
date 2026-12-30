@@ -1267,6 +1267,7 @@ static void tapCarrierPeak() {
 }
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IOLBF, 1 << 16);   // a crash still shows how far it came
     setenv("DECT2_NOPACE", "1", 1);   // the engine plays the recordings as fast as it takes them
     std::string soapyDir, fake;
     for (int i = 1; i < argc; i++) {
