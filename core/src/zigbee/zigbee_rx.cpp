@@ -277,8 +277,12 @@ struct ZigbeeReceiver::Impl {
             if (have < need) return;
             const size_t m = (have - need) / (size_t)adv + 1, q = (size_t)per, at = yr.size();
             yr.resize(at + m * q); yi.resize(at + m * q);
-            or_.resize(m); oi_.resize(m);
-            for (size_t r = 0; r < q; r++) {
+            const bool twice = per == 2 && adv == 1;   // 4 Msps: the output between two inputs is the mean of the two beside it
+            if (twice) {
+                oqpsk::doubleRate(fr.data(), phaseTaps[0].data(), L, &yr[at], m);
+                oqpsk::doubleRate(fi.data(), phaseTaps[0].data(), L, &yi[at], m);
+            } else { or_.resize(m); oi_.resize(m); }
+            for (size_t r = 0; r < q && !twice; r++) {
                 const int nT = phaseAt[r] * per == (int)r * adv ? L : L + 1;   // on an input sample: the second weight is zero
                 fmvec::decimFir(&fr[(size_t)phaseAt[r]], phaseTaps[r].data(), nT, adv, or_.data(), m);
                 fmvec::decimFir(&fi[(size_t)phaseAt[r]], phaseTaps[r].data(), nT, adv, oi_.data(), m);
