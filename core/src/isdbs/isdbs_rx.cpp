@@ -28,6 +28,10 @@ constexpr size_t kSearchWin = 2 * (size_t)kFrameSyms + 256;
 constexpr int kBack = 16;                 // symbols kept before the frame start for the local re-alignment
 constexpr int kExtra = 12;                // symbols of the next frame kept with a frame: W1's first 6 bits end the code's path
 constexpr double kSyncThr = 0.30;
+// Carrier steps of 1 / 414 tried on each side of a sync hit. The 20 symbol correlations pass kSyncThr up to 0.03 cycles per symbol (12.4
+// steps) from the carrier, and the bursts add half a step. Every step in reach has to be tried: when the right one is not among them the
+// best wrong one is taken (the header fits it to 0.95 of 2, the right one to 1.4 at 3 dB), and the TMCC never decodes.
+constexpr int kCarrierSteps = 13;
 constexpr int kMargin = 240;              // trellis steps decoded on each side of the wanted slots
 // No frame found in a search window: the input is skipped (the front end too) for this many symbols' time before the next window. A
 // broadcast does not stop, so this delays the lock by a few milliseconds and costs no sensitivity: every window that is looked at gets
@@ -348,7 +352,7 @@ struct IsdbsReceiver::Impl {
             if (coh < 0.2) continue;
             // the squared bursts leave f open by multiples of 1 / 414: the header, which decodes only with the right carrier, decides
             double q = -1e30, fb = 0;
-            for (int k = -8; k <= 8; k++) {
+            for (int k = -kCarrierSteps; k <= kCarrierSteps; k++) {
                 const double ff = fres + k / (2.0 * kBlockSyms);
                 const double v = headerAt(&d[(size_t)h.pos], ff) + headerAt(&d[(size_t)h.pos + kFrameSyms], ff);
                 if (v > q) { q = v; fb = ff; }

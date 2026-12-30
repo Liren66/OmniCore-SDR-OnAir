@@ -20,8 +20,11 @@ constexpr float kMaxOut = 8.f;               // symbols have unit power: nothing
 constexpr int kBlock = 8, kHeld = 4;         // tracking: one correction for kHeld blocks of kBlock symbols
 constexpr int kDenseSyms = 2 * kFrameSyms;   // the slow loop starts with the detector on every symbol for this long ...
 constexpr int kMiddleSyms = 4 * kFrameSyms;  // ... and narrows once more this long after that
-// Loop bandwidths times the symbol period. Narrowing in steps: what the wider loop left in the integrator must not become a slip.
-constexpr double kBnSearch = 0.01, kBnDense = 0.002, kBnMiddle = 0.0006, kBnTrack = 0.0002;
+// Loop bandwidths times the symbol period. Searching: at 0.01 the noise near the threshold made the loop slip a symbol in every eighth
+// search window (QPSK 1/2 at 3 dB; BPSK at 0.6 dB: three of four), the two headers were no longer one frame apart and the signal was
+// missed; at 0.005 none of 300 did, and a clock 1000 ppm off is still followed. Tracking,
+// narrowing in steps: what the wider loop left in the integrator must not become a slip.
+constexpr double kBnSearch = 0.005, kBnDense = 0.002, kBnMiddle = 0.0006, kBnTrack = 0.0002;
 
 DECT2_SIMD_BODY bool allUsableBody(const float* x, size_t n) {
     unsigned bad = 0;

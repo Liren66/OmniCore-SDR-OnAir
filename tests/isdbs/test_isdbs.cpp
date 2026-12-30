@@ -391,6 +391,43 @@ static void testLostAndBack() {
     }
 }
 
+// What the first search window makes of a weak signal, over 24 signals that start in the middle of a frame.
+static void firstWindow(int mod, double snr, double cfo, int& found, int& wrong) {
+    found = wrong = 0;
+    for (int i = 0; i < 24; i++) {
+        GenConfig g = single(mod, snr, cfo, 20);
+        g.sampleRate = 48e6;
+        g.seed = (uint32_t)(100 + i);
+        Generator gen(g);
+        IsdbsReceiver rx;
+        rx.configure(g.sampleRate);
+        const double perFrame = kFrameSyms / kSymbolRate * g.sampleRate;
+        std::vector<cf32> buf((size_t)(3.2 * perFrame));
+        gen.generate(buf.data(), buf.size());
+        const size_t skip = (size_t)(0.5 * perFrame);
+        rx.feed(buf.data() + skip, buf.size() - skip);
+        IsdbsTelemetry t;
+        rx.telemetry(t, 0);
+        if (!t.locked) continue;
+        found++;
+        if (std::fabs(t.cfoHz - cfo) > 5e3) wrong++;
+    }
+}
+
+static void testWeakSearch() {
+    int found = 0, wrong = 0;
+    // The search compares two headers one frame apart: one symbol slipped by the timing loop in between hides the signal, which costs a
+    // whole pause until the next window.
+    firstWindow(kBpsk12, 0.6, 0, found, wrong);
+    printf("  BPSK at 0.6 dB: found in the first window %d of 24 times, %d on a wrong carrier\n", found, wrong);
+    CHECK(found >= 20 && wrong == 0, "BPSK at 0.6 dB: found %d of 24 times, %d on a wrong carrier", found, wrong);
+    // Nine steps of 1 / 414 of the symbol rate from the centre: the frames show without any carrier correction. A lock on a wrong step holds
+    // them but never gets the TMCC.
+    firstWindow(kQpsk12, 3.0, 9 * kSymbolRate / 414, found, wrong);
+    printf("  QPSK 1/2 at 3 dB, nine carrier steps off: found in the first window %d of 24 times, %d on a wrong carrier\n", found, wrong);
+    CHECK(found >= 12 && wrong == 0, "QPSK 1/2 at 3 dB, nine carrier steps off: found %d of 24 times, %d on a wrong carrier", found, wrong);
+}
+
 // the rate changes while the signal runs; 96 Msample/s goes through the half-band filter
 static void testRateChange() {
     Rx m(48e6);
@@ -568,6 +605,8 @@ int main(int argc, char** argv) {
         CHECK(firstAt > 0 && firstAt < (uint64_t)(0.12 * fs), "first packets %.3f s after the signal started", firstAt / fs);
     }
 
+    printf("-- receiver, weak signal, first search window\n");
+    testWeakSearch();
     printf("-- receiver, broken samples, cut input, lost signal, rate change\n");
     testBroken();
     testCuts();
