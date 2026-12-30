@@ -229,6 +229,21 @@ static void testEnd(const Signal& s) {
     }
 }
 
+// ---------------------------------------------------------------- a burst that ends within the second look, then noise about as strong as the signal
+static void testBurst() {
+    const Signal s = makeSignal(1, 0.011, kSampleRate, 0, 0);
+    for (unsigned seed = 1; seed <= 6; seed++) {
+        std::vector<cf32> x = s.x;
+        append(x, white((size_t)(0.1 * kSampleRate), seed, 0.13f));
+        Rx r(kSampleRate);
+        r.feed(x);
+        r.rx.flush();
+        const std::vector<uint32_t> n = r.numbers(1);
+        printf("a burst of 11 ms, noise %u after it: %d locks, %zu packets\n", seed, r.locks.load(), n.size());
+        CHECK(!n.empty() && 1e3 * n.front() / s.packetRate < 1, "burst %u: %zu packets", seed, n.size());
+    }
+}
+
 // ---------------------------------------------------------------- the search never agrees with itself
 // each window of the search has a signal, its carrier 0.3 carrier spacings beside the one before; then a steady signal
 static void testKept() {
@@ -435,6 +450,7 @@ int main() {
     testDrift(s);
     testDriftWaiting();
     testEnd(s);
+    testBurst();
     testKept();
     testFade(s);
     testRestart(s);

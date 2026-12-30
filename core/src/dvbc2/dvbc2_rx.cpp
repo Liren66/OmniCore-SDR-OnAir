@@ -448,7 +448,8 @@ struct Dvbc2Receiver::Impl : Reception {
         return h > 0 ? cf32((float)(pr / h), (float)(pi / h)) : cf32(1, 0);
     }
     // Two looks at one signal: the same timing, and the phase that the carrier's drift makes of the earlier one's. The drift is taken from the
-    // later look alone, the signal may have begun within the earlier one. turn: the phase per symbol, measured over both.
+    // later look alone, the signal may have begun within the earlier one; when it ends within the later one there is no drift to be had, and
+    // the phases of the whole looks are compared as they are. turn: the phase per symbol, measured over both.
     bool sameSignal(const Look& a, const Look& b, double& turn) const {
         if (!a.found || !b.found || a.gi != b.gi) return false;
         const double d = ((double)b.at - (double)a.at) / ratio() + b.m - a.m, half = b.symbols / 2, apart = d / symbolSamples(a.gi);
@@ -456,7 +457,10 @@ struct Dvbc2Receiver::Impl : Reception {
         const double t = std::arg(b.late * std::conj(b.early)) / half;
         const double off = std::remainder(std::arg(b.early * std::conj(a.late)) - t * (apart - half), 2 * math::kPi);
         turn = t + off / apart;
-        return std::cos(off) > 0.8;
+        if (std::cos(off) > 0.8) return true;
+        const cf32 step = b.dir * std::conj(a.dir);
+        turn = std::arg(step) / apart;
+        return step.real() > 0.8f;
     }
     void dropInput(uint64_t to) { rawHead += (size_t)(to - rawPos); rawPos = to; }
     // false: not enough input for the next look
