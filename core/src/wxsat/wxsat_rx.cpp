@@ -166,6 +166,7 @@ private:
     static constexpr double kLineMin = 40;
     static constexpr int kGateSkip = 7;
     static constexpr double kGiveUp = 0.04, kRestMax = 0.16;   // s
+    static constexpr double kAcqStep = 0.15;   // of the symbol rate
     static constexpr float kAbsurd = 1e8f;
     uint64_t skip_ = 0, since_ = 0;       // since_: input samples since the last frame sync
     int rests_ = 0;
@@ -283,12 +284,23 @@ private:
         const int mult = mod == Pm ? 1 : mod == Bpsk ? 2 : 4;
         const double maxHz = mod == Pm ? std::min(0.45 * decRate, 0.45 * sym) : 0.45 * decRate / mult;
         const int maxBin = (int)(maxHz * mult / decRate * N);
-        if (mod == Qpsk) {   // the matched filter first: the fourth power works on the noise of the whole band otherwise
-            std::vector<cfp> pad((size_t)(N + 2 * bank_.half), cfp(0, 0));
-            std::copy(acq_.begin(), acq_.begin() + N, pad.begin() + bank_.half);
-            for (int i = 0; i < N; i++) { float a, b; bank_.at(pad.data(), (int64_t)(i + bank_.half) * dsp::StrobeBank::kPhases, a, b); acq_[(size_t)i] = cfp(a, b); }
-        }
-        Line l = look(acq_, mult, maxBin, re, im, pow);
+        double tuned = 0;   // the middle of the matched filter that showed the line (Hz)
+        Line l;
+        if (mod == Qpsk) {
+            // The matched filter first: the fourth power works on the noise of the whole band otherwise. One filter for each kAcqStep of the
+            // symbol rate over the range (a filter at the centre alone cuts a signal that is far off), each looks for the line around its own middle.
+            const double step = kAcqStep * sym;
+            const int side = std::max(0, (int)std::ceil(maxHz / step - 0.5)), near = (int)(0.6 * step * mult / decRate * N);
+            std::vector<cfp> pad((size_t)(N + 2 * bank_.half), cfp(0, 0)), out((size_t)N);
+            for (int t = -side; t <= side; t++) {
+                dsp::BlockMixer turn;
+                turn.set(-2 * kPi * t * step / decRate);
+                turn.mix(acq_.data(), (size_t)N, &pad[(size_t)bank_.half]);
+                for (int i = 0; i < N; i++) { float a, b; bank_.at(pad.data(), (int64_t)(i + bank_.half) * dsp::StrobeBank::kPhases, a, b); out[(size_t)i] = cfp(a, b); }
+                const Line x = look(out, mult, near, re, im, pow);
+                if (x.peak > l.peak) { l = x; tuned = t * step; }
+            }
+        } else l = look(acq_, mult, maxBin, re, im, pow);
         if (lineGate) {
             const auto seen = [&] { return l.peak >= kLineMin && l.local >= kLineMin; };
             const bool first = seen();
@@ -301,7 +313,7 @@ private:
             }
         }
         acqPeak = l.peak;
-        if (acqPeak > 6) cfoCoarse += (l.bin + l.delta) * decRate / N / mult;
+        if (acqPeak > 6) cfoCoarse += tuned + (l.bin + l.delta) * decRate / N / mult;
         updateStep();
         startTracking();
         acquired = true;
@@ -473,7 +485,7 @@ struct WxsatReceiver::Impl {
     float headSize[wxsat::kRdasSoft] = {};   // RDAS: |symbol| of the header of the running frame
     // QPSK Viterbi
     std::vector<int8_t> pairs;
-    int pairsSince = 0, xt = 0;
+    int pairsSince = 0, xt = 0, symsLost = 0;
     bool searchLock = false;
     hrpt::Viterbi vit;
     wxsat::Deframer defCcsds, msu, visDef[3], irDef;
@@ -603,7 +615,7 @@ struct WxsatReceiver::Impl {
         chipN = 0; alignment = -1; defUse = -1; prevChip = 0; nrzPrev = 0;
         for (auto& d : def) d.reset();
         defCcsds.reset(); msu.reset(); irDef.reset(); for (auto& d : visDef) d.reset(); for (auto& a : aws) a.reset();
-        pairs.clear(); pairsSince = 0; searchLock = false; vit.reset();
+        dropSearch(); symsLost = 0; vit.reset();
         lastGood = lastAcq = now();
         tel.state = 0; tel.frameLock = false;
     }
@@ -654,13 +666,21 @@ struct WxsatReceiver::Impl {
         switch (t & 3) { case 0: oa = a; ob = b; break; case 1: oa = -b; ob = a; break; case 2: oa = -a; ob = -b; break; default: oa = b; ob = -a; break; }
     }
     void qpskPair(int8_t a, int8_t b) {
-        if (searchLock) { int oa, ob; xform(xt, a, b, oa, ob); vitPush(oa, ob); return; }
+        if (searchLock) {
+            int oa, ob; xform(xt, a, b, oa, ob); vitPush(oa, ob);
+            // After a fade the carrier loop may hold on a quarter turn off: the frame sync is lost for good at this ambiguity, all are open again
+            symsLost = defCcsds.locked() ? 0 : symsLost + 1;
+            if (symsLost < wxsat::kAwsCadu * 10) return;   // a frame and a quarter
+            symsLost = 0; dropSearch();
+            return;
+        }
         pairs.push_back(a); pairs.push_back(b);
         pairsSince++;
         const int frameSyms = wxsat::kAwsCadu * 8, need = 2 * frameSyms + 64;
         if ((int)pairs.size() / 2 > 3 * need) pairs.erase(pairs.begin(), pairs.begin() + (std::ptrdiff_t)(pairs.size() - (size_t)need * 2));
         if (pairsSince >= frameSyms / 2 && (int)pairs.size() / 2 >= frameSyms + 64) { pairsSince = 0; search(frameSyms); }
     }
+    void dropSearch() { searchLock = false; pairsSince = 0; pairs.clear(); }
     void search(int frameSyms) {
         static const uint64_t pat = meteor::encodedAsm();
         const uint64_t mask = (1ull << 52) - 1;
@@ -993,7 +1013,8 @@ struct WxsatReceiver::Impl {
             tel.frameLock = fl;
             const double since = now() - lastGood;
             tel.state = tel.blocksOk > 0 && since < 3 ? 3 : fl ? 2 : (dem.acquired && dem.carrierLock > 0.3f ? 1 : 0);
-            if (!dem.lineGate && !fl && now() - lastAcq > 2.5 && since > 2.5) { dem.reacquire(); searchLock = false; pairsSince = 0; pairs.clear(); lastAcq = now(); }
+            const double again = dem.mod == Qpsk ? 0.5 : 2.5;   // s without a frame: another search. QPSK: a hundred frames, a wrong line must not hold
+            if (!dem.lineGate && !fl && now() - lastAcq > again && since > again) { dem.reacquire(); dropSearch(); lastAcq = now(); }
         } else tel.hint = "the sample rate is below what this link needs";
         tel.dataValid = tel.state >= 3;
         tel.seq++;

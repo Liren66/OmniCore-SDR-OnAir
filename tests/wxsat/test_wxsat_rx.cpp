@@ -275,9 +275,57 @@ static void sameCases() {
     CHECK(got[0].size() > 30 * 126 && got[0] == got[1], "bits in groups: %zu and %zu bytes", got[0].size(), got[1].size());
 }
 
+// ---- carriers far off, fades ----
+static void addNoise(std::vector<cf32>& v, size_t n, float sigma, uint32_t seed) {
+    std::mt19937 rng(seed);
+    std::normal_distribution<float> nd(0.f, sigma);
+    for (size_t i = 0; i < n; i++) { const float a = nd(rng), b = nd(rng); v.emplace_back(a, b); }
+}
+static float sigmaOf(const std::vector<cf32>& v) { double p = 0; for (const cf32& x : v) p += std::norm(x); return (float)std::sqrt(p / (double)v.size() / 2); }
+
+static void farOffCases() {
+    for (double cfo : {450e3, -500e3, 640e3}) {   // the search goes to 0.45 / 4 of the sample rate
+        const std::vector<cf32> v = signalOf(kWxAws, 6e6, 0.5, 10, cfo, 3);
+        WxsatReceiver rx(kWxAws); rx.configure(6e6);
+        rx.feed(v.data(), v.size());
+        const WxsatTelemetry t = telOf(rx);
+        printf("  AWS %.0f kHz off: %llu frames, cfo %.0f\n", cfo / 1e3, (unsigned long long)t.blocksOk, t.cfoHz);
+        CHECK(t.blocksOk >= 80 && std::fabs(t.cfoHz - cfo) < 1e3, "AWS %.0f Hz off: %llu frames, cfo %.0f", cfo, (unsigned long long)t.blocksOk, t.cfoHz);
+    }
+    {   // the search runs on noise first and takes a wrong line: that must not hold when the signal comes
+        const std::vector<cf32> sig = signalOf(kWxAws, 6e6, 1.2, 8, 400e3, 3);
+        std::vector<cf32> v;
+        addNoise(v, 1800000, sigmaOf(sig), 5);
+        v.insert(v.end(), sig.begin(), sig.end());
+        WxsatReceiver rx(kWxAws); rx.configure(6e6);
+        rx.feed(v.data(), v.size());
+        const uint64_t ok = telOf(rx).blocksOk;
+        printf("  AWS after 0.3 s of noise: %llu frames in 1.2 s\n", (unsigned long long)ok);
+        CHECK(ok >= 100, "AWS after noise: %llu frames", (unsigned long long)ok);
+    }
+}
+
+static void fadeCases() {
+    {   // a fade filled with noise: the carrier loop comes back on any of the four quarter turns
+        int least = 1000;
+        for (uint32_t seed = 1; seed <= 8; seed++) {
+            std::vector<cf32> v = signalOf(kWxAws, 6e6, 0.6, 8, 9e3, seed), n;
+            addNoise(n, 60000, sigmaOf(v), seed + 100);
+            std::copy(n.begin(), n.end(), v.begin() + 1800000);
+            WxsatReceiver rx(kWxAws); rx.configure(6e6);
+            rx.feed(v.data(), 2700000);
+            const uint64_t before = telOf(rx).blocksOk;
+            rx.feed(&v[2700000], v.size() - 2700000);
+            least = std::min(least, (int)(telOf(rx).blocksOk - before));
+        }
+        printf("  AWS after a fade of 10 ms: %d frames or more in the last 0.15 s\n", least);
+        CHECK(least >= 15, "AWS after a fade: %d frames in the last 0.15 s", least);
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc > 3 && std::string(argv[1]) == "real") return realFile(argc, argv);
-    if (argc > 1 && std::string(argv[1]) == "new") { gateCases(); sameCases(); printf("%d failures\n", fails); return fails != 0; }   // only these, for a quick look
+    if (argc > 1 && std::string(argv[1]) == "new") { gateCases(); sameCases(); farOffCases(); fadeCases(); printf("%d failures\n", fails); return fails != 0; }   // only these, for a quick look
     const bool sweep = argc > 1 && std::string(argv[1]) == "sweep";
     // frames without a check of their own: what noise looks like (two poor sync words) gives none, a real signal with bit errors does
     CHECK(confirmedFrames({3, 5}) == 0, "two poor sync words are not a frame: %d", confirmedFrames({3, 5}));
@@ -359,6 +407,9 @@ int main(int argc, char** argv) {
     { WxsatGenConfig g; g.profile = kWxArktikaGgak; g.rate = 1.024e6; g.snrDb = 10; g.cfoHz = -2000; g.clockPpm = -50; WxsatGenerator gen(g); WxsatReceiver rx(kWxArktikaGgak); rx.configure(1.024e6); std::vector<cf32> b(1<<15); WxsatTelemetry t; uint64_t s=0; for (int i=0;i<250;i++){gen.generate(b.data(),b.size()); rx.feed(b.data(),b.size()); if(rx.telemetry(t,s)) s=t.seq;} CHECK(t.ggak.blocksOk >= 8, "ggak frames at 1.024 Msps"); }
     gateCases();
     sameCases();
+    farOffCases();
+    fadeCases();
+   
     if (sweep) {
         for (double s : {16.0, 12.0, 10.0, 8.0, 6.0, 4.0}) { Case k{kWxNoaaHrpt, 4e6, 2.5, s, 12e3, 300, 20, 0, 0}; run(k); }
         for (double s : {14.0, 10.0, 8.0, 6.0, 4.0, 2.0}) { Case k{kWxAws, 6e6, 1.5, s, 12e3, 300, 20, 0, 0}; run(k); }
