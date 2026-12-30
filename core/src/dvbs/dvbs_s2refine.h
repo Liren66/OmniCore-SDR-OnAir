@@ -28,6 +28,10 @@ public:
         i1 = idx_[(size_t)iy * (size_t)grid_ + (size_t)ix];
         i2 = idx2_[(size_t)iy * (size_t)grid_ + (size_t)ix];
     }
+    // index() of `n` symbols times `gain`, as bytes
+    void indexN(const cf32* x, int n, float gain, uint8_t* out) const;
+    // how far from the true border between two points the grid may decide
+    float slack() const { return 0.70711f / scale_; }
     const cf32* points() const { return pts_; }
     int count() const { return n_; }
 private:

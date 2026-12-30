@@ -4,6 +4,8 @@
 #include "dvbs_s2rx.h"
 #include "dvbs_vlsnr.h"
 #include "dvbs_s2refine.h"
+#include "dvbs_s2hard.h"
+#include "dvbs_carrier.h"
 #include "dvbs_symthread.h"
 #include "dvbs_compute.h"
 #include "dvbs_simd.h"
@@ -1302,9 +1304,8 @@ struct S2Rx::Impl {
 
     ComputeChoice compute;
 
-    // The front half of a frame's work: per-frame RMS normalization (APSK), phase refinement, demapper, bit deinterleaver. dl receives the LDPC input (nldpc values).
-    bool prepareFrame(Job& j, const S2Dims& d, std::vector<float>& llr, float* dl) {
-        if ((int)j.syms.size() != d.xfecSymbols) return false;
+    // The gain that brings an APSK frame to the power of its constellation (1: nothing to do)
+    static float frameGain(const Job& j, const S2Dims& d) {
         if (j.mod >= k16apsk) {
             double psum = 0.0;
             const cf32* sx = j.syms.data();
@@ -1313,11 +1314,38 @@ struct S2Rx::Impl {
             const double targetP = 1.0 + 2.0 * (double)std::max(j.sigma2, 1e-4f);
             if (meanP > 0.25 && meanP < 4.0) {
                 const float sc = std::max(0.5f, std::min(2.f, (float)std::sqrt(targetP / meanP)));
-                if (std::fabs(sc - 1.f) > 1e-4f) {
-                    for (int k = 0; k < d.xfecSymbols; k++) j.syms[(size_t)k] *= sc;
-                }
+                if (std::fabs(sc - 1.f) > 1e-4f) return sc;
             }
         }
+        return 1.f;
+    }
+
+    // A strong signal: the symbols decided as they are may be a code word, then there is nothing to refine, demap or correct. Tried only when the noise
+    // of the frame promises it, and after a failure (phase noise, which the noise figure does not show in full) not on the next 1, 3, 7 .. 63 frames.
+    // False: the frame takes the long way, its symbols are untouched.
+    std::atomic<int> strongSkip{0}, strongPenalty{0};
+    bool strongFrame(const Job& j, const S2Dims& d, S2HardFrame& w, Result& r) {
+        if ((int)j.syms.size() != d.xfecSymbols || s2RawSymbolErrors(j.mod, j.rate, d.xfecSymbols, j.sigma2) > kS2StrongErrors) return false;
+        if (strongSkip.load(std::memory_order_relaxed) > 0) { strongSkip.fetch_sub(1, std::memory_order_relaxed); return false; }
+        s2StrongTries.fetch_add(1, std::memory_order_relaxed);
+        w.slice(j.syms.data(), j.mod, j.rate, j.sh, frameGain(j, d));
+        if (!w.decode(j.rate, j.sh, r.bb)) {
+            const int p = std::min(63, 2 * strongPenalty.load(std::memory_order_relaxed) + 1);
+            strongPenalty.store(p, std::memory_order_relaxed);
+            strongSkip.store(p, std::memory_order_relaxed);
+            return false;
+        }
+        strongPenalty.store(0, std::memory_order_relaxed);
+        s2StrongPasses.fetch_add(1, std::memory_order_relaxed);
+        r.ok = r.ldpcOk = true; r.iters = 1; r.berPre = 0;      // what the decoder reports for a word without an error
+        return true;
+    }
+
+    // The front half of a frame's work: per-frame RMS normalization (APSK), phase refinement, demapper, bit deinterleaver. dl receives the LDPC input (nldpc values).
+    bool prepareFrame(Job& j, const S2Dims& d, std::vector<float>& llr, float* dl) {
+        if ((int)j.syms.size() != d.xfecSymbols) return false;
+        const float gain = frameGain(j, d);
+        if (gain != 1.f) for (int k = 0; k < d.xfecSymbols; k++) j.syms[(size_t)k] *= gain;
         llr.resize((size_t)d.xfecSymbols * (size_t)d.bitsPerSym);
         {
             // the phase error the carrier loop left, measured in blocks against decisions (block length from the noise level)
@@ -1331,13 +1359,12 @@ struct S2Rx::Impl {
     }
 
     // The back half: BCH, BBHEADER descrambling and the bit error estimate from a decoded code word
-    void finishFrame(const Job& j, const S2Dims& d, const float* dl, const uint8_t* hard, bool ldpcOk, int iters, bool gpu, std::vector<uint8_t>& bb, Result& r) {
+    void finishFrame(const Job& j, const S2Dims& d, const float* dl, const uint8_t* hard, bool ldpcOk, int iters, bool gpu, S2HardFrame& w, Result& r) {
         r.iters = iters; r.gpu = gpu; r.ldpcOk = ldpcOk;
         if (!ldpcOk) return;
-        const int fixed = s2BchDecode(hard, j.rate, j.sh, bb);
+        const int fixed = w.finish(hard, j.rate, j.sh, r.bb);
         if (fixed < 0) return;
-        s2BbScramble(bb.data(), d.kbch);
-        r.ok = true; r.bchFixed = fixed; r.bb = bb;
+        r.ok = true; r.bchFixed = fixed;
         // bit errors before the LDPC decoder: hard decisions on the input against the decoded code word
         size_t diff = 0;
         for (int i = 0; i < d.nldpc; i++) diff += (dl[(size_t)i] < 0) != (hard[(size_t)i] != 0);
@@ -1368,6 +1395,7 @@ struct S2Rx::Impl {
         std::vector<float> llr, dlAll;
         std::vector<uint8_t> hard, bb, hardAll, okAll;
         std::vector<int> itAll;
+        S2HardFrame word;
         constexpr size_t kBatch = 32;
         for (;;) {
             std::vector<Job> jobs;
@@ -1427,17 +1455,25 @@ struct S2Rx::Impl {
             const S2Dims d = s2Dims(j0.mod, j0.rate, j0.sh);
             const size_t nb = jobs.size();
             std::vector<Result> res(nb);
-            std::vector<char> usable(nb, 0);
+            std::vector<char> usable(nb, 0), done(nb, 0);
             dlAll.resize(nb * (size_t)d.nldpc);
+            // (not when the GPU was asked for, and not for the frame that measures the other decoder)
+            const bool tryStrong = !dvbsReferencePath() && !probe && !(gpu && compute.mode.load() == 1);
+            size_t left = nb;
             for (size_t i = 0; i < nb; i++) {
                 res[i].seq = jobs[i].seq; res[i].frameSyms = jobs[i].frameSyms; res[i].mod = jobs[i].mod; res[i].rate = jobs[i].rate; res[i].sh = jobs[i].sh;
+                if (tryStrong && strongFrame(jobs[i], d, word, res[i])) {
+                    done[i] = 1; left--;
+                    if (gpu) std::fill_n(dlAll.data() + i * (size_t)d.nldpc, d.nldpc, 1.f);   // its place in the batch: a word without an error
+                    continue;
+                }
                 usable[i] = prepareFrame(jobs[i], d, llr, dlAll.data() + i * (size_t)d.nldpc) ? 1 : 0;
             }
             const LdpcCode& code = s2Ldpc(j0.rate, j0.sh);
             const float alpha = s2LdpcAlpha(j0.mod, j0.rate, j0.sh);
             bool gpuDone = false;
-            if (gpu) {
-                // unusable frames (wrong symbol count) are decoded as zeros and ignored
+            if (gpu && left > 0) {
+                // finished frames and unusable ones (wrong symbol count) are decoded along and ignored
                 hardAll.resize(nb * (size_t)d.nldpc); okAll.assign(nb, 0); itAll.assign(nb, 0);
                 // Measure GPU decode inside gpuExecMu so mutex contention never inflates ComputeChoice's GPU latency estimate.
                 std::lock_guard<std::mutex> glk(gpuExecMu);
@@ -1452,7 +1488,7 @@ struct S2Rx::Impl {
                 qCv.notify_one();
             }
             for (size_t i = 0; i < nb; i++) {
-                if (!usable[i]) { deposit(std::move(res[i])); continue; }
+                if (done[i] || !usable[i]) { deposit(std::move(res[i])); continue; }
                 const float* dl = dlAll.data() + i * (size_t)d.nldpc;
                 std::vector<float> dlv;
                 int iters = 0;
@@ -1477,7 +1513,7 @@ struct S2Rx::Impl {
                     compute.report(false, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / (double)std::max<size_t>(1, workers.size()));
                     hp = hard.data();
                 }
-                finishFrame(jobs[i], d, dl, hp, ok, iters, onGpu, bb, res[i]);
+                finishFrame(jobs[i], d, dl, hp, ok, iters, onGpu, word, res[i]);
                 deposit(std::move(res[i]));
             }
         }
