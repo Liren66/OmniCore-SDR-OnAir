@@ -110,6 +110,11 @@ void levelRow(TxUi& s, const DeviceInfo* radio) {
     else ImGui::InputFloat(tr("Output level (dB)"), &s.gainDb, 0, 0, "%.1f");
     if (radio) {
         if (!radio->txGainNote.empty()) ImGui::TextDisabled("%s", tr(radio->txGainNote.c_str()));
+        if (const std::string pinned = pinnedStages(s, radio); !pinned.empty()) {   // these do not move with the slider
+            ImGui::PushTextWrapPos(0);
+            ImGui::Text(tr("Set by hand in Advanced: %s"), pinned.c_str());
+            ImGui::PopTextWrapPos();
+        }
         if (radio->kind == DeviceInfo::HackRF) ImGui::Checkbox(tr("+14 dB amplifier"), &s.ampOn);
         powerReadout(s, radio);   // the predicted output power from this radio's measured table (tx_control_ui.cpp)
         planReadouts(s, radio);   // 4.0: link budget, ramp steps, SWR advice (app/d40/d40_tx_ui.cpp)

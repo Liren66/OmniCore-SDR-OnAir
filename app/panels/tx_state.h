@@ -246,6 +246,7 @@ void stepSettings(App& a, TxUi& s, const DeviceInfo* radio, int conflict, const 
 TxCalibration calibrationFor(const std::string& radioKey);                          // this radio's TX calibration (empty when none was saved)
 void saveCalibration(const std::string& radioKey, const TxCalibration& c);
 void controlApply(const TxUi& s, TxRequest& r);                                       // filter, gain stages, calibration of the chosen radio into a request
+std::string pinnedStages(TxUi& s, const DeviceInfo* radio);                           // "PAD=40, IAMP=0": the gain stages that do not follow the level ("" = none)
 void loadControlPrefs(TxUi& s);                                                       // filter, stages, schedule from the settings (once)
 void resetControl(TxUi& s);                                                           // the radio and timing choices back to automatic (not the calibration)
 void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running);      // Advanced > Radio: filter, driver TX settings and gain stages

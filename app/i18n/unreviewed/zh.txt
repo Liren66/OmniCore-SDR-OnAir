@@ -4419,3 +4419,4 @@ One transmit gain element of the radio's driver (%s), in dB. Set by hand it is w
 The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.
 follows level
 Follow level
+Set by hand in Advanced: %s

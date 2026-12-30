@@ -16848,3 +16848,4 @@ One transmit gain element of the radio's driver (%s), in dB. Set by hand it is w
 The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	电台的发射天线输出，列自其 SoapySDR 驱动程序。在启动和重新调谐时发送给驱动程序。
 follows level	跟随电平
 Follow level	跟随电平
+Set by hand in Advanced: %s	在“高级”中手动设置：%s

@@ -244,12 +244,25 @@ void controlApply(const TxUi& s, TxRequest& r) {
     txApplyCalibration(calibrationFor(s.radioKey), r);   // a test (no RF) shows what the radio would be sent, its correction included
 }
 
+// this radio's typed driver settings (saved per radio)
+static void loadRadioSettings(TxUi& s) {
+    if (s.txSettingsFor == s.radioKey) return;
+    s.txSettingsFor = s.radioKey;
+    s.txSettings = loadTxSettings(s.radioKey);
+}
+
+std::string pinnedStages(TxUi& s, const DeviceInfo* radio) {
+    if (s.destKind != 0 || !radio || !radio->isGeneric()) return {};
+    loadControlPrefs(s);
+    loadRadioSettings(s);
+    TxRequest r;
+    controlApply(s, r);   // the same stages Start sends
+    return txStageGainsText(r.tune.radio);
+}
+
 void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
     loadControlPrefs(s);
-    if (s.txSettingsFor != s.radioKey) {   // this radio's typed driver settings (saved per radio)
-        s.txSettingsFor = s.radioKey;
-        s.txSettings = loadTxSettings(s.radioKey);
-    }
+    loadRadioSettings(s);
     if (radio && radio->kind == DeviceInfo::Soapy && !noRadio(s)) {   // the driver's settings are known once the radio was opened
         if (auto it = std::ranges::find_if(a.devices, [&](const DeviceInfo& d) { return &d == radio; }); it != a.devices.end()) soapyLearnRanges(*it);
     }
