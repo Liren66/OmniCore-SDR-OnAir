@@ -91,7 +91,7 @@ private:
         for (int s = 0; s < 4; s++) {
             uint64_t want = 0;
             for (int k = 0; k < 8; k++) want = want << 8 | (kSync[s] >> (7 - k) & 1 ? 0xC0u : 0u);
-            e += bits::popcount((load(first + (uint64_t)(s * kBits / 8)) ^ want) & 0xC0C0C0C0C0C0C0C0ull);
+            e += bits::popcount((uint64_t)((load(first + (uint64_t)(s * kBits / 8)) ^ want) & 0xC0C0C0C0C0C0C0C0ull));
         }
         return e;
     }
