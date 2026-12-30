@@ -135,6 +135,7 @@ void DvbsFront::configure(const Config& c) {
     // roll-off needs a longer filter (the truncation stays below -40 dB; each symbol of span costs four multiply-adds per sample of the filter)
     const int hs = c.rollOff >= 0.30 ? 6 : c.rollOff >= 0.20 ? 8 : c.rollOff >= 0.10 ? 10 : 12;
     timer_.configure(c.rollOff, hs, fastBank ? 128 : 1024);
+    timer_.setBlockLoop(fastBank);
     reset();
 }
 

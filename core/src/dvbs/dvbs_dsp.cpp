@@ -509,7 +509,44 @@ DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<c
     bool havePrev = havePrev_;
     uint64_t count = count_;
     (void)dot2fn;
+    const bool blocks = blockLoop_ && bnt_ <= 0.005;
     while (t < lim) {
+        if (blocks && havePrev && count >= 64 && (count & (kLoopBlock - 1)) == 0) {
+            const double step = 2.0 * (1.0 - corrPrev);
+            if (!(t + (kLoopBlock - 1) * step < lim)) break;   // the rest waits for the next call: how the input is cut into calls changes nothing
+            float y[kLoopBlock][4];
+            for (int k = 0; k < kLoopBlock; k++) {
+                const double tk = t + k * step;
+                const long i0 = (long)tk;
+                int p = (int)((tk - (double)i0) * phases_ + 0.5);
+                long ii = i0;
+                if (p >= phases_) { p = 0; ii++; }
+                const long s0 = ii - m_ + 1;
+                dot(&bank_[(size_t)p * taps], xr + s0, xi + s0, xr + s0 - 1, xi + s0 - 1, taps, y[k]);
+            }
+            t += kLoopBlock * step;
+            float pw[4] = {0, 0, 0, 0}, es[4] = {0, 0, 0, 0}, e0 = 0;
+            for (int k = 0; k < kLoopBlock; k++) {
+                const float pr = k ? y[k - 1][0] : prevRe, pi = k ? y[k - 1][1] : prevIm;
+                float e = (y[k][2] * (y[k][0] - pr) + y[k][3] * (y[k][1] - pi)) * invPow;
+                e = std::max(-2.f, std::min(2.f, e));
+                if (k == 0) e0 = e;
+                es[k & 3] += e;
+                pw[k & 3] += y[k][0] * y[k][0] + y[k][1] * y[k][1];
+                o[made + (size_t)k] = cf32(y[k][0] * gain, y[k][1] * gain);
+            }
+            const float sumE = (es[0] + es[1]) + (es[2] + es[3]);
+            power += ((pw[0] + pw[1]) + (pw[2] + pw[3]) - kLoopBlock * power) * (1.f / 4096.f);
+            if ((count & 63) == 0) { invPow = 1.f / std::max(power, 1e-12f); gain = std::sqrt(invPow); }
+            if ((count & 15) == 0) errMs += (e0 * e0 - errMs) * 0.032f;
+            integ += ki_ * sumE;
+            corrPrev = kp_ * (sumE * (1.f / kLoopBlock)) + integ;   // applied to eight symbols: each error moves the instants as far as in the loop below
+            if (!(std::fabs(corrPrev) < 0.5)) { corrPrev = 0; integ = 0; }
+            corrPipe = corrPrev;
+            prevRe = y[kLoopBlock - 1][0]; prevIm = y[kLoopBlock - 1][1];
+            made += kLoopBlock; count += kLoopBlock;
+            continue;
+        }
         const long i0 = (long)t;
         const double fr = t - (double)i0;
         int p = (int)(fr * phases_ + 0.5);
@@ -690,6 +727,23 @@ static void cmaFirBlockScalar(const float* xr, const float* xi, const float* wr,
     }
 }
 
+#if defined(DVBS_NEON)
+static void cmaFirBlockNeon(const float* xr, const float* xi, const float* wr, const float* wi, float* yr, float* yi) {
+    for (int b = 0; b < CmaEqualizer::kBlock; b += 8) {
+        float32x4_t ar0 = vdupq_n_f32(0.f), ar1 = ar0, ai0 = ar0, ai1 = ar0;
+        for (int j = 0; j < CmaEqualizer::kTaps; j++) {
+            const float32x4_t xr0 = vld1q_f32(xr + b + j), xr1 = vld1q_f32(xr + b + j + 4), xi0 = vld1q_f32(xi + b + j), xi1 = vld1q_f32(xi + b + j + 4);
+            ar0 = vmlsq_n_f32(vmlaq_n_f32(ar0, xr0, wr[j]), xi0, wi[j]);
+            ar1 = vmlsq_n_f32(vmlaq_n_f32(ar1, xr1, wr[j]), xi1, wi[j]);
+            ai0 = vmlaq_n_f32(vmlaq_n_f32(ai0, xi0, wr[j]), xr0, wi[j]);
+            ai1 = vmlaq_n_f32(vmlaq_n_f32(ai1, xi1, wr[j]), xr1, wi[j]);
+        }
+        vst1q_f32(yr + b, ar0); vst1q_f32(yr + b + 4, ar1);
+        vst1q_f32(yi + b, ai0); vst1q_f32(yi + b + 4, ai1);
+    }
+}
+#endif
+
 #if defined(DVBS_AVX2_DOT)
 __attribute__((target("avx2,fma"))) static void cmaFirBlockAvx2(
     const float* xr, const float* xi, const float* wr, const float* wi, float* yr, float* yi) {
@@ -845,7 +899,11 @@ void CmaEqualizer::process(cf32* data, size_t n) {
     if (dvbsCpuHasAvx512f()) return processAvx512(data, n);
     if (cpuHasAvx2()) return processAvx2(data, n);
 #endif
+#if defined(DVBS_NEON)
+    processBody(data, n, cmaFirBlockNeon);
+#else
     processBody(data, n, cmaFirBlockScalar);
+#endif
 }
 
 } // namespace dvbs
