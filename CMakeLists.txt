@@ -2001,6 +2001,8 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(bench_dab PRIVATE dect2core)
     add_executable(bench_modes tests/bench/bench_modes.cpp)
     target_link_libraries(bench_modes PRIVATE dect2core)
+    add_executable(recog_bench tools/recog_bench.cpp)   # how often signal recognition names each mode right (docs/RECOGNITION.md); a measurement, not a test
+    target_link_libraries(recog_bench PRIVATE dect2core)
     add_executable(bench_tx tests/bench/bench_tx.cpp)   # the transmit generators' cost and sample hash (nothing is transmitted)
     target_link_libraries(bench_tx PRIVATE dect2core)
     # keeps the per-mode benchmark from rotting: three modes, one second each (the full run is: bench_modes --out <prefix>, see docs/optimising-a-mode.md)
