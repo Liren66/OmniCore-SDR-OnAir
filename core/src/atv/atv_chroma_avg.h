@@ -6,12 +6,96 @@
 // over time (a recursive filter) and a little with the rows above and below. Where it has changed, the chrominance passes unchanged, so moving
 // edges are never smeared. Colour noise in a static picture falls by 6 to 9 dB.
 #pragma once
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace dect2 {
+
+namespace atvchroma {
+
+// y[x] becomes (cY - yraw[x]) * ky - ko; d[x] = how far it moved
+DECT2_SIMD_BODY void lumaStepBody(const float* __restrict yraw, float cY, float ky, float ko, float* __restrict y, float* __restrict d, int W) {
+    for (int x = 0; x < W; x++) { const float n = (cY - yraw[x]) * ky - ko; d[x] = std::fabs(n - y[x]); y[x] = n; }
+}
+DECT2_AVX2_DISPATCH(inline void, lumaStep, (const float* yraw, float cY, float ky, float ko, float* y, float* d, int W), (yraw, cY, ky, ko, y, d, W))
+
+constexpr int kHalf = 4;                     // the mean reaches 4 pixels to either side
+
+// o[x] = the mean of d[x - 4 .. x + 4]; at the ends of the row, of those that exist. p: room for W values
+DECT2_SIMD_BODY void mean9Body(const float* __restrict d, float* __restrict p, float* __restrict o, int W) {
+    for (int x = 0; x < W; x++) {
+        if (x == kHalf && W > 2 * kHalf) x = W - kHalf;                  // the middle is done below
+        const int a = std::max(0, x - kHalf), b = std::min(W - 1, x + kHalf);
+        float s = 0;
+        for (int k = a; k <= b; k++) s += d[k];
+        o[x] = s / (float)(b - a + 1);
+    }
+    if (W <= 2 * kHalf) return;
+    for (int x = 0; x + 3 < W; x++) p[x] = (d[x] + d[x + 1]) + (d[x + 2] + d[x + 3]);
+    for (int x = 0; x < W - 2 * kHalf; x++) o[x + kHalf] = ((p[x] + p[x + 4]) + d[x + 8]) * (1.f / 9.f);
+}
+DECT2_AVX2_DISPATCH(inline void, mean9, (const float* d, float* p, float* o, int W), (d, p, o, W))
+
+DECT2_SIMD_BODY int countBelowBody(const float* v, int n, float t) {
+    int32_t c = 0;
+    for (int i = 0; i < n; i++) c += v[i] < t ? 1 : 0;
+    return c;
+}
+DECT2_AVX2_DISPATCH(inline int, countBelow, (const float* v, int n, float t), (v, n, t))
+
+// The value std::nth_element puts at place k (0 <= k < n) of v[0 .. n), which are not negative. `guess` is a value near it (the one of the row
+// before): the place is closed in from there by counting, which is a vector loop, and only the few values left are sorted out. The result does not
+// depend on the guess. Values that are not numbers count as larger than all others. tmp: room for n values.
+inline float nthNear(const float* v, int n, int k, float guess, float* tmp) {
+    const float inf = std::numeric_limits<float>::infinity();
+    float lo = 0.f, hi = inf;                // lo <= the value < hi
+    int cLo = 0, cHi = n;                    // how many are below lo, below hi
+    if (guess > 0.f && guess < 1e30f) {
+        float t = guess, step = 0.04f;
+        for (int i = 0; i < 14 && cHi - cLo > 24; i++) {
+            const int c = countBelow(v, n, t);
+            if (c <= k) { lo = t; cLo = c; } else { hi = t; cHi = c; }
+            if (hi == inf) { t = lo * (1.f + step); step *= 3.f; }
+            else if (lo == 0.f) { t = hi / (1.f + step); step *= 3.f; }
+            else t = lo + (hi - lo) * std::min(0.9f, std::max(0.1f, ((float)(k - cLo) + 0.5f) / (float)(cHi - cLo)));
+            if (!(t > lo && t < hi)) break;  // nothing between the two
+        }
+    }
+    int m = 0;
+    for (int i = 0; i < n; i++) { const float a = v[i]; tmp[m] = a; m += (int)(a >= lo) & (int)(a < hi); }
+    if (k - cLo >= m) return inf;            // only when values are not numbers or infinite
+    std::nth_element(tmp, tmp + (k - cLo), tmp + m);
+    return tmp[k - cLo];
+}
+
+// The recursive average of one colour difference pair, and with `Nb` a little of the rows above (ua, va) and below (ub, vb).
+template <bool Nb>
+DECT2_SIMD_BODY void blendBody(const float* __restrict sm, float thr, float* __restrict u, float* __restrict v, const float* __restrict ua, const float* __restrict ub,
+                               const float* __restrict va, const float* __restrict vb, float* __restrict cu, float* __restrict cv, int W) {
+    for (int x = 0; x < W; x++) {
+        const float s = std::min(1.f, std::max(0.f, (2.f * thr - sm[x]) / thr));        // 1 = static, 0 = moving
+        const float k = 1.f - 0.62f * s;                                                // weight of the new value
+        const float nu = u[x] + k * (cu[x] - u[x]), nv = v[x] + k * (cv[x] - v[x]);
+        u[x] = nu; v[x] = nv;
+        if constexpr (Nb) {
+            const float w = 0.25f * s;
+            cu[x] = (1.f - 2.f * w) * nu + w * (ua[x] + ub[x]);
+            cv[x] = (1.f - 2.f * w) * nv + w * (va[x] + vb[x]);
+        } else { cu[x] = nu; cv[x] = nv; }
+    }
+}
+DECT2_SIMD_BODY void blendRowBody(const float* sm, float thr, float* u, float* v, const float* ua, const float* ub, const float* va, const float* vb, float* cu, float* cv, int W, bool nb) {
+    if (nb) blendBody<true>(sm, thr, u, v, ua, ub, va, vb, cu, cv, W);
+    else blendBody<false>(sm, thr, u, v, ua, ub, va, vb, cu, cv, W);
+}
+DECT2_AVX2_DISPATCH(inline void, blendRow, (const float* sm, float thr, float* u, float* v, const float* ua, const float* ub, const float* va, const float* vb, float* cu, float* cv, int W, bool nb),
+                    (sm, thr, u, v, ua, ub, va, vb, cu, cv, W, nb))
+
+} // namespace atvchroma
 
 class AtvChromaAvg {
 public:
@@ -25,52 +109,32 @@ public:
         const size_t need = (size_t)(row + 2);
         if (stamp_.size() < need) { stamp_.resize(need, 0); u_.resize(need * (size_t)W, 0.f); v_.resize(need * (size_t)W, 0.f); y_.resize(need * (size_t)W, 0.f); }
         const size_t o = (size_t)row * (size_t)W;
-        yn_.resize((size_t)W); dm_.resize((size_t)W);
-        for (int x = 0; x < W; x++) yn_[(size_t)x] = (cY - yraw[x]) * ky - ko;
+        const size_t w = (size_t)W;
+        dm_.resize(w); sm_.resize(w); tmp_.resize(w);
+        atvchroma::lumaStep(yraw, cY, ky, ko, y_.data() + o, dm_.data(), W);
         const bool have = stamp_[(size_t)row] != 0 && stamp > stamp_[(size_t)row] && stamp - stamp_[(size_t)row] < 3000;
+        float* u = u_.data() + o;
+        float* v = v_.data() + o;
         if (have) {
             // the luminance change since the last frame, smoothed over 9 pixels so that noise on single pixels does not count as motion
-            for (int x = 0; x < W; x++) dm_[(size_t)x] = std::fabs(yn_[(size_t)x] - y_[o + (size_t)x]);
-            float run = 0;
-            const int h = 4;
-            for (int x = 0; x < std::min(W, h); x++) run += dm_[(size_t)x];
-            sm_.resize((size_t)W);
-            for (int x = 0; x < W; x++) {
-                if (x + h < W) run += dm_[(size_t)(x + h)];
-                if (x - h - 1 >= 0) run -= dm_[(size_t)(x - h - 1)];
-                const int n = std::min(W - 1, x + h) - std::max(0, x - h) + 1;
-                sm_[(size_t)x] = run / (float)n;
-            }
+            atvchroma::mean9(dm_.data(), tmp_.data(), sm_.data(), W);
             // the noise of the luminance, from the lower half of the changes of this row (a moving object does not raise it)
-            tmp_.assign(sm_.begin(), sm_.end());
-            std::nth_element(tmp_.begin(), tmp_.begin() + (long)(W / 2), tmp_.end());
-            const float thr = 0.035f + 1.5f * tmp_[(size_t)(W / 2)];
+            med_ = atvchroma::nthNear(sm_.data(), W, W / 2, med_, tmp_.data());
+            const float thr = 0.035f + 1.5f * med_;
+            // the rows above and below (of the other field, or of the same frame) add a little in the static parts
             const bool nb = stamp_[(size_t)row + 1] != 0 && row > 0 && stamp_[(size_t)row - 1] != 0;
-            for (int x = 0; x < W; x++) {
-                const float s = std::min(1.f, std::max(0.f, (2.f * thr - sm_[(size_t)x]) / thr));        // 1 = static, 0 = moving
-                const float k = 1.f - 0.62f * s;                                                          // weight of the new value
-                const size_t i = o + (size_t)x;
-                const float nu = u_[i] + k * (cu[x] - u_[i]), nv = v_[i] + k * (cv[x] - v_[i]);
-                // the rows above and below (of the other field, or of the same frame) add a little in the static parts
-                float ou = nu, ov = nv;
-                if (nb && s > 0.f) {
-                    const float w = 0.25f * s;
-                    ou = (1.f - 2.f * w) * nu + w * (u_[i - (size_t)W] + u_[i + (size_t)W]);
-                    ov = (1.f - 2.f * w) * nv + w * (v_[i - (size_t)W] + v_[i + (size_t)W]);
-                }
-                u_[i] = nu; v_[i] = nv;
-                cu[x] = ou; cv[x] = ov;
-            }
+            const size_t up = nb ? w : 0;
+            atvchroma::blendRow(sm_.data(), thr, u, v, u - up, u + up, v - up, v + up, cu, cv, W, nb);
         } else {
-            for (int x = 0; x < W; x++) { u_[o + (size_t)x] = cu[x]; v_[o + (size_t)x] = cv[x]; }
+            std::copy(cu, cu + W, u); std::copy(cv, cv + W, v);
         }
-        for (int x = 0; x < W; x++) y_[o + (size_t)x] = yn_[(size_t)x];
         stamp_[(size_t)row] = stamp;
     }
 
 private:
     int W_ = 0;
-    std::vector<float> u_, v_, y_, yn_, dm_, sm_, tmp_;
+    float med_ = 0;                          // the median of the row before
+    std::vector<float> u_, v_, y_, dm_, sm_, tmp_;
     std::vector<uint64_t> stamp_;
 };
 
