@@ -5,6 +5,7 @@
 #include "../../core/src/dvbs/dvbs_s2rx.h"
 #include "../../core/src/dvbs/dvbs_spec.h"
 #include "../common/jobs.h"
+#include "dect2/common/stable_random.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -404,6 +405,58 @@ int main() {
         while (fed < x.size() && !rx.telemetry(t, 0)) { rx.feed(&x[fed], 1000); fed += 1000; }
         CHECK((double)fed / fs < 0.022, "the first telemetry after %.3f s", (double)fed / fs);
     });
+    // ---- the user chose a carrier that is not on the air yet: the other one is not received in its place, a wide one less than its own width away
+    // or one of the same rate beside it, and the chosen one is received when it comes up
+    struct Other { double rate, hz, chosenRate, chosenHz, up, secs; };
+    for (const Other& c : {Other{1.2e6, 0.35e6, 250e3, -0.82e6, 1.5, 4.5}, Other{30e3, 145e3, 30e3, 100e3, 0, 3.0}}) for (unsigned seed = 1; seed <= 3; seed++) jobs.add([=] {
+        const double fs = 2.5e6;
+        std::vector<cf32> x((size_t)(fs * c.secs));
+        const auto add = [&](double rate, double hz, double from, uint64_t firstPacket) {
+            RunConfig rc = makeRun(2, kQpsk, 3, rate, fs, 200, c.secs);
+            rc.sig.tx.rollOff = 0.20; rc.sig.seed = seed + (unsigned)(firstPacket != 0); rc.sig.cfoHz = hz;
+            uint64_t pn = firstPacket;
+            rc.sig.ts = [&](uint8_t* p) { testPacket(pn++, p); };
+            DvbsSignal sg(rc.sig);
+            std::vector<cf32> y(x.size() - (size_t)(fs * from));
+            for (size_t i = 0; i < y.size(); i += 65536) sg.generate(&y[i], std::min<size_t>(65536, y.size() - i));
+            double P = 0;
+            for (size_t i = y.size() / 4; i < y.size() / 4 + 100000; i++) P += std::norm(y[i]);
+            const float g = (float)std::sqrt(10.0 * rate / fs / (P / 1e5));          // 10 dB over noise of power 1
+            for (size_t i = 0; i < y.size(); i++) x[x.size() - y.size() + i] += g * y[i];
+        };
+        add(c.rate, c.hz, 0, 1000000);
+        if (c.up > 0) add(c.chosenRate, c.chosenHz, c.up, 0);
+        std::mt19937_64 g(seed);
+        dect2::normal_distribution<float> nd(0.f, std::sqrt(0.5f));
+        for (cf32& v : x) { const float re = nd(g), im = nd(g); v = 0.05f * (v + cf32(re, im)); }
+        DvbsReceiver rx;
+        setup(rx, fs, 0);
+        rx.selectCarrier(true, c.chosenHz);
+        uint64_t fed = 0, own = 0, wrong = 0;
+        double first = -1, found = -1;
+        rx.setPacketCallback([&](const uint8_t* p, size_t n, double) {
+            for (size_t i = 0; i < n; i++, p += 188) {
+                const uint64_t idx = ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) | ((uint64_t)p[6] << 8) | p[7];
+                (idx < 1000000 ? own : wrong)++;
+                if (idx < 1000000 && first < 0) first = (double)fed / fs;
+            }
+        });
+        rx.setLogCallback([&](const std::string& m) { if (found < 0 && m.find("carrier found") != std::string::npos) found = (double)fed / fs; });
+        feed(rx, x, fed);
+        rx.flush();
+        CHECK(wrong == 0 && (found < 0 || (c.up > 0 && found > c.up)), "chosen carrier not on the air: %llu packets of the other one, a carrier found at %.2f s", (unsigned long long)wrong, found);
+        CHECK(c.up == 0 || (own > 0 && first < c.up + 2.6), "chosen carrier comes up at %.1f s: %llu packets, the first at %.2f s", c.up, (unsigned long long)own, first);
+        jprintf("chosen %.0f kBd at %+.0f kHz beside %.0f kBd at %+.0f kHz: up at %.1f s, first packet %.2f s\n", c.chosenRate / 1e3, c.chosenHz / 1e3, c.rate / 1e3, c.hz / 1e3, c.up, first);
+    });
+    {
+        // a narrow carrier close to the edge of a wide one: once both were seen, the wide one alone is known not to be the chosen one
+        CarrierChoice c;
+        c.on = true; c.centerHz = -1.04e6;
+        const std::vector<CarrierChoice::Seen> wide{{1.5e6, 5e6}}, both{{-1.04e6, 50e3}, {1.5e6, 5e6}};
+        CHECK(c.find(wide, 10e6) == 0 && c.find(both, 10e6) == 0, "chosen carrier beside a wide one: not found");
+        c.others = wide;
+        CHECK(c.find(wide, 10e6) == -1 && c.find(both, 10e6) == 0, "chosen carrier beside a wide one seen before: the wide one is taken for it");
+    }
     jobs.run();
     if (!fails) printf("dvbs noise: all passed\n");
     return fails ? 1 : 0;

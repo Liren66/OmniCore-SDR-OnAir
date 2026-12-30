@@ -67,7 +67,7 @@ std::vector<double> SpectrumEstimator::averaged() const {
     return p;
 }
 
-SpectrumResult SpectrumEstimator::analyse(std::vector<SpectrumResult>* all) const { return analysePsd(averaged(), fs_, std::max(1, segs_), pickHz_, pick_, all); }
+SpectrumResult SpectrumEstimator::analyse(std::vector<SpectrumResult>* all) const { return analysePsd(averaged(), fs_, std::max(1, segs_), choice_, all); }
 std::vector<SpectrumResult> SpectrumEstimator::analyseAll(int maxCarriers) const { return analyseAllPsd(averaged(), fs_, std::max(1, segs_), maxCarriers); }
 
 void SpectrumEstimator::setReference(std::vector<double> psd, int segments) {
@@ -94,7 +94,7 @@ std::vector<double> SpectrumEstimator::overReference() const {
 
 SpectrumResult SpectrumEstimator::analyseChange() const {
     const int s = std::max(1, segs_);
-    return analysePsd(overReference(), fs_, std::max(1, (int)((double)s * refSegs_ / (s + refSegs_))), pickHz_, pick_);   // both spectra are noisy
+    return analysePsd(overReference(), fs_, std::max(1, (int)((double)s * refSegs_ / (s + refSegs_))), choice_);   // both spectra are noisy
 }
 
 std::pair<int, int> SpectrumEstimator::bins(double loHz, double hiHz) const {
@@ -466,21 +466,41 @@ std::vector<SpectrumResult> analyseAllPsd(const std::vector<double>& psd, double
     return v;
 }
 
-SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments, double pickHz, bool pick, std::vector<SpectrumResult>* all) {
+bool CarrierChoice::at(double hz, double rateHz, double fs) const {
+    // The edges are measured to a bin or two of the wide spectrum, and an offset typed by hand may be a little beside the carrier. Not more: the next
+    // carrier may begin a tenth of a symbol rate further on.
+    return std::fabs(hz - centerHz) <= 0.5 * rateHz + std::min(0.1 * rateHz, 0.005 * fs) + fs / 2048;
+}
+
+int CarrierChoice::find(const std::vector<Seen>& list, double fs) const {
+    int best = -1;
+    for (size_t i = 0; i < list.size(); i++) {
+        const Seen& c = list[i];
+        if (!at(c.centerHz, c.rateHz, fs) || (best >= 0 && std::fabs(c.centerHz - centerHz) >= std::fabs(list[(size_t)best].centerHz - centerHz))) continue;
+        const bool other = std::any_of(others.begin(), others.end(), [&](const Seen& o) {
+            return std::fabs(o.centerHz - c.centerHz) < 0.25 * std::min(o.rateHz, c.rateHz) && std::fabs(std::log(o.rateHz / c.rateHz)) < 0.35;
+        });
+        if (!other) best = (int)i;
+    }
+    return best;
+}
+
+SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments, const CarrierChoice& choice, std::vector<SpectrumResult>* all) {
     SpectrumResult first;
     size_t early = 0;
-    std::vector<SpectrumResult> found = collectCarriers(psd, fs, segments, pick || all ? 16 : kFewRounds, &first, &early);
+    std::vector<SpectrumResult> found = collectCarriers(psd, fs, segments, choice.on || all ? 16 : kFewRounds, &first, &early);
     if (all) {
         *all = found;
         std::sort(all->begin(), all->end(), [](const SpectrumResult& a, const SpectrumResult& b) { return a.centerHz < b.centerHz; });
     }
-    if (pick && !found.empty()) {
-        const SpectrumResult* b = &found[0];
-        for (const auto& r : found) if (std::fabs(r.centerHz - pickHz) < std::fabs(b->centerHz - pickHz)) b = &r;
-        // The one the user chose may be too weak in this look. Another one is no replacement for it: a carrier's width of drift is allowed for, or 2 % of the span.
-        return std::fabs(b->centerHz - pickHz) <= std::max(b->rateHz, 0.02 * fs) ? *b : SpectrumResult();
+    if (choice.on && !found.empty()) {
+        // The chosen one may be too weak in this look, or not on the air yet. Another one is no replacement for it.
+        std::vector<CarrierChoice::Seen> list;
+        for (const auto& r : found) list.push_back({r.centerHz, r.rateHz});
+        const int k = choice.find(list, fs);
+        return k >= 0 ? found[(size_t)k] : SpectrumResult();
     }
-    found.resize(early);          // not the user's pick: one of the strongest
+    found.resize(early);          // nothing chosen: one of the strongest
     if (found.empty()) return first;
     double top = -1e30;
     for (const auto& r : found) top = std::max(top, (double)r.levelDb);

@@ -187,6 +187,20 @@ struct DvbsReceiver::Impl {
     std::string dumpPath;
     uint64_t dumpCount = 0;
     std::vector<DvbsCarrier> carriers;
+    bool carriersNow = false;                   // `carriers` is of the present input
+    CarrierChoice chosen;                       // the carrier of selectCarrier() (carMu, as the two above)
+    CarrierChoice choice() { std::lock_guard<std::mutex> lk(carMu); return chosen; }
+    // Another input: what was seen in the one before says nothing about it (carMu held)
+    void forgetSeen() { carriersNow = false; chosen.others.clear(); }
+    // The other carriers of the list, when it shows the chosen one (carMu held)
+    void rememberOthers() {
+        std::vector<CarrierChoice::Seen> list;
+        for (const auto& c : carriers) list.push_back({c.centerHz, c.rateHz});
+        const int k = chosen.find(list, fs);
+        if (k < 0) return;
+        list.erase(list.begin() + k);
+        chosen.others = std::move(list);
+    }
     std::atomic<int> stdHint{0}, isiSel{-1}, plCode{-1}, computeMode{2};
     ComputeChoice s1Compute{&ComputeChoice::viterbiUsable, false};                  // DVB-S: where the Viterbi decoder runs
     std::atomic<bool> s1OnGpu{false};
@@ -404,7 +418,7 @@ struct DvbsReceiver::Impl {
     // the wide spectrum: the carrier to receive (specRes) and the list of all of them
     void measure() {
         std::vector<SpectrumResult> all;
-        spec.setPick(pickOn.load(), pickHz.load());
+        spec.setChoice(choice());
         specRes = spec.analyse(&all);
         spec.display(psdDb, 512);
         std::vector<DvbsCarrier> v;
@@ -424,6 +438,8 @@ struct DvbsReceiver::Impl {
         }
         std::lock_guard<std::mutex> lk(carMu);
         carriers.swap(v);
+        carriersNow = true;
+        if (chosen.on && !restartReq.load()) rememberOthers();
     }
 
     // ------------------------------------------------------------------------ search: spectrum -> front end
@@ -483,7 +499,7 @@ struct DvbsReceiver::Impl {
     // a carrier too narrow for the search spectrum (or too weak in it): the finer spectrum, once it has enough segments
     bool searchNarrow() {
         if (nspec.segments() < (narrowRest ? kLookSegments / 2 : kLookSegments)) return false;
-        nspec.setPick(pickOn.load(), pickHz.load());
+        nspec.setChoice(choice());
         if (resting && !spec.hasReference() && nspec.risen(restLo, restHi)) gotStronger();     // found in this spectrum
         const bool change = resting && nspec.hasReference();
         // The hunt may have begun when this spectrum had a few segments only. Over so noisy a reference noise passes for a carrier, whose hunt then takes
@@ -1193,6 +1209,7 @@ void DvbsReceiver::configure(double inputRateHz) {
     p_->spec.setStride((size_t)std::max(4096.0, inputRateHz * 0.004));
     const int nn = narrowFftSize(inputRateHz);
     p_->block = (size_t)std::min(65536.0, 0.02 * inputRateHz);   // long blocks are cheaper, but telemetry and packets wait for them
+    { std::lock_guard<std::mutex> lk(p_->carMu); p_->forgetSeen(); }
     p_->nspec.configure(inputRateHz, nn);  // every other block (setNarrowRest): 48 segments in about 1.3 s at 10 Msps and 1.6 s at 2 Msps
     p_->resetState();
 }
@@ -1201,6 +1218,7 @@ void DvbsReceiver::reset() { p_->resetReq = true; }
 void DvbsReceiver::resetNow() {
     Impl& I = *p_;
     const uint64_t keep = I.seq;
+    { std::lock_guard<std::mutex> lk(I.carMu); I.forgetSeen(); }
     I.resetState();   // ends the worker threads (no packet reaches the callback afterwards); the caller makes sure nothing feeds the receiver
     I.seq = keep;
     I.resetReq = false; I.restartReq = false;
@@ -1218,7 +1236,13 @@ void DvbsReceiver::setSymbolDump(const std::string& path) {
 }
 void DvbsReceiver::setCidSearch(bool on) { p_->cidOn = on; if (!on) { std::lock_guard<std::mutex> lk(p_->cidMu); p_->cidTap.reset(); p_->cidRx.reset(); p_->cidChipRate = 0; p_->cidTel = DvbsCid(); } }
 void DvbsReceiver::selectCarrier(bool on, double offsetHz) {
-    if (on != p_->pickOn.load() || (on && offsetHz != p_->pickHz.load())) { p_->pickHz = offsetHz; p_->pickOn = on; p_->restartReq = true; }
+    if (on == p_->pickOn.load() && (!on || offsetHz == p_->pickHz.load())) return;
+    std::lock_guard<std::mutex> lk(p_->carMu);
+    p_->pickHz = offsetHz; p_->pickOn = on;
+    p_->chosen = CarrierChoice();
+    p_->chosen.on = on; p_->chosen.centerHz = offsetHz;
+    if (on && p_->carriersNow) p_->rememberOthers();
+    p_->restartReq = true;
 }
 void DvbsReceiver::setSymbolRate(double hz) { if (hz != p_->manualRs.load()) { p_->manualRs = hz; p_->restartReq = true; } }
 double DvbsReceiver::symbolRateSetting() const { return p_->manualRs.load(); }
@@ -1282,7 +1306,9 @@ bool DvbsReceiver::telemetry(DvbsTelemetry& out, uint64_t lastSeq) {
 void DvbsReceiver::feed(const cf32* x, size_t n) {
     Impl& I = *p_;
     if (n == 0 || !ready()) return;
-    if (I.resetReq.exchange(false) || I.restartReq.exchange(false)) {
+    const bool another = I.resetReq.exchange(false), restart = I.restartReq.exchange(false);
+    if (another || restart) {
+        if (another) { std::lock_guard<std::mutex> lk(I.carMu); I.forgetSeen(); }
         const uint64_t keep = I.seq;
         I.resetState();
         I.seq = keep;

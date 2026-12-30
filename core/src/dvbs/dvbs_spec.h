@@ -23,6 +23,18 @@ struct SpectrumResult {
     float fitRms = 0;           // misfit of the raised cosine model, relative (about 0.1 for a good 64-segment average; 1 or more: not a carrier of this kind)
 };
 
+// The carrier the user chose, and what was seen of it and beside it
+struct CarrierChoice {
+    bool on = false;
+    double centerHz = 0;
+    struct Seen { double centerHz, rateHz; };
+    std::vector<Seen> others;   // the carriers beside it when it was seen last: none of them is the chosen one
+    // Whether a carrier may be the chosen one: the chosen place lies between its edges, or a little outside
+    bool at(double centerHz, double rateHz, double fs) const;
+    // The one of `list` that is chosen, -1: none of them
+    int find(const std::vector<Seen>& list, double fs) const;
+};
+
 class SpectrumEstimator {
 public:
     void configure(double fs, int fftSize = 4096);
@@ -39,7 +51,7 @@ public:
     }
     SpectrumResult analyse(std::vector<SpectrumResult>* all = nullptr) const;   // all: also what analyseAll(16) gives, for little more than one of the two
     std::vector<SpectrumResult> analyseAll(int maxCarriers = 16) const;   // every carrier found, by frequency
-    void setPick(bool on, double hz) { pick_ = on; pickHz_ = hz; }       // analyse() returns the carrier nearest hz instead of the one nearest the centre
+    void setChoice(const CarrierChoice& c) { choice_ = c; }              // when on, analyse() returns the chosen carrier or none instead of the one nearest the centre
     // Averaged spectrum in dB, `points` bins over the whole input rate, fft shifted (index points/2 = 0 Hz), peak held at 0 dB at the maximum
     void display(std::vector<float>& db, int points) const;
     double fs() const { return fs_; }
@@ -68,13 +80,17 @@ private:
     std::vector<float> win_, re_, im_;
     std::vector<cf32> part_;      // a segment being collected
     int segs_ = 0;
-    bool pick_ = false;
-    double pickHz_ = 0;
+    CarrierChoice choice_;
     size_t stride_ = 0, skip_ = 0;
 };
 
 // The part of analyse() that works on an averaged spectrum (shifted, linear power), exposed for tests
-SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments = 64, double pickHz = 0, bool pick = false, std::vector<SpectrumResult>* all = nullptr);
+SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments = 64, const CarrierChoice& choice = {}, std::vector<SpectrumResult>* all = nullptr);
+inline SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segments, double pickHz, bool pick) {
+    CarrierChoice c;
+    c.on = pick; c.centerHz = pickHz;
+    return analysePsd(psd, fs, segments, c);
+}
 std::vector<SpectrumResult> analyseAllPsd(const std::vector<double>& psd, double fs, int segments = 64, int maxCarriers = 16);
 
 } // namespace dvbs
