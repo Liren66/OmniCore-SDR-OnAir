@@ -41,7 +41,7 @@ int main() {
         check("rms of the discriminator, Hz", f.discStd * f.obwHz, 1600, 1950);
     }
     {   // the symbol clock of a 2FSK in the discriminator
-        std::vector<int> b(4000); for (int& v : b) v = (int)(rng() & 1);
+        std::vector<int> b(4800); for (int& v : b) v = (int)(rng() & 1);
         double s = 0;
         const sigid::Features f = run(fmSignal([&](size_t i) { s += 0.25 * ((b[i / 20] ? 2000 : -2000) - s); return s; }), kFs, 6000).f;
         check("clock line of the discriminator, Bd", f.discLineHz, 2395, 2405);
