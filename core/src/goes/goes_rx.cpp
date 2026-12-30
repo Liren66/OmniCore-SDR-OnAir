@@ -256,19 +256,20 @@ struct GoesReceiver::Impl {
         frameLockReported = carrierReported = false;
     }
 
-    // Is there a signal in the samples kept? (avoid: not at an offset already tried)
-    bool findLine(bool avoid, goes::CarrierLook::Line& l) {
+    // Is there a signal in the samples kept? An offset already tried only when there is no other
+    goes::CarrierLook::Found findLine(goes::CarrierLook::Line& l) {
         size_t end = keep.size();
         while (end > 0 && keep[end - 1] == cf32(0, 0)) end--;      // the silence after the end of a recording hides nothing
         const size_t blocks = end / looker.blockLen();
-        return end >= lookLen && looker.find(keep.data() + (end - blocks * looker.blockLen()), blocks, appliedOffset, [&](double hz, double width) {
-            return avoid && std::any_of(tried.begin(), tried.end(), [&](double r) { return std::fabs(hz - r) < width; });
+        if (end < lookLen) return goes::CarrierLook::Nothing;
+        return looker.find(keep.data() + (end - blocks * looker.blockLen()), blocks, appliedOffset, [&](double hz, double width) {
+            return std::any_of(tried.begin(), tried.end(), [&](double r) { return std::fabs(hz - r) < width; });
         }, l);
     }
 
     void look() {
         goes::CarrierLook::Line l;
-        if (findLine(false, l)) { restIn -= (int64_t)keep.size(); start(l); return; }
+        if (findLine(l)) { restIn -= (int64_t)keep.size(); start(l); return; }
         // the end stays: a signal may have begun in it, too short to show
         keep.erase(keep.begin(), keep.end() - (std::ptrdiff_t)lookLen);
         keepNeed = keepLen;
@@ -277,7 +278,7 @@ struct GoesReceiver::Impl {
     // The input ends: what was kept since the last look
     void flush() {
         goes::CarrierLook::Line l;
-        if (acq && findLine(false, l)) { restIn -= (int64_t)keep.size(); start(l); }
+        if (acq && findLine(l)) { restIn -= (int64_t)keep.size(); start(l); }
         report();
     }
 
@@ -288,8 +289,7 @@ struct GoesReceiver::Impl {
         if (decoding()) { keep.clear(); return; }
         if (why == NoLock) { if (tried.size() > 6) tried.clear(); tried.push_back(cfo); }
         goes::CarrierLook::Line l;
-        const bool other = findLine(true, l);
-        if (!other && !findLine(false, l)) {
+        if (!findLine(l)) {
             std::vector<cf32> end(keep.end() - (std::ptrdiff_t)lookLen, keep.end());
             rest();
             keep.swap(end); keepNeed = keepLen;
@@ -298,6 +298,8 @@ struct GoesReceiver::Impl {
         // a fade: the loops are still on the line
         if (why == Lost && std::fabs(l.hz - carrierHz()) < 8 * looker.lineBinHz() && ++lostHere < 2) { keep.clear(); return; }
         resetFec();
+        // after a few offsets that did not lock, only the end of the samples goes through the loops again
+        if (tried.size() > 2) keep.erase(keep.begin(), keep.end() - (std::ptrdiff_t)lookLen);
         start(l);
     }
 
@@ -430,15 +432,10 @@ struct GoesReceiver::Impl {
         const int words = (int)std::min<int64_t>(kSyncFrames, ((int64_t)syncBuf.size() - 64) / kFrameSyms);
         nextSearch = symIdx + (int64_t)kFrameSyms * (words < kSyncFrames ? 1 : fstate == 0 ? 2 : 4);
         if (fstate != 0 || words < 2 || acq) return;
-        // the 52 code bits of the sync word that do not depend on the encoder state, as +-1 for each G2 polarity
-        // (plain, and NRZ-M coded: a differentially coded stream only differs by a sign, which the search ignores)
-        float pat[4][64];
-        for (int j = 0; j < 64; j++)
-            for (int d = 0; d < 2; d++) {
-                const int bit = (int)(((d ? asmPatternNrz : asmPattern) >> (63 - j)) & 1);
-                pat[d * 2][j] = bit ? 1.f : -1.f;
-                pat[d * 2 + 1][j] = (bit ^ (j & 1)) ? 1.f : -1.f;
-            }
+        // the 52 code bits of the sync word that do not depend on the encoder state, as +-1, plain and NRZ-M coded (a differentially
+        // coded stream only differs by a sign, which the search ignores)
+        float pat[2][64];
+        for (int j = 0; j < 64; j++) for (int d = 0; d < 2; d++) pat[d][j] = (((d ? asmPatternNrz : asmPattern) >> (63 - j)) & 1) ? 1.f : -1.f;
         double norm = 0;
         for (float v : syncBuf) norm += std::fabs(v);
         norm /= (double)syncBuf.size();
@@ -449,15 +446,16 @@ struct GoesReceiver::Impl {
         for (int buf = 0; buf < (qpsk ? 2 : 1); buf++) {
             const std::vector<float>& sb = buf ? syncBuf2 : syncBuf;
             for (int o = 0; o < kFrameSyms; o += qpsk ? 2 : 1)
-                for (int g = 0; g < 4; g++) {
-                    double sc = 0;
+                for (int g = 0; g < 4; g += 2) {
+                    float sc[2] = {};
                     for (int m = 0; m < words; m++) {
                         const float* sp = sb.data() + o + (size_t)m * kFrameSyms;
-                        float c = 0;
-                        for (int j = 12; j < 64; j++) c += sp[j] * pat[g][j];
-                        sc += std::fabs(c);
+                        float c[4] = {};
+                        for (int j = 12; j < 64; j += 4) for (int i = 0; i < 4; i++) c[i] += sp[j + i] * pat[g / 2][j + i];
+                        const float even = c[0] + c[2], odd = c[1] + c[3];     // the other G2 polarity turns the odd bits over
+                        sc[0] += std::fabs(even + odd); sc[1] += std::fabs(even - odd);
                     }
-                    if (sc > best) { best = sc; bo = o; bg = g; bb = buf; }
+                    for (int i = 0; i < 2; i++) if (sc[i] > best) { best = sc[i]; bo = o; bg = g + i; bb = buf; }
                 }
         }
         const double q = best / (words * 52.0 * std::max(1e-9, norm));

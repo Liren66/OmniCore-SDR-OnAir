@@ -5,7 +5,8 @@
 //
 // The samples go through one large transform a block. In a capture much wider than the signal its power spectrum shows the strongest band as
 // wide as the signal. The bins of a band times the matched filter, transformed back, are the filtered signal at a low rate; its second
-// (BPSK) or fourth (QPSK) power has a line at that multiple of the carrier offset.
+// (BPSK) or fourth (QPSK) power has a line at that multiple of the carrier offset. The line repeats every (low rate) / 2 or / 4 of offset, less
+// than the capture is wide: of the offsets it may stand for, the one whose matched filter shows it best is the signal's.
 #pragma once
 #include "dect2/common/mathconst.h"
 #include "dect2/common/ring.h"
@@ -20,7 +21,7 @@ namespace dect2::goes {
 
 class CarrierLook {
 public:
-    struct Line { double hz = 0, peak = 0; };      // from the dial; times the spectrum beside it
+    struct Line { double hz = 0, peak = 0; int width = 1; };      // from the dial; times the spectrum beside it; bins
 
     // dec: whole samples the capture has more than the signal needs
     void configure(double rate, double symbolRate, int mult, int dec, bool wide) {
@@ -49,34 +50,79 @@ public:
     size_t lookLen() const { return first_ * (size_t)big_; }    // the least find() needs
     double lineBinHz() const { return binHz_ / mult_; }
 
-    // skip(hz, width in Hz): leave this line out
-    template<class Skip> bool find(const cf32* x, size_t blocks, double dialHz, Skip&& skip, Line& out) {
+    enum Found { Nothing, Again, New };
+    // skip(hz, width in Hz): an offset that did not lock; only when no other line or offset is left it is found Again
+    template<class Skip> Found find(const cf32* x, size_t blocks, double dialHz, Skip&& skip, Line& out) {
         // a first opinion on the last blocks; what may be a line is then looked for in all of them
         const size_t first = std::min(blocks, first_);
         loaded_ = nullptr;
         const cf32* tail = x + (blocks - first) * (size_t)big_;
         load(tail, first);
+        Found found = Nothing;
         double at[2];
         const int places = candidates(dialHz, at);
         for (int i = 0; i < places; i++) {
-            load(tail, first);
-            Line l;
-            if (!line(at[i], first, kHintSigma, dialHz, skip, l)) continue;
-            // a steady carrier has a line in every power: without the carriers the line of a signal is still there
-            dropCarriers();
-            if (!line(at[i], first, kHintSigma, dialHz, skip, l)) continue;
-            if (line(at[i], first, kSigma, dialHz, skip, out)) return true;
-            if (blocks == first) continue;
-            load(x, blocks);
-            dropCarriers();
-            if (line(at[i], blocks, kSigma, dialHz, skip, out)) return true;
+            std::vector<double> gone;              // lines with no offset left to try
+            const auto pass = [&](double hz, double width) {
+                return std::any_of(gone.begin(), gone.end(), [&](double g) { return std::fabs(std::remainder(hz - g, repeatHz())) < width; });
+            };
+            Line l, again;
+            while (gone.size() < 8) {
+                const size_t used = lineIn(x, blocks, first, at[i], dialHz, pass, l);
+                if (used == 0) break;
+                if (settle(at[i], used, dialHz, skip, l, again)) { out = l; return New; }
+                gone.push_back(l.hz);
+                if (found == Nothing) { found = Again; out = again; }
+            }
         }
-        return false;
+        return found;
     }
 
 private:
     // how far above the noise a line has to be, in standard deviations: plain noise passes kSigma once in thousands of looks
     static constexpr double kSigma = 6, kHintSigma = 4.5;
+
+    double repeatHz() const { return rate_ / (ratio_ * mult_); }
+
+    // the blocks the line was found in, 0: none
+    template<class Pass> size_t lineIn(const cf32* x, size_t blocks, size_t first, double centreHz, double dialHz, Pass&& pass, Line& out) {
+        load(x + (blocks - first) * (size_t)big_, first);
+        Line l;
+        if (!line(centreHz, first, kHintSigma, dialHz, pass, l)) return 0;
+        // a steady carrier has a line in every power: without the carriers the line of a signal is still there
+        dropCarriers();
+        if (!line(centreHz, first, kHintSigma, dialHz, pass, l)) return 0;
+        if (line(centreHz, first, kSigma, dialHz, pass, out)) return first;
+        if (blocks == first) return 0;
+        load(x, blocks);
+        dropCarriers();
+        return line(centreHz, blocks, kSigma, dialHz, pass, out) ? blocks : 0;
+    }
+
+    // Which of the offsets the line repeats at? The filter lets the most of the signal through at the right one. (false: skip has them all, the
+    // best is in again)
+    template<class Skip> bool settle(double centreHz, size_t blocks, double dialHz, Skip&& skip, Line& l, Line& again) {
+        const double from = std::remainder(l.hz - (centreHz - dialHz), rate_), step = repeatHz();
+        struct Place { double hz, peak; };
+        std::vector<Place> places;
+        again = Line{0, 0, l.width};
+        // seen through the filter's edge, the line a symbol rate beside the carrier's may be the stronger one
+        for (int side = -1; side <= 1; side++) for (int j = -2 * mult_ * ratio_; j <= 2 * mult_ * ratio_; j++) {
+            const double off = from + side * sym_ / mult_ + j * step;
+            if (std::fabs(off) > std::min(1.25 * sym_, rate_ / 2)) continue;
+            const int c = spectrum(centreHz + off, blocks);
+            const int k = (int)std::lround(std::remainder(centreHz + off - c * binHz_, step) / lineBinHz());
+            double peak = 0;
+            for (int d = -2; d <= 2; d++) peak = std::max(peak, peakAt((k + d + n_) % n_, l.width));
+            places.push_back({std::remainder(centreHz + off, rate_) - dialHz, peak});
+            if (peak > again.peak) { again.hz = places.back().hz; again.peak = peak; }
+        }
+        const Place* top = nullptr;
+        for (const Place& p : places)
+            if ((!top || p.peak > top->peak) && p.peak - 1 > 0.4 * (again.peak - 1) && !skip(p.hz, (l.width / 2 + 4) * lineBinHz())) top = &p;
+        if (top) { l.hz = top->hz; l.peak = top->peak; }
+        return top != nullptr;
+    }
 
     void load(const cf32* x, size_t blocks) {
         if (x == loaded_ && blocks == loadedBlocks_ && !dropped_) return;
@@ -90,17 +136,18 @@ private:
         }
     }
 
-    // Where to look: the strongest band as wide as the signal, when it stands out and is clearly off the dial, then the dial itself
+    // Where to look: the strongest band as wide as the signal, when it stands out and is clearly off the dial, and the dial itself. In a
+    // capture not much wider than the signal the dial shows nearly every signal and goes first.
     int candidates(double dialHz, double at[2]) {
-        if (!wide_) { at[0] = dialHz; return 1; }
         std::vector<float> psd((size_t)big_, 0.f);
         const size_t blocks = spec_.size() / (size_t)big_;
         for (size_t b = 0; b < blocks; b++) for (int i = 0; i < big_; i++) psd[(size_t)i] += std::norm(spec_[b * (size_t)big_ + (size_t)i]);
         std::vector<float> srt(psd);
         std::nth_element(srt.begin(), srt.begin() + big_ / 2, srt.end());
         const float med = std::max(1e-30f, srt[(size_t)big_ / 2]), clip = 4 * med;    // a spur counts as at most four times the floor
-        const int w = std::max(3, (int)std::ceil(1.5 * sym_ / binHz_));
-        double run = 0, best = 0;
+        const int w = std::max(3, (int)std::ceil((wide_ ? 1.5 : 1.0) * sym_ / binHz_));
+        double run = 0, best = 0, all = 0;
+        for (float v : psd) all += std::min(v, clip);
         int bi = 0;
         for (int i = 0; i < w; i++) run += std::min(psd[(size_t)i], clip);
         for (int i = 0; i < big_; i++) {
@@ -108,17 +155,22 @@ private:
             run += (double)std::min(psd[(size_t)((i + w) % big_)], clip) - std::min(psd[(size_t)i], clip);
         }
         int n = 0;
-        if (best / (w * (double)med) > std::max(1.12, 1.0 + 6.0 / std::sqrt((double)blocks * w))) {
+        if (!wide_) at[n++] = dialHz;
+        // the floor: without much room beside the signal the rest of the capture, not the median
+        const double floor = wide_ ? (double)med : (all - best) / std::max(1, big_ - w);
+        if (best / (w * floor) > std::max(1.12, 1.0 + 6.0 / std::sqrt((double)blocks * w))) {
             const double c = std::fmod(bi + w / 2.0, (double)big_), f = (c < big_ / 2.0 ? c : c - big_) * binHz_;
             if (std::fabs(std::remainder(f - dialHz, rate_)) > 0.15 * sym_) at[n++] = f;
         }
-        at[n++] = dialHz;
+        if (wide_) at[n++] = dialHz;
         return n;
     }
 
-    template<class Skip> bool line(double centreHz, size_t blocks, double sigma, double dialHz, Skip&& skip, Line& out) {
+    // The spectrum of the power of what is at an offset, into pow_ and sum_; the bin of spec_ it is about
+    int spectrum(double centreHz, size_t blocks) {
         const size_t N = (size_t)n_;
-        std::vector<float> pow(N, 0.f);
+        std::vector<float>& pow = pow_;
+        pow.assign(N, 0.f);
         std::vector<cf32> v(N);
         const int c = (int)std::lround(centreHz / binHz_);
         for (size_t b = 0; b < blocks; b++) {
@@ -138,23 +190,32 @@ private:
             fft_->forward(v.data());
             for (size_t i = 0; i < N; i++) pow[i] += std::norm(v[i]);
         }
-        // the strongest line, or group of bins (an oscillator with phase noise smears the line), against the bins beside it: the noise itself
-        // is shaped by the filter
-        const int side = 128, pad = side + 32;
-        std::vector<double> sum(N + 2 * (size_t)pad + 1, 0.0);
-        for (int i = 0; i < n_ + 2 * pad; i++) sum[(size_t)i + 1] = sum[(size_t)i] + pow[(size_t)((i - pad + n_) % n_)];
+        sum_.assign(N + 2 * (size_t)kPad + 1, 0.0);
+        for (int i = 0; i < n_ + 2 * kPad; i++) sum_[(size_t)i + 1] = sum_[(size_t)i] + pow[(size_t)((i - kPad + n_) % n_)];
+        return c;
+    }
+
+    // w bins of pow_ about bin k against the bins beside them: the noise itself is shaped by the filter
+    static constexpr int kSide = 128, kPad = kSide + 32;
+    double peakAt(int k, int w) const {
+        const int i = k + kPad, h = w / 2, guard = h + 8;
+        const auto part = [&](int from, int to) { return sum_[(size_t)to] - sum_[(size_t)from]; };
+        const double beside = (part(i - guard - kSide + h, i - guard) + part(i + guard + 1, i + guard + 1 + kSide - h)) / (2 * (kSide - h));
+        return part(i - h, i + h + 1) / (w * std::max(1e-30, beside));
+    }
+
+    // the strongest line, or group of bins (an oscillator with phase noise smears the line)
+    template<class Skip> bool line(double centreHz, size_t blocks, double sigma, double dialHz, Skip&& skip, Line& out) {
+        const int c = spectrum(centreHz, blocks);
+        const std::vector<float>& pow = pow_;
         double top = 1;
         bool found = false;
         for (int w : {1, 5, 13, 33}) {
             if (w > 1 && w * lineBinHz() > 0.4 * sym_) break;
             const double dof = (double)blocks * (w == 1 ? 1 : w / 2.0);
             const double root = 1 - 1 / (9 * dof) + sigma / (3 * std::sqrt(dof)), thr = root * root * root + (w == 1 ? 0 : 0.1);
-            const int h = w / 2, guard = h + 8;
             for (int k = 0; k < n_; k++) {
-                const int i = k + pad;
-                const auto part = [&](int from, int to) { return sum[(size_t)to] - sum[(size_t)from]; };
-                const double beside = (part(i - guard - side + h, i - guard) + part(i + guard + 1, i + guard + 1 + side - h)) / (2 * (side - h));
-                const double peak = part(i - h, i + h + 1) / (w * std::max(1e-30, beside));
+                const double peak = peakAt(k, w);
                 if (!(peak > top * thr)) continue;
                 double at = k < n_ / 2 ? k : k - n_;
                 if (w == 1) {
@@ -162,8 +223,8 @@ private:
                     if (d < -1e-20) at += std::max(-0.5, std::min(0.5, 0.5 * (l - r) / d));
                 }
                 const double hz = std::remainder(c * binHz_ - dialHz, rate_) + at * lineBinHz();
-                if (skip(hz, (h + 4) * lineBinHz())) continue;
-                top = peak / thr; out.hz = hz; out.peak = peak; found = true;
+                if (skip(hz, (w / 2 + 4) * lineBinHz())) continue;
+                top = peak / thr; out.hz = hz; out.peak = peak; out.width = w; found = true;
             }
         }
         return found;
@@ -193,7 +254,8 @@ private:
     const cf32* loaded_ = nullptr;
     size_t loadedBlocks_ = 0, first_ = 4;
     std::unique_ptr<Fft> inFft_, fft_;
-    std::vector<float> winIn_, win_, filt_;
+    std::vector<float> winIn_, win_, filt_, pow_;
+    std::vector<double> sum_;
     std::vector<cf32> spec_;
 };
 

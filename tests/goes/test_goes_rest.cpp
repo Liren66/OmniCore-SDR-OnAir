@@ -155,6 +155,28 @@ static void recordingEnds(const Link& l) {
     }
 }
 
+// a signal further off the dial than its line can tell (it repeats every rate / 2 of offset, QPSK rate / 4), in a capture not much wider than it
+static void offTheDial() {
+    const struct { Link l; double snr; } cases[] = {
+        {{"GOES HRIT", 2.4e6, 927e3, false, false, -1.5, 610e3, 0.6, 0}, 8},
+        {{"GOES HRIT", 2.4e6, 927e3, false, false, -1.5, -560e3, 0.6, 0}, 0},
+        {{"GK-2A HRIT", 8e6, 3e6, true, false, 2, 1100e3, 0.2, 0}, 4},
+        {{"Elektro OQPSK", 2.5e6, 1.15e6, true, true, 2.5, 350e3, 0.4, 0}, 5},
+        {{"Elektro OQPSK", 3.2e6, 1.15e6, true, true, 2.5, -430e3, 0.4, 0}, 5},
+    };
+    for (const auto& c : cases) {
+        Bench r(c.l, c.snr);
+        r.run(0.2, nullptr);
+        GoesGenerator gen(r.signal(c.l.off));
+        r.run(c.l.sec, &gen);
+        r.run(0.2, nullptr);
+        const GoesTelemetry t = r.now();
+        const uint64_t sent = r.sent(c.l.sec);
+        printf("  %-14s %.1f Msps, Es/N0 %.1f dB, %+.0f kHz: %llu of %llu frames\n", c.l.name, c.l.rate / 1e6, c.snr, c.l.off / 1e3, (unsigned long long)t.blocksOk, (unsigned long long)sent);
+        CHECK(t.blocksOk + 6 >= sent, "%s at %.1f Msps, %+.0f kHz: %llu of %llu frames", c.l.name, c.l.rate / 1e6, c.l.off / 1e3, (unsigned long long)t.blocksOk, (unsigned long long)sent);
+    }
+}
+
 int main() {
     const Link links[] = {
         {"GOES HRIT", 2.4e6, 927e3, false, false, -1.5, 150e3, 0.8, 12},
@@ -165,5 +187,6 @@ int main() {
     };
     for (const Link& l : links) { noise(l); starts(l); threshold(l); bursts(l); damaged(l); }
     recordingEnds(links[1]);
+    offTheDial();
     return testSummary("goes_rest");
 }
