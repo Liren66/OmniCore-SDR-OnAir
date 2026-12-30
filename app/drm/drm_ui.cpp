@@ -3,6 +3,7 @@
 
 // DRM screens: the Radio tab (the band presets, short wave and the VHF bands of DRM+, now playing, text message, time, signal summary), the services
 // list, status lamps, the analysis plots (FAC / SDC / MSC cells, channel, SNR), the Receiver tab with all telemetry and the options of the test signal.
+#include "dect2/common/exit_stop.h"
 #include "dect2/common/incognito.h"
 #include "app.h"
 #include "ui/ui_common.h"
@@ -17,8 +18,10 @@
 #include "platform/platform.h"
 #include <algorithm>
 #include <cctype>
+#include "dect2/drm/drm_mdi.h"
 #include "dect2/drm/drm_schedule.h"
 #include "dect2/drm/drm_stream_rec.h"
+#include "state/receivers.h"
 #include "state/recdir.h"
 #include <ctime>
 #include "ui/kit/kit.h"
@@ -83,10 +86,33 @@ struct State {
     std::deque<float> snr, audio;     // SNR of the cells and share of good audio frames, a point per report
     uint64_t prevFacOk = 0, prevFacBad = 0, prevSdcOk = 0, prevSdcBad = 0, prevAudOk = 0, prevAudBad = 0;
     double facOkAt = -1e9, facBadAt = -1e9, sdcOkAt = -1e9, sdcBadAt = -1e9, audOkAt = -1e9, audBadAt = -1e9;   // when the last good / bad block was counted
+    DrmTelemetry mdiTel;
+    uint64_t mdiLastSeq = 0;
+    std::string mdiErr;
+    int mdiRx = 0;                    // the receiver the file was opened in
+    float mdiPushedVol = -1;
+    bool mdiPushedMute = false;
+    int mdiPushedSel = -2;
 };
 State S;
 
-bool live(const App& a) { return a.rx.standard == kStd; }
+dect2::drm::MdiPlayer& mdiPlayer() { return dect2::drm::MdiPlayer::instance(); }
+bool mdiOn() { return mdiPlayer().active(); }
+bool live(const App& a) { return mdiOn() || a.rx.standard == kStd; }
+const DrmTelemetry& activeTel(const App& a) { return mdiOn() ? S.mdiTel : a.rx.drm; }
+const dect2::exitstop::AtExit gStopMdi([] {
+    dect2::drm::MdiPlayer::instance().stop();
+    dect2::drm::MdiRecorder::instance().stop();
+});
+
+std::filesystem::path utf8Path(const std::string& p) {
+    return std::filesystem::path(std::u8string(p.begin(), p.end()));
+}
+
+std::string utf8Filename(const std::string& p) {
+    const std::u8string u = utf8Path(p).filename().u8string();
+    return std::string(u.begin(), u.end());
+}
 
 void push(std::deque<float>& d, float v) { d.push_back(v); if (d.size() > 600) d.pop_front(); }
 
@@ -171,7 +197,30 @@ int drmCarrier(const App& a) {
 
 void tick(App& a) {
     const bool run = a.engine.running();
-    if (run && a.rx.standard == kStd) {
+    if (run && mdiOn()) mdiPlayer().stop();
+    const bool mdi = mdiOn();
+    bool mdiUpdated = false;
+    if (mdi) {
+        if (a.volume != S.mdiPushedVol || a.muted != S.mdiPushedMute) {
+            mdiPlayer().setVolume(a.volume);
+            mdiPlayer().setMuted(a.muted);
+            S.mdiPushedVol = a.volume; S.mdiPushedMute = a.muted;
+        }
+        if (S.sel != S.mdiPushedSel) { mdiPlayer().selectService(S.sel); S.mdiPushedSel = S.sel; }
+        int sid = 0;
+        dect2::DrmSlide sl;
+        while (mdiPlayer().takeSlide(sid, sl)) {
+            if (sl.w <= 0 || sl.h <= 0 || sl.rgba.size() < (size_t)sl.w * (size_t)sl.h * 4) continue;
+            gallery::Meta gm;
+            gm.detail = sl.caption.empty() ? sl.name : sl.caption;
+            gallery::publish("drm-mdi-slide-" + std::to_string(sid) + "-" + (sl.name.empty() ? std::to_string(sl.seq) : sl.name), "DRM slide show", (double)time(nullptr), sl.w, sl.h, sl.rgba.data(), gm);
+        }
+        mdiUpdated = mdiPlayer().telemetry(S.mdiTel, S.mdiLastSeq);
+        if (mdiUpdated) S.mdiLastSeq = S.mdiTel.seq;
+    } else {
+        S.mdiPushedVol = -1; S.mdiPushedSel = -2;
+    }
+    if (!mdi && run && a.rx.standard == kStd) {
         if (!S.wasRunning || a.volume != S.pushedVol || a.muted != S.pushedMute) {   // the sound controls are shared with the other modes
             a.engine.drm().setVolume(a.volume);
             a.engine.drm().setMuted(a.muted);
@@ -179,13 +228,13 @@ void tick(App& a) {
         }
     }
     if (S.chanFilter < 0) S.chanFilter = std::max(0, std::min(2, (int)plat::prefs().getI("drmChanFilter", 0)));
-    if (run && (!S.wasRunning || S.chanFilter != S.chanPushed)) {
+    if (!mdi && run && (!S.wasRunning || S.chanFilter != S.chanPushed)) {
         a.engine.drm().setChannelFilterHz(drmfilter::passHz(S.chanFilter));
         S.chanPushed = S.chanFilter;
     }
-    if (run && (!S.wasRunning || S.sel != S.pushedSel)) { a.engine.drm().selectService(S.sel); S.pushedSel = S.sel; }
+    if (!mdi && run && (!S.wasRunning || S.sel != S.pushedSel)) { a.engine.drm().selectService(S.sel); S.pushedSel = S.sel; }
     S.wasRunning = run;
-    if (run && a.rx.standard == kStd) {   // slide show pictures go to the gallery (Decode > Recordings > Images), every one that completes
+    if (!mdi && run && a.rx.standard == kStd) {   // slide show pictures go to the gallery (Decode > Recordings > Images), every one that completes
         int sid = 0;
         dect2::DrmSlide sl;
         const int carrier = drmCarrier(a);
@@ -196,9 +245,11 @@ void tick(App& a) {
             gallery::publish("drm-slide-" + std::to_string(sid) + "-" + (sl.name.empty() ? std::to_string(sl.seq) : sl.name), "DRM slide show", (double)time(nullptr), sl.w, sl.h, sl.rgba.data(), gm);
         }
     }
-    if (!live(a) || a.rx.seq == S.lastSeq) return;
-    S.lastSeq = a.rx.seq;
-    const DrmTelemetry& t = a.rx.drm;
+    if (!live(a)) return;
+    if (mdi && !mdiUpdated) return;
+    if (!mdi && a.rx.seq == S.lastSeq) return;
+    if (!mdi) S.lastSeq = a.rx.seq;
+    const DrmTelemetry& t = activeTel(a);
     const double now = ImGui::GetTime();
     auto count = [&](uint64_t cur, uint64_t& prev, double& at) { if (cur < prev) prev = 0; if (cur > prev) at = now; prev = cur; };
     count(t.facOk, S.prevFacOk, S.facOkAt); count(t.facBad, S.prevFacBad, S.facBadAt);
@@ -483,10 +534,11 @@ void websiteReader(App& a, const dect2::DrmDataView& v, float h) {
 void dataPanel(App& a, float w, float h, const DrmService& s) {
     using namespace dect2;
     DrmDataView v;
-    const int carrier = drmCarrier(a);
-    const bool have = a.engine.withDrmReceiver(carrier, [&](DrmReceiver& rx) { return rx.dataView(s.shortId, v); });
+    const int carrier = mdiOn() ? -1 : drmCarrier(a);
+    const bool have = mdiOn() ? mdiPlayer().dataView(s.shortId, v)
+                              : a.engine.withDrmReceiver(carrier, [&](DrmReceiver& rx) { return rx.dataView(s.shortId, v); });
     ImGui::BeginChild("##drm_data", ImVec2(w, h), ImGuiChildFlags_Borders);
-    serviceButtons(a.rx.drm);
+    serviceButtons(activeTel(a));
     ImGui::PushFont(a.ui, 26.f);
     ImGui::TextColored(pal::accent(), "%s", serviceName(s).c_str());
     ImGui::PopFont();
@@ -594,7 +646,7 @@ static void drmRecording(App& a, const DrmService& s) {
         std::strftime(ts, sizeof ts, "%Y%m%d_%H%M%S", std::localtime(&now));
         std::error_code ec;
         const std::string dir = recordingsSub("drm-recordings");
-        std::filesystem::create_directories(dir, ec);
+        std::filesystem::create_directories(utf8Path(dir), ec);
         return dir + "/" + n + "_" + ts + ext;
     };
     static std::string err;
@@ -615,7 +667,78 @@ static void drmRecording(App& a, const DrmService& s) {
     }
     if (!xs.active && !xs.error.empty()) kit::warnLine(3, ("The stream recording ended: " + xs.error).c_str(), true);
     if (!err.empty()) kit::warnLine(3, err.c_str(), true);
+    static std::string mdiRecErr;
+    dect2::drm::MdiRecorder& mr = dect2::drm::MdiRecorder::instance();
+    const dect2::drm::MdiRecStats ms = mr.stats();
+    if (!ms.active) {
+        const bool canSave = dect2::incognito::maySave();
+        const bool disableRec = mdiOn() || !canSave;
+        ImGui::BeginDisabled(disableRec);
+        if (ImGui::Button(tr("Record MDI (.af)"))) {
+            uint64_t srcId = 0;
+            a.engine.withDrmReceiver(drmCarrier(a), [&](dect2::DrmReceiver& rx) { srcId = rx.mdiSourceId(); return true; });
+            if (!mr.start(name(".af"), mdiRecErr, srcId)) a.engine.log("DRM MDI recording: " + mdiRecErr);
+            else mdiRecErr.clear();
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", !canSave ? tr(dect2::incognito::kNoSave)
+                                  : mdiOn()  ? tr("Disabled while playing back an MDI file.")
+                                             : tr("Saves the decoded DRM multiplex (FAC, SDC, SDCI and MSC streams) as ETSI TS 102 820/821 AF packets for replay and analysis."));
+    } else {
+        if (ImGui::Button(tr("Stop##drmmdi"))) mr.stop();
+        ImGui::SameLine();
+        ImGui::Text("%02d:%02d   %.2f MB   %llu %s%s%s", (int)ms.seconds / 60, (int)ms.seconds % 60, (double)ms.bytes / 1e6,
+                    (unsigned long long)ms.frames, tr("frames"), ms.writing ? "" : "   ", ms.writing ? "" : tr("waiting for the stream"));
+    }
+    if (!ms.active && !ms.error.empty()) kit::warnLine(3, (tr("The MDI recording ended") + std::string(": ") + ms.error).c_str(), true);
+    if (!mdiRecErr.empty()) kit::warnLine(3, mdiRecErr.c_str(), true);
     ImGui::Spacing();
+}
+
+static void mdiPlaybackBar(App& a) {
+    dect2::drm::MdiPlayer& mp = mdiPlayer();
+    const dect2::drm::MdiPlayStats st = mp.stats();
+    const bool liveRunning = a.engine.running();
+    ImGui::BeginDisabled(liveRunning);
+    if (ImGui::Button(tr("Open MDI (.af / .mdi)..."))) {
+        const std::string p = openFileDialog();
+        if (!p.empty()) {
+            S.mdiErr.clear();
+            S.mdiTel = DrmTelemetry();
+            S.mdiLastSeq = 0;
+            S.dataSel = -1;
+            S.sel = -1;
+            S.mdiRx = a.rxId;
+            if (!mp.start(p, S.mdiErr)) a.engine.log("DRM MDI playback: " + S.mdiErr);
+        }
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", tr(liveRunning ? "Stop the receiver before playing an MDI file."
+                                               : "Play a recorded DRM MDI file (ETSI TS 102 820/821 .af or .mdi) without a radio."));
+    if (st.active) {
+        ImGui::SameLine();
+        if (ImGui::Button(st.paused ? tr("Resume##mdi") : tr("Pause##mdi"))) mp.setPaused(!st.paused);
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Stop##mdiplay"))) { mp.stop(); S.mdiTel = DrmTelemetry(); S.mdiLastSeq = 0; S.dataSel = -1; }
+        ImGui::SameLine();
+        const std::string base = utf8Filename(st.path);
+        if (st.loading) {
+            ImGui::Text("%s  %s", base.c_str(), tr("loading..."));
+        } else {
+            const char* note = st.ended ? tr("(ended)") : st.paused ? tr("(paused)") : "";
+            ImGui::Text("%s  %02d:%02d / %02d:%02d  %s", base.c_str(), (int)st.positionSecs / 60, (int)st.positionSecs % 60,
+                        (int)st.durationSecs / 60, (int)st.durationSecs % 60, note);
+            if (st.totalFrames > 1) {
+                int pos = (int)std::min(st.frameIndex, st.totalFrames - 1);
+                ImGui::SetNextItemWidth(std::min(420.f * gUi, ImGui::GetContentRegionAvail().x));
+                if (ImGui::SliderInt("##mdi_seek", &pos, 0, (int)(st.totalFrames - 1), "")) mp.seekFrame((size_t)pos);
+            }
+        }
+    }
+    if (!st.active && !st.error.empty()) kit::warnLine(3, st.error.c_str(), true);
+    if (!S.mdiErr.empty()) kit::warnLine(3, S.mdiErr.c_str(), true);
 }
 
 std::string guideTime(int64_t timestamp) {
@@ -632,7 +755,8 @@ std::string guideTime(int64_t timestamp) {
 
 void programmeGuide(App& a, const DrmService& service) {
     dect2::DrmEpgView guide;
-    const bool have = a.engine.withDrmReceiver(drmCarrier(a), [&](dect2::DrmReceiver& rx) {
+    const bool have = mdiOn() ? mdiPlayer().epgView(service.shortId, service.id & 0xFFFFFF, guide)
+                              : a.engine.withDrmReceiver(drmCarrier(a), [&](dect2::DrmReceiver& rx) {
         return rx.epgView(service.shortId, service.id & 0xFFFFFF, guide);
     });
     if (!have) return;
@@ -692,7 +816,7 @@ void programmeGuide(App& a, const DrmService& service) {
 }
 
 void nowPlaying(App& a, float w, float h) {
-    const DrmTelemetry& t = a.rx.drm;
+    const DrmTelemetry& t = activeTel(a);
     const bool on = live(a);
     const DrmService* s = on ? playing(t) : nullptr;
     if (on && S.dataSel >= 0) {
@@ -737,7 +861,8 @@ void nowPlaying(App& a, float w, float h) {
     sectionHeader(Ic::Radio, "Text message");
     ImGui::PushTextWrapPos(0);
     dect2::DrmTextHistoryView hist;
-    const bool haveLocal = a.engine.running() && !a.engine.remote() &&
+    const bool haveLocal = mdiOn() ? mdiPlayer().textHistory(s->shortId, s->id & 0xFFFFFFu, hist)
+        : a.engine.running() && !a.engine.remote() &&
         a.engine.withDrmReceiver(drmCarrier(a), [&](dect2::DrmReceiver& rx) {
             return rx.textHistory(s->shortId, s->id & 0xFFFFFFu, hist);
         });
@@ -768,7 +893,7 @@ void nowPlaying(App& a, float w, float h) {
 }
 
 void signalPanel(App& a, float w, float h) {
-    const DrmTelemetry& t = a.rx.drm;
+    const DrmTelemetry& t = activeTel(a);
     const bool on = live(a) && t.mode >= 0;
     ImGui::BeginChild("##drm_sig", ImVec2(w, h), ImGuiChildFlags_Borders);
     sectionHeader(Ic::Wave, "Signal");
@@ -1061,7 +1186,7 @@ void panel(App& a) {
 std::string schedOnAirNameAt(double khz) { return sched::onAirNameAt(khz); }
 
 static void alarmBanner(const App& a) {
-    const DrmTelemetry& t = a.rx.drm;
+    const DrmTelemetry& t = activeTel(a);
     if (!live(a) || (!t.alarm && t.announcements.empty())) return;
     std::string w;
     for (const auto& n : t.announcements) w += (w.empty() ? "" : ", ") + n;
@@ -1073,6 +1198,7 @@ static void alarmBanner(const App& a) {
 
 void tab(App& a) {
     alarmBanner(a);
+    mdiPlaybackBar(a);
     presets(a);
     findDrm(a);
     sched::panel(a);
@@ -1150,7 +1276,7 @@ static void stationBook(App& a, const DrmTelemetry& t) {
 // ---------------------------------------------------------------- the services list
 
 void list(App& a) {
-    const DrmTelemetry& t = a.rx.drm;
+    const DrmTelemetry& t = activeTel(a);
     if (!live(a)) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(a.engine.running() ? "starting" : "start the receiver to see services"); ImGui::PopTextWrapPos(); } return; }
     if (t.services.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(t.mode >= 0 ? "reading the multiplex" : "searching for a DRM signal"); ImGui::PopTextWrapPos(); } return; }
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%zu service%s, click to play or to see the data"), t.services.size(), t.services.size() == 1 ? "" : "s"); ImGui::PopTextWrapPos(); }
@@ -1183,7 +1309,7 @@ void squarePlot(const char* title, const char* id, const std::vector<cf32>& pts,
 }
 
 void panels(App& a) {
-    const DrmTelemetry& t = a.rx.drm;
+    const DrmTelemetry& t = activeTel(a);
     const bool on = live(a);
     const float W = ImGui::GetContentRegionAvail().x, H = ImGui::GetContentRegionAvail().y;
     const float gap = 12 * gUi;
@@ -1270,8 +1396,8 @@ void announcedApps(const dect2::DrmDataApps& apps) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const DrmTelemetry& t = a.rx.drm;
+    const bool run = a.engine.running() || mdiOn(), on = live(a);
+    const DrmTelemetry& t = activeTel(a);
     const double now = ImGui::GetTime();
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
     statusIqLamp(a);
@@ -1300,8 +1426,8 @@ void status(App& a) {
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {
-    const DrmTelemetry& t = a.rx.drm;
-    l1 = "DRM";
+    const DrmTelemetry& t = activeTel(a);
+    l1 = mdiOn() ? "DRM (MDI)" : "DRM";
     if (!live(a)) return;
     char b[160];
     if (t.mode < 0) { snprintf(b, sizeof b, "searching  %.0f dBFS", t.levelDbfs); l2 = b; return; }
@@ -1343,7 +1469,7 @@ static void xheDecoderState() {
 }
 
 void receiver(App& a) {
-    const DrmTelemetry& t = a.rx.drm;
+    const DrmTelemetry& t = activeTel(a);
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "stopped"); return; }
     ImGui::BeginChild("##drm_rcv", ImVec2(0, 0));
     char b[200];
@@ -1440,10 +1566,10 @@ void receiver(App& a) {
         if (s.alarm) { ImGui::SameLine(0, 6 * gUi); ImGui::TextColored(kBad, tr("ALARM")); }
         if (!s.text.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("    %s", s.text.c_str()); ImGui::PopTextWrapPos(); }
     }
-    if (a.engine.drm().hasJournaline()) {
+    if (mdiOn() ? mdiPlayer().hasJournaline() : a.engine.drm().hasJournaline()) {
         static JlViewState jv;
         sectionHeader(Ic::Doc, "Journaline");
-        journalineView("drmjl", a.engine.drm().journaline(), jv, -1);
+        journalineView("drmjl", mdiOn() ? mdiPlayer().journaline() : a.engine.drm().journaline(), jv, -1);
     }
     sectionHeader(Ic::Warning, "Not supported");
     ImGui::PushTextWrapPos(0);
@@ -1519,7 +1645,7 @@ void synth(App& a, bool& changed) {
 // ---------------------------------------------------------------- the meter bank
 
 void meters(const App& a, std::vector<ModeMeter>& out) {
-    const DrmTelemetry& t = a.rx.drm;
+    const DrmTelemetry& t = activeTel(a);
     const uint64_t n = t.blocksOk + t.blocksBad;
     const double okPct = n ? 100.0 * (double)t.blocksOk / (double)n : 0;
     out.push_back({"SNR  dB", "%.1f", t.snrDb, 0, 40, t.state == 0 ? 0 : t.snrDb >= 15 ? 1 : t.snrDb >= 8 ? 2 : 3});
@@ -1547,3 +1673,9 @@ const ModeUi kDrmUi = {
     .tick = tick,
     .meters = meters,
 };
+
+void drmMdiLeave(App& a) {
+    if (!mdiOn()) return;
+    const App* r = receiverById(S.mdiRx);
+    if (a.engine.running() || !r || modeUi(r->family) != &kDrmUi) mdiPlayer().stop();
+}
