@@ -979,7 +979,7 @@ protected:
         {
             std::lock_guard<std::mutex> sl(ses.slot[idx_].m);
             ses.slot[idx_].src = this;
-            if (ses.streaming && ses.slot[idx_].overloaded) noteOverload(true);   // reported before this source was there to hear it
+            if (ses.streaming) noteOverload(ses.slot[idx_].overloaded);   // what was reported while this source was not there to hear it
         }
         bool ok = true;
         if (!ses.streaming) ok = init(initErr_);
