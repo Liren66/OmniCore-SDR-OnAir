@@ -23,13 +23,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import kotlin.math.PI
 import kotlin.math.ceil
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
-import kotlin.math.sin
 
 /**
  * Receive-only ADALM-Pluto driver over the IIO daemon's text protocol and USB bulk pipes. The radio remains owned by
@@ -41,10 +38,10 @@ object PlutoSdr {
     private const val PIPE_RESET = 0
     private const val PIPE_OPEN = 1
     private const val PIPE_CLOSE = 2
-    private const val CLEAN_RATE = 6_000_000
-    private const val BURST_BUDGET = 4_000_000
+    const val MIN_RATE = 200_000
+    private const val PIPE_TIMEOUT_MS = 500
+    private const val CLEAN_UP_MS = 650L   // from the stop request to the released interface, also when the board is silent
 
-    private val RANGE3 = Regex("""^\[\s*(-?[\d.]+)\s+[-\d.]+\s+(-?[\d.]+)\s*]$""")
     private val HEX_LINE = Regex("^[0-9a-fA-F]+$")
     private val INT_LINE = Regex("^-?\\d+$")
     private val ERRNO = mapOf(
@@ -56,15 +53,16 @@ object PlutoSdr {
 
     @Volatile var running = false
         private set
-    @Volatile private var stop = false
+    private val stopping = PlutoStop()
     @Volatile var blocksOut = 0L
         private set
     @Volatile private var targetFreqHz = 100_000_000L
     @Volatile private var targetRateHz = 2_400_000
     @Volatile private var targetGainDb = 30
     @Volatile private var hwAgc = false
-    @Volatile private var minHz = 70_000_000L
-    @Volatile private var maxHz = 6_000_000_000L
+    @Volatile private var tuneHz = tuneRange(null, "")
+    @Volatile private var refusedHz = 0L   // the last frequency asked for that the board does not tune; it stays at appliedFreq
+    @Volatile private var onNotice: (PlutoNotice) -> Unit = {}
     @Volatile private var gainMin = 0
     @Volatile private var gainMax = 73
     @Volatile private var hwMin = 2_083_334
@@ -73,9 +71,8 @@ object PlutoSdr {
     @Volatile private var appliedFreq = 0L
     @Volatile private var label = "PlutoSDR"
 
-    fun abort() {
-        stop = true
-    }
+    /** Asks the driver to stop; it does so within [CLEAN_UP_MS], see [awaitStopped]. Does not wait. */
+    fun abort() = stopping.request()
 
     fun awaitStreaming(timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -88,10 +85,15 @@ object PlutoSdr {
         while (running && System.currentTimeMillis() < deadline) Thread.sleep(20)
     }
 
-    fun start(connection: UsbDeviceConnection, device: UsbDevice, onStatus: (String) -> Unit): Boolean {
+    /**
+     * Starts receiving on threads of its own; false while an earlier session still runs. [onStatus] gets lines for the log,
+     * [onNotice] what the user has to be told. Both are called on the driver's threads and must not block.
+     */
+    fun start(connection: UsbDeviceConnection, device: UsbDevice, onStatus: (String) -> Unit, onNotice: (PlutoNotice) -> Unit = {}): Boolean {
         if (running) return false
         running = true
-        stop = false
+        stopping.clear()
+        this.onNotice = onNotice
         blocksOut = 0
         appliedRate = 0
         appliedFreq = 0
@@ -113,12 +115,6 @@ object PlutoSdr {
         null
     }
 
-    private fun range3(value: String?): Pair<Double, Double>? {
-        val match = RANGE3.find(value?.trim().orEmpty()) ?: return null
-        return (match.groupValues[1].toDoubleOrNull() ?: return null) to
-            (match.groupValues[2].toDoubleOrNull() ?: return null)
-    }
-
     private fun log(message: String) = AppLog.i("pluto", message)
 
     private class Pipe(
@@ -135,7 +131,7 @@ object PlutoSdr {
             var discard = false
         }
 
-        private val lock = Object()
+        val lock = Object()
         private val chunks = ArrayDeque<Chunk>()
         private var head = 0
         private var available = 0
@@ -238,7 +234,7 @@ object PlutoSdr {
                     available += count
                 } else if (count == 0 && !read.discard) {
                     stalls++
-                    runCatching { connection.controlTransfer(0x02, 0x01, 0x00, epIn.address, null, 0, 200) }
+                    runCatching { connection.controlTransfer(0x02, 0x01, 0x00, epIn.address, null, 0, 100) }
                 }
                 if (read.discard) runCatching { read.request.close() } else idle.addLast(read)
                 if (draining && error == null && live.isEmpty()) issue(readSize)
@@ -250,12 +246,7 @@ object PlutoSdr {
         private fun waitMore(milliseconds: Int) {
             error?.let { throw IOException(it) }
             val seen = sequence
-            val end = System.currentTimeMillis() + milliseconds
-            while (sequence == seen) {
-                val left = end - System.currentTimeMillis()
-                if (left <= 0) throw IOException("IIO pipe $id: no reply in $milliseconds ms")
-                lock.wait(left)
-            }
+            if (!stopping.await(lock, milliseconds.toLong()) { sequence != seen }) throw IOException("IIO pipe $id: no reply in $milliseconds ms")
             error?.let { throw IOException(it) }
         }
 
@@ -431,141 +422,13 @@ object PlutoSdr {
             }
         }
 
+        /** Sends a command or an attribute's value: always less than one USB packet, as [PlutoStop.send] needs. */
         fun write(bytes: ByteArray, milliseconds: Int = 5000) {
-            val sent = connection.bulkTransfer(epOut, bytes, bytes.size, milliseconds)
+            val sent = stopping.send(milliseconds.toLong()) { turn -> connection.bulkTransfer(epOut, bytes, bytes.size, turn) }
             if (sent != bytes.size) throw IOException("IIO pipe $id: write not taken in $milliseconds ms ($sent)")
         }
 
         fun write(text: String, milliseconds: Int = 5000) = write(text.toByteArray(Charsets.US_ASCII), milliseconds)
-    }
-
-    private class IqOut(private val emit: (ByteArray, Int) -> Unit) {
-        private var decimation = 1
-        private var taps = FloatArray(1)
-        private var hi = FloatArray(2)
-        private var hq = FloatArray(2)
-        private var position = 0
-        private var phase = 0
-        private val carry = ByteArray(4)
-        private var carryCount = 0
-        private var output = ByteArray(0)
-        private var outputCount = 0
-
-        fun configure(decimation: Int, blockBytes: Int) {
-            this.decimation = decimation
-            carryCount = 0
-            outputCount = 0
-            position = 0
-            phase = 0
-            output = ByteArray(blockBytes and 1.inv())
-            if (decimation > 1) {
-                val count = 12 * decimation + 1
-                val cutoff = 0.44 / decimation
-                val middle = (count - 1) / 2.0
-                val filter = FloatArray(count)
-                var sum = 0.0
-                for (index in 0 until count) {
-                    val x = index - middle
-                    val sinc = if (x == 0.0) 2 * cutoff else sin(2 * PI * cutoff * x) / (PI * x)
-                    val window = 0.42 - 0.5 * cos(2 * PI * index / (count - 1)) + 0.08 * cos(4 * PI * index / (count - 1))
-                    filter[index] = (sinc * window).toFloat()
-                    sum += filter[index]
-                }
-                for (index in 0 until count) filter[index] = (filter[index] / (sum * 16)).toFloat()
-                taps = filter
-                hi = FloatArray(2 * count)
-                hq = FloatArray(2 * count)
-            }
-        }
-
-        fun push(bytes: ByteArray, from: Int, length: Int): Int {
-            var made = 0
-            var index = from
-            val stop = from + length
-            if (carryCount > 0) {
-                while (carryCount < 4 && index < stop) carry[carryCount++] = bytes[index++]
-                if (carryCount < 4) return 0
-                made += sample(carry, 0)
-                carryCount = 0
-            }
-            val end = index + ((stop - index) and 3.inv())
-            if (decimation == 1) {
-                var out = outputCount
-                val destination = output
-                var source = index
-                while (source < end) {
-                    val value = ((bytes[source].toInt() and 0xff) or (bytes[source + 1].toInt() shl 8)).toShort().toInt() shr 4
-                    destination[out++] = (value + 128).toByte()
-                    if (out == destination.size) {
-                        outputCount = out
-                        flush()
-                        out = 0
-                    }
-                    source += 2
-                }
-                outputCount = out
-                made += (end - index) shr 2
-            } else {
-                var source = index
-                while (source < end) {
-                    made += sample(bytes, source)
-                    source += 4
-                }
-            }
-            for (tail in end until stop) carry[carryCount++] = bytes[tail]
-            return made
-        }
-
-        private fun shortAt(bytes: ByteArray, index: Int): Int =
-            ((bytes[index].toInt() and 0xff) or (bytes[index + 1].toInt() shl 8)).toShort().toInt()
-
-        private fun clip(value: Float): Int = when {
-            value > 127f -> 127
-            value < -128f -> -128
-            else -> value.roundToInt()
-        }
-
-        private fun sample(bytes: ByteArray, index: Int): Int {
-            val iv = shortAt(bytes, index)
-            val qv = shortAt(bytes, index + 2)
-            if (decimation == 1) {
-                output[outputCount++] = ((iv shr 4) + 128).toByte()
-                output[outputCount++] = ((qv shr 4) + 128).toByte()
-                if (outputCount == output.size) flush()
-                return 1
-            }
-            val count = taps.size
-            val slot = position
-            hi[slot] = iv.toFloat()
-            hi[slot + count] = iv.toFloat()
-            hq[slot] = qv.toFloat()
-            hq[slot + count] = qv.toFloat()
-            position = if (slot + 1 == count) 0 else slot + 1
-            if (++phase < decimation) return 0
-            phase = 0
-            val base = slot + 1
-            var ai = 0f
-            var aq = 0f
-            for (tap in 0 until count) {
-                val coefficient = taps[tap]
-                ai += coefficient * hi[base + tap]
-                aq += coefficient * hq[base + tap]
-            }
-            output[outputCount++] = (clip(ai) + 128).toByte()
-            output[outputCount++] = (clip(aq) + 128).toByte()
-            if (outputCount == output.size) flush()
-            return 1
-        }
-
-        fun resync() {
-            carryCount = 0
-        }
-
-        fun flush() {
-            if (outputCount == 0) return
-            emit(output, outputCount)
-            outputCount = 0
-        }
     }
 
     private data class Applied(val freqHz: Long, val gainDb: Int, val hwAgc: Boolean)
@@ -584,11 +447,10 @@ object PlutoSdr {
     private var maskSeen = ""
     private var extraMasks = 0
     private var hwRate = 0
-    private var lastBufferSamples = 1
+    private var rateCheck = RateCheck(0)
     private var resyncs = 0
     private var lastResyncLog = 0L
     @Volatile private var applied: Applied? = null
-    @Volatile private var burstNow = false
     private val controlBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var controlFatal: String? = null
     private var controlSaid: String? = null
@@ -598,10 +460,10 @@ object PlutoSdr {
     private var pumpThread: Thread? = null
     private var debugBuffers = 0
 
-    private val converter = IqOut { bytes, length ->
-        if (debugBuffers < 3) firstLook(bytes, length)
+    private val converter = IqOut { samples, length ->
+        if (debugBuffers < 3) firstLook(samples, length)
         blocksOut++
-        runCatching { RadioNative.nativePlutoPush(bytes, length) }
+        runCatching { RadioNative.nativePlutoPush(samples, length) }
     }
 
     private fun run(connection: UsbDeviceConnection, device: UsbDevice, onStatus: (String) -> Unit) {
@@ -615,10 +477,12 @@ object PlutoSdr {
         controlFatal = null
         controlSaid = null
         streamOpen = false
-        burstNow = false
         resyncs = 0
         lastResyncLog = 0
         debugBuffers = 0
+        refusedHz = 0
+        rateCheck = RateCheck(0)
+        var reported = false
         label = "PlutoSDR"
         gainMin = 0
         gainMax = 73
@@ -630,28 +494,36 @@ object PlutoSdr {
         try {
             runCatching {
                 syncControl()
-                claimed = claim(connection, device)
+                val intf = findInterface(device)
+                if (!connection.claimInterface(intf, true)) throw IOException("could not claim the Pluto's IIO interface ${intf.id}; another app may have it")
+                claimed = intf   // from here on the clean-up below releases it
+                openPipes(connection, intf)
                 startPump(connection)
                 onStatus("PlutoSDR · initialising")
                 try {
                     bringUp()
                 } catch (error: IOException) {
                     val message = error.message.orEmpty()
-                    if (stop || !(message.contains("unexpected reply") || message.contains("no reply") || message.contains("write not taken"))) throw error
+                    if (stopping.requested || !(message.contains("unexpected reply") || message.contains("no reply") || message.contains("write not taken"))) throw error
                     log("bring-up out of step ($message), retrying")
                     streamOpen = false
-                    Thread.sleep(500)
+                    pause(500)
                     bringUp()
                 }
                 val slips = ArrayDeque<Long>()
-                while (!stop) {
+                while (!stopping.requested) {
                     syncControl()
                     setRate(targetRateHz)
                     applyRx(true, onStatus)
+                    if (!reported) {
+                        reported = true
+                        // the native side knows the radio by the name it was attached with, the device's
+                        RadioNative.nativePlutoReport(device.deviceName, tuneHz.first.toDouble(), tuneHz.last.toDouble(), hwMax.toDouble(), gainMin.toDouble(), gainMax.toDouble())
+                    }
                     val ending = try {
                         stream(onStatus)
                     } catch (error: IOException) {
-                        if (stop || !error.message.orEmpty().contains("unexpected reply")) throw error
+                        if (stopping.requested || !error.message.orEmpty().contains("unexpected reply")) throw error
                         val now = System.currentTimeMillis()
                         slips.addLast(now)
                         while (slips.isNotEmpty() && now - slips.first() > 60_000) slips.removeFirst()
@@ -663,20 +535,25 @@ object PlutoSdr {
                     if (ending == Ending.STOP) break
                 }
             }.onFailure { error ->
-                if (!stop) {
+                if (!stopping.requested) {
                     log("PlutoSDR stopped: ${error.message ?: error.javaClass.simpleName}")
                     onStatus("PlutoSDR stopped: ${error.message ?: error.javaClass.simpleName}")
                 }
             }
         } finally {
-            executor.shutdown()
-            runCatching { executor.awaitTermination(3, TimeUnit.SECONDS) }
-            controlExecutor = null
-            for (pipe in pipes) pipe.halt()
-            if (streamOpen) runCatching { pipeCommand(PIPE_CLOSE, streamPipeIndex) }
-            runCatching { pipeCommand(PIPE_RESET, 0) }
-            stopPump()
-            drainAndClose(connection, pipes.flatMap { it.liveRequests() })
+            stopping.request()   // also after an error: the control thread may still wait for the radio
+            val end = stopping.limit(Long.MAX_VALUE, CLEAN_UP_MS)
+            fun within(milliseconds: Long): Long = (end - PlutoStop.nowMs()).coerceIn(20, milliseconds)
+            runCatching {
+                executor.shutdown()
+                runCatching { executor.awaitTermination(within(250), TimeUnit.MILLISECONDS) }
+                controlExecutor = null
+                for (pipe in pipes) pipe.halt()
+                if (streamOpen) pipeRequest(PIPE_CLOSE, streamPipeIndex, within(100).toInt())
+                pipeRequest(PIPE_RESET, 0, within(100).toInt())
+                stopPump(within(200))
+                drainAndClose(connection, pipes.flatMap { it.liveRequests() }, within(100))
+            }.onFailure { error -> log("clean-up: ${error.message ?: error.javaClass.simpleName}") }
             pipes = emptyList()
             controlPipe = null
             streamPipe = null
@@ -686,23 +563,30 @@ object PlutoSdr {
         }
     }
 
-    private fun claim(connection: UsbDeviceConnection, device: UsbDevice): UsbInterface {
-        fun bulk(intf: UsbInterface) = (0 until intf.endpointCount).map { intf.getEndpoint(it) }
-            .filter { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+    /** Sleeps, and ends the driver's work when it is asked to stop. */
+    private fun pause(milliseconds: Long) {
+        if (!stopping.sleep(milliseconds)) throw IOException("stopped")
+    }
+
+    private fun bulkEndpoints(intf: UsbInterface): List<UsbEndpoint> =
+        (0 until intf.endpointCount).map { intf.getEndpoint(it) }.filter { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+
+    private fun findInterface(device: UsbDevice): UsbInterface {
         fun paired(intf: UsbInterface): Boolean {
-            val endpoints = bulk(intf)
+            val endpoints = bulkEndpoints(intf)
             return endpoints.size >= 4 && endpoints.size % 2 == 0 &&
                 endpoints.withIndex().all { (index, endpoint) ->
                     endpoint.direction == if (index % 2 == 1) UsbConstants.USB_DIR_OUT else UsbConstants.USB_DIR_IN
                 }
         }
         val interfaces = (0 until device.interfaceCount).map { device.getInterface(it) }
-        val named = interfaces.firstOrNull { it.name == "IIO" }
-        val intf = named ?: interfaces.firstOrNull(::paired)
+        return interfaces.firstOrNull { it.name == "IIO" } ?: interfaces.firstOrNull(::paired)
             ?: throw IOException("no IIO interface on this Pluto (firmware older than v0.30 has none)")
+    }
+
+    private fun openPipes(connection: UsbDeviceConnection, intf: UsbInterface) {
         interfaceIndex = intf.id
-        if (!connection.claimInterface(intf, true)) throw IOException("could not claim the Pluto's IIO interface ${intf.id}; another app may have it")
-        val endpoints = bulk(intf)
+        val endpoints = bulkEndpoints(intf)
         val count = endpoints.size / 2
         if (count < 2) throw IOException("the IIO interface has $count pipe(s); it needs two")
         val largeReads = android.os.Build.VERSION.SDK_INT >= 28
@@ -722,8 +606,8 @@ object PlutoSdr {
         streamPipeIndex = count - 1
         controlPipe = pipes[0]
         streamPipe = pipes.last()
+        stopping.waiters = pipes.map { it.lock }
         log("IIO interface $interfaceIndex, $count pipes, stream pipe $streamPipeIndex")
-        return intf
     }
 
     private fun startPump(connection: UsbDeviceConnection) {
@@ -757,9 +641,9 @@ object PlutoSdr {
         }
     }
 
-    private fun stopPump() {
+    private fun stopPump(timeoutMs: Long) {
         pumpOn = false
-        runCatching { pumpThread?.join(1000) }
+        runCatching { pumpThread?.join(timeoutMs) }
         pumpThread = null
     }
 
@@ -770,8 +654,8 @@ object PlutoSdr {
             pipe.start()
         }
         val start = System.currentTimeMillis()
-        while (System.currentTimeMillis() - start < 3000 && pipes.any { System.currentTimeMillis() - it.lastAt < 300 }) Thread.sleep(50)
-        Thread.sleep(150)
+        while (System.currentTimeMillis() - start < 3000 && pipes.any { System.currentTimeMillis() - it.lastAt < 300 }) pause(50)
+        pause(150)
         for (pipe in pipes) {
             pipe.halt()
             pipe.clear()
@@ -795,21 +679,14 @@ object PlutoSdr {
         }
         readContext(xml)
         log("iiod ${version.trim()}, ${hwModel.ifEmpty { "model unknown" }}, firmware ${firmware.ifEmpty { "?" }}")
-        var low = 70_000_000L
-        var high = 6_000_000_000L
-        range3(optional { attr("OUTPUT", "altvoltage0", "frequency_available") })?.let { (first, last) ->
-            low = first.roundToLong()
-            high = last.roundToLong()
-        }
-        range3(optional { attr("INPUT", "voltage0", "sampling_frequency_available") })?.let { (first, last) ->
+        tuneHz = tuneRange(optional { attr("OUTPUT", "altvoltage0", "frequency_available") }, model)
+        parseRange(optional { attr("INPUT", "voltage0", "sampling_frequency_available") })?.let { (first, last) ->
             hwMin = ceil(first).toInt()
             hwMax = last.toInt()
         }
-        minHz = low
-        maxHz = high
         readGainRange()
         label = "PlutoSDR · ${model.ifEmpty { "AD936x" }.uppercase()}"
-        log("tunes ${"%.0f".format(minHz / 1e6)} MHz to ${"%.2f".format(maxHz / 1e9)} GHz, samples ${"%.3f".format(hwMin / 1e6)} to ${"%.2f".format(hwMax / 1e6)} Msps, gain $gainMin to $gainMax dB")
+        log("tunes ${"%.0f".format(tuneHz.first / 1e6)} MHz to ${"%.2f".format(tuneHz.last / 1e9)} GHz, samples ${"%.3f".format(hwMin / 1e6)} to ${"%.2f".format(hwMax / 1e6)} Msps, gain $gainMin to $gainMax dB")
         optional { write("OUTPUT", "altvoltage0", "powerdown", "0") }
         optional {
             command { pipe ->
@@ -830,14 +707,14 @@ object PlutoSdr {
     private fun recoverPipes() {
         for (index in 0 until 120) {
             if (!controlBusy.get()) break
-            Thread.sleep(50)
+            pause(50)
         }
         streamOpen = false
         pipeCommand(PIPE_RESET, 0)
         for (pipe in pipes) pipe.start()
         val start = System.currentTimeMillis()
-        while (System.currentTimeMillis() - start < 2000 && pipes.any { System.currentTimeMillis() - it.lastAt < 200 }) Thread.sleep(40)
-        Thread.sleep(100)
+        while (System.currentTimeMillis() - start < 2000 && pipes.any { System.currentTimeMillis() - it.lastAt < 200 }) pause(40)
+        pause(100)
         for (pipe in pipes) {
             pipe.halt()
             pipe.clear()
@@ -922,7 +799,7 @@ object PlutoSdr {
     private fun bufferSamples(): Int =
         minOf(262_144, maxOf(32_768, (hwRate * 0.025 / 32_768).roundToInt() * 32_768))
 
-    private fun clampRate(want: Int): Int = maxOf(200_000, minOf(hwMax, want))
+    private fun clampRate(want: Int): Int = maxOf(MIN_RATE, minOf(hwMax, want))
 
     private fun stream(onStatus: (String) -> Unit): Ending {
         val pipe = streamPipe!!
@@ -934,26 +811,13 @@ object PlutoSdr {
         if (status < 0) throw iioErr("OPEN", status)
         val outputRate = appliedRate
         converter.configure(decimation, maxOf(4096, minOf(65_536, (outputRate * 2 * 0.02).roundToInt())))
-        lastBufferSamples = samples / decimation
-        val clean = CLEAN_RATE
-        var tokens = samples.toDouble()
-        var lastToken = System.nanoTime()
+        if (rateCheck.rateHz != outputRate) rateCheck = RateCheck(outputRate) else rateCheck.restart()
         var outstanding = false
         var remaining = 0
         var fresh = false
         var ending: Ending? = null
         fun ask() {
             if (ending != null || outstanding) return
-            if (outputRate > clean) {
-                while (true) {
-                    val now = System.nanoTime()
-                    tokens = minOf(samples.toDouble(), tokens + (now - lastToken) / 1e9 * minOf(BURST_BUDGET, clean))
-                    lastToken = now
-                    if (tokens >= samples || stop || clampRate(targetRateHz) != appliedRate) break
-                    Thread.sleep(4)
-                }
-                tokens -= samples
-            }
             pipe.write("READBUF $rxId $bytes\r\n")
             outstanding = true
             remaining = bytes
@@ -963,10 +827,10 @@ object PlutoSdr {
         var lastStatus = 0L
         log("streaming ${"%.3f".format(appliedFreq / 1e6)} MHz at ${"%.3f".format(outputRate / 1e6)} Msps, ${samples} samples/buffer")
         while (outstanding) {
-            val got = pipe.count(maskWords, bytes)
-            val count = got.n
-            if (got.masks > 0) extraMasks += got.masks
-            if (got.slipped) {
+            val reply = pipe.count(maskWords, bytes)
+            val count = reply.n
+            if (reply.masks > 0) extraMasks += reply.masks
+            if (reply.slipped) {
                 converter.resync()
                 resyncs++
                 val now = System.currentTimeMillis()
@@ -989,15 +853,21 @@ object PlutoSdr {
                     if (reported != maskHex) log("daemon reports channel mask $reported (asked $maskHex)")
                 }
             }
-            pipe.consume(count) { buffer, offset, length -> converter.push(buffer, offset, length) }
+            var made = 0
+            pipe.consume(count) { buffer, offset, length -> made += converter.push(buffer, offset, length) }
             converter.flush()
+            val got = rateCheck.add(made, PlutoStop.nowMs())
+            if (got > 0) {
+                log("only ${"%.3f".format(got / 1e6)} of ${"%.3f".format(outputRate / 1e6)} Msps arrive over USB")
+                onNotice(PlutoNotice.TooSlow(outputRate, got))
+            }
             remaining -= count
             if (remaining <= 0) outstanding = false
             controlFatal?.let { throw IOException(it) }
             syncControl()
             kickControl(onStatus)
             if (ending == null) {
-                if (stop) ending = Ending.STOP
+                if (stopping.requested) ending = Ending.STOP
                 else if (clampRate(targetRateHz) != appliedRate) ending = Ending.RATE
             }
             ask()
@@ -1017,18 +887,18 @@ object PlutoSdr {
         return ending ?: Ending.STOP
     }
 
-    private fun firstLook(bytes: ByteArray, length: Int) {
+    private fun firstLook(samples: ShortArray, length: Int) {
         debugBuffers++
         var nonZero = 0
-        var minimum = 127
-        var maximum = -128
+        var minimum = 32767
+        var maximum = -32768
         for (index in 0 until length) {
-            val value = (bytes[index].toInt() and 0xff) - 128
+            val value = samples[index].toInt()
             if (value != 0) nonZero++
             if (value < minimum) minimum = value
             if (value > maximum) maximum = value
         }
-        log("raw IQ: $length bytes, $nonZero non-zero, range $minimum..$maximum")
+        log("raw IQ: $length values, $nonZero non-zero, range $minimum..$maximum")
         if (nonZero == 0) log("all-zero samples: check the antenna on the RX port")
     }
 
@@ -1036,14 +906,28 @@ object PlutoSdr {
         val fields = runCatching { RadioNative.nativePlutoControl().split('\t') }.getOrNull() ?: return
         if (fields.size < 4) return
         fields[0].toDoubleOrNull()?.takeIf { it > 0 }?.let { targetFreqHz = it.roundToLong() }
+        if (targetFreqHz != refusedHz) refusedHz = 0
         fields[1].toDoubleOrNull()?.takeIf { it > 0 }?.let { targetRateHz = it.roundToInt() }
         fields[2].toDoubleOrNull()?.let { targetGainDb = it.roundToInt() }
         hwAgc = fields[3] == "1"
     }
 
-    private fun snapshot() = Applied(targetFreqHz, targetGainDb, hwAgc)
+    private fun pending(): Boolean {
+        val target = targetFreqHz
+        return applied != Applied(if (target == refusedHz) appliedFreq else target, targetGainDb, hwAgc)
+    }
 
-    private fun pending(): Boolean = applied != snapshot()
+    /** The board does not tune to [want]: says so once, and returns the frequency it stays at. Without one there is nothing to receive. */
+    private fun refuse(want: Long): Long {
+        val stays = appliedFreq
+        if (want != refusedHz) {
+            refusedHz = want
+            log("not tuned to ${"%.3f".format(want / 1e6)} MHz: this board covers ${"%.0f".format(tuneHz.first / 1e6)} to ${"%.0f".format(tuneHz.last / 1e6)} MHz")
+            onNotice(PlutoNotice.NotTuned(want, tuneHz.first, tuneHz.last, stays))
+        }
+        if (stays == 0L) throw IOException("this board does not tune to ${"%.3f".format(want / 1e6)} MHz")
+        return stays
+    }
 
     private fun kickControl(onStatus: (String) -> Unit) {
         if (controlBusy.get() || !pending()) return
@@ -1072,12 +956,16 @@ object PlutoSdr {
     }
 
     private fun applyRx(all: Boolean, onStatus: (String) -> Unit) {
-        val want = snapshot()
+        val target = targetFreqHz
+        var want = Applied(if (target in tuneHz) target else refuse(target), targetGainDb, hwAgc)
         val had = if (all) null else applied
         var retuned = false
         if (had == null || had.freqHz != want.freqHz) {
-            val frequency = want.freqHz.coerceIn(minHz, maxHz)
-            write("OUTPUT", "altvoltage0", "frequency", frequency.toString())
+            try {
+                write("OUTPUT", "altvoltage0", "frequency", want.freqHz.toString())
+            } catch (_: IioRefused) {
+                want = want.copy(freqHz = refuse(want.freqHz))
+            }
             appliedFreq = want.freqHz
             readGainRange()
             retuned = true
@@ -1095,7 +983,7 @@ object PlutoSdr {
     }
 
     private fun readGainRange() {
-        range3(optional { attr("INPUT", "voltage0", "hardwaregain_available") })?.let { (first, last) ->
+        parseRange(optional { attr("INPUT", "voltage0", "hardwaregain_available") })?.let { (first, last) ->
             gainMin = floor(first).toInt()
             gainMax = floor(last).toInt()
         }
@@ -1106,7 +994,7 @@ object PlutoSdr {
         val decimation = if (rate >= hwMin) 1 else ceil(hwMin.toDouble() / rate).toInt()
         val chipRate = rate * decimation
         write("INPUT", "voltage0", "sampling_frequency", chipRate.toString())
-        val bandwidth = range3(optional { attr("INPUT", "voltage0", "rf_bandwidth_available") })
+        val bandwidth = parseRange(optional { attr("INPUT", "voltage0", "rf_bandwidth_available") })
         val bandwidthHz = maxOf(bandwidth?.first?.toInt() ?: 200_000, minOf(bandwidth?.second?.toInt() ?: 56_000_000, rate))
         optional { write("INPUT", "voltage0", "rf_bandwidth", bandwidthHz.toString()) }
         hwRate = chipRate
@@ -1130,20 +1018,29 @@ object PlutoSdr {
         if (result < 0) throw iioErr("WRITE $channel $name=$value", result)
     }
 
+    private fun pipeRequest(request: Int, pipe: Int, timeoutMs: Int): Int =
+        connection.controlTransfer(0x41, request, pipe, interfaceIndex, null, 0, timeoutMs)
+
     private fun pipeCommand(request: Int, pipe: Int) {
-        val result = connection.controlTransfer(0x41, request, pipe, interfaceIndex, null, 0, 1000)
+        var result = -1
+        // nothing interrupts a control transfer: a reset, which may take longer, gets a second turn instead of a longer timeout
+        for (turn in 0 until if (request == PIPE_RESET) 2 else 1) {
+            if (stopping.overdue) throw IOException("stopped")
+            result = pipeRequest(request, pipe, PIPE_TIMEOUT_MS)
+            if (result >= 0) break
+        }
         if (result < 0) throw IOException("IIO pipe control $request/$pipe failed ($result)")
-        if (request == PIPE_RESET) Thread.sleep(20)
+        if (request == PIPE_RESET) pause(20)
     }
 
-    private fun drainAndClose(connection: UsbDeviceConnection, requests: List<UsbRequest>) {
+    private fun drainAndClose(connection: UsbDeviceConnection, requests: List<UsbRequest>, timeoutMs: Long) {
         if (requests.isEmpty()) return
         requests.forEach { runCatching { it.cancel() } }
         val left = requests.toMutableSet()
-        val deadline = System.currentTimeMillis() + 500
+        val deadline = System.currentTimeMillis() + timeoutMs
         while (left.isNotEmpty() && System.currentTimeMillis() < deadline) {
             val request = try {
-                connection.requestWait(50L)
+                connection.requestWait(20L)
             } catch (_: TimeoutException) {
                 null
             } catch (_: IllegalStateException) {

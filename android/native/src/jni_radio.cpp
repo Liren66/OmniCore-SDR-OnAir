@@ -77,7 +77,7 @@ struct PlutoReport {
     std::string name;   // the registry name it belongs to
     double minFreqHz = 325e6, maxFreqHz = 3.8e9, maxRateHz = 61.44e6, gainMinDb = 0, gainMaxDb = 73;
 };
-constexpr double kPlutoSteadyHz = 6e6;   // PlutoSdr.CLEAN_RATE: the fastest its USB 2 link carries whole (16-bit I and Q)
+constexpr double kPlutoSteadyHz = 6e6;   // the fastest its USB 2 link carries whole (16-bit I and Q)
 std::mutex gPlutoMu;
 PlutoReport gPluto;
 PlutoReport plutoReport(const std::string& name) {
