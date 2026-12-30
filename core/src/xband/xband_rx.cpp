@@ -2,6 +2,7 @@
 #include "dect2/common/incognito.h"
 #include "dect2/common/bits.h"
 #include "dect2/xband/kanopus_deframer.h"
+#include "dect2/xband/xband_kernels.h"
 #include "dect2/xband/xband_rx.h"
 #include "dect2/xband/xband_proto.h"
 #include "dect2/xband/xband_products.h"
@@ -102,9 +103,9 @@ public:
     XbMod mod = kXbQpsk;
     bool acquired = false;
     double cfoCoarse = 0;
-    float agc = 1, carrierLock = 0;
+    float carrierLock() const { return trk_.carrierLock; }
     // the SNR from the spread of the symbol magnitudes, worked out when it is reported (not a log10 every symbol)
-    float snrDb() const { return 10.f * (float)std::log10(std::max(1e-3f, meanAbs_ * meanAbs_ / std::max(1e-6f, 2 * varAbs_))); }
+    float snrDb() const { return 10.f * (float)std::log10(std::max(1e-3f, trk_.meanAbs * trk_.meanAbs / std::max(1e-6f, 2 * trk_.varAbs))); }
     std::vector<std::pair<float, float>> cons;
     size_t consPos = 0;
 
@@ -117,9 +118,9 @@ public:
         if (ratio > 1) fir_.design(ratio, 0.5 / ratio * 0.95);
         spsNom_ = decRate / sym;
         bank_.design((std::max(4, (int)std::ceil(4 * spsNom_)) + 1) & ~1, [&](double t) { return dsp::rrc(t / spsNom_, alpha); });
-        loopGains(m == kXbBpsk ? 0.008 : 0.005, 0.707, cA_, cB_);
-        tBl_ = 0.006;
-        loopGains(tBl_, 0.9, tA_, tB_);
+        trk_.mod = m; trk_.spsNom = spsNom_;
+        loopGains(m == kXbBpsk ? 0.008 : 0.005, 0.707, trk_.cA, trk_.cB);
+        loopGains(0.006, 0.9, trk_.tA, trk_.tB);
         resetAll();
     }
     void setOffset(double hz) { offsetHz = hz; updateStep(); }
@@ -127,12 +128,12 @@ public:
         fir_.clear();
         mixer_.ph = 0; startTracking();
         acquired = false; acq_.clear(); acq_.reserve(kAcq); cfoCoarse = 0; idle = false; skipLeft_ = 0; updateStep();
-        sps_ = spsNom_;
-        agc = 0.1f; carrierLock = 0; meanAbs_ = 0; varAbs_ = 0;
+        trk_.sps = spsNom_;
+        trk_.agc = 0.1f; trk_.carrierLock = 0; trk_.meanAbs = 0; trk_.varAbs = 0;
         cons.clear(); consPos = 0;
     }
     void reacquire() { acquired = false; acq_.clear(); idle = false; skipLeft_ = 0; }
-    double currentCfo() const { return cfoCoarse + freq_ * decRate / (2 * kPi); }
+    double currentCfo() const { return cfoCoarse + trk_.freq * decRate / (2 * kPi); }
 
     // Rest on noise: with no carrier line in a search block (the power-law spectrum of noise is flat) the receiver looks at one block every
     // kLookEvery of signal (slow links: one block in kIdleEvery) and skips the rest, until a line shows.
@@ -153,8 +154,8 @@ public:
             size_t k = std::min(n - i, (size_t)kChunk);
             if (!acquired) k = std::min(k, ((size_t)kAcq - acq_.size()) * (size_t)ratio_);   // the search block ends with the chunk: the offset it finds holds from the next one on
             std::vector<cfp>& to = acquired ? buf_ : acq_;
-            if (ratio_ == 1) { const size_t at = to.size(); to.resize(at + k); mixer_.mix(x + i, k, to.data() + at); }
-            else { mixed_.resize(k); mixer_.mix(x + i, k, mixed_.data()); fir_.block(mixed_.data(), k, to); }
+            if (ratio_ == 1) { const size_t at = to.size(); to.resize(at + k); xband::mixBlock(mixer_, x + i, k, to.data() + at); }
+            else { mixed_.resize(k); xband::mixBlock(mixer_, x + i, k, mixed_.data()); fir_.block(mixed_.data(), k, to); }
             i += k;
             if (acquired) track(sink);
             else if (acq_.size() >= (size_t)kAcq) { acquire(); acq_.clear(); }
@@ -170,18 +171,16 @@ private:
     std::vector<cfp> buf_, mixed_;   // the samples the clock has not passed yet (with the filter's reach before them); a mixed chunk before the decimator
     int ratio_ = 1;
     double alpha_ = 0.5;
-    double spsNom_ = 2, sps_ = 2, cA_ = 0.01, cB_ = 1e-4, tBl_ = 0.005, tA_ = 0, tB_ = 0;
-    double phase_ = 0, freq_ = 0;     // the carrier at pos_ (radians) and its step a sample
-    double pos_ = 0;                  // where in buf_ the next mid-symbol strobe is
+    double spsNom_ = 2;
+    xband::TrackState trk_;           // the loops; pos: where in buf_ the next mid-symbol strobe is
+    std::vector<float> symI_, symQ_;  // the symbols of one call
     static constexpr int kChunk = 4096;
     dsp::BlockMixer mixer_;
-    float lastRe_ = 0, lastIm_ = 0, midRe_ = 0, midIm_ = 0;   // the last symbol's strobes
-    float meanAbs_ = 0, varAbs_ = 0;
     void updateStep() { mixer_.set(inRate > 0 ? -2 * kPi * (offsetHz + cfoCoarse) / inRate : 0); }
     void startTracking() {
         buf_.assign((size_t)bank_.half, cfp(0, 0));
-        phase_ = 0; freq_ = 0; pos_ = bank_.half + spsNom_ / 2;
-        lastRe_ = lastIm_ = midRe_ = midIm_ = 0;
+        trk_.phase = 0; trk_.freq = 0; trk_.pos = bank_.half + spsNom_ / 2;
+        trk_.lastRe = trk_.lastIm = trk_.midIm = 0;
     }
 
     struct Line { double peak = 0, local = 0, off = 0; };   // the peak to the mean of the whole range and of the bins around it, the offset in Hz
@@ -263,97 +262,34 @@ private:
         acquired = true;
     }
 
-    // The clock and carrier loops over blocks of eight symbols: the strobes of a block are taken with the clock and the carrier known at its
-    // start, the two loops then get the sum of the block's errors. Eight symbols are short against both loops (0.005 to 0.008 of the symbol
-    // rate), and nothing in a block waits for the symbol before it.
+    // The clock and carrier loops over the samples at hand, then the symbols to the sink
     template<class S> void track(S&& sink) {
-        constexpr int M = 8;
         recentre();
-        const double reach = bank_.half + 1;
-        while (pos_ + (M + 1) * sps_ + reach < (double)buf_.size()) {
-            float mr[M + 1], mi[M + 1], ar[M + 1], ai[M + 1];   // [0]: the last symbol of the block before
-            mr[0] = midRe_; mi[0] = midIm_; ar[0] = lastRe_; ai[0] = lastIm_;
-            const double hs = sps_ * 0.5;
-            for (int k = 0; k < M; k++) {
-                bank_.at(buf_.data(), (int64_t)((pos_ + 2 * k * hs) * dsp::StrobeBank::kPhases + 0.5), mr[k + 1], mi[k + 1]);
-                bank_.at(buf_.data(), (int64_t)((pos_ + (2 * k + 1) * hs) * dsp::StrobeBank::kPhases + 0.5), ar[k + 1], ai[k + 1]);
-            }
-            const cfp base = FastSinCos::get().polar(1.f, -phase_);
-            const float br = base.real(), bi = base.imag(), dw = (float)(-freq_ * hs);
-            static constexpr float kStep[M] = {0, 1, 2, 3, 4, 5, 6, 7};
-            const auto turn = [&](float* re, float* im, float first) {
-                for (int k = 0; k < M; k++) {
-                    const float w = dw * (2 * kStep[k] + first), w2 = w * w;   // at most a few degrees: the series is exact to 1e-7
-                    const float c = 1 - w2 * (0.5f - w2 * (1.f / 24)), s = w * (1 - w2 * (1.f / 6 - w2 * (1.f / 120)));
-                    const float tr = br * c - bi * s, ti = br * s + bi * c;
-                    const float r = re[k] * tr - im[k] * ti, i = re[k] * ti + im[k] * tr;
-                    re[k] = r; im[k] = i;
-                }
-            };
-            turn(mr + 1, mi + 1, 0.f); turn(ar + 1, ai + 1, 1.f);
-
-            float I[M], Q[M], et[M], ec[M], ab[M], mag[M];
-            const float g = 1 / agc, ge = 1 / std::max(1e-6f, agc * agc);
-            const auto unit = [](float v) { v = v > 1.f ? 1.f : v; return v < -1.f ? -1.f : v; };
-            if (mod == kXbOqpsk) {   // I of the last strobe and Q of the half symbol after it
-                for (int k = 0; k < M; k++) {
-                    I[k] = ar[k] * g; Q[k] = mi[k + 1] * g;
-                    et[k] = unit(((ar[k] - ar[k + 1]) * mr[k + 1] + (mi[k] - mi[k + 1]) * ai[k]) * ge);
-                }
-            } else {
-                const float useQ = mod == kXbQpsk ? 1.f : 0.f;
-                for (int k = 0; k < M; k++) {
-                    I[k] = ar[k + 1] * g; Q[k] = ai[k + 1] * g;
-                    et[k] = unit(((ar[k] - ar[k + 1]) * mr[k + 1] + useQ * (ai[k] - ai[k + 1]) * mi[k + 1]) * ge);
-                }
-            }
-            if (mod == kXbBpsk) for (int k = 0; k < M; k++) {
-                ec[k] = unit(I[k] > 0 ? Q[k] : -Q[k]); ab[k] = std::fabs(I[k]); mag[k] = std::sqrt(I[k] * I[k] + Q[k] * Q[k]);
-            } else for (int k = 0; k < M; k++) {
-                ec[k] = unit((I[k] > 0 ? Q[k] : -Q[k]) - (Q[k] > 0 ? I[k] : -I[k]));
-                ab[k] = 0.5f * (std::fabs(I[k]) + std::fabs(Q[k])); mag[k] = std::sqrt((I[k] * I[k] + Q[k] * Q[k]) * 0.5f);
-            }
-            float t4[4], c4[4], l4[4], a4[4], v4[4], m4[4];
-            for (int k = 0; k < 4; k++) {
-                t4[k] = et[k] + et[k + 4]; c4[k] = ec[k] + ec[k + 4]; l4[k] = std::fabs(ec[k]) + std::fabs(ec[k + 4]);
-                a4[k] = ab[k] + ab[k + 4]; m4[k] = mag[k] + mag[k + 4];
-                const float d0 = ab[k] - meanAbs_, d1 = ab[k + 4] - meanAbs_;
-                v4[k] = d0 * d0 + d1 * d1;
-            }
-            const auto sum = [](const float* v) { return (v[0] + v[1]) + (v[2] + v[3]); };
-            const double es = sum(t4), cs = sum(c4);
-            agc = std::max(3e-5f, agc + 0.002f * agc * (sum(m4) - M));
-            carrierLock += 0.002f * ((M - sum(l4)) - M * carrierLock);
-            varAbs_ += 0.003f * (sum(v4) - M * varAbs_);
-            meanAbs_ += 0.003f * (sum(a4) - M * meanAbs_);
-
-            pos_ += M * sps_ + tA_ * es * spsNom_ * 0.5;
-            phase_ += M * sps_ * freq_ + cA_ * cs;
-            if (phase_ > 2 * kPi) phase_ -= 2 * kPi; else if (phase_ < -2 * kPi) phase_ += 2 * kPi;
-            sps_ = std::clamp(sps_ + tB_ * es * spsNom_, spsNom_ * 0.992, spsNom_ * 1.008);
-            freq_ += cB_ * cs / spsNom_;
-            midRe_ = mr[M]; midIm_ = mi[M]; lastRe_ = ar[M]; lastIm_ = ai[M];
-
-            if (cons.size() < 256) cons.resize(256);
-            for (int k = 0; k < M; k++) cons[consPos + (size_t)k] = {I[k], mod == kXbBpsk ? 0.f : Q[k]};
-            consPos = (consPos + M) % 256;
-            for (int k = 0; k < M; k++) sink(I[k], Q[k]);
-        }
-        const int64_t cut = std::clamp<int64_t>((int64_t)pos_ - bank_.half - 1, 0, (int64_t)buf_.size());
+        const size_t room = (size_t)((double)buf_.size() / (spsNom_ * 0.99)) + 2 * xband::kTrackBlock;
+        if (symI_.size() < room) { symI_.resize(room); symQ_.resize(room); }
+        const size_t n = xband::trackSymbols(trk_, bank_, buf_.data(), buf_.size(), symI_.data(), symQ_.data());
+        const int64_t cut = std::clamp<int64_t>((int64_t)trk_.pos - bank_.half - 1, 0, (int64_t)buf_.size());
         buf_.erase(buf_.begin(), buf_.begin() + (std::ptrdiff_t)cut);
-        pos_ -= (double)cut;
+        trk_.pos -= (double)cut;
+
+        constexpr size_t kCons = 256;
+        if (n > 0 && cons.size() < kCons) cons.resize(kCons);
+        const size_t from = n > kCons ? n - kCons : 0;
+        for (size_t k = from; k < n; k++) cons[(consPos + k) % kCons] = {symI_[k], mod == kXbBpsk ? 0.f : symQ_[k]};
+        consPos = (consPos + n) % kCons;
+        for (size_t k = 0; k < n; k++) sink(symI_[k], symQ_[k]);
     }
 
     // The matched filter sees the samples before the carrier loop: when the loop has moved (Doppler over a pass), its frequency goes into the
     // coarse offset, and the samples already mixed are turned to match, so that neither the phase nor the filter's band jumps.
     void recentre() {
-        if (std::fabs(freq_) * spsNom_ < 0.001 * 2 * kPi) return;
-        const double f = freq_, end = (double)buf_.size();
+        if (std::fabs(trk_.freq) * spsNom_ < 0.001 * 2 * kPi) return;
+        const double f = trk_.freq, end = (double)buf_.size();
         for (size_t k = 0; k < buf_.size(); k++) { const double w = f * (end - (double)k); buf_[k] *= cfp((float)std::cos(w), (float)std::sin(w)); }
-        phase_ += f * (end - pos_);
-        phase_ = std::remainder(phase_, 2 * kPi);
+        trk_.phase += f * (end - trk_.pos);
+        trk_.phase = std::remainder(trk_.phase, 2 * kPi);
         cfoCoarse += f * decRate / (2 * kPi);
-        freq_ = 0;
+        trk_.freq = 0;
         updateStep();
     }
 };
@@ -676,11 +612,11 @@ struct XbandReceiver::Impl {
         if (L.fec == kXbFecConv) { /* the Viterbi output stays in the buffer until 256 bits, see vitPush */ }
         const double t = now();
         if (rested && dem.acquired) lastFrameT = t;   // a wake has the whole of kGiveUp to find its frames
-        if (dem.acquired) tel.state = std::max(tel.state, dem.carrierLock > 0.5f ? 1 : 0);
+        if (dem.acquired) tel.state = std::max(tel.state, dem.carrierLock() > 0.5f ? 1 : 0);
         if (L.caduBytes == 0 && !def.locked() && P == kXbDmsp && tel.state == 3 && t - lastFrameT > 1) tel.state = 1;
         // counted in frames: on a fast link a second is ten thousand of them, all lost after one slip of the carrier
         if (locked && !def.locked() && t - lastFrameT > std::min(1.0, 40.0 * (double)frameSyms / L.symbolRate)) {
-            locked = false; symI.clear(); symQ.clear(); tel.state = dem.carrierLock > 0.5f ? 1 : 0; tel.frameLock = false;
+            locked = false; symI.clear(); symQ.clear(); tel.state = dem.carrierLock() > 0.5f ? 1 : 0; tel.frameLock = false;
         }
         // by the sync, not by tel.state: one false sync word on noise left that at 2 and the whole chain ran for ever
         if (dem.acquired && !holdsSync() && t - lastFrameT > kGiveUp) { dem.reacquire(); lastFrameT = t; }
@@ -713,7 +649,7 @@ struct XbandReceiver::Impl {
         tel.satName = inst.satName();
         tel.scid = inst.lastScid() >= 0 ? inst.lastScid() : tel.scid;
         tel.cfoHz = dem.currentCfo();
-        tel.snrDb = dem.snrDb(); tel.carrierLock = dem.carrierLock; tel.acqPeak = dem.lastPeak; tel.idleSkipped = dem.skipped;
+        tel.snrDb = dem.snrDb(); tel.carrierLock = dem.carrierLock(); tel.acqPeak = dem.lastPeak; tel.idleSkipped = dem.skipped;
         tel.symbolRate = L.symbolRate; tel.inputRate = rate;
         tel.dataValid = tel.blocksOk > 0;
         tel.frameLock = tel.frameLock && def.locked();
