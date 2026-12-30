@@ -8,6 +8,7 @@
 //   recog_bench [--mode a,b] [--shard i/n] [--snr 20,10,5] [--seconds S] [--seed N] [--trials N] [--rf] [--band] [--replace-noise]
 //               [--skip S] [--features f.csv]
 //               [--noise N] [--out cases.csv]        one CSV line per case (stdout, or the file), then the summary of this run
+//   recog_bench --iq f.cs8 --rate R [--centre Hz] [--at S]    what is named in a recording (interleaved signed 8 bit), S seconds into it
 //   recog_bench --summarise a.csv b.csv ...          one summary (Markdown) of the CSV files of several shards
 //   recog_bench --list                               every mode: its rate, and which layer of the signature table can name it
 //
@@ -16,6 +17,7 @@
 //   --band           skip the search for signals: the identifier is told the signal's true band (what naming alone can do)
 //   --replace-noise  the mode's signal is replaced by white noise of the same power (nothing may be reported right)
 //   --skip S         the capture starts S seconds later in the generator's signal: other data, other bursts
+//   --field          every case goes through what a real receiver adds, drawn from the seed: struct Field below
 //   --features F     also write what was measured on every region of the signal (sigid::featureVector), for tools/fit_likeness.py
 //   --noise N        N more captures of nothing but noise, at 48 kHz, 250 kHz, 2.4 MHz and 10 MHz in turn
 //
@@ -199,6 +201,76 @@ void addNoise(std::vector<cf32>& x, double power, Rng& r) {
     dect2::normal_distribution<double> d(0, std::sqrt(power / 2));
     for (cf32& v : x) { const double a = d(r.g), b = d(r.g); v += cf32((float)a, (float)b); }
 }
+// --field: the conditions of a real antenna and radio, all drawn from the case's seed. Another place in the generator's message (so also the middle
+// of a burst), a clock up to 50 ppm off, two or three paths that fade as they do in that band, the level drifting by up to 3 dB each way, a
+// neighbour 25 dB stronger two channel widths away (when the capture has the room), a sloping passband, and after the noise the IQ image and
+// the DC spike 35 dB down and the 8 bits of the converter.
+struct Field {
+    Rng r;
+    explicit Field(uint32_t seed) : r(seed ^ 0x5bd1e995u) {}
+    void channel(std::vector<cf32>& x, double fs, double mhz) {
+        const double spread = mhz < 30 ? 1.5e-3 : mhz < 1000 ? 4e-6 : 0.4e-6, doppler = mhz < 30 ? 0.5 : mhz < 1000 ? 8 : 25;
+        const int paths = r.u(0, 1) < 0.5 ? 2 : 3;
+        struct Path { size_t delay; double gain, steady, f[6], ph[6]; } p[3];
+        for (int k = 0; k < paths; k++) {
+            p[k].delay = k ? (size_t)(r.u(0.1, 1) * spread * fs + 0.5) : 0;
+            p[k].gain = k ? std::pow(10.0, r.u(-15, -4) / 20) : 1;
+            p[k].steady = k ? 0 : 0.85;   // the first path mostly stands still, the echoes fade fully
+            for (int i = 0; i < 6; i++) { p[k].f[i] = doppler * std::cos(r.u(0, 6.2831853)); p[k].ph[i] = r.u(0, 6.2831853); }
+        }
+        const double drift = r.u(-3, 3), dur = (double)x.size();
+        const std::vector<cf32> in = x;
+        constexpr size_t B = 64;       // the gains, renewed every 64 samples and on a straight line between
+        auto gain = [&](const Path& q, double n) {
+            std::complex<double> g(q.steady, 0);
+            const double a = std::sqrt((1 - q.steady * q.steady) / 6);
+            for (int i = 0; i < 6; i++) g += std::polar(a, 6.2831853 * q.f[i] * n / fs + q.ph[i]);
+            return g * q.gain * std::pow(10.0, drift * (2 * n / dur - 1) / 20);
+        };
+        double before = 0, after = 0;
+        for (const cf32& v : in) before += std::norm(v);
+        std::fill(x.begin(), x.end(), cf32(0, 0));
+        for (int k = 0; k < paths; k++)
+            for (size_t at = 0; at < x.size(); at += B) {
+                const cf32 g0(gain(p[k], (double)at)), dg = (cf32(gain(p[k], (double)(at + B))) - g0) / (float)B;
+                for (size_t i = std::max(at, p[k].delay); i < std::min(at + B, x.size()); i++) {
+                    const cf32 g = g0 + dg * (float)(i - at), v = in[i - p[k].delay];
+                    x[i] += cf32(g.real() * v.real() - g.imag() * v.imag(), g.real() * v.imag() + g.imag() * v.real());
+                }
+            }
+        for (const cf32& v : x) after += std::norm(v);
+        const float s = after > 0 ? (float)std::sqrt(before / after) : 1.f;
+        for (cf32& v : x) v *= s;
+    }
+    void neighbour(std::vector<cf32>& x, double fs, double lo, double hi, double power) {
+        const double w = std::max(hi - lo, 500.0), lim = 0.48 * fs - 0.5 * w, mid = 0.5 * (lo + hi);
+        double at = mid + (r.u(0, 1) < 0.5 ? -2 : 2) * w;
+        if (std::fabs(at) > lim) at = 2 * mid - at;
+        if (std::fabs(at) > lim) return;
+        const float a = (float)(1 - std::exp(-6.2831853 * 0.25 * w / fs));
+        std::vector<cf32> n(x.size(), cf32(0, 0));
+        addNoise(n, 1, r);
+        cf32 z[8] = {};
+        double p = 0;
+        for (cf32& v : n) { for (cf32& q : z) { q += a * (v - q); v = q; } p += std::norm(v); }
+        const float g = (float)std::sqrt(power * std::pow(10.0, 2.5) / (p / (double)n.size()));
+        impair::shift(n, at, fs);
+        for (size_t i = 0; i < x.size(); i++) x[i] += g * n[i];
+    }
+    void slope(std::vector<cf32>& x) {     // up to 1.5 dB each way from one edge of the passband to the other
+        const cf32 a = std::polar((float)r.u(0, 0.17), (float)(r.u(0, 1) < 0.5 ? 1.5707963 : -1.5707963));
+        cf32 last(0, 0);
+        for (cf32& v : x) { const cf32 in = v; v += a * last; last = in; }
+    }
+    void radio(std::vector<cf32>& x) {
+        double p = 0;
+        for (const cf32& v : x) p += std::norm(v);
+        const float rms = (float)std::sqrt(p / (double)std::max<size_t>(1, x.size())), down = 0.01778f, full = 127 * (float)r.u(0.1, 0.3) / std::max(rms, 1e-20f);
+        const cf32 image = std::polar(down, (float)r.u(0, 6.28)), dc = std::polar(down * rms, (float)r.u(0, 6.28));
+        auto bits = [](float v) { return std::clamp(std::round(v), -128.f, 127.f) / 128; };
+        for (cf32& v : x) { const cf32 y = (v + image * std::conj(v) + dc) * full; v = cf32(bits(y.real()), bits(y.imag())); }
+    }
+};
 uint32_t caseSeed(uint32_t seed, const std::string& label, int trial) {
     uint32_t h = 2166136261u ^ seed;
     for (char c : label) h = (h ^ (uint8_t)c) * 16777619u;
@@ -282,7 +354,7 @@ void summarise(const std::vector<Row>& rows) {
         q.first += r.outcome == "right"; q.second++;
         if (r.outcome == "wrong" || r.outcome == "wrong_sure" || r.outcome == "top3") { auto& x = mix[{r.label, r.named}]; x.first++; x.second += r.outcome == "wrong_sure"; }
     }
-    printf("\n| SNR | cases | right first | in the first three | wrong, not sure | wrong and \"sure\" | nothing | right mode, wrong variant | \"sure\" answers that are right | ms per capture |\n|---|---|---|---|---|---|---|---|---|---|\n");
+    printf("\n| SNR | cases | right first | in the first three | wrong, not sure | wrong and \"sure\" | nothing | right mode, wrong variant | \"sure\" answers that are right | CPU ms per capture |\n|---|---|---|---|---|---|---|---|---|---|\n");
     for (auto& [snr, t] : by) {
         auto pc = [n = t.n](int k) { return 100.0 * k / n; };
         printf("| %g dB | %d | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %.0f %% | %d of %d | %.0f |\n", snr, t.n, pc(t.right), pc(t.top3), pc(t.wrong), pc(t.sure), pc(t.nothing),
@@ -319,6 +391,25 @@ void summarise(const std::vector<Row>& rows) {
            name[3].empty() ? "none" : name[3].c_str());
 }
 
+int recording(const char* path, double rate, double centre, double at) {
+    FILE* f = fopen(path, "rb");
+    if (!f || rate <= 0) { fprintf(stderr, "cannot read %s, or no --rate\n", path); if (f) fclose(f); return 2; }
+    std::vector<int8_t> b(2 * (size_t)std::min(rate * sigid::captureSeconds(rate), 3.0e6));
+    const bool there = fseeko(f, (off_t)(at * rate) * 2, SEEK_SET) == 0;
+    b.resize(there ? fread(b.data(), 1, b.size(), f) & ~(size_t)1 : 0);
+    fclose(f);
+    std::vector<cf32> x(b.size() / 2);
+    for (size_t i = 0; i < x.size(); i++) x[i] = cf32(b[2 * i] / 128.f, b[2 * i + 1] / 128.f);
+    specx::ScanOptions so;
+    so.rfHz = centre;
+    const std::clock_t c0 = std::clock();
+    const std::vector<specx::Proposal> ps = specx::proposeAll(x.data(), x.size(), rate, so);
+    printf("%.2f s from %.2f s: %zu signals, %.0f ms of CPU\n", x.size() / rate, at, ps.size(), 1e3 * (double)(std::clock() - c0) / CLOCKS_PER_SEC);
+    for (const specx::Proposal& p : ps)
+        printf("%12.4f kHz %9.1f Hz wide %5.1f dB  %-7s %3.0f %%  %s  [%s]\n", p.rfHz / 1e3, p.bwHz, p.snrDb, specx::surenessName(p.sureness), 100 * p.confidence, p.name.c_str(), p.summary.c_str());
+    return 0;
+}
+
 std::vector<std::string> split(const std::string& s) {
     std::vector<std::string> v(1);
     for (char c : s) { if (c == ',') v.emplace_back(); else v.back() += c; }
@@ -333,7 +424,9 @@ int main(int argc, char** argv) {
     int shard = 0, shards = 1, trials = 1, noise = 0;
     double seconds = 0;
     uint32_t seed = 1;
-    bool rf = false, band = false, replace = false;
+    bool rf = false, band = false, replace = false, field = false;
+    const char* iq = nullptr;
+    double iqRate = 0, iqCentre = 0, iqAt = 0;
     const char* out = nullptr;
     const char* features = nullptr;
     std::vector<Row> rows;
@@ -342,6 +435,7 @@ int main(int argc, char** argv) {
         const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
         if (a == "--rf") rf = true;
         else if (a == "--band") band = true;
+        else if (a == "--field") field = true;
         else if (a == "--replace-noise") replace = true;
         else if (a == "--list") {
             for (const Mode& m : allModes()) printf("%-14s %-10s %8.3f MHz %10.0f S/s  %s%s%s\n", m.label.c_str(), m.modeId.c_str(), m.mhz, m.rate, kLayer[tableLayer(m)],
@@ -371,9 +465,14 @@ int main(int argc, char** argv) {
             else if (a == "--out") out = v;
             else if (a == "--skip") gSkip = atof(v);
             else if (a == "--features") features = v;
+            else if (a == "--iq") iq = v;
+            else if (a == "--rate") iqRate = atof(v);
+            else if (a == "--centre") iqCentre = atof(v);
+            else if (a == "--at") iqAt = atof(v);
             else { fprintf(stderr, "unknown argument %s\n", a.c_str()); return 2; }
         }
     }
+    if (iq) return recording(iq, iqRate, iqCentre, iqAt);
     FILE* fo = out ? fopen(out, "w") : stdout;
     if (!fo) { fprintf(stderr, "cannot write %s\n", out); return 2; }
     FILE* ff = features ? fopen(features, "w") : nullptr;
@@ -390,27 +489,38 @@ int main(int argc, char** argv) {
         std::vector<cf32> sig;
         std::string why;
         if (!render(m, seconds, sig, why)) { fprintf(stderr, "skipped %s: %s\n", m.label.c_str(), why.c_str()); continue; }
-        const Truth t = measure(sig, m.rate);
+        Truth t = measure(sig, m.rate);
         if (t.onPower <= 1e-12) { fprintf(stderr, "skipped %s: its test signal is silent in this capture\n", m.label.c_str()); continue; }
         for (int trial = 0; trial < trials; trial++) {
             Rng draw(caseSeed(seed, m.label, trial));
+            Field fl(caseSeed(seed, m.label, trial));
+            if (field) {
+                const double keep = gSkip;
+                gSkip = keep + fl.r.u(0, 1);
+                std::vector<cf32> other;
+                if (render(m, seconds, other, why)) { const Truth o = measure(other, m.rate); if (o.onPower > 1e-12) { sig = std::move(other); t = o; } }
+                gSkip = keep;
+            }
             const double lim = 0.47 * m.rate, off = std::max(0.0, lim - 0.5 * (t.hi - t.lo)), mid = 0.5 * (t.lo + t.hi);
-            const double offset = off > 0 ? draw.u(-off, off) - mid : 0, ppm = draw.u(-20, 20);
+            const double offset = off > 0 ? draw.u(-off, off) - mid : 0, ppm = field ? draw.u(-50, 50) : draw.u(-20, 20);
             const uint32_t noiseSeed = (uint32_t)draw.g();
             std::vector<cf32> base = replace ? std::vector<cf32>(sig.size()) : impair::clock(sig, ppm);
             if (replace) addNoise(base, t.onPower, draw); else impair::shift(base, offset, m.rate);
-            const double lo = t.lo + offset, hi = t.hi + offset, centre = rf ? m.mhz * 1e6 - offset : 0;
+            const double lo = t.lo + offset, hi = t.hi + offset;
+            if (field && !replace) { fl.channel(base, m.rate, m.mhz); fl.neighbour(base, m.rate, lo, hi, t.onPower); fl.slope(base); }
+            const double err = field ? fl.r.u(-0.1, 0.1) * (hi - lo) : 0, centre = rf ? m.mhz * 1e6 - offset : 0;
             for (double snr : snrs) {
                 std::vector<cf32> x = base;
                 Rng nr(noiseSeed);
                 addNoise(x, t.onPower / std::pow(10.0, snr / 10) * m.rate / t.width, nr);
+                if (field) { Field at = fl; at.radio(x); }
                 Row r;
                 r.label = m.label; r.snr = snr; r.trial = trial; r.widthHz = t.width; r.duty = t.duty; r.offsetHz = offset; r.ppm = ppm;
-                const auto t0 = Clock::now();
+                const std::clock_t t0 = std::clock();
                 std::vector<specx::Proposal> ps;
-                if (band) ps.push_back(specx::proposeOne(x.data(), x.size(), m.rate, lo, hi, centre));
+                if (band) ps.push_back(specx::proposeOne(x.data(), x.size(), m.rate, lo + err, hi + err, centre));
                 else { specx::ScanOptions so; so.rfHz = centre; so.keepUnknown |= ff != nullptr; ps = specx::proposeAll(x.data(), x.size(), m.rate, so); }
-                r.ms = since(t0);
+                r.ms = 1e3 * (double)(std::clock() - t0) / CLOCKS_PER_SEC;
                 score(m, ps, centre, lo, hi, r);
                 if (ff) printFeatures(ff, m, snr, ps, centre, lo, hi);
                 print(fo, r);
