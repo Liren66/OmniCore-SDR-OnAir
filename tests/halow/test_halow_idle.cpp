@@ -5,12 +5,14 @@
 // noise in every channel width and in a sub-channel, the same frames whatever the size of the blocks fed, and samples that are not a number.
 //
 // The processor time is a ratio, never seconds: the receiver against one ExactResampler (6 to 4 Msps, 8 lobes) over the same samples in the same run, in turns,
-// the quickest turn of each. One such resampler is what a single receive chain needs before it can look at anything; there are more than ten channels to watch.
+// the sum of all turns: Windows counts in steps of 15.6 ms. One such resampler is what a single receive chain needs before it can look at anything; there are more than ten channels to watch.
 #include "dect2/common/stable_random.h"
 #include "dect2/dsp/exact_resampler.h"
 #include "dect2/halow/halow_gen.h"
+#include "dect2/halow/halow_phy.h"
 #include "dect2/halow/halow_proto.h"
 #include "dect2/halow/halow_rx.h"
+#include "dect2/halow/halow_search.h"
 #include "dect2/halow/halow_tel.h"
 #include <algorithm>
 #include <cmath>
@@ -63,32 +65,58 @@ static std::vector<cf32> generate(const HalowGenConfig& c, double secs) {
 static void processorTime() {
     const std::vector<cf32> v = noise((size_t)(0.5 * kRadio), 7);
     const size_t block = 65536;
-    double rx = 1e9, one = 1e9;
+    constexpr int kTurns = 8, kAgain = 4;
+    double rx = 0, one = 0;
     uint64_t frames = 0;
     std::vector<cf32> out;
-    for (int turn = 0; turn < 5; turn++) {
+    for (int turn = 0; turn < kTurns; turn++) {
         ExactResampler rs;
         rs.configure(kRadio, 4e6, 8);
         out.clear();
         rs.process(v.data(), 1024, out);   // builds its filter
         double t = threadCpuSecs();
-        for (int k = 0; k < 4; k++) for (size_t i = 0; i < v.size(); i += block) { out.clear(); rs.process(v.data() + i, std::min(block, v.size() - i), out); }
-        one = std::min(one, (threadCpuSecs() - t) / 4);
+        for (int k = 0; k < kAgain; k++) for (size_t i = 0; i < v.size(); i += block) { out.clear(); rs.process(v.data() + i, std::min(block, v.size() - i), out); }
+        one += threadCpuSecs() - t;
         HalowReceiver r;
         r.configure(kRadio);
         r.feed(v.data(), 1024);            // builds its chains
         t = threadCpuSecs();
-        for (size_t i = 0; i < v.size(); i += block) r.feed(v.data() + i, std::min(block, v.size() - i));
-        rx = std::min(rx, threadCpuSecs() - t);
+        for (int k = 0; k < kAgain; k++) for (size_t i = 0; i < v.size(); i += block) r.feed(v.data() + i, std::min(block, v.size() - i));
+        rx += threadCpuSecs() - t;
         HalowTelemetry tel;
         r.flush();
         r.telemetry(tel, 0);
         frames += tel.blocksOk + tel.blocksBad;
     }
-    printf("noise at 6 Msps: receiver %.4f, one resampler %.4f s of processor time per second: ratio %.1f\n", rx / 0.5, one / 0.5, rx / one);
+    const double secs = 0.5 * kTurns * kAgain;
+    printf("noise at 6 Msps: receiver %.4f, one resampler %.4f s of processor time per second: ratio %.1f\n", rx / secs, one / secs, rx / one);
     // 2.2 - 2.6 with clang and 5.6 - 6.1 with GCC on an Apple processor; 44 - 52 when every chain ran all the time
     CHECK(rx < 16 * one, "the receiver takes %.1f times the processor time of one resampler on noise", rx / one);
     CHECK(frames == 0, "%d frames in noise", (int)frames);
+}
+
+// The search reads only bins there are, at every rate and for every width and place: at 2 Msps a 4 MHz channel is wider than the capture
+static void searchStaysInside() {
+    for (double rate : {2e6, 2.048e6, 2.4e6, 4e6, 6e6, 7.68e6, 20e6, 25e6, 61.44e6})
+        for (int w = 0; w < kNumWidths; w++)
+            for (double hz : {-30e6, -1e6, 0.0, 0.5e6, 30e6}) {
+                HalowSearch s;
+                s.configure(rate);
+                const int end = s.channelEnd(s.add(hz, w));
+                CHECK(end <= s.bins(), "%g Msps, %d MHz wide at %g MHz: bin %d of %d", rate / 1e6, widthMhz(w), hz / 1e6, end, s.bins());
+            }
+    // and at the lowest rate it still receives
+    HalowGenConfig c;
+    c.rate = 2e6; c.snrDb = 20; c.seed = 3; c.leadSec = 0.0033;
+    c.frames = {dataFrame(W1, 0, 40, 0.003)};
+    const std::vector<cf32> v = generate(c, 10 * (halowFrameSeconds(c.frames[0]) + 0.003) + 0.004);
+    HalowReceiver r;
+    r.configure(c.rate);
+    r.feed(v.data(), v.size());
+    r.flush();
+    HalowTelemetry t;
+    r.telemetry(t, 0);
+    CHECK(t.blocksOk == 10, "%d of 10 frames at 2 Msps", (int)t.blocksOk);
 }
 
 // Single weak frames with 3 ms of noise before each
@@ -148,6 +176,7 @@ static void blocksAndBadSamples() {
 
 int main() {
     processorTime();
+    searchStaysInside();
     weakFrames();
     blocksAndBadSamples();
     return testSummary("halow idle");

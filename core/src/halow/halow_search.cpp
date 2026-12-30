@@ -272,7 +272,7 @@ int HalowSearch::add(double hz, int w) {
     // the chain's detector needs 0.3 over its 4, 8 or 16 MHz: 0.63 over a 1 MHz channel, 0.46 over 2 MHz; wider ones need 0 dB (0.5) for the SIG field
     static const float thr[kNumWidths] = {0.42f, 0.33f, 0.30f, 0.30f, 0.30f}, change[kNumWidths] = {0.50f, 0.40f, 0.35f, 0.33f, 0.32f};
     Chan c;
-    c.bins = 2 * widthMhz(w);
+    c.bins = std::min(2 * widthMhz(w), M_);   // at 2 Msps a channel of 4 MHz is wider than the grid: the part that is there
     c.lo = std::max(0, std::min(M_ - c.bins, M_ / 2 + (int)std::lround(hz / kBinHz) - c.bins / 2));
     c.thr = thr[w]; c.change = change[w];
     c.before = w == W1 ? 75 : 60;        // back to well before the start of the training field, of which 40 - 70 us are in when it is noticed

@@ -20,6 +20,8 @@ public:
     int add(double hz, int w);           // a channel of width w (halow_phy.h) centred on a multiple of 0.5 MHz; returns its index
     void feed(const cf32* x, size_t n);  // finite samples
     const std::vector<Span>& spans(int ch) const { return ch_[(size_t)ch].found; }   // what the last feed() found: the stretches that may hold a preamble, in order
+    int bins() const { return M_; }
+    int channelEnd(int ch) const { return ch_[(size_t)ch].lo + ch_[(size_t)ch].bins; }   // one past its last bin: at most bins()
 private:
     struct Chan {
         int lo = 0, bins = 0;            // first bin, count of bins
