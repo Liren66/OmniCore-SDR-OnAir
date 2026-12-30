@@ -877,8 +877,8 @@ static void retuneChecks() {
 
 // Without DPD, and with it bypassed, the radio gets exactly the samples of the generator and the output stage
 static void offIsIdentical() {
-    TxRequest r = dabRequest();   // Morse, not DAB: that generator writes the time of day into its frames, so two runs could differ
-    r.modeId = "cw"; r.text = "DPD TEST DPD TEST DPD TEST";
+    TxRequest r = dabRequest();   // teletype, not DAB: that generator writes the time of day into its frames, so two runs could differ
+    r.modeId = "rtty"; r.text = "DPD TEST DPD TEST DPD TEST";
     r.loop = false; r.onceSeconds = 0.5;
     auto send = [&](bool dpdOn) {
         auto e = std::make_shared<Events>();
@@ -896,14 +896,21 @@ static void offIsIdentical() {
     const auto off = send(false), byp = send(true);
     std::string err;
     std::vector<cf> ref((size_t)(0.5 * 2.048e6));
-    auto g = makeTxGenerator(*txModeById("cw"), r, 2.048e6, err);
+    auto g = makeTxGenerator(*txModeById("rtty"), r, 2.048e6, err);
     CHECK(g != nullptr, "generator: %s", err.c_str());
     if (!g) return;
-    g->generate(ref.data(), ref.size());
-    txOutputStage(r, ref.data(), ref.size(), 0, 2.048e6);
-    txSoftLimit(ref.data(), ref.size(), nullptr);
+    const size_t block = 32768;   // the session's own blocks at this rate: an audio mode's mixer rounds anew at each block, so one long call differs in the last digits
+    for (size_t p = 0; p < ref.size(); p += block) {
+        const size_t n = std::min(block, ref.size() - p);
+        g->generate(ref.data() + p, n);
+        txOutputStage(r, ref.data() + p, n, p, 2.048e6);
+        txSoftLimit(ref.data() + p, n, nullptr);
+    }
     CHECK(std::count_if(ref.begin(), ref.end(), [](cf v) { return std::norm(v) > 0.01f; }) > (long)ref.size() / 5, "the signal compared is mostly silence");
     const size_t cmp = ref.size() * 9 / 10;   // (the key-down fade at the end is the session's own)
+    size_t d = 0;
+    while (d < cmp && d < off.size() && off[d] == ref[d]) d++;
+    if (d < cmp && d < off.size()) printf("  first difference at %zu: %g %g, expected %g %g\n", d, (double)off[d].real(), (double)off[d].imag(), (double)ref[d].real(), (double)ref[d].imag());
     CHECK(off.size() >= ref.size() && std::equal(ref.begin(), ref.begin() + (long)cmp, off.begin()), "DPD off changes the samples (%zu of %zu)", off.size(), ref.size());
     CHECK(byp.size() == off.size() && byp == off, "DPD bypassed changes the samples");
 }
