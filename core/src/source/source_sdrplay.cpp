@@ -1274,11 +1274,15 @@ void listSdrplay(std::vector<DeviceInfo>& out) {
     sp::DeviceT devs[sp::kMaxDevices];
     memset(devs, 0, sizeof devs);
     unsigned int n = 0;
-    api.LockDeviceApi();
-    const sp::ErrT e = api.GetDevices(devs, &n, sp::kMaxDevices);
-    api.UnlockDeviceApi();
+    const bool ask = !sdrplayListCalls()->stuck();   // a call that hangs has the API's lock, and a rescan would hang with it: only the radios in use then
+    sp::ErrT e = sp::Success;
+    if (ask) {
+        api.LockDeviceApi();
+        e = api.GetDevices(devs, &n, sp::kMaxDevices);
+        api.UnlockDeviceApi();
+    }
     if (e != sp::Success) { DIAG(345999, "Listing the SDRplay radios failed (%s), so none are shown.", api.err(e).c_str()); fprintf(stderr, "SDRplay API: cannot list the radios: %s\n", api.err(e).c_str()); fflush(stderr); n = 0; }
-    { std::lock_guard<std::mutex> lk(api.mu); api.listed = (int)n; }
+    if (ask) { std::lock_guard<std::mutex> lk(api.mu); api.listed = (int)n; }
     std::vector<DeviceInfo> found;
     for (unsigned int i = 0; i < n && i < (unsigned)sp::kMaxDevices; i++) {
         const sp::DeviceT& dv = devs[i];
