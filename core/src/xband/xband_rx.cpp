@@ -170,7 +170,8 @@ public:
     // kLookEvery of signal (slow links: one block in kIdleEvery) and skips the rest, until a line shows.
     static constexpr int kIdleEvery = 8;
     static constexpr double kLookEvery = 0.08;
-    // The line against the spectrum next to it, over four transforms. White and band-shaped noise stays under 7 (build bench, all profiles);
+    // The line against the spectrum next to it, over four transforms. White and band-shaped noise reads 3 to 5, the weakest
+    // signal that still gave a frame (2 dB) read 24;
     // a false wake costs kGiveUp seconds of the whole chain, a line that is missed only costs the wait for the next look.
     static constexpr double kGatePeak = 7.0;
     float lastPeak = 0;
@@ -779,7 +780,8 @@ struct XbandReceiver::Impl {
         if (rested && dem.acquired) lastFrameT = t;   // a wake has the whole of kGiveUp to find its frames
         if (dem.acquired) tel.state = std::max(tel.state, dem.carrierLock > 0.5f ? 1 : 0);
         if (L.caduBytes == 0 && !def.locked() && P == kXbDmsp && tel.state == 3 && t - lastFrameT > 1) tel.state = 1;
-        if (locked && !def.locked() && t - lastFrameT > std::max(1.0, 0.5 * (double)frameSyms / L.symbolRate * 4)) {
+        // counted in frames: on a fast link a second is ten thousand of them, all lost after one slip of the carrier
+        if (locked && !def.locked() && t - lastFrameT > std::min(1.0, 40.0 * (double)frameSyms / L.symbolRate)) {
             locked = false; symI.clear(); symQ.clear(); tel.state = dem.carrierLock > 0.5f ? 1 : 0; tel.frameLock = false;
         }
         // by the sync, not by tel.state: one false sync word on noise left that at 2 and the whole chain ran for ever
