@@ -411,6 +411,22 @@ static void testWaiting() {
     }
 }
 
+// flush() while other threads never stop feeding (blocks of 10 ms take the receiver longer than they take to feed, so its queue stays full): only what was queued before the call is waited for
+static void testFlushWhileFeeding() {
+    const std::vector<cf32> x = white(100000, 7);
+    Watchdog dog("flush() while other threads feed", 20);
+    Rx r;
+    std::atomic<bool> stop{false};
+    std::atomic<int> calls{0};
+    std::vector<std::thread> others;
+    for (int i = 0; i < 4; i++) others.emplace_back([&] { while (!stop) { r.rx.feed(x.data(), x.size()); calls++; } });
+    while (calls < 100) std::this_thread::yield();       // the queue holds 64
+    for (int i = 0; i < 5; i++) r.rx.flush(i == 4);
+    stop = true;
+    for (std::thread& t : others) t.join();
+    printf("flush() while other threads feed: %d blocks\n", calls.load());
+}
+
 int main() {
     testLargeFirst();
     const Signal s = makeSignal(1, 0.4);
@@ -426,6 +442,7 @@ int main() {
     testBroken(s);
     testConfigure();
     testWaiting();
+    testFlushWhileFeeding();
     printf("%s (%d failures)\n", g_fail ? "FAILED" : "OK", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -185,9 +185,12 @@ struct Dvbc2Receiver::Impl : Reception {
     std::mutex mu;
     std::condition_variable cv, idleCv;
     std::deque<std::vector<cf32>> queue;
-    bool busy = false;
     std::atomic<bool> stop{false};
-    bool doReset = false, drain = false, ending = false;   // under mu
+    bool doReset = false, ending = false;          // under mu
+    // flush(), under mu: every call takes a number and is answered when the blocks queued before it have been worked on. Blocks go in on other
+    // threads all the time: the queue need never be empty.
+    uint64_t queued = 0;                           // blocks put into the queue since the start
+    uint64_t asked = 0, askedTo = 0, answered = 0; // the last call's number, the blocks it waits for, the last call answered
     uint64_t setup = 0;                            // under mu: counts the calls of configure(); who waits for the worker gives up when it moves on
     std::atomic<uint64_t> dropped{0};
     int selSlice = -1, selPlp = -1;
@@ -230,15 +233,15 @@ struct Dvbc2Receiver::Impl : Reception {
         for (;;) {
             std::vector<cf32> chunk;
             bool fresh, all = false, end = false;
+            uint64_t call = 0;
             {
                 std::unique_lock<std::mutex> lk(mu);
-                cv.wait(lk, [&] { return stop || doReset || drain || !queue.empty(); });
+                cv.wait(lk, [&] { return stop || doReset || answered != asked || !queue.empty(); });
                 if (stop) return;
                 fresh = std::exchange(doReset, false);
                 if (fresh) { centerHz = wantCenter; sigOffset = wantOffset; }
                 if (!queue.empty()) { chunk = std::move(queue.front()); queue.pop_front(); }
-                if (drain && queue.empty()) { all = true; drain = false; end = std::exchange(ending, false); }
-                busy = true;
+                if (answered != asked && queued - queue.size() >= askedTo) { all = true; call = asked; end = std::exchange(ending, false); }
             }
             if (fresh) resetState();
             take(chunk);
@@ -246,7 +249,7 @@ struct Dvbc2Receiver::Impl : Reception {
             publish();
             {
                 std::lock_guard<std::mutex> lk(mu);
-                busy = false;
+                if (all) answered = call;
             }
             idleCv.notify_all();
         }
@@ -270,7 +273,7 @@ struct Dvbc2Receiver::Impl : Reception {
         {   // the worker is not running; until the new rate is in place feed() and flush() from other threads return at once
             std::lock_guard<std::mutex> lk(mu);
             ok = false;
-            queue.clear(); doReset = drain = ending = busy = false;
+            queue.clear(); doReset = ending = false; answered = asked;
             centerHz = wantCenter; sigOffset = wantOffset;
             setup++;
         }
@@ -1324,6 +1327,7 @@ void Dvbc2Receiver::feed(const cf32* x, size_t n) {
         } else { p_->dropped += n; return; }
     }
     p_->queue.emplace_back(x, x + n);
+    p_->queued++;
     lk.unlock();
     p_->cv.notify_one();
 }
@@ -1344,10 +1348,11 @@ void Dvbc2Receiver::flush(bool end) {
     std::unique_lock<std::mutex> lk(p_->mu);
     if (!p_->ok) return;
     const uint64_t was = p_->setup;
-    p_->drain = true;
+    const uint64_t call = ++p_->asked;
+    p_->askedTo = p_->queued;
     if (end) p_->ending = true;
     p_->cv.notify_one();
-    p_->idleCv.wait(lk, [&] { return (p_->queue.empty() && !p_->busy && !p_->doReset && !p_->drain) || p_->stop || p_->setup != was; });
+    p_->idleCv.wait(lk, [&] { return p_->answered >= call || p_->stop || p_->setup != was; });
 }
 
 } // namespace dect2
