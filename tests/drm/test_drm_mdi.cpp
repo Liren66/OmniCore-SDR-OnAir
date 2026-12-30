@@ -10,11 +10,13 @@
 #include "dect2/drm/drm_dec.h"
 #include "dect2/drm/drm_gen.h"
 #include "dect2/drm/drm_rx.h"
+#include "dect2/drm/drm_text_history.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -212,6 +214,19 @@ static void testCodecAndValidation() {
     MdiFrame rdec;
     CHECK(decodeAfPacket(rsci.data(), rsci.size(), rdec, &seq, &crcOk), "RSCI packet should decode");
     CHECK(crcOk && seq == 7 && rdec.isRsci && rdec.mode == kModeA && rdec.hasStream[0] && rdec.streams[0].size() == 4, "RSCI fields mismatch");
+
+    // Empty robm, fac_, sdci and sdc_ TAG items say nothing: the packet and its stream still count (TS 102 349 §6.4.4.3 for sdc_).
+    for (const char* empty : {"sdc_", "fac_", "sdci", "robm"}) {
+        std::vector<uint8_t> p;
+        appendTag(p, "*ptr", {'R', 'S', 'C', 'I', 0x00, 0x01, 0x00, 0x00});
+        if (std::strcmp(empty, "robm")) appendTag(p, "robm", {0x01});
+        appendTag(p, empty, {});
+        appendTag(p, "str0", {1, 2, 3, 4});
+        const auto pk = wrapAf(p, 8);
+        MdiFrame e;
+        CHECK(decodeAfPacket(pk.data(), pk.size(), e), "RSCI with an empty TAG item should decode");
+        CHECK(!e.hasSdc && !e.hasFac && !e.hasSdci && e.hasStream[0] && e.mode == (std::strcmp(empty, "robm") ? kModeB : -1), "an empty TAG item counts as absent");
+    }
 }
 
 static void testDlfcReconfigAndIsolation() {
@@ -237,6 +252,11 @@ static void testDlfcReconfigAndIsolation() {
     m.dlfc = 13; m.lenB[0] = 6; m.streams[0] = {1, 2, 3, 4, 5, 6};
     CHECK(be.feedMdi(m), "reconfigured frame 13 accepted");
     CHECK(lastLenB == 6, "SDCI reconfiguration must update lenB (got %d)", lastLenB);
+    // A late packet is dropped; a counter that restarts is a gap, and the frames after it play.
+    m.dlfc = 1000; CHECK(be.feedMdi(m), "frame 1000 accepted");
+    m.dlfc = 999; CHECK(!be.feedMdi(m), "late frame 999 ignored");
+    m.dlfc = 0; CHECK(be.feedMdi(m) && seen.back().second, "restarted counter accepted as a gap");
+    m.dlfc = 1; CHECK(be.feedMdi(m) && !seen.back().second, "the frame after the restart follows on");
 
     // Incognito mode must reject MdiRecorder::start().
     const std::string incPath = uniqueTempPath("onair_mdi_incognito");
@@ -331,6 +351,26 @@ static void testEndToEndAndPlayer() {
           "replay audio missing (blocksOk=%llu samples=%zu energy=%g)",
           (unsigned long long)tel.blocksOk, audioSamples, audioEnergy);
 
+    // One FAC block that names another service keeps the known one; the next that agrees changes it, and what was known of the old one goes.
+    {
+        DrmBackend be;
+        for (const auto& mf : frames) be.feedMdi(mf);
+        const int sid = be.fac().svc[0].shortId & 3;
+        const uint32_t id = be.fac().svc[0].id;
+        CHECK(!be.sdc().label[sid].text.empty() && be.sdc().audio[sid].present, "label and audio description known");
+        MdiFrame other;
+        other.mode = kModeB; other.hasFac = true;
+        FacInfo fi = be.fac();
+        fi.svc[0].id = id ^ 0x55;
+        uint8_t bits[72];
+        facBuild(fi, bits);
+        other.fac.assign(9, 0);
+        for (int i = 0; i < 72; ++i) other.fac[(size_t)i / 8] |= (uint8_t)(bits[i] << (7 - (i & 7)));
+        CHECK(be.feedMdi(other) && be.fac().svc[0].id == id && !be.sdc().label[sid].text.empty(), "one odd FAC must not switch the service");
+        CHECK(be.feedMdi(other) && be.fac().svc[0].id == (id ^ 0x55), "a confirmed FAC switches the service");
+        CHECK(be.sdc().label[sid].text.empty() && !be.sdc().audio[sid].present, "the old label and audio description must go");
+    }
+
     // Check FAC identity sequence matches (0, 1, 2) for mode B.
     std::vector<int> idsB;
     for (const auto& mf : frames) {
@@ -369,6 +409,45 @@ static void testEndToEndAndPlayer() {
     CHECK(!player.start(path + ".missing", err) && !player.active(), "failed replacement start must clear active()");
     player.stop();
     CHECK(!player.active(), "MdiPlayer stop failed");
+
+    // The text messages of a file that plays.
+    CHECK(player.start(path, err), "text player start failed");
+    DrmTextHistoryView hist;
+    for (int i = 0; i < 300 && hist.current != tc.text; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (!tel.services.empty()) player.textHistory(tel.services[0].shortId, tel.services[0].id & 0xFFFFFFu, hist);
+    }
+    CHECK(hist.current == tc.text, "text message of the file missing");
+    player.stop();
+
+    // A late packet after a restart of the counter (3, 50, 4, 3) is no duplicate of the frame 3 before it.
+    if (frames.size() >= 4) {
+        const std::string rp = uniqueTempPath("onair_test_drm_mdi_restart");
+        CHECK(MdiRecorder::instance().start(rp, err, 778), "restart recorder start failed");
+        MdiFrame rf = frames[0];
+        rf.hasDlfc = true;
+        for (uint32_t c : {3u, 50u, 4u, 3u}) { rf.dlfc = c; MdiRecorder::instance().offer(rf, 778); }
+        MdiRecorder::instance().stop();
+        CHECK(player.start(rp, err), "restart player start failed");
+        for (int i = 0; i < 200 && player.stats().loading; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::cout << "restart: " << player.stats().totalFrames << " frames\n";
+        CHECK(player.stats().totalFrames == 4, "all frames around the restart are indexed");
+        player.stop();
+        std::filesystem::remove(rp);
+    }
+
+    // A file that is no MDI is refused soon: 8 MB take milliseconds in blocks, more than 3 s with a read per byte.
+    {
+        const std::string np = uniqueTempPath("onair_test_drm_mdi_none");
+        { std::ofstream o(np, std::ios::binary); const std::string s(1 << 20, 'x'); for (int i = 0; i < 8; ++i) o << s << "AFxA"; }
+        const auto t0 = std::chrono::steady_clock::now();
+        CHECK(player.start(np, err), "start of the scan failed");
+        while (player.active() && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(3)) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::cout << "scan of 8 MB: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s\n";
+        CHECK(!player.active() && !player.stats().error.empty(), "a file without packets must be refused soon");
+        player.stop();
+        std::filesystem::remove(np);
+    }
 
     // Non-adjacent duplicate dlfc during backward reorder (0, 2, 1, 1, 3) must index 4 unique frames (1.6 s).
     if (frames.size() >= 4) {

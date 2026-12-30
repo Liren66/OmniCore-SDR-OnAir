@@ -16819,3 +16819,10 @@ Record MDI (.af)	录制 MDI (.af)
 Open MDI (.af / .mdi)...	打开 MDI (.af / .mdi)...
 Stop the receiver before playing an MDI file.	播放 MDI 文件前请先停止接收机。
 Play a recorded DRM MDI file (ETSI TS 102 820/821 .af or .mdi) without a radio.	无需接收机即可播放录制的 DRM MDI 文件（ETSI TS 102 820/821 .af 或 .mdi）。
+Disabled while playing back an MDI file.	播放 MDI 文件时不可用。
+Saves the decoded DRM multiplex (FAC, SDC, SDCI and MSC streams) as ETSI TS 102 820/821 AF packets for replay and analysis.	将解码后的 DRM 复用（FAC、SDC、SDCI 和 MSC 流）保存为 ETSI TS 102 820/821 AF 数据包，供回放和分析。
+waiting for the stream	正在等待数据流
+The MDI recording ended	MDI 录制已结束
+loading...	正在加载...
+(ended)	（已结束）
+(paused)	（已暂停）

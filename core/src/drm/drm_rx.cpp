@@ -2213,8 +2213,9 @@ void DrmReceiver::advanceMdiAudio(double seconds) {
     if (!p_->ready || seconds <= 0) return;
     const uint64_t step = (uint64_t)(p_->inRate * seconds);
     p_->inCount += step;
+    p_->sincePub += step;
     p_->playAudio();
-    p_->publish();
+    if (p_->sincePub >= (uint64_t)(p_->inRate * 0.25)) p_->publish();   // as often as on the air
 }
 void DrmReceiver::releaseAudio() {
     if (p_->audioOut) {

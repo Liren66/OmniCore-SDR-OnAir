@@ -52,9 +52,8 @@ inline void putTag(std::vector<uint8_t>& payload, const char tag[4], const uint8
     if (byteLen > 0) payload.insert(payload.end(), data, data + byteLen);
 }
 
-inline double frameDurationSecs(int mode) {
-    return mode == kModeE ? 0.1 : 0.4;
-}
+inline int frameDurationMs(int mode) { return mode == kModeE ? 100 : 400; }
+inline double frameDurationSecs(int mode) { return frameDurationMs(mode) / 1000.0; }
 
 enum TagBit : uint32_t {
     kTagPtr  = 1u << 0,
@@ -67,6 +66,7 @@ enum TagBit : uint32_t {
 };
 
 constexpr size_t kMaxAfPayloadBytes = 1024 * 1024;
+constexpr size_t kScanBlockBytes = 64 * 1024;
 constexpr size_t kMaxIndexedFrames = 2000000;  // safety cap (~222 h of DRM30 or ~55 h of DRM+)
 
 }  // namespace
@@ -222,6 +222,8 @@ bool decodeAfPacket(const uint8_t* data, size_t len, MdiFrame& out, uint16_t* se
             } else {
                 return false;
             }
+        } else if (bitLen == 0 && (!std::memcmp(tag, "robm", 4) || !std::memcmp(tag, "fac_", 4) || !std::memcmp(tag, "sdci", 4) || !std::memcmp(tag, "sdc_", 4))) {
+            // Nothing to say in this frame, the same as no TAG item: RSCI has an empty sdc_ in all frames of a super frame but the first (TS 102 349 §6.4.4.3).
         } else if (std::memcmp(tag, "dlfc", 4) == 0) {
             if ((seen & kTagDlfc) || bitLen != 32) return false;
             seen |= kTagDlfc;
@@ -554,10 +556,21 @@ struct MdiPlayer::Impl {
         scan.seekg(0, std::ios::beg);
 
         std::vector<FrameRef> refs;
-        std::vector<uint8_t> hdr(10);
-        std::vector<uint8_t> pktBuf;
         uint64_t pos = 0;
         const uint64_t total = (uint64_t)fsz;
+        // The file is read in blocks: what is no packet is searched in memory, not with a seek and a read per byte.
+        std::vector<uint8_t> block;
+        uint64_t blockAt = 0;
+        auto bytesAt = [&](uint64_t at, size_t n) -> const uint8_t* {   // n bytes of the file from `at` (within the file); nullptr: reading failed
+            if (at < blockAt || at + n > blockAt + block.size()) {
+                block.resize((size_t)std::min<uint64_t>(std::max(n, kScanBlockBytes), total - at));
+                blockAt = at;
+                scan.clear();
+                scan.seekg((std::streamoff)at, std::ios::beg);
+                if (!scan.read(reinterpret_cast<char*>(block.data()), (std::streamsize)block.size())) { block.clear(); return nullptr; }
+            }
+            return block.data() + (at - blockAt);
+        };
         uint64_t bad = 0;
         double t = 0;
 
@@ -565,27 +578,27 @@ struct MdiPlayer::Impl {
         uint32_t lastDlfc = 0;
         while (pos + 12 <= total && refs.size() < kMaxIndexedFrames) {
             if (stopReq.load(std::memory_order_acquire)) return false;
-            scan.clear();
-            scan.seekg((std::streamoff)pos, std::ios::beg);
-            if (!scan.read(reinterpret_cast<char*>(hdr.data()), 10)) break;
+            const uint8_t* hdr = bytesAt(pos, 10);
+            if (!hdr) break;
             if (hdr[0] != 'A' || hdr[1] != 'F') {
-                ++pos;
+                const uint8_t* end = block.data() + block.size();
+                const void* next = std::memchr(hdr + 1, 'A', (size_t)(end - hdr - 1));
+                pos += (uint64_t)((next ? static_cast<const uint8_t*>(next) : end) - hdr);
                 continue;
             }
-            const uint32_t payloadLen = getBe32(hdr.data() + 2);
+            const uint32_t payloadLen = getBe32(hdr + 2);
             const uint64_t pktLen = 10 + (uint64_t)payloadLen + 2;
             if (payloadLen > kMaxAfPayloadBytes || pos + pktLen > total) {
                 ++bad;
                 pos += 2;
                 continue;
             }
-            pktBuf.resize((size_t)pktLen);
-            std::copy(hdr.begin(), hdr.end(), pktBuf.begin());
-            if (!scan.read(reinterpret_cast<char*>(pktBuf.data() + 10), (std::streamsize)(pktLen - 10))) break;
+            const uint8_t* pkt = bytesAt(pos, (size_t)pktLen);
+            if (!pkt) break;
 
             MdiFrame f;
             bool crcOk = false;
-            if (decodeAfPacket(pktBuf.data(), pktBuf.size(), f, nullptr, &crcOk)) {
+            if (decodeAfPacket(pkt, (size_t)pktLen, f, nullptr, &crcOk)) {
                 if (f.hasDlfc && haveLastDlfc && f.dlfc == lastDlfc) {
                     // Deduplicate repeated dlfc packets so duration and playback timing stay accurate.
                     pos += pktLen;
@@ -604,14 +617,14 @@ struct MdiPlayer::Impl {
                 if (f.hasDlfc) {
                     if (haveLastDlfc) {
                         const uint32_t delta = f.dlfc - lastDlfc;
-                        if (delta >= 0x80000000u && delta > (uint32_t)-32) {
+                        if (delta > (uint32_t)-kDlfcReorder) {
                             // Small backward reorder: deduplicate inside the tail window before inserting.
                             size_t ins = refs.size();
                             bool dup = false;
                             while (ins > 0 && refs[ins - 1].hasDlfc) {
                                 const uint32_t d = refs[ins - 1].dlfc - f.dlfc;
                                 if (d == 0) { dup = true; break; }
-                                if (d >= 0x80000000u) break;
+                                if (d >= kDlfcReorder) break;   // an earlier frame, or one from before the counter restarted
                                 --ins;
                             }
                             if (!dup) refs.insert(refs.begin() + (ptrdiff_t)ins, r);
@@ -717,6 +730,7 @@ struct MdiPlayer::Impl {
 
         auto nextAt = std::chrono::steady_clock::now();
         int drainTicksLeft = -1;
+        int owedMs = 0;   // sound of the frames fed so far that is still to be played
         while (!stopReq.load(std::memory_order_acquire)) {
             const int64_t req = seekReq.exchange(-1, std::memory_order_acq_rel);
             if (req >= 0) {
@@ -728,11 +742,21 @@ struct MdiPlayer::Impl {
                 frameIndex.store(clamped, std::memory_order_release);
                 ended.store(false, std::memory_order_release);
                 drainTicksLeft = -1;
+                owedMs = 0;
                 nextAt = std::chrono::steady_clock::now();
             }
             if (paused.load(std::memory_order_acquire)) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 nextAt = std::chrono::steady_clock::now();
+                continue;
+            }
+            if (owedMs > 0) {
+                // A frame's sound goes to the sound device in small steps: whole frames every 0.4 s would run its queue dry between two of them.
+                const int step = std::min(owedMs, 40);
+                nextAt += std::chrono::milliseconds(step);
+                std::this_thread::sleep_until(nextAt);
+                rx.advanceMdiAudio(step / 1000.0);
+                owedMs -= step;
                 continue;
             }
             const size_t idx = frameIndex.load(std::memory_order_acquire);
@@ -754,22 +778,8 @@ struct MdiPlayer::Impl {
             }
             drainTicksLeft = -1;
             MdiFrame f;
-            double dur = frameDurationSecs(index[idx].mode);
-            bool accepted = false;
-            if (readFrameAt(idx, f)) {
-                dur = frameDurationSecs(f.mode);
-                accepted = rx.feedMdi(f, true);
-            }
+            if (readFrameAt(idx, f) && rx.feedMdi(f, false)) owedMs = frameDurationMs(f.mode);
             frameIndex.store(idx + 1, std::memory_order_release);
-            if (!accepted) continue;
-            nextAt += std::chrono::milliseconds((int)(dur * 1000.0 + 0.5));
-            while (!stopReq.load(std::memory_order_acquire) && seekReq.load(std::memory_order_acquire) < 0 &&
-                   !paused.load(std::memory_order_acquire)) {
-                const auto now = std::chrono::steady_clock::now();
-                if (now >= nextAt) break;
-                const auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(nextAt - now);
-                std::this_thread::sleep_for(std::min(rem, std::chrono::milliseconds(20)));
-            }
         }
         ifs.close();
         rx.releaseAudio();
@@ -886,6 +896,7 @@ MdiPlayStats MdiPlayer::stats() const {
 
 bool MdiPlayer::telemetry(DrmTelemetry& out, uint64_t lastSeq) const { return p_->rx.telemetry(out, lastSeq); }
 bool MdiPlayer::dataView(int shortId, DrmDataView& out) const { return p_->rx.dataView(shortId, out); }
+bool MdiPlayer::textHistory(int shortId, uint32_t serviceId, DrmTextHistoryView& out) const { return p_->rx.textHistory(shortId, serviceId, out); }
 bool MdiPlayer::website(DrmWebsite& out) const { return p_->rx.website(out); }
 bool MdiPlayer::epgView(int shortId, uint32_t serviceId, DrmEpgView& out) const { return p_->rx.epgView(shortId, serviceId, out); }
 bool MdiPlayer::takeSlide(int& shortId, DrmSlide& out) { return p_->rx.takeSlide(shortId, out); }

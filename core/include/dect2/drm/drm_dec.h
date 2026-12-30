@@ -95,6 +95,7 @@ private:
         int lenA[4] = {}, lenB[4] = {};
     };
     void decodeFac(const CellGrid& g);
+    void takeFac(FacInfo& f);
     void decodeSdc();
     void buildMscCode();
     void decodeMux(int txPos);

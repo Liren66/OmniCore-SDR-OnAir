@@ -19,6 +19,7 @@ struct DrmDataView;
 struct DrmWebsite;
 struct DrmEpgView;
 struct DrmSlide;
+struct DrmTextHistoryView;
 
 namespace drm {
 
@@ -39,6 +40,9 @@ struct MdiFrame {
     bool hasStream[4] = {};
     std::vector<uint8_t> streams[4];         // part A bytes followed by part B bytes (str0 .. str3 tags)
 };
+
+// A frame whose dlfc is less than this many frames behind the last one is a repeated or late packet; further behind, the counter restarted.
+inline constexpr uint32_t kDlfcReorder = 32;
 
 // ETSI TS 102 821 CRC-16-CCITT (polynomial 0x1021, initial value 0xFFFF, output inverted).
 // Also used for the 16-bit CRC on the sdc_ tag value (TS 102 820 §5.1.4).
@@ -108,6 +112,7 @@ public:
     MdiPlayStats stats() const;
     bool telemetry(DrmTelemetry& out, uint64_t lastSeq) const;
     bool dataView(int shortId, DrmDataView& out) const;
+    bool textHistory(int shortId, uint32_t serviceId, DrmTextHistoryView& out) const;
     bool website(DrmWebsite& out) const;
     bool epgView(int shortId, uint32_t serviceId, DrmEpgView& out) const;
     bool takeSlide(int& shortId, DrmSlide& out);

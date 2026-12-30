@@ -21,6 +21,7 @@
 #include "dect2/drm/drm_mdi.h"
 #include "dect2/drm/drm_schedule.h"
 #include "dect2/drm/drm_stream_rec.h"
+#include "state/receivers.h"
 #include "state/recdir.h"
 #include <ctime>
 #include "ui/kit/kit.h"
@@ -88,6 +89,7 @@ struct State {
     DrmTelemetry mdiTel;
     uint64_t mdiLastSeq = 0;
     std::string mdiErr;
+    int mdiRx = 0;                    // the receiver the file was opened in
     float mdiPushedVol = -1;
     bool mdiPushedMute = false;
     int mdiPushedSel = -2;
@@ -680,16 +682,16 @@ static void drmRecording(App& a, const DrmService& s) {
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", !canSave ? dect2::incognito::kNoSave
-                                  : mdiOn()  ? "Disabled while playing back an MDI file."
-                                             : "Saves the decoded DRM multiplex (FAC, SDC, SDCI and MSC streams) as ETSI TS 102 820/821 AF packets for replay and analysis.");
+            ImGui::SetTooltip("%s", !canSave ? tr(dect2::incognito::kNoSave)
+                                  : mdiOn()  ? tr("Disabled while playing back an MDI file.")
+                                             : tr("Saves the decoded DRM multiplex (FAC, SDC, SDCI and MSC streams) as ETSI TS 102 820/821 AF packets for replay and analysis."));
     } else {
         if (ImGui::Button(tr("Stop##drmmdi"))) mr.stop();
         ImGui::SameLine();
-        ImGui::Text("%02d:%02d   %.2f MB   %llu frames%s", (int)ms.seconds / 60, (int)ms.seconds % 60, (double)ms.bytes / 1e6,
-                    (unsigned long long)ms.frames, ms.writing ? "" : "   waiting for the stream");
+        ImGui::Text("%02d:%02d   %.2f MB   %llu %s%s%s", (int)ms.seconds / 60, (int)ms.seconds % 60, (double)ms.bytes / 1e6,
+                    (unsigned long long)ms.frames, tr("frames"), ms.writing ? "" : "   ", ms.writing ? "" : tr("waiting for the stream"));
     }
-    if (!ms.active && !ms.error.empty()) kit::warnLine(3, ("The MDI recording ended: " + ms.error).c_str(), true);
+    if (!ms.active && !ms.error.empty()) kit::warnLine(3, (tr("The MDI recording ended") + std::string(": ") + ms.error).c_str(), true);
     if (!mdiRecErr.empty()) kit::warnLine(3, mdiRecErr.c_str(), true);
     ImGui::Spacing();
 }
@@ -707,6 +709,7 @@ static void mdiPlaybackBar(App& a) {
             S.mdiLastSeq = 0;
             S.dataSel = -1;
             S.sel = -1;
+            S.mdiRx = a.rxId;
             if (!mp.start(p, S.mdiErr)) a.engine.log("DRM MDI playback: " + S.mdiErr);
         }
     }
@@ -722,10 +725,11 @@ static void mdiPlaybackBar(App& a) {
         ImGui::SameLine();
         const std::string base = utf8Filename(st.path);
         if (st.loading) {
-            ImGui::Text("%s  loading...", base.c_str());
+            ImGui::Text("%s  %s", base.c_str(), tr("loading..."));
         } else {
-            ImGui::Text("%s  %02d:%02d / %02d:%02d%s", base.c_str(), (int)st.positionSecs / 60, (int)st.positionSecs % 60,
-                        (int)st.durationSecs / 60, (int)st.durationSecs % 60, st.ended ? "  (ended)" : st.paused ? "  (paused)" : "");
+            const char* note = st.ended ? tr("(ended)") : st.paused ? tr("(paused)") : "";
+            ImGui::Text("%s  %02d:%02d / %02d:%02d  %s", base.c_str(), (int)st.positionSecs / 60, (int)st.positionSecs % 60,
+                        (int)st.durationSecs / 60, (int)st.durationSecs % 60, note);
             if (st.totalFrames > 1) {
                 int pos = (int)std::min(st.frameIndex, st.totalFrames - 1);
                 ImGui::SetNextItemWidth(std::min(420.f * gUi, ImGui::GetContentRegionAvail().x));
@@ -857,7 +861,8 @@ void nowPlaying(App& a, float w, float h) {
     sectionHeader(Ic::Radio, "Text message");
     ImGui::PushTextWrapPos(0);
     dect2::DrmTextHistoryView hist;
-    const bool haveLocal = a.engine.running() && !a.engine.remote() &&
+    const bool haveLocal = mdiOn() ? mdiPlayer().textHistory(s->shortId, s->id & 0xFFFFFFu, hist)
+        : a.engine.running() && !a.engine.remote() &&
         a.engine.withDrmReceiver(drmCarrier(a), [&](dect2::DrmReceiver& rx) {
             return rx.textHistory(s->shortId, s->id & 0xFFFFFFu, hist);
         });
@@ -1668,3 +1673,9 @@ const ModeUi kDrmUi = {
     .tick = tick,
     .meters = meters,
 };
+
+void drmMdiLeave(App& a) {
+    if (!mdiOn()) return;
+    const App* r = receiverById(S.mdiRx);
+    if (a.engine.running() || !r || modeUi(r->family) != &kDrmUi) mdiPlayer().stop();
+}

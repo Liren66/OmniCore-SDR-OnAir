@@ -110,6 +110,25 @@ void DrmBackend::decodeFac(const CellGrid& g) {
     if (f.reconfig != 0) announced_ = 12;   // the FAC announces a reconfiguration (its reconfiguration index): the changed FAC that follows is taken at once
     // what the change touches: the multiplex (occupancy, interleaver, constellation) or only the SDC and the service list
     const bool mscChanged = changed && (f.occupancy != fac_.occupancy || f.interleaver != fac_.interleaver || f.mscMode != fac_.mscMode);
+    takeFac(f);
+    if (first && log) {
+        char b[200];
+        snprintf(b, sizeof b, "DRM: FAC read: mode %c, %s, %s interleaving, MSC %s, SDC %s", modeParams(mode_).name, occupancyName(E, f.occupancy), f.interleaver ? "short" : "long",
+                 mscModeName(E, f.mscMode), E ? (f.sdcMode ? "4-QAM rate 1/4" : "4-QAM rate 1/2") : f.sdcMode ? "4-QAM" : "16-QAM");
+        log(b);
+    }
+    if (changed && log) log("DRM: the channel parameters changed (reconfiguration)");
+    if (first || mscChanged) {
+        if (occ_ != f.occupancy) { occ_ = f.occupancy; layout_ = drm::layout(mode_, occ_); }
+        sdcSeen_ = mscChanged ? false : sdcSeen_;
+        dropData();
+        if (mscChanged) { mscCode_.reset(); mscKey_ = -1; }
+    }
+    if (onFac) onFac(f);
+}
+
+// The FAC in use from now on, off the air or from an MDI file. f comes back with the services as they are taken.
+void DrmBackend::takeFac(FacInfo& f) {
     // Another service under a known short id counts when its next block says so too: the FAC's CRC has 8 bits, and one wrong block that passed it
     // would drop the audio description, the label and the message history until the next SDC. Until then the known service stays.
     for (int i = 0; i < f.nSvc && i < 2; i++) {
@@ -134,20 +153,6 @@ void DrmBackend::decodeFac(const CellGrid& g) {
         facSvc_[shortId] = f.svc[i];
         facSeen_[shortId] = true;
     }
-    if (first && log) {
-        char b[200];
-        snprintf(b, sizeof b, "DRM: FAC read: mode %c, %s, %s interleaving, MSC %s, SDC %s", modeParams(mode_).name, occupancyName(E, f.occupancy), f.interleaver ? "short" : "long",
-                 mscModeName(E, f.mscMode), E ? (f.sdcMode ? "4-QAM rate 1/4" : "4-QAM rate 1/2") : f.sdcMode ? "4-QAM" : "16-QAM");
-        log(b);
-    }
-    if (changed && log) log("DRM: the channel parameters changed (reconfiguration)");
-    if (first || mscChanged) {
-        if (occ_ != f.occupancy) { occ_ = f.occupancy; layout_ = drm::layout(mode_, occ_); }
-        sdcSeen_ = mscChanged ? false : sdcSeen_;
-        dropData();
-        if (mscChanged) { mscCode_.reset(); mscKey_ = -1; }
-    }
-    if (onFac) onFac(f);
 }
 
 void DrmBackend::buildMscCode() {
@@ -401,7 +406,7 @@ bool DrmBackend::feedMdi(const MdiFrame& f) {
         if (dlfcValid_) {
             if (f.dlfc == lastDlfc_) return false;  // duplicate frame
             dlfcDelta = f.dlfc - lastDlfc_;
-            if (dlfcDelta >= 0x80000000u) return false;  // out-of-order older frame
+            if (dlfcDelta > (uint32_t)-kDlfcReorder) return false;  // out-of-order older frame; far behind: the counter restarted, a gap
             if (dlfcDelta > 1) gap_ = true;
         }
         lastDlfc_ = f.dlfc;
@@ -457,20 +462,9 @@ bool DrmBackend::feedMdi(const MdiFrame& f) {
             FacInfo fi;
             if (facParse(bits.data(), E, fi) && occupancyValid(mode_, fi.occupancy)) {
                 facOk++;
-                fac_ = fi;
-                facValid_ = true;
+                takeFac(fi);
                 facRaw_ = *facBytes;
                 occ_ = fi.occupancy;
-                for (int i = 0; i < fi.nSvc && i < 2; i++) {
-                    const int shortId = fi.svc[i].shortId & 3;
-                    if (facSeen_[shortId] && facSvc_[shortId].id != fi.svc[i].id) {
-                        sdc_.app[shortId] = {};
-                        for (int stream = 0; stream < 4; ++stream)
-                            for (auto& app : sdc_.packetApps[shortId * 4 + stream]) app = {};
-                    }
-                    facSvc_[shortId] = fi.svc[i];
-                    facSeen_[shortId] = true;
-                }
                 const int idn = fi.identity;
                 position = idn == 1 ? (E && !fi.toggle ? 2 : 1) : idn == 2 ? (E ? 3 : 2) : 0;
                 if (onFac) onFac(fi);
