@@ -252,6 +252,7 @@ protected:
         sock_ = kBadSock;
         sentBias_ = -1000;
     }
+    bool overNetwork() const override { return true; }
     bool restartForRate() const override { return false; }   // the server changes the rate while streaming
     void streamLoop() override {
         setThreadPriority(ThreadPriority::Realtime);   // like the USB radios' reader: a network read that waits for a busy core leaves the socket buffer to overflow in the server

@@ -152,7 +152,7 @@ void AudioOut::Impl::render(float* out, uint32_t nFrames) {
     const int C = channels;
     if (!playing) {
         const bool bursty = receive.load(std::memory_order_relaxed) && BurstyInput::active();
-        const int need = bursty ? std::max(startThreshold.load(), rate.load(std::memory_order_relaxed) / 1000 * BurstyInput::kStartMs) : startThreshold.load();
+        const int need = bursty ? std::max(startThreshold.load(), rate.load(std::memory_order_relaxed) / 1000 * BurstyInput::startMs()) : startThreshold.load();
         if ((int)avail >= need) { playing = true; if (!bursty) startThreshold = 38400; } // resume after an underrun once 0.8 s are buffered
     }
     uint32_t n = 0;
@@ -328,6 +328,6 @@ bool AudioOut::playing() const { return p_->playing.load(); }
 void AudioOut::setStartThreshold(int f) { p_->startThreshold = f; }
 void AudioOut::setReceiveRole(bool r) { p_->receive = r; }
 bool AudioOut::bursty() const { return p_->receive.load(std::memory_order_relaxed) && BurstyInput::active(); }
-int AudioOut::catchUpFrames(int normal) const { return bursty() ? std::max(normal, rate_ / 1000 * BurstyInput::kCatchUpMs) : normal; }
+int AudioOut::catchUpFrames(int normal) const { return bursty() ? std::max(normal, rate_ / 1000 * BurstyInput::catchUpMs()) : normal; }
 
 } // namespace dect2

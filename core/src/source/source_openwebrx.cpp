@@ -175,6 +175,7 @@ protected:
     }
 
     void closeDevice() override { closeWs(ws_); }
+    bool overNetwork() const override { return true; }
     bool restartForRate() const override { return false; }
     void interrupt() override { if (ws_.sock() != kBadSock) sockShutdown(ws_.sock()); }
 

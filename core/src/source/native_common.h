@@ -4,6 +4,7 @@
 // Shared parts of the native radio drivers (source_rtlsdr.cpp, source_airspy.cpp, source_sdrplay.cpp, ...): loading a radio's own library at run time and the
 // base class every native source builds on.
 #pragma once
+#include "dect2/audio/bursty_input.h"
 #include "dect2/common/verbose_log.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/platform.h"
@@ -480,6 +481,7 @@ public:
             std::this_thread::sleep_for(std::chrono::milliseconds(kOpenRetryMs));
         }
         open_ = true;
+        pace_ = overNetwork() ? std::make_unique<NetPace>() : nullptr;
         startStream();
         return waitForStreamStart(err);
     }
@@ -488,6 +490,7 @@ public:
         std::lock_guard<std::mutex> lk(devMu_);
         closeDevice();
         open_ = false;
+        pace_.reset();
     }
     bool retune(const TuneSettings& s, std::string& err) override {
         std::lock_guard<std::mutex> lk(cfg_);
@@ -521,6 +524,8 @@ protected:
     virtual bool configure(const TuneSettings& s, std::string& err, bool live) = 0;
     virtual void closeDevice() = 0;          // must be safe to call twice, and after a failed openDevice()
     virtual void streamLoop() = 0;            // runs until run_ is false (or the stream fails: then the radio is opened again)
+    // the samples come from a server over the network, in lumps when the link stutters: the sound then queues as much as the link needs (NetPace)
+    virtual bool overNetwork() const { return false; }
     virtual void interrupt() {}              // makes a blocking read in streamLoop() return
     // Called by stop() without devMu_, while the stream thread may be inside openDevice() reopening a lost radio: makes a blocking wait
     // in there (a network server's greeting) return at once. Must be thread-safe against openDevice()/closeDevice(); see openCancelled().
@@ -559,7 +564,12 @@ protected:
         { std::lock_guard<std::mutex> lk(devMu_); interrupt(); }
         th_.join();
     }
-    void push(const cf32* p, size_t n) { raiseCallbackThreadOnce(); if (ring_ && n) ring_->write(p, n); }
+    void push(const cf32* p, size_t n) {
+        raiseCallbackThreadOnce();
+        if (!ring_ || !n) return;
+        if (pace_) pace_->add(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), n, rate_);
+        ring_->write(p, n);
+    }
     // reports a rate below what the channel needs (the receiver may still work for narrower channels)
     void checkRate(double want, std::string& err) {
         if (rate_ < want * 0.97) {
@@ -569,6 +579,7 @@ protected:
         }
     }
 
+    std::unique_ptr<NetPace> pace_;   // overNetwork(): from start() to stop(), used by the stream thread
     IqRing* ring_ = nullptr;
     std::atomic<bool> run_{false};
     std::thread th_;
