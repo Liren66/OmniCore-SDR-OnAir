@@ -422,12 +422,19 @@ static std::vector<SpectrumResult> collectCarriers(const std::vector<double>& ps
     std::vector<double> p(psd);
     std::vector<SpectrumResult> found;
     const int n = (int)p.size();
-    const std::vector<double> smooth = boxcar(psd, std::max(2, n / 512));
-    std::vector<double> sums((size_t)n + 1, 0.0);
-    for (int k = 0; k < n; k++) sums[(size_t)k + 1] = sums[(size_t)k] + psd[(size_t)k];
-    std::vector<double> sorted(smooth);
-    std::nth_element(sorted.begin(), sorted.begin() + n / 8, sorted.end());
-    const double floorLin = sorted[(size_t)(n / 8)];
+    std::vector<double> smooth, sums;          // of the untouched spectrum, for isSkirt(): made when there is a second carrier, which noise has not
+    double floorLin = 0;
+    const auto skirt = [&](const SpectrumResult& r) {
+        if (smooth.empty()) {
+            smooth = boxcar(psd, std::max(2, n / 512));
+            sums.assign((size_t)n + 1, 0.0);
+            for (int k = 0; k < n; k++) sums[(size_t)k + 1] = sums[(size_t)k] + psd[(size_t)k];
+            std::vector<double> sorted(smooth);
+            std::nth_element(sorted.begin(), sorted.begin() + n / 8, sorted.end());
+            floorLin = sorted[(size_t)(n / 8)];
+        }
+        return isSkirt(r, found, smooth, sums, floorLin, fs);
+    };
     for (int it = 0; it < maxCarriers; it++) {
         std::pair<int, int> reg{0, -1};
         const SpectrumResult r = analyseOne(p, fs, segments, &reg);
@@ -443,7 +450,7 @@ static std::vector<SpectrumResult> collectCarriers(const std::vector<double>& ps
             continue;
         }
         if (r.zscore < 8.f) break;
-        if (found.empty() || !isSkirt(r, found, smooth, sums, floorLin, fs)) found.push_back(r);
+        if (found.empty() || !skirt(r)) found.push_back(r);
         if (early && it < kFewRounds) *early = found.size();
         const double bin = fs / n, w = r.edgeHiHz - r.edgeLoHz;
         const int a = std::max(0, (int)std::floor((r.edgeLoHz - 0.35 * w) / bin + n / 2.0)), b = std::min(n - 1, (int)std::ceil((r.edgeHiHz + 0.35 * w) / bin + n / 2.0));
