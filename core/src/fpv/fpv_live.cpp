@@ -11,9 +11,12 @@
 #include "dect2/audio/audioout.h"
 #include "dect2/dsp/exact_resampler.h"
 #include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <mutex>
 
 namespace dect2 {
@@ -39,56 +42,99 @@ inline float fastAtan2(float y, float x) {
     return y < 0 ? -r : r;
 }
 
-struct Mixer {
-    double re = 1, im = 0, dre = 1, dim = 0;
-    void set(double hz, double fs) { dre = std::cos(-2 * M_PI * hz / fs); dim = std::sin(-2 * M_PI * hz / fs); re = 1; im = 0; }
-    void norm() { const double a = 1.0 / std::sqrt(re * re + im * im); re *= a; im *= a; }
-};
+struct Mixer { double re = 1, im = 0; };
 
-// A real stream mixed down by `Mixer` and low-passed and decimated by D (Blackman windowed sinc, the cut-off at `cutHz`)
-struct DecFir {
-    int n = 0, d = 1, pos = 0, cnt = 0;
-    std::vector<float> h;
-    std::vector<cf32> buf;
-    Mixer mx;
+typedef int32_t Vec8i __attribute__((vector_size(32)));
+
+// The discriminator: d[i] = the angle of x[i] * conj(x[i-1]) for i < n, eight at a time with the polynomial of fastAtan2. (pr, pi) is the sample
+// before x[0] and becomes the last one. `d` needs room for n rounded up to a multiple of 8. An angle that is not a finite number (0 / 0 at a zero
+// sample, NaN or infinity in the input) becomes 0, so nothing of it reaches the filters.
+DECT2_SIMD_BODY void discriminateBody(const cf32* x, size_t n, float& pr, float& pi, float* d) {
+    constexpr size_t kBlk = 1024;
+    float re[kBlk + 8], im[kBlk + 8];   // [0]: the sample before
+    const Vec8i absMask = Vec8i{} + 0x7fffffff, expMask = Vec8i{} + 0x7f800000, signMask = Vec8i{} + INT32_MIN;
+    const Vec8f zero = {}, halfPi = zero + 1.57079632679f, pi8 = zero + 3.14159265359f;
+    for (size_t at = 0; at < n; at += kBlk) {
+        const size_t m = std::min(kBlk, n - at);
+        const float* xf = reinterpret_cast<const float*>(x + at);
+        re[0] = pr; im[0] = pi;
+        for (size_t i = 0; i < m; i++) { re[i + 1] = xf[2 * i]; im[i + 1] = xf[2 * i + 1]; }
+        pr = re[m]; pi = im[m];
+        for (size_t i = m + 1; i < ((m + 7) & ~(size_t)7) + 1; i++) re[i] = im[i] = 0.f;
+        for (size_t i = 0; i < m; i += 8) {
+            Vec8f ar, ai, br, bi;
+            DECT2_VEC_LOAD(ar, re + i); DECT2_VEC_LOAD(ai, im + i);
+            DECT2_VEC_LOAD(br, re + i + 1); DECT2_VEC_LOAD(bi, im + i + 1);
+            const Vec8f yy = bi * ar - br * ai, xx = br * ar + bi * ai;
+            const Vec8f ax = (Vec8f)((Vec8i)xx & absMask), ay = (Vec8f)((Vec8i)yy & absMask);
+            const Vec8i steep = (Vec8i)(ay > ax);
+            const Vec8f hi = (Vec8f)(((Vec8i)ay & steep) | ((Vec8i)ax & ~steep)), lo = (Vec8f)(((Vec8i)ax & steep) | ((Vec8i)ay & ~steep));
+            const Vec8f a = lo / hi, s = a * a;
+            Vec8f r = a * (1.f + s * (-0.3333314528f + s * (0.1999355085f + s * (-0.1420889944f + s * (0.1065626393f + s * (-0.0752896400f + s * (0.0429096138f + s * (-0.0161657367f + s * 0.0028662257f))))))));
+            r = (Vec8f)(((Vec8i)(halfPi - r) & steep) | ((Vec8i)r & ~steep));
+            const Vec8i left = (Vec8i)(xx < zero);
+            r = (Vec8f)(((Vec8i)(pi8 - r) & left) | ((Vec8i)r & ~left));
+            r = (Vec8f)((Vec8i)r ^ ((Vec8i)(yy < zero) & signMask));
+            const Vec8i bad = (Vec8i)(((Vec8i)r & expMask) == expMask);
+            r = (Vec8f)((Vec8i)r & ~bad);
+            DECT2_VEC_STORE(d + at + i, r);
+        }
+    }
+}
+DECT2_AVX2_DISPATCH(void, discriminate, (const cf32* x, size_t n, float& pr, float& pi, float* d), (x, n, pr, pi, d))
+
+constexpr int kSubTaps = 256;
+
+// (sum of c[k] x[k], sum of s[k] x[k]) over the kSubTaps taps
+DECT2_SIMD_BODY void subDotBody(const float* x, const float* c, const float* s, float& re, float& im) {
+    Vec8f a[2] = {}, b[2] = {};
+    for (int k = 0; k < kSubTaps; k += 16)
+        for (int j = 0; j < 2; j++) {
+            Vec8f v, p, q;
+            DECT2_VEC_LOAD(v, x + k + 8 * j); DECT2_VEC_LOAD(p, c + k + 8 * j); DECT2_VEC_LOAD(q, s + k + 8 * j);
+            a[j] += v * p; b[j] += v * q;
+        }
+    a[0] += a[1]; b[0] += b[1];
+    re = im = 0;
+    for (int j = 0; j < 8; j++) { re += a[0][j]; im += b[0][j]; }
+}
+DECT2_AVX2_DISPATCH(void, subDot, (const float* x, const float* c, const float* s, float& re, float& im), (x, c, s, re, im))
+
+// One subcarrier of the discriminator's signal, mixed to 0 Hz and low-passed (Blackman windowed sinc, the cut-off at `cutHz`): the mixer's cosine and
+// sine are in the taps, counted from the start of each window. Against a mixer that runs on, an output is turned by a constant angle more than the
+// one before it: `turn` undoes that where two outputs are compared, the power does not see it.
+struct SubFilter {
+    std::vector<float> c, s;
+    cf32 turn{1, 0};
     double sumP = 0;
     uint64_t nP = 0;
     void configure(double fs, double hz, int decim, double cutHz) {
-        d = decim; n = 256; pos = 0; cnt = 0;
-        h.assign((size_t)n, 0.f);
-        buf.assign((size_t)n * 2, cf32(0, 0));
-        double s = 0;
+        const int n = kSubTaps;
+        std::vector<double> h((size_t)n);
+        double sum = 0;
         for (int k = 0; k < n; k++) {
             const double t = k - (n - 1) / 2.0, w = 0.42 - 0.5 * std::cos(2 * M_PI * k / (n - 1)) + 0.08 * std::cos(4 * M_PI * k / (n - 1));
-            const double x = 2 * M_PI * cutHz / fs * t;
-            h[(size_t)k] = (float)((std::fabs(t) < 1e-9 ? 2 * cutHz / fs : std::sin(x) / (M_PI * t)) * w);
-            s += h[(size_t)k];
+            h[(size_t)k] = std::sin(2 * M_PI * cutHz / fs * t) / (M_PI * t) * w;   // t is never 0: the number of taps is even
+            sum += h[(size_t)k];
         }
-        for (float& v : h) v /= (float)s;
-        mx.set(hz, fs);
+        c.resize((size_t)n); s.resize((size_t)n);
+        const double step = -2 * M_PI * hz / fs;
+        for (int k = 0; k < n; k++) { c[(size_t)k] = (float)(h[(size_t)k] / sum * std::cos(step * k)); s[(size_t)k] = (float)(h[(size_t)k] / sum * std::sin(step * k)); }
+        turn = cf32((float)std::cos(step * decim), (float)std::sin(step * decim));
         sumP = 0; nP = 0;
     }
-    // the decimated complex output is appended to `out`
-    void process(const float* x, size_t cnN, std::vector<cf32>& out) {
-        for (size_t i = 0; i < cnN; i++) {
-            const float zr = x[i] * (float)mx.re, zi = x[i] * (float)mx.im;
-            const double r = mx.re * mx.dre - mx.im * mx.dim;
-            mx.im = mx.re * mx.dim + mx.im * mx.dre; mx.re = r;
-            buf[(size_t)pos] = buf[(size_t)pos + (size_t)n] = cf32(zr, zi);
-            if (++pos >= n) pos = 0;
-            if (++cnt >= d) {
-                cnt = 0;
-                float ar = 0, ai = 0;
-                const cf32* b = &buf[(size_t)pos];
-                for (int k = 0; k < n; k++) { ar += h[(size_t)k] * b[k].real(); ai += h[(size_t)k] * b[k].imag(); }
-                out.emplace_back(ar, ai);
-                sumP += (double)ar * ar + (double)ai * ai; nP++;
-            }
-        }
-        mx.norm();
+    cf32 at(const float* window) {
+        float re, im;
+        subDot(window, c.data(), s.data(), re, im);
+        sumP += (double)re * re + (double)im * im; nP++;
+        return cf32(re, im);
     }
     void takePower(double& p) { p = nP ? sumP / (double)nP : 0; sumP = 0; nP = 0; }
 };
+
+// The subcarriers that are only measured are filtered at every fifth output. Not every fourth: that is 16 us, a quarter of a PAL line, and would see
+// the same four places of every line; five has no factor in common with the 16 outputs of a line and comes past all of them.
+constexpr int kMeasureEvery = 5;
 
 } // namespace
 
@@ -136,13 +182,18 @@ struct FpvReceiver::Impl {
     AtvTelemetry video;
     uint64_t videoSeq = 0;
     // sound
-    DecFir mx[4];             // 6.0, 6.5, reference, and the one that is demodulated
+    SubFilter sub[4];         // 6.0, 6.5, reference, and a subcarrier the user set beside those
+    int subSel = 1;           // the one that is demodulated
+    int subTurn = 0;          // outputs since the others were measured
+    std::vector<float> disc;  // the discriminator's output: the last window, then the new samples
+    size_t discN = 0;         // samples in it
+    int toNext = 1;           // samples until the next output
     int audioD = 1;
     double audioRate = 0;
     ExactResampler rs;
-    std::vector<float> disc, mono;
-    std::vector<cf32> y, yr, aud;
-    cf32 prevY{1, 0};
+    std::vector<float> mono;
+    std::vector<cf32> yr, aud;
+    cf32 prevY{0, 0};         // (0, 0): none yet, the first output gives no jump
     float prevIq[2] = {1, 0};
     float dcAcc = 0;
     double audioPow[3] = {0, 0, 0};
@@ -181,10 +232,12 @@ struct FpvReceiver::Impl {
         resetSignal();
         audioD = std::max(1, (int)std::lround(rate / 250e3));
         audioRate = rate / audioD;
-        mx[0].configure(rate, 6.0e6, audioD, 70e3);
-        mx[1].configure(rate, 6.5e6, audioD, 70e3);
-        mx[2].configure(rate, kRefHz, audioD, 70e3);
-        mx[3].configure(rate, 6.5e6, audioD, 70e3);
+        sub[0].configure(rate, 6.0e6, audioD, 70e3);
+        sub[1].configure(rate, 6.5e6, audioD, 70e3);
+        sub[2].configure(rate, kRefHz, audioD, 70e3);
+        subSel = 1; subTurn = 0;
+        discN = kSubTaps; toNext = audioD;
+        disc.assign((size_t)kSubTaps, 0.f);
         subUsed = 6.5e6;
         rs.configure(audioRate, 48000.0);
         std::lock_guard<std::mutex> lk(mu);
@@ -195,7 +248,7 @@ struct FpvReceiver::Impl {
         atv.reset();
         std::fill(acc.begin(), acc.end(), 0.0); accN = 0; segFill = 0; skipLeft = 0;
         settleLeft = 0.15 * fs;
-        prevY = cf32(1, 0);
+        prevY = cf32(0, 0);
         rs.reset();
         dcAcc = 0;
         video = AtvTelemetry();
@@ -243,28 +296,28 @@ struct FpvReceiver::Impl {
     }
 
     void feedAudio(const cf32* x, size_t n) {
-        disc.resize(n);
-        float pr = prevIq[0], pi = prevIq[1];
-        for (size_t i = 0; i < n; i++) {
-            const float xr = x[i].real(), xi = x[i].imag();
-            // x[i] * conj(x[i-1])
-            disc[i] = fastAtan2(xi * pr - xr * pi, xr * pr + xi * pi);
-            pr = xr; pi = xi;
+        if (disc.size() < discN + n + 8) {   // keep the last window, make room
+            std::memmove(disc.data(), disc.data() + discN - kSubTaps, kSubTaps * sizeof(float));
+            discN = kSubTaps;
+            disc.resize(std::max(disc.size(), 2 * (kSubTaps + n + 8)));
         }
-        prevIq[0] = pr; prevIq[1] = pi;
-        std::vector<cf32> sink;
-        for (int m = 0; m < 3; m++) { sink.clear(); mx[m].process(disc.data(), n, sink); }
-        y.clear();
-        mx[3].process(disc.data(), n, y);
-        if (y.empty()) return;
+        discriminate(x, n, prevIq[0], prevIq[1], disc.data() + discN);
+        size_t end = discN + (size_t)toNext;   // one past the newest sample of the next output's window
+        discN += n;
         // FM demodulation of the chosen subcarrier: Hz of deviation, scaled so that 50 kHz is full scale
-        yr.resize(y.size());
         const float k = (float)(audioRate / (2 * M_PI) / 50e3);
-        for (size_t i = 0; i < y.size(); i++) {
-            const float v = fastAtan2(y[i].imag() * prevY.real() - y[i].real() * prevY.imag(), y[i].real() * prevY.real() + y[i].imag() * prevY.imag()) * k;
-            prevY = y[i];
-            yr[i] = cf32(v, 0.f);
+        const cf32 turn = sub[subSel].turn;
+        yr.clear();
+        for (; end <= discN; end += (size_t)audioD) {
+            const float* w = disc.data() + end - kSubTaps;
+            const cf32 y = sub[subSel].at(w);
+            if (++subTurn >= kMeasureEvery) { subTurn = 0; for (int m = 0; m < 3; m++) if (m != subSel) sub[m].at(w); }
+            const float dr = y.real() * prevY.real() + y.imag() * prevY.imag(), di = y.imag() * prevY.real() - y.real() * prevY.imag();
+            prevY = y;
+            yr.emplace_back(fastAtan2(di * turn.real() + dr * turn.imag(), dr * turn.real() - di * turn.imag()) * k, 0.f);
         }
+        toNext = (int)(end - discN);
+        if (yr.empty()) return;
         aud.clear();
         rs.process(yr.data(), yr.size(), aud);
         mono.resize(aud.size());
@@ -365,7 +418,7 @@ struct FpvReceiver::Impl {
         }
         // the audio subcarriers
         if (audioOn.load()) {
-            for (int m = 0; m < 3; m++) mx[m].takePower(audioPow[m]);
+            for (int m = 0; m < 3; m++) sub[m].takePower(audioPow[m]);
             const double ref = std::max(1e-18, audioPow[2]);
             for (int m = 0; m < 2; m++) {
                 const double f = m == 0 ? 6.0e6 : 6.5e6;
@@ -373,7 +426,11 @@ struct FpvReceiver::Impl {
             }
             const double want = subWanted.load();
             double use = want > 0 ? want : (subDb[0] > subDb[1] ? 6.0e6 : 6.5e6);
-            if (use != subUsed) { mx[3].configure(fs, use, audioD, 70e3); subUsed = use; prevY = cf32(1, 0); }
+            if (use != subUsed) {
+                subSel = use == 6.0e6 ? 0 : use == 6.5e6 ? 1 : 3;
+                if (subSel == 3) sub[3].configure(fs, use, audioD, 70e3);
+                subUsed = use; prevY = cf32(0, 0);
+            }
             const int pick = want > 0 ? -1 : (subDb[0] > subDb[1] ? 0 : 1);
             audioPresent = want > 0 ? true : subDb[pick] >= 6.0f;
         } else {
