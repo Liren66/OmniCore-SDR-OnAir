@@ -280,6 +280,30 @@ static void testConfigure() {
     printf("configure() during feed(): %d blocks\n", calls.load());
 }
 
+static void testWaiting() {
+    const std::vector<cf32> x = white(20000, 7);
+    for (int feeding = 0; feeding < 2; feeding++) {   // flush() with input waiting; a blocking feed() with a full queue
+        Watchdog dog(feeding ? "feed() across configure()" : "flush() across configure()", 20);
+        Dvbc2Receiver rx;
+        rx.setBlocking(true);
+        rx.configure(kRate);
+        std::atomic<bool> stop{false};
+        std::atomic<int> calls{0};
+        std::thread other([&] {
+            while (!stop) { rx.feed(x.data(), x.size()); if (!feeding) rx.flush(); calls++; }
+        });
+        for (int i = 0; i < 300; i++) {
+            const int seen = calls;
+            rx.configure(i % 50 == 49 ? 1e6 : kRate);     // now and then one that cannot be received
+            while (feeding == 0 && calls == seen) std::this_thread::yield();
+        }
+        stop = true;
+        rx.configure(kRate);
+        other.join();
+        printf("%s across configure(): %d calls\n", feeding ? "feed()" : "flush()", calls.load());
+    }
+}
+
 int main() {
     const Signal s = makeSignal(1, 0.4);
     testNoise();
@@ -289,6 +313,7 @@ int main() {
     testBlocks(s);
     testBroken(s);
     testConfigure();
+    testWaiting();
     printf("%s (%d failures)\n", g_fail ? "FAILED" : "OK", g_fail);
     return g_fail ? 1 : 0;
 }

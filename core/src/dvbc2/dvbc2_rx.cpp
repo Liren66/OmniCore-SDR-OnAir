@@ -179,6 +179,7 @@ struct Dvbc2Receiver::Impl : Reception {
     bool busy = false;
     std::atomic<bool> stop{false};
     bool doReset = false, drain = false;           // under mu
+    uint64_t setup = 0;                            // under mu: counts the calls of configure(); who waits for the worker gives up when it moves on
     std::atomic<uint64_t> dropped{0};
     int selSlice = -1, selPlp = -1;
     std::atomic<int> wantSlice{-1}, wantPlp{-1};
@@ -213,6 +214,7 @@ struct Dvbc2Receiver::Impl : Reception {
         if (!th.joinable()) return;
         { std::lock_guard<std::mutex> lk(mu); stop = true; }
         cv.notify_all();
+        idleCv.notify_all();
         th.join();
     }
     void loop() {
@@ -261,7 +263,9 @@ struct Dvbc2Receiver::Impl : Reception {
             ok = false;
             queue.clear(); doReset = drain = busy = false;
             centerHz = wantCenter; sigOffset = wantOffset;
+            setup++;
         }
+        idleCv.notify_all();
         inRate = rate;
         bool good = std::isfinite(rate) && rate >= 8e6 - 1;
         useRr = good && std::fabs(rate - kSampleRate) > 1.0;
@@ -1242,8 +1246,11 @@ void Dvbc2Receiver::feed(const cf32* x, size_t n) {
     std::unique_lock<std::mutex> lk(p_->mu);
     if (!p_->ok) return;
     if (p_->queue.size() >= kMaxQueue) {
-        if (p_->blocking) p_->idleCv.wait(lk, [&] { return p_->queue.size() < kMaxQueue || p_->stop; });
-        else { p_->dropped += n; return; }
+        if (p_->blocking) {
+            const uint64_t was = p_->setup;
+            p_->idleCv.wait(lk, [&] { return p_->queue.size() < kMaxQueue || p_->stop || p_->setup != was; });
+            if (p_->stop || p_->setup != was) return;      // these samples have the old rate
+        } else { p_->dropped += n; return; }
     }
     p_->queue.emplace_back(x, x + n);
     lk.unlock();
@@ -1265,9 +1272,10 @@ void Dvbc2Receiver::setBlocking(bool b) { p_->blocking = b; }
 void Dvbc2Receiver::flush() {
     std::unique_lock<std::mutex> lk(p_->mu);
     if (!p_->ok) return;
+    const uint64_t was = p_->setup;
     p_->drain = true;
     p_->cv.notify_one();
-    p_->idleCv.wait(lk, [&] { return (p_->queue.empty() && !p_->busy && !p_->doReset && !p_->drain) || p_->stop; });
+    p_->idleCv.wait(lk, [&] { return (p_->queue.empty() && !p_->busy && !p_->doReset && !p_->drain) || p_->stop || p_->setup != was; });
 }
 
 } // namespace dect2
