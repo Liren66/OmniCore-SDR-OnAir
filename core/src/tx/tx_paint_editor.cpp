@@ -422,7 +422,6 @@ Painter::Painter() : p_(new Impl) {}
 Painter::~Painter() = default;
 
 bool Painter::setDefaultFont(std::shared_ptr<const std::vector<uint8_t>> ttf) { p_->kept.clear(); return p_->rend.setDefaultFont(std::move(ttf)); }
-bool Painter::hasDefaultFont() const { return p_->rend.hasDefaultFont(); }
 
 void Painter::setVars(const sv::Vars& v) {
     p_->vars = v;

@@ -30,7 +30,7 @@ char* buf(TxUi& s, dect2::TxPField f, size_t& cap) {
     case dect2::TxPField::Text: cap = sizeof s.text; return s.text;
     case dect2::TxPField::Dest: cap = sizeof s.dest; return s.dest;
     case dect2::TxPField::Path: cap = sizeof s.path; return s.path;
-    case dect2::TxPField::File: cap = sizeof s.file; return s.file;
+    case dect2::TxPField::File: if (s.modeId == "paint") { cap = sizeof s.paintFile; return s.paintFile; } cap = sizeof s.file; return s.file;
     case dect2::TxPField::Name: cap = sizeof s.name; return s.name;
     case dect2::TxPField::Logo: cap = sizeof s.logo; return s.logo;
     case dect2::TxPField::Network: cap = sizeof s.network; return s.network;

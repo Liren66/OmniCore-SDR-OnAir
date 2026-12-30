@@ -175,6 +175,7 @@ struct TxUi {
     std::string kawsSaved;
     int kappProfile = 2, kappPasses = 2;
     char kappFile[512] = {};
+    char paintFile[512] = {};                // RF painting: the picture its editor wrote (tx_paint_editor_ui.cpp), kept apart from the file other modes share
     bool kappLoaded = false;
     std::string kappSaved;
     // KAFT: the profile (0 .. 9), the width (0 1 MHz, 1 500 kHz, 2 200 kHz), the passes, and the file to send
@@ -239,6 +240,7 @@ const PaintImage* paintShown(double& lowHz, double& highHz, double& rowSec, doub
 // RF painting's picture editor (tx_paint_editor_ui.cpp): tools, canvas, the chosen item's settings and the stack of items, for a canvas of
 // w x h points; it writes the picture file that is sent
 void paintEditor(TxUi& s, bool running, int w, int h);
+bool paintWriteFailed(const std::string& file);       // `file` is the editor's and its last drawing could not be written: it is not what the screen shows
 const PaintImage* paintEditorImage(int& rev);         // that picture as last drawn and a count of its drawings; nullptr before the first
 void paintEditorPictures();                           // inside a popup: a new picture, the picture as PNG, the pictures kept by name
 std::string paintEditorJson();                        // the picture's items, for a project file

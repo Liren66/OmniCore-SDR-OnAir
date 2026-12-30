@@ -366,6 +366,11 @@ PaintImage paintTestCard(int w, int h) {
     return p;
 }
 
+TxFileChoice txFileFor(const std::string& modeId, const std::string& shared, const std::string& painted, bool writeFailed) {
+    if (modeId != "paint") return {shared, ""};
+    return {painted, writeFailed ? "The picture could not be written to the data folder, so nothing was transmitted: is the disk full or the folder read-only?" : ""};
+}
+
 std::unique_ptr<TxGenerator> makePaintTxGenerator(const TxRequest& r, double rateHz, std::string& err) {
     PaintImage img;
     if (r.file.empty()) img = paintTestCard();

@@ -337,7 +337,7 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
     }
     r.dest = s.dest;
     r.path = s.path;
-    r.file = s.file;
+    r.file = txFileFor(mode.id, s.file, s.paintFile, false).file;   // RF painting has its own
     if (std::string(mode.id) == "kavb") r.file = s.kavbFile;
     if (std::string(mode.id) == "kapp") r.file = s.kappFile;   // their own file fields: the audio or video file of another mode is never sent as data
     if (std::string(mode.id) == "kaft") r.file = s.kaftFile;
@@ -416,6 +416,7 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
     if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }   // the radio notice is for a radio, not for a file
     std::string err;
     TxRequest req = makeReq(s, *mode, carrier);
+    if (const std::string no = txFileFor(mode->id, s.file, s.paintFile, paintWriteFailed(s.paintFile)).refuse; !no.empty() && !carrier) { s.error = tr(no.c_str()); return false; }
     std::unique_ptr<TxSink> sink;
     TxRateLimits lim;
     if (toFile) {   // an IQ file: no radio, no claim, no map suspension
@@ -490,7 +491,7 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         a.engine.log(std::string(toNet ? "transmit to the network: " : toSound ? "transmit to the sound card: " : toFile ? "transmit into an IQ file: " : s.dryRun ? "transmit test (no RF): " : "transmit: ") + (carrier ? "carrier tune " : "") + mode->name + " on " + s.radioName + " at " + std::to_string(s.freqMhz) + " MHz");
         return true;
     }
-    s.error = err;
+    s.error = tr(err.c_str());
     txExternalPtt(a, s, false);
     if (!s.session.running()) { release(s); if (!s.dryRun && !noRf) mapTransmitAbort(a); }
     return false;

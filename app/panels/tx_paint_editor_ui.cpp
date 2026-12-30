@@ -10,6 +10,7 @@
 #include "../i18n/i18n.h"
 #include "../platform/platform.h"
 #include "dect2/common/incognito.h"
+#include "dect2/common/u8file.h"
 #include "../platform/clipimg.h"
 #include "tx_state.h"
 #include "dect2/tx/tx_paint_editor.h"
@@ -45,6 +46,8 @@ struct PaintEd {
     PaintImage img;                       // the picture as last drawn: what is sent
     int rev = 0;                          // counts the drawings
     std::string outPath, docPath;
+    bool outBad = false;                  // the last drawing could not be written to outPath: what lies there is not this picture
+    double outTriedAt = 0;
     std::vector<sv::SystemFont> fonts;    // read once, the first time a font is needed
     bool fontsRead = false;
     std::string boldFont;
@@ -81,13 +84,22 @@ std::shared_ptr<const std::vector<uint8_t>> uiFont() {
 }
 
 std::string readAll(const std::string& p) {
-    std::ifstream f(p, std::ios::binary);
+    std::ifstream f(dect2::u8file(p), std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 bool writeAll(const std::string& p, const std::string& d) {
-    dect2::SaveStream f(p, std::ios::binary);   // (in incognito the data folder is the throwaway one)
+    dect2::SaveStream f(dect2::u8file(p), std::ios::binary);   // (in incognito the data folder is the throwaway one)
     f.write(d.data(), (std::streamsize)d.size());
+    f.close();   // a full disk shows only when the last of it is written
     return (bool)f;
+}
+
+// The picture as last drawn into the file that is sent
+void writePicture(PaintEd& e) {
+    std::vector<uint8_t> rgb(e.img.px.size() * 3);
+    for (size_t i = 0; i < e.img.px.size(); i++) rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = (uint8_t)std::lround(255 * e.img.px[i]);
+    e.outBad = !writeAll(e.outPath, sv::ppmBytes(e.img.w, e.img.h, rgb));
+    e.outTriedAt = ImGui::GetTime();
 }
 
 void readFonts(PaintEd& e) {
@@ -170,7 +182,7 @@ void pastePicture(PaintEd& e, int W, int H) {
         if (!c.bytes.empty()) {
             const std::string dir = plat::dataDir() + "/paint_paste";
             std::error_code ec;
-            std::filesystem::create_directories(dir, ec);
+            std::filesystem::create_directories(dect2::u8file(dir), ec);
             const char* ext = c.bytes[0] == 0x89 ? ".png" : c.bytes[0] == 'B' ? ".bmp" : ".jpg";
             static int n = 0;
             const std::string f = dir + "/paste_" + std::to_string((long long)std::time(nullptr)) + "_" + std::to_string(n++) + ext;
@@ -812,22 +824,26 @@ void paintEditor(TxUi& s, bool running, int W, int H) {
         }
         if (!e.tex || e.tw != W || e.th != H) { delete e.tex; e.tex = gGfx->createImage(W, H, 0xFF000000u); e.tw = W; e.th = H; }
         std::vector<uint32_t> px(grey.size());
-        std::vector<uint8_t> rgb(grey.size() * 3);
         e.img.w = W; e.img.h = H; e.img.px.resize(grey.size());
         for (size_t i = 0; i < grey.size(); i++) {
             const uint32_t v = grey[i];
             const uint32_t sh = shown.size() == grey.size() ? shown[i] : v;
             px[i] = 0xFF000000u | sh | (sh << 8) | (sh << 16);
-            rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = grey[i];
             e.img.px[i] = v / 255.f;
         }
         e.tex->update(0, 0, W, H, px.data());
-        if (writeAll(e.outPath, sv::ppmBytes(W, H, rgb))) snprintf(s.file, sizeof s.file, "%s", e.outPath.c_str());
+        writePicture(e);
+        s.paintFile[0] = 0;   // what the screen shows is what is sent
         writeAll(e.docPath, pe::toJson(e.doc));
         e.rev++;
         e.dirty = false;
+    } else if (e.outBad && ImGui::GetTime() - e.outTriedAt > 1) {   // the folder may be writable again
+        writePicture(e);
     }
+    if (!s.paintFile[0]) snprintf(s.paintFile, sizeof s.paintFile, "%s", e.outPath.c_str());   // (the signal studio keeps a transmit state of its own)
 }
+
+bool paintWriteFailed(const std::string& file) { return PE().outBad && file == PE().outPath; }
 
 // In the panel's "Project" popup: a new picture, the picture as a PNG file, and the pictures kept by name.
 void paintEditorPictures() {

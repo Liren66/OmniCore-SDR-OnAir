@@ -4,12 +4,14 @@
 // RF painting (tx_paint.h), in memory: the waterfall of the signal shows the picture, the signal stays in its band and under its peak,
 // a bright column is one steady carrier, and a picture goes into a file without a radio.
 #include "dect2/dsp/fftutil.h"
+#include "dect2/tx/tx.h"
 #include "dect2/tx/tx_paint.h"
 #include <iostream>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -347,6 +349,35 @@ int main() {
         CHECK(!makePaintTxGenerator(r, 250e3, err) && !err.empty(), "220 kHz at 250 kHz was taken");
         r.file = "no such picture file.png";
         CHECK(!makePaintTxGenerator(r, 1e6, err) && !err.empty(), "a missing picture was taken");
+    }
+
+    // The picture is paint's own file: SSTV's is never painted, the painted one never goes out as SSTV, and one that was not written refuses
+    {
+        const TxFileChoice p = txFileFor("paint", "sstv.png", "painted.ppm", false), q = txFileFor("sstv", "sstv.png", "painted.ppm", true);
+        CHECK(p.file == "painted.ppm" && p.refuse.empty(), "paint sends '%s'", p.file.c_str());
+        CHECK(q.file == "sstv.png" && q.refuse.empty(), "sstv sends '%s'", q.file.c_str());
+        CHECK(!txFileFor("paint", "sstv.png", "painted.ppm", true).refuse.empty(), "a picture that could not be written was sent");
+        CHECK(txFileFor("paint", "sstv.png", "", false).file.empty(), "another mode's picture in place of none");
+    }
+    // Only paint asks a Hamlib rig for its sound card
+    for (const char* id : {"paint", "sstv", "general", "wspr"}) {
+        struct Refuses : TxSink {
+            bool* asked;
+            explicit Refuses(bool* a) : asked(a) {}
+            bool open(const TxTune& t, std::string& e) override { *asked = t.rigAudio; e = "test"; return false; }
+            bool write(const cf32*, size_t, std::string&) override { return false; }
+            void close() override {}
+            double sampleRate() const override { return 48e3; }
+        };
+        bool asked = std::string(id) != "paint";
+        TxRequest r;
+        r.modeId = id;
+        r.tune.centerHz = 14.2e6;
+        r.callsign = "N0CALL"; r.grid = "KO24";
+        TxSession s;
+        std::string e;
+        CHECK(!s.start(std::make_unique<Refuses>(&asked), r, {}, e) && e == "test", "%s reached the radio: %s", id, e.c_str());
+        CHECK(asked == (std::string(id) == "paint"), "%s: rig audio %d", id, (int)asked);
     }
 
     if (fails) printf("test_tx_paint: %d FAILED\n", fails);

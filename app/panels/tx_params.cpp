@@ -39,7 +39,7 @@ char* textBuf(TxUi& s, TxPField f, size_t& cap) {
     case TxPField::Text: cap = sizeof s.text; return s.text;
     case TxPField::Dest: cap = sizeof s.dest; return s.dest;
     case TxPField::Path: cap = sizeof s.path; return s.path;
-    case TxPField::File: cap = sizeof s.file; return s.file;
+    case TxPField::File: if (s.modeId == "paint") { cap = sizeof s.paintFile; return s.paintFile; } cap = sizeof s.file; return s.file;
     case TxPField::Name: cap = sizeof s.name; return s.name;
     case TxPField::Logo: cap = sizeof s.logo; return s.logo;
     case TxPField::Network: cap = sizeof s.network; return s.network;

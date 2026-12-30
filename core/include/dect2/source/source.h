@@ -274,6 +274,7 @@ struct TxTune {
     double gainDb = 0;           // the radio's TX gain scale (DeviceInfo::txGainMinDb .. txGainMaxDb)
     double bandwidthHz = 0;      // analogue filter, 0 = automatic
     bool ampOn = false;          // HackRF: the +14 dB amplifier
+    bool rigAudio = false;       // a Hamlib rig: also play the signal into the rig's sound card (RF painting). false: the rig is only keyed
     int channel = 0;             // which transmit output (0 = TX1). A radio with one output refuses any other
     std::map<std::string, std::string> radio;   // the radio's own settings (TuneSettings::radio), e.g. "ppm"
 };

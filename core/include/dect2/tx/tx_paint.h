@@ -103,6 +103,11 @@ PaintImage paintResize(const PaintImage& in, int w, int h);
 // frequency: through an SSB transmitter that is the audio frequency), paint.rowMs, paint.order (0 bottom row first, 1 top row first),
 // paint.mirror, paint.tone (0 grey, 1 black and white), paint.gamma, paint.phases (0 random, 1 a sweep), paint.repeats (0: until stopped), paint.pauseSec. The picture is
 // TxRequest::file; with none, a test card.
+// The file a mode sends: RF painting its own picture (`painted`, what its editor wrote), every other mode the field they share. So neither
+// ever sends the other's. `refuse` (English, for tr()) is why it must not start, empty when it may: the picture on the screen could not be
+// written (`writeFailed`), and an older one would go out in its place.
+struct TxFileChoice { std::string file, refuse; };
+TxFileChoice txFileFor(const std::string& modeId, const std::string& shared, const std::string& painted, bool writeFailed);
 PaintSettings paintSettingsOf(const TxRequest& r, double rateHz);
 // The signal of the request at this sample rate; nullptr and a reason when the picture cannot be read or does not fit the rate.
 std::unique_ptr<TxGenerator> makePaintTxGenerator(const TxRequest& r, double rateHz, std::string& err);

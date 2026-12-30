@@ -1455,6 +1455,7 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
     TxTune t = r.tune;
     t.sampleRate = txRequestRate(*mode, r, lim);
     if (sink_->takesIq()) t.offsetHz += txModeTuneOffsetHz(*mode);   // the signal sits tuneOffsetHz below the radio's centre: the dial frequency (#351)
+    t.rigAudio = req_.modeId == "paint";   // the one mode whose signal a Hamlib rig gets as audio
     if (!sink_->open(t, err)) { note("could not start: " + err); sink_.reset(); return false; }
     rate_ = sink_->sampleRate() > 0 ? sink_->sampleRate() : t.sampleRate;
     iq_.reset();

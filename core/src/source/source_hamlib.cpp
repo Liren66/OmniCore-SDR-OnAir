@@ -563,6 +563,13 @@ public:
         if (!parseHamlibSerial(dev_.serial, c.model, c.path, c.baud)) { err = "bad Hamlib rig id"; return false; }
         // outside the amateur bands: a warning, not a refusal (the operator decides; the rig itself refuses what it cannot transmit)
         if (!ham::hamBandAt(txRadioHz(t))) fprintf(stderr, "warning: %.3f MHz is not an amateur band. You are responsible for being allowed to transmit here.\n", txRadioHz(t) / 1e6);
+        std::string outName;
+        if (t.rigAudio) {   // found before the rig is touched: a rig keyed with nothing modulating it, or the picture on the speakers, helps nobody
+            std::string paired;
+            for (const HamlibRig& r : hamlibRigs())
+                if (r.model == c.model && r.path == c.path) { paired = r.audioOutId; break; }
+            if (!hamlibTxSoundCard(paired, dev_.nativeArgs, listAudioInputs(), AudioOut::devices(), outName, err)) return false;
+        }
         if (!rig_.open(c, err)) return false;
         TuneSettings ts;
         ts.centerHz = t.centerHz;
@@ -571,16 +578,7 @@ public:
         std::string e2;
         rig_.setMode(hamModeOf(ts), 0, e2);
         rate_ = t.sampleRate > 0 ? t.sampleRate : 48000;
-        // The signal's real part goes to the sound card that feeds the rig's audio input: the one of the rig's transmit profile, else the
-        // output that carries the name of the rig's receive sound card (a rig's USB codec has both under one name). With neither the rig
-        // is keyed and nothing modulates it, as before.
-        std::string outName;
-        for (const HamlibRig& r : hamlibRigs())
-            if (r.model == c.model && r.path == c.path) { outName = r.audioOutId; break; }
-        if (outName.empty() && !dev_.nativeArgs.empty())
-            for (const std::string& d : AudioOut::devices())
-                if (!d.empty() && (d == dev_.nativeArgs || d.find(dev_.nativeArgs) != std::string::npos || dev_.nativeArgs.find(d) != std::string::npos)) { outName = d; break; }
-        if (!outName.empty()) {
+        if (t.rigAudio) {   // the signal's real part goes to the sound card that feeds the rig's audio input
             out_ = std::make_unique<AudioOut>();
             out_->setDevice(outName);
             if (!out_->start((int)std::lround(rate_), 2)) {
@@ -591,8 +589,6 @@ public:
             }
             out_->setStartThreshold((int)(rate_ * 0.05));
             fprintf(stderr, "Hamlib transmit: audio to %s at %.0f Hz\n", outName.c_str(), rate_);
-        } else {
-            fprintf(stderr, "warning: no sound card is paired with this rig for transmitting: it is keyed, but nothing modulates it.\n");
         }
         // Silence runs through the sound card before the rig is keyed and for a moment after: the card's start and the rig's change to
         // transmit each make a click, which an SSB transmitter sends as a burst over its whole passband.

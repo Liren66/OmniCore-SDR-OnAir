@@ -12,6 +12,7 @@
 #include "../platform/platform.h"
 #include "tx_state.h"
 #include "dect2/common/incognito.h"
+#include "dect2/common/u8file.h"
 #include "dect2/tx/tx_paint.h"
 #include "dect2/automation/json_mini.h"
 #include <fstream>
@@ -86,13 +87,13 @@ bool saveProject(const TxUi& s, const PaintUi& u, const std::string& path) {
     for (size_t i = 0; i < sizeof kProjKeys / sizeof *kProjKeys; i++) o.set(kProjKeys[i], J::Value::number(pv(s, kProjKeys[i], kProjDefs[i])));
     r.set("settings", o);
     r.set("picture", J::Value::string(paintEditorJson()));
-    dect2::SaveStream f(path, std::ios::binary);
+    dect2::SaveStream f(dect2::u8file(path), std::ios::binary);
     f << J::dump(r, true);
     return (bool)f;
 }
 
 bool loadProject(TxUi& s, PaintUi& u, const std::string& path, std::string& err) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(dect2::u8file(path), std::ios::binary);
     std::stringstream ss;
     ss << f.rdbuf();
     J::Value r;

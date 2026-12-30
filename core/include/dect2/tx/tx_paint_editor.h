@@ -76,7 +76,6 @@ public:
     ~Painter();
     // The default font (TrueType bytes). False when it is not one.
     bool setDefaultFont(std::shared_ptr<const std::vector<uint8_t>> ttf);
-    bool hasDefaultFont() const;
     // The values of the {variables} in texts
     void setVars(const sv::Vars& v);
     // The picture as d.w * d.h greys. Missing files and fonts are skipped; `warn` says what.
