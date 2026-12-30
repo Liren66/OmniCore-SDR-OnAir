@@ -148,6 +148,29 @@ int main() {
         CHECK(o.st.slotsDropped == 0, "%llu slots dropped", (unsigned long long)o.st.slotsDropped);
     }
 
+    // ---- slots whose data carriers are no numbers: every codeword is bad, and neither the Reed-Solomon code nor the stream gets zeros for good
+    {
+        const Geometry& g = geometry();
+        TxConfig c = cfg;
+        c.rs = RsCode::R224;
+        FrameTx tx(c, testPacketSource(5));
+        std::vector<cf32> slot((size_t)g.slotSamples);
+        Chain chain(c, 0);
+        for (int i = 0; i < 4; i++) {
+            tx.nextSlot(slot.data());
+            std::vector<cf32> car = tx.lastCarriers();
+            for (size_t k = 0; k < car.size(); k++)
+                if (!isScatteredPilot((int)(k / (size_t)g.validCarriers), (int)(k % (size_t)g.validCarriers))) car[k] = cf32(std::nanf(""), 0.f);
+            chain.pushSlot(car.data(), car.size());
+        }
+        chain.flush([](const uint8_t*, size_t, double) {});
+        const Chain::Stats st = chain.stats();
+        printf("  slots without information: codewords %llu ok, %llu bad; Reed-Solomon words %llu ok, %llu bad\n", (unsigned long long)st.codewordsOk,
+               (unsigned long long)st.codewordsBad, (unsigned long long)st.rsBlocksOk, (unsigned long long)st.rsBlocksBad);
+        CHECK(st.codewordsOk == 0 && st.codewordsBad == 4u * 15u * (unsigned)bitsPerSymbol(c.mod), "codewords without information count as good");
+        CHECK(st.rsBlocksOk == 0 && st.rsBlocksBad > 0, "words without information pass the Reed-Solomon code");
+    }
+
     // ---- overload: a live chain drops slots and says so; a blocking one drops none
     for (bool blocking : {false, true}) {
         const int slots = 24, nCw = 15 * bitsPerSymbol(cfg.mod);

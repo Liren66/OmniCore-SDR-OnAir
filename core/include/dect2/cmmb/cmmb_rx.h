@@ -18,7 +18,7 @@ public:
     // The configuration the chain runs in. The 4.4 system information does not carry it, so it is
     // set from outside; the chain is rebuilt, the state is kept.
     void setConfig(const TxConfig& cfg);
-    const TxConfig& config() const;
+    TxConfig config() const;
     bool ready() const;
     void reset();
     void feed(const cf32* x, size_t n);
