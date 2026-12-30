@@ -79,10 +79,10 @@ struct IsdbtReceiver::Impl {
     }
 
     // ---- where the channel sits in the input band. The receiver first assumes the centre; the power spectrum of the first samples gives a
-    // second guess (a recording made beside the channel), and the receiver goes through the guesses whenever the TMCC cannot be found. Each
-    // guess is also tried with I and Q swapped (a mirrored spectrum, from some radios and file formats).
-    struct Guess { double hz; bool mirror; };
-    std::vector<Guess> mixCand{{0.0, false}, {0.0, true}};
+    // second guess (a recording made beside the channel), and the receiver goes through the guesses whenever the TMCC cannot be found.
+    std::vector<double> mixCand{0.0};
+    // I and Q swapped (a mirrored spectrum, from some radios and file formats). It is no guess: the search for the TMCC reads the same symbols
+    // both ways round (hunt), and only one of them fits.
     bool mirror = false;
     size_t candIdx = 0;
     double mixHz = 0;
@@ -147,7 +147,7 @@ struct IsdbtReceiver::Impl {
         wantTsb = 0; tried3 = false;
         buf.clear(); base = 0; resampler.reset();
         raw.clear(); rawBase = arrived = pos = 0; unseen = true; setup++;
-        mixCand = {{0.0, false}, {0.0, true}}; candIdx = 0; mirror = false; setMix(0); estimateAgain(); searchedSince = 0;
+        mixCand = {0.0}; candIdx = 0; mirror = false; setMix(0); estimateAgain(); searchedSince = 0;
         searchAgain();
         std::lock_guard<std::mutex> lk(mu);
         tel = RxTelemetry();   // nothing to report until new samples come: the last report is the old channel's (the numbers go on)
@@ -162,10 +162,10 @@ struct IsdbtReceiver::Impl {
     // a new guess: everything received so far was mixed with the old one
     void takeCandidate(size_t i) {
         candIdx = i % mixCand.size();
-        setMix(mixCand[candIdx].hz); mirror = mixCand[candIdx].mirror;
+        setMix(mixCand[candIdx]);
         state = 0; agreeCount = 0; detect = 0; tmccOk = false; symStart = 0;
         buf.clear(); base = 0; resampler.reset(); spec.clear(); searchedSince = 0; searchAgain();
-        if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] channel guess %zu: %.1f kHz%s\n", candIdx, mixHz / 1e3, mirror ? ", mirrored" : "");
+        if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] channel guess %zu: %.1f kHz\n", candIdx, mixHz / 1e3);
     }
     void nextCandidate() {
         if (tsbAuto && tsb == 3 && (mixCand.size() <= 1 || (candIdx + 1) % mixCand.size() == 0)) { setTsb(1); return; }
@@ -262,23 +262,18 @@ struct IsdbtReceiver::Impl {
         }
         const double hz = ((double)best + W / 2.0 - F / 2.0) * inRate / F;
         if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] spectrum: channel centre %.1f kHz\n", hz / 1e3);
-        // within the receiver's own frequency search of the place in use (with I and Q swapped the channel lies on the other side)
-        if (std::fabs((mirror ? -hz : hz) - mixHz) < 40e3) return changed;
-        if (std::fabs(hz) < 40e3) mixCand = {{0.0, false}, {0.0, true}};
-        else mixCand = {{hz, false}, {0.0, false}, {-hz, true}, {0.0, true}};
-        if (tmccOk) { candIdx = mirror ? mixCand.size() - 1 : mixCand.size() / 2 - 1; return changed; }
+        // within the receiver's own frequency search of the place in use
+        if (std::fabs(hz - mixHz) < 40e3) return changed;
+        if (std::fabs(hz) < 40e3) mixCand = {0.0};
+        else mixCand = {hz, 0.0};
+        if (tmccOk) { candIdx = mixCand.size() - 1; return changed; }
         takeCandidate(0);   // still searching: the spectrum's guess first
         return true;
     }
 
-    // input conditioning: the guess of the channel's place, then the resampler
+    // input conditioning: the guess of the channel's place, the resampler, and I and Q the right way round
     void condition(const cf32* x, size_t n) {
         const cf32* src = x;
-        if (mirror) {
-            pre.resize(n);
-            for (size_t i = 0; i < n; i++) pre[i] = cf32(x[i].imag(), x[i].real());
-            x = src = pre.data();
-        }
         if (mixHz != 0) {
             pre.resize(n);
             for (size_t i = 0; i < n; i++) {
@@ -289,8 +284,14 @@ struct IsdbtReceiver::Impl {
             }
             src = pre.data();
         }
-        rsOut.clear(); resampler.process(src, n, rsOut); buf.insert(buf.end(), rsOut.begin(), rsOut.end());
+        rsOut.clear(); resampler.process(src, n, rsOut);
+        if (mirror) swapIq(rsOut);
+        buf.insert(buf.end(), rsOut.begin(), rsOut.end());
     }
+
+    static void swapIq(std::vector<cf32>& x) { for (cf32& v : x) v = cf32(v.imag(), v.real()); }
+    // the signal turned out to be the other way round: what is resampled already and the carrier offset change with it
+    void turnOver() { mirror = !mirror; swapIq(buf); epsFrac = -epsFrac; cfoPhase = -cfoPhase; }
 
     // ------------------------------------------------------------------ the input, and the rest while there is no signal
     // NaN or infinite samples (a broken file or driver) would poison the filters and the loops for good: they become silence
@@ -313,8 +314,13 @@ struct IsdbtReceiver::Impl {
         while (end - arrived >= (all ? 1 : (int64_t)kBlock)) {
             const size_t n = (size_t)std::min<int64_t>(end - arrived, (int64_t)kBlock);
             arrived += (int64_t)n;
-            // no lock for a long time with this guess of the channel's place (no cyclic prefix found, or the TMCC search keeps failing): the next one
-            if (!tmccOk) { searchedSince += (int64_t)n; if (searchedSince > (int64_t)(3.0 * inRate)) nextCandidate(); }
+            // no lock for a long time with this guess of the channel's place (no cyclic prefix found): the next one. Not while a signal that a
+            // look has just found is acquired, nor in the search for the TMCC, which ends by itself: they would start again
+            if (!tmccOk) {
+                searchedSince += (int64_t)n;
+                const bool busy = state == 1 || (!resting && pos < awakeTo + (int64_t)lookWindow());
+                if (!busy && searchedSince > (int64_t)((tsbAuto && tsb == 3 ? 6.0 : 3.0) * inRate)) nextCandidate();
+            }
             work();
             if (setup != mine) return false;
         }
@@ -728,7 +734,22 @@ struct IsdbtReceiver::Impl {
         }
     }
 
+    // the carriers of a mirrored signal are the other way round and conjugated
+    void mirrorSpec() {
+        for (std::vector<cf32>& w : spec) {
+            std::reverse(w.begin(), w.end());
+            for (cf32& v : w) v = std::conj(v);
+        }
+    }
     bool hunt() {
+        if (huntOneWay()) return true;
+        if (wantTsb) return false;
+        mirrorSpec();
+        if (huntOneWay()) { turnOver(); return true; }
+        mirrorSpec();
+        return false;
+    }
+    bool huntOneWay() {
         const int H = (int)spec.size();
         const int cps = carriersPerSegment(mode);
         (void)cps;
@@ -918,7 +939,7 @@ struct IsdbtReceiver::Impl {
         t.inputRate = inRate; t.nativeRate = fs; t.isdbt.bwMhz = bw;
         t.state = state == 0 ? 0 : tmccOk ? 2 : 1;
         t.fftN = N; t.guard = G; t.giIdx = gi; t.carriers = K;
-        t.cfoHz = (epsFrac + intShift) * fs / std::max(1, N) + mixHz;
+        t.cfoHz = (epsFrac + intShift) * fs / std::max(1, N) + (mirror ? -mixHz : mixHz);
         t.sroPpm = sroPpm;
         t.symbolsPerFrame = kSymbolsPerFrame;
         t.frameMs = N ? (double)kSymbolsPerFrame * (N + G) / fs * 1e3 : 0;

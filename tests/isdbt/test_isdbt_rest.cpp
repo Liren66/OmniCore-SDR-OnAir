@@ -163,6 +163,19 @@ int main() {
         printf("  %.0f kHz off, start %.3f s: %ld packets\n", off / 1e3, at, r.good);
         CHECK(r.good > 0, "a signal off the middle that starts after noise");
     }
+    // a signal is found as fast at any moment, with I and Q swapped too: no guess at that runs while the receiver rests
+    for (int mode : {1, 3}) {
+        const auto s = signalAt(mode, kGi8, mode == 1 ? 14 : 7, p);
+        const double ref = receive(lead(0, s, 12), 16384).lock;
+        for (double at : {0.0, 2.8, 3.3, 5.9}) for (bool swapped : {false, true}) {
+            auto x = lead(at, s, 12);
+            if (swapped) impair::swapIq(x);
+            const Result r = receive(x, 16384);
+            printf("  mode %d%s, start %.1f s: lock %.3f s after it, %ld packets\n", mode, swapped ? ", I and Q swapped" : "", at, r.lock - at, r.good);
+            CHECK(r.lock > 0 && r.lock - at < ref + 0.1, "lock as fast at any start, I and Q swapped or not");
+            CHECK(r.good > 0 && r.bad == 0, "packets at any start, I and Q swapped or not");
+        }
+    }
     // reset() and configure() from the packet callback
     for (int how = 0; how < 2; how++) {
         const auto x = lead(0, sig, 20);
