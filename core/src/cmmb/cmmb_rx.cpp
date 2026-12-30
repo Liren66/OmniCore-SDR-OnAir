@@ -117,7 +117,6 @@ struct ReceiverState {
     // the front end output
     std::vector<cf32> symbols;
     std::vector<uint8_t> pilotBits;
-    size_t symPos = 0;
     // the samples waiting to be handed over to the front end
     std::vector<cf32> inBuf;
     size_t inHead = 0;
@@ -193,7 +192,6 @@ void CmmbReceiver::configure(double inputRateHz, double bwMhz) {
     s.activeNetMbps = -1.0;
     s.slots = 0;
     s.symbols.clear();
-    s.symPos = 0;
     s.inBuf.clear();
     s.inHead = 0;
     if (s.rateOk) {
@@ -246,7 +244,6 @@ void CmmbReceiver::reset() {
     s.activeNetMbps = -1.0;
     s.slots = 0;
     s.symbols.clear();
-    s.symPos = 0;
     s.inBuf.clear();
     s.inHead = 0;
 }
@@ -278,9 +275,6 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
         s.inBuf.insert(s.inBuf.end(), x, x + n);
         const size_t slotLen = (size_t)g.slotSamples;
         while (s.inBuf.size() - s.inHead >= slotLen) {
-            s.symbols.clear();
-            s.symPos = 0;
-            s.pilotBits.clear();
             s.front.process(s.inBuf.data() + s.inHead, slotLen, s.symbols, s.pilotBits);
             s.inHead += slotLen;
             if (s.inHead == s.inBuf.size()) {
@@ -290,8 +284,8 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                 s.inBuf.erase(s.inBuf.begin(), s.inBuf.begin() + (long)s.inHead);
                 s.inHead = 0;
             }
-            while (s.symbols.size() - s.symPos >= slotCarriers) {
-                const cf32* carriers = &s.symbols[s.symPos];
+            while (s.symbols.size() >= slotCarriers) {
+                const cf32* carriers = s.symbols.data();
                 // the telemetry of the slot: the indication information and the signal quality
                 TxInfo info;
                 const bool haveInfo = slotTxInfo(carriers, info);
@@ -313,11 +307,7 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
                 { DECT2_STAGE("cmmb.cells"); fillCells(carriers, s.cellScratch); }
                 s.slots++;
                 chain->pushSlot(carriers, slotCarriers);
-                s.symPos += slotCarriers;
-                if (s.symPos == s.symbols.size()) {
-                    s.symbols.clear();
-                    s.symPos = 0;
-                }
+                s.front.process(nullptr, 0, s.symbols, s.pilotBits);   // another whole slot may be waiting
                 const Chain::Stats st = chain->stats();
                 // the lock is the decoding, not the beacon: a slot of noise is not a signal
                 if (st.codewordsOk > 0 && !s.locked) {

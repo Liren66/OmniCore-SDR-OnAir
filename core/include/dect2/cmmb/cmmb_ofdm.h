@@ -48,6 +48,8 @@ public:
     // Feeds samples and writes the carriers of the slot: for every OFDM symbol the 3076 valid
     // carriers in the order of 5.5, descrambled, the pilots in place. `symbols` holds 53 * 3076
     // values, `pilotBits` the 16 bits of the transmission indication information of the slot.
+    // One call gives one slot at most, because the noise of its carriers goes to demodulate() with it. More than one can be waiting (a slot is
+    // fewer input samples below 10 Msps, or with a slow clock), so the caller goes on with a count of 0 until no carriers come out.
     void process(const cf32* samples, size_t count, std::vector<cf32>& symbols, std::vector<uint8_t>& pilotBits);
     // The carrier offset of the last slot in Hz, as it was taken out of the signal.
     double carrierOffset() const;

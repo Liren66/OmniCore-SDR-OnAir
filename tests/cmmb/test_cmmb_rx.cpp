@@ -146,6 +146,20 @@ int main(int argc, char** argv) {
         expectGood("QPSK 1/2, 30 dB, odd chunk sizes, 8 bit", r, 0.9, 0.8);
     }
 
+    // ---- the lowest input rate: a slot is 200000 samples of it, fewer than the receiver takes at a time. Every slot that went in has come out
+    // but for the last two (one is not whole, one is behind it), so what the receiver keeps does not grow.
+    CASE("QPSK 8 Msps") {
+        kit::Scenario o;
+        o.sc = kit::makeSignal(Modulation::Qpsk, LdpcRate::Half, RsCode::R224, 25);
+        o.sc.rate = 8e6;
+        o.threads = 0;
+        o.seconds = 3.0;
+        kit::Result r = kit::run(o);
+        expectGood("QPSK 1/2, 25 dB, 8 Msps", r, 0.95, 0.6);
+        const int slots = (int)((r.tel.blocksOk + r.tel.blocksBad) / 30), sent = (int)std::lround(o.seconds / 0.025);
+        CHECK(slots >= sent - 2, "8 Msps: %d slots went in, %d came out", sent, slots);
+    }
+
     // ---- no signal: nothing comes out and the receiver stays unlocked
     CASE("noise only") {
         kit::Scenario o;

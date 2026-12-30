@@ -551,11 +551,11 @@ void FrontEnd::process(const cf32* samples, size_t count, std::vector<cf32>& sym
     pilotBits.clear();
     if (!state_) return;
     FrontEndState& st = *state_;
-    if (!st.rsOk || !count || !samples) return;
-    { DECT2_STAGE("cmmb.fe.buffer"); st.rs.process(samples, count, st.buf); }
-
     const Geometry& g = geometry();
     const size_t slotLen = (size_t)g.slotSamples;
+    if (!st.rsOk) return;
+    if (count && samples) { DECT2_STAGE("cmmb.fe.buffer"); st.rs.process(samples, count, st.buf); }
+    else if (st.avail() < slotLen) return;
     if (!st.sync) st.sync = std::make_shared<SyncState>();
 
     const int V = g.validCarriers;
