@@ -7,9 +7,9 @@
 // Cost: the FFT is the one channelizer of all 500 channels; the test of the quiet channels and their floors is one vector loop over the channel powers, and only
 // a channel with a burst on it is looked at by itself (its spectrum moments, its frame powers).
 #include "dect2/dtr/dtr_rx.h"
-#include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/scalar_math.h"
 #include "dect2/dsp/simd.h"
+#include "dtr_fft.h"
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -44,11 +44,6 @@ DECT2_SIMD_BODY void windowBody(const float* __restrict w, const float* __restri
 }
 DECT2_AVX2_DISPATCH(void, window, (const float* __restrict w, const float* __restrict a, float* __restrict o, size_t n), (w, a, o, n))
 
-DECT2_SIMD_BODY void powerBody(const float* __restrict re, const float* __restrict im, float* __restrict o, size_t n) {
-    for (size_t i = 0; i < n; i++) o[i] = re[i] * re[i] + im[i] * im[i];
-}
-DECT2_AVX2_DISPATCH(void, power, (const float* __restrict re, const float* __restrict im, float* __restrict o, size_t n), (re, im, o, n))
-
 // One frame of the waiting channels: up[m] = a burst starts here; otherwise the floor follows. p[-1] and p[n] exist. Returns whether any starts.
 DECT2_SIMD_BODY int watchBody(const float* __restrict p, float* __restrict fl, const int* __restrict hold, int* __restrict up, int n) {
     int any = 0;
@@ -71,6 +66,8 @@ struct DtrReceiver::Impl {
     struct Chan {
         int lo = 0, hi = 0;            // its bins, in order of frequency
         int hang = 0;
+        int busy = 0;                  // frames with the level up, over the pauses a neighbour's spill makes
+        uint64_t cutAt = 0;            // the frame in which such a spill ended the last burst while the level stayed up (0: it went down)
         double t0 = 0;                 // start of the first frame's owned interval
         std::vector<float> pw;         // frame powers over the floor during the burst
         double sumP = 0, sumPf = 0, sumPf2 = 0;
@@ -78,14 +75,15 @@ struct DtrReceiver::Impl {
     };
     double fs = 0, dial = 915e6, offset = 0, hopSec = 0;
     size_t N = 0, H = 0;               // frame length, half of it (the step)
-    int log2n = 0;
+    dtr::PowerFft fft;
     bool isReady = false;
     std::vector<float> win;
     std::vector<float> hopRe[2], hopIm[2];   // the last half frame and the one being filled (cur)
     bool hopHole[2] = {};              // it has a stretch of zeros: a dropout, or before the first sample
     int cur = 0, hops = 0;             // hops: half frames since the start or the last retune, up to 2
     size_t fill = 0;
-    std::vector<float> fr, fi, pw;     // the frame's spectrum; its powers in order of frequency
+    std::vector<float> fr, fi, pw;     // the frame; its powers, bin b (in order of frequency) at pw[at[b]]
+    std::vector<int> at;
     uint64_t samples = 0, frames = 0;
     std::vector<float> binOff;         // bin (in order of frequency) -> frequency from its channel's nominal centre
     std::vector<Chan> ch;
@@ -114,13 +112,15 @@ struct DtrReceiver::Impl {
     void configure(double rate) {
         fs = rate; isReady = false;
         if (!(fs >= dtrTuning().minSampleRate - 1)) return;
-        N = 64; log2n = 6; while ((double)N < fs / 5000.0 && N < 8192) { N <<= 1; log2n++; }
+        N = 64; while ((double)N < fs / 5000.0 && N < 8192) N <<= 1;
+        fft.init((int)N);
         H = N / 2;
         hopSec = (double)(N / 2) / fs;
         win.resize(N);
         for (size_t i = 0; i < N; i++) win[i] = (float)std::sin(M_PI * ((double)i + 0.5) / (double)N);
         for (int i = 0; i < 2; i++) { hopRe[i].assign(H, 0.f); hopIm[i].assign(H, 0.f); }
-        fr.assign(N, 0.f); fi.assign(N, 0.f); pw.assign(N, 0.f);
+        fr.assign(N, 0.f); fi.assign(N, 0.f); pw.assign(N, 0.f); at.resize(N);
+        for (size_t b = 0; b < N; b++) at[b] = fft.at((int)((b + H) % N));
         isReady = true;
         rebuild();
         resetState();
@@ -208,12 +208,11 @@ struct DtrReceiver::Impl {
         if (hole && !nOn) return;                              // no burst to end, and the floors must not follow a dropout
         window(win.data(), hopRe[o].data(), fr.data(), H); window(win.data() + H, hopRe[w].data(), fr.data() + H, H);
         window(win.data(), hopIm[o].data(), fi.data(), H); window(win.data() + H, hopIm[w].data(), fi.data() + H, H);
-        fftSplit(fr.data(), fi.data(), log2n, false);
-        power(fr.data() + H, fi.data() + H, pw.data(), H); power(fr.data(), fi.data(), pw.data() + H, H);
+        fft.run(fr.data(), fi.data(), pw.data());
         for (int m = 0; m < kDtrChannels; m++) {
             const Chan& c = ch[m];
             if (c.hi == c.lo) continue;
-            float s = 0; for (int k = c.lo; k < c.hi; k++) s += pw[k];
+            float s = 0; for (int k = c.lo; k < c.hi; k++) s += pw[at[k]];
             chPw[m + 1] = s / (float)(c.hi - c.lo);
         }
         int any = 0;
@@ -233,6 +232,7 @@ struct DtrReceiver::Impl {
             else if (up[m]) {
                 Chan& c = ch[m];
                 hold[m] = kBurst; nOn++;
+                if (c.cutAt == 0 || (double)(frames - c.cutAt) * hopSec > 0.1) c.busy = 0;
                 c.hang = 0; c.t0 = owned0; c.lastOn = 0; c.sumP = c.sumPf = c.sumPf2 = 0;
                 c.pw.assign(1, chPw[m + 1] - floors[m]);
                 addMoments(c);
@@ -240,7 +240,7 @@ struct DtrReceiver::Impl {
         }
     }
     void addMoments(Chan& c) {
-        for (int k = c.lo; k < c.hi; k++) { const double p = pw[k], f = binOff[k]; c.sumP += p; c.sumPf += p * f; c.sumPf2 += p * f * f; }
+        for (int k = c.lo; k < c.hi; k++) { const double p = pw[at[k]], f = binOff[k]; c.sumP += p; c.sumPf += p * f; c.sumPf2 += p * f * f; }
     }
     void burstFrame(int m) {
         Chan& c = ch[m];
@@ -248,7 +248,7 @@ struct DtrReceiver::Impl {
         // spill from a much stronger neighbour channel (an off-grid transmitter leaks into the next 50 kHz) is not a burst of this channel
         const bool spill = chPw[m] > kSpill * P || chPw[m + 2] > kSpill * P;
         c.pw.push_back(std::max(P - f, 0.f));
-        if ((double)c.pw.size() * hopSec > kMaxBurstSec) {     // a steady carrier (or more gain), not a hop: from now on it is this channel's floor
+        if ((double)++c.busy * hopSec > kMaxBurstSec) {     // a steady carrier (or more gain), not a hop: from now on it is this channel's floor
             std::vector<float> last(c.pw.end() - std::min<ptrdiff_t>(64, (ptrdiff_t)c.pw.size()), c.pw.end());
             std::nth_element(last.begin(), last.begin() + (ptrdiff_t)(last.size() / 2), last.end());
             floors[m] = f + last[last.size() / 2];
@@ -257,7 +257,7 @@ struct DtrReceiver::Impl {
             return;
         }
         if (P >= kOff * f && !spill) { c.hang = 0; c.lastOn = (int)c.pw.size() - 1; addMoments(c); }
-        else if (++c.hang >= kHang) endBurst(m, f);
+        else if (++c.hang >= kHang) { c.cutAt = P >= kOff * f ? frames : 0; endBurst(m, f); }
     }
 
     void endBurst(int m, double floor) {
