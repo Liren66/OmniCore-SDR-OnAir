@@ -43,7 +43,7 @@ public:
     explicit LdpcDecoder(LdpcRate rate);
     // The soft bits of the codeword, in the transmitted order: 9216 of them, positive meaning a zero
     // bit (the usual log likelihood ratio convention). Writes the hard bits (1 = one) into `out`.
-    // Returns false when the decoder did not converge.
+    // Returns false when the decoder did not converge, and when fewer soft bits than infoBits() differ from 0: such a word is unknown.
     bool decode(const float* llr, uint8_t* out, int maxIterations = 30);
     // The decisions of the last decode(), one byte (0 or 1) for every bit of the codeword.
     const uint8_t* hardBits() const;

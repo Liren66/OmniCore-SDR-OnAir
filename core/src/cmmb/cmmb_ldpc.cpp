@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <limits>
 #include <memory>
 #include "dect2/dsp/simd.h"
 
@@ -429,8 +430,9 @@ constexpr int kZ = LdpcFast::kZ;
 
 // The soft bits to 8 bits: their mean goes to kMeanLevel, whatever scale they come in, and nothing beyond kMaxLevel is kept. The strong ones are
 // cut early on purpose: what decides is how finely the weak ones of a fading channel (or the second bits of 16QAM) are told apart.
+// Returns how many soft bits say anything (are not 0), and 0 when they have no finite mean; q is not written then.
 constexpr float kMeanLevel = 20.f, kMaxLevel = 31.f;
-DECT2_SIMD_BODY void quantBody(const float* llr, int8_t* q) {
+DECT2_SIMD_BODY int quantBody(const float* llr, int8_t* q) {
     Vec8f sum = {};
     for (int i = 0; i < kLdpcLength; i += 8) {
         Vec8f v; DECT2_VEC_LOAD(v, llr + i);
@@ -438,15 +440,23 @@ DECT2_SIMD_BODY void quantBody(const float* llr, int8_t* q) {
     }
     float s = 0;
     for (int k = 0; k < 8; k++) s += sum[k];
-    const float g = s > 0.f ? kMeanLevel * (float)kLdpcLength / s : 0.f;
+    if (!(s > 0.f && s <= std::numeric_limits<float>::max())) return 0;   // (false for a NaN too)
+    int known = 0;
+    for (int i = 0; i < kLdpcLength; i += 64) {   // (counted in bytes, 64 at a time, which takes a fraction of the time)
+        uint8_t some = 0;
+        for (int k = 0; k < 64; k++) some = (uint8_t)(some + (llr[i + k] != 0.f));
+        known += some;
+    }
+    const float g = kMeanLevel * (float)kLdpcLength / s;
     for (int i = 0; i < kLdpcLength; i++) {
         float v = llr[i] * g;
         v = v > kMaxLevel ? kMaxLevel : v;
         v = v < -kMaxLevel ? -kMaxLevel : v;
         q[i] = (int8_t)(v + (v < 0.f ? -0.5f : 0.5f));
     }
+    return known;
 }
-DECT2_AVX2_DISPATCH(void, quant, (const float* llr, int8_t* q), (llr, q))
+DECT2_AVX2_DISPATCH(int, quant, (const float* llr, int8_t* q), (llr, q))
 
 // Every parity check holds for the signs of the totals; stops at the first layer that does not
 DECT2_SIMD_BODY bool parityBody(const LdpcFast& f) {
@@ -516,12 +526,18 @@ bool LdpcDecoder::decode(const float* llr, uint8_t* out, int maxIterations) {
     if (!s.fast) s.fast = std::make_unique<LdpcFast>(rate_);
     LdpcFast& f = *s.fast;
     alignas(64) int8_t soft[kLdpcLength];
-    quant(llr, soft);
+    s.iterations = 0;
+    s.converged = false;
+    // Fewer known bits than information bits do not name a codeword, but the unknown ones count as zeros and the word of zeros passes every check.
+    // It is handed on as ones: the Reed-Solomon code would take the zeros for a good word as well.
+    if (quant(llr, soft) < s.info) {
+        std::fill(s.hard.begin(), s.hard.end(), (uint8_t)1);
+        if (out) std::memset(out, 0xFF, (size_t)(kLdpcLength / 8));
+        return false;
+    }
     for (int z = 0; z < kZ; z++)
         for (int b = 0; b < LdpcFast::kBase; b++) f.total[b][z] = f.total[b][z + kZ] = soft[z * LdpcFast::kBase + b];
     std::memset(f.msg, 0, sizeof f.msg);
-    s.iterations = 0;
-    s.converged = false;
     for (int iter = 1; iter <= maxIterations; iter++) {
         s.iterations = iter;
         if (parity(f)) { s.converged = true; break; }

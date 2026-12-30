@@ -186,6 +186,24 @@ int main() {
         }
         CHECK(badClean == 0, "%s: %d noise words were accepted", name, badClean);
 
+        // A word without information is a bad one: the zeros it would come out as pass every check. That is no soft bit at all, soft bits without a
+        // finite mean, and fewer of them than information bits; a codeword that only misses some bits is still brought back.
+        {
+            const auto word = [&](float level, int known) {
+                for (int i = 0; i < kLdpcLength; i++) llr[(size_t)i] = i < known ? level : 0.f;
+                return dec.decode(llr.data(), back.data(), 30) || dec.converged();
+            };
+            CHECK(!word(0.f, 0), "%s: a word of zeros was accepted", name);
+            CHECK(back[0] != 0 && dec.hardBits()[0] == 1, "%s: a word of zeros comes out as zeros", name);
+            CHECK(!word(std::nanf(""), 1), "%s: a word with a NaN was accepted", name);
+            CHECK(!word(INFINITY, 1), "%s: a word with an infinite soft bit was accepted", name);
+            CHECK(!word(1.f, K - 1), "%s: %d known bits were accepted", name, K - 1);
+            for (auto& x : info) x = (uint8_t)(rng() & 0xff);
+            code.encode(info.data(), cw.data());
+            for (int i = 0; i < kLdpcLength; i++) llr[(size_t)i] = i % 10 == 3 ? 0.f : bitAt(cw.data(), i) ? -6.f : 6.f;
+            CHECK(dec.decode(llr.data(), back.data(), 30) && back == cw, "%s: a codeword with a tenth of its bits missing is lost", name);
+        }
+
         // The decoder (layered, 8 bits) against the scalar flooding reference in floating point, at the noise where the code begins to work: over the
         // plain channel and one that fades from bit to bit it brings back at least as many codewords, never a wrong one, in fewer rounds.
         for (int fading = 0; fading < 2; fading++) {

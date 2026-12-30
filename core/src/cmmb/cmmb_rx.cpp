@@ -19,7 +19,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <mutex>
@@ -30,6 +32,22 @@
 namespace dect2::cmmb {
 
 namespace {
+
+// A sample that is not a finite number counts as zero: one alone would spoil every running sum of the front end behind it. By its bits, all ones in
+// the exponent, so no compiler option can take the test away. A block without one, which is nearly every one, is only read.
+void zeroNonFinite(cf32* x, size_t n) {
+    constexpr uint32_t kExponent = 0x7F800000u;
+    const auto exponent = [](float v) { return std::bit_cast<uint32_t>(v) & kExponent; };
+    for (size_t at = 0; at < n; at += 1024) {
+        const size_t count = std::min<size_t>(1024, n - at);
+        const float* f = reinterpret_cast<const float*>(x + at);
+        uint32_t most = 0;
+        for (size_t i = 0; i < 2 * count; i++) most = std::max(most, exponent(f[i]));
+        if (most != kExponent) continue;
+        for (size_t i = at; i < at + count; i++)
+            if (exponent(x[i].real()) == kExponent || exponent(x[i].imag()) == kExponent) x[i] = cf32(0, 0);
+    }
+}
 
 // Modulation error ratio / C/N of the equalised data carriers (decision error vs unit-power
 // constellation of 5.4). The front end already divides data by the channel; pilots are left
@@ -302,6 +320,7 @@ void CmmbReceiver::feed(const cf32* x, size_t n) {
             s.inHead = 0;
         }
         s.inBuf.insert(s.inBuf.end(), x, x + n);
+        zeroNonFinite(s.inBuf.data() + (s.inBuf.size() - n), n);
         const size_t slotLen = (size_t)g.slotSamples;
         while (s.inBuf.size() - s.inHead >= slotLen) {
             s.front.process(s.inBuf.data() + s.inHead, slotLen, s.symbols, s.pilotBits);

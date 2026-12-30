@@ -210,6 +210,33 @@ int main(int argc, char** argv) {
         }
     }
 
+    // ---- samples that are not finite numbers count as zero: a few of them do no harm, and a stretch of nothing else is no signal
+    CASE("not a number") {
+        const SignalConfig sc = kit::makeSignal(Modulation::Qpsk, LdpcRate::Half, RsCode::R224, 25);
+        Signal sig(sc, testPacketSource(1));
+        std::vector<cf32> x((size_t)(1.0 * sc.rate));
+        sig.generate(x.data(), x.size());
+        const float bad[3] = {std::nanf(""), INFINITY, -INFINITY};
+        for (size_t i = 60000, k = 0; i < x.size(); i += 70001, k++) x[i] = k & 1 ? cf32(bad[k % 3], 0.1f) : cf32(0.1f, bad[k % 3]);
+        CmmbReceiver rx;
+        rx.configure(sc.rate, 8);
+        rx.setConfig(sc.tx);
+        rx.setDecoderThreads(0);
+        rx.setLossless(true);
+        Telemetry t;
+        rx.feed(x.data(), x.size());
+        rx.flush();
+        rx.telemetry(t, 0);
+        printf("  %d samples that are no numbers: %llu codewords good, %llu bad\n", (int)(x.size() / 70001), (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+        CHECK(t.blocksBad == 0 && t.blocksOk >= 38 * 30, "%llu codewords good, %llu bad", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+        rx.reset();
+        std::fill(x.begin(), x.end(), cf32(bad[0], bad[0]));
+        rx.feed(x.data(), x.size());
+        rx.flush();
+        rx.telemetry(t, 0);
+        CHECK(!t.locked && t.blocksOk == 0, "nothing but NaN: locked %d, %llu codewords good", t.locked, (unsigned long long)t.blocksOk);
+    }
+
     // ---- no signal: nothing comes out and the receiver stays unlocked
     CASE("noise only") {
         kit::Scenario o;
