@@ -33,6 +33,7 @@ public:
 
     // ---- controls (any thread)
     void setSymbolRate(double hz);                       // 0 = find it from the spectrum
+    double symbolRateSetting() const;                    // what setSymbolRate() was given
     void setStandardHint(int standard);                  // 0 automatic, 1 DVB-S only, 2 DVB-S2 only (S2X signalling is reported either way)
     void setRollOff(double rollOff);                     // 0 = automatic: the spectrum, then the stream's own signalling
     void setCidSearch(bool on);                          // look for the DVB-CID signal under the carrier (costs processing; off by default)

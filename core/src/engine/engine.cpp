@@ -118,7 +118,7 @@ void Engine::ingest(cf32* x, size_t n) {
     if (sigid_.armed()) sigid_.push(x, n);
     if (autodet_.armed()) autodet_.push(x, n);
     feedSpectrum(x, n);
-    if (drmSearch_.load(std::memory_order_relaxed)) drmSearchFile(x, n);
+    if (drmSearch_.load(std::memory_order_relaxed) && !onlyOn_.load(std::memory_order_relaxed)) drmSearchFile(x, n);
     if (const int s = secAct_.load(); s >= 0 && s != activeStd_.load()) pushSecondary(x, n);   // the second mode: a copy, before the first receiver
     if (monitor_.enabled()) {   // "Monitor audio": the tuned channel, a copy
         double dial;
@@ -133,7 +133,7 @@ void Engine::ingest(cf32* x, size_t n) {
     // a recording with the tune box off its centre: a receiver that watches the whole span (one decoder per carrier, several TV channels, the
     // spectrum analysers) keeps the capture as it is; the tune box is then only a marker for it
     const int act = activeStd_.load();
-    const bool wholeSpan = fileCentreHz_.load() > 0 && ((mtvActive_.load(std::memory_order_relaxed) && mtvMatches(act)) || (wideOn_.load(std::memory_order_relaxed) && WideModes::supports(act)) || act == 42 || act == 43);
+    const bool wholeSpan = fileCentreHz_.load() > 0 && ((mtvActive_.load(std::memory_order_relaxed) && mtvMatches(act)) || (wideOn_.load(std::memory_order_relaxed) && !onlyOn_.load(std::memory_order_relaxed) && WideModes::supports(act)) || act == 42 || act == 43);
     if (spurNotch_.load(std::memory_order_relaxed) && !wholeSpan) {   // "Clean the input": the radio's own spurs, never the wanted channel
         const double r = rate_.load();
         if (r != spurRate_) { spurRate_ = r; spurn_.configure(r); }
@@ -150,7 +150,7 @@ void Engine::ingest(cf32* x, size_t n) {
     {
         cpu::Scope cs(cpuDec_.load(std::memory_order_relaxed));   // the receiver's CPU (and its pool jobs) to the decoder account
         // a whole-span bank (one decoder per carrier) covers the capture: a click shift must not slide it under the row frequencies (#757)
-        if (!wholeSpan && !(wideOn_.load(std::memory_order_relaxed) && WideModes::supports(act))) decodeMix_.mix(x, n);
+        if (!wholeSpan && !(wideOn_.load(std::memory_order_relaxed) && !onlyOn_.load(std::memory_order_relaxed) && WideModes::supports(act))) decodeMix_.mix(x, n);
         if (rxPipe_) {   // 4.0: the receiver on its own thread gets this block, in order (rxPipeRun)
             RxBlock b;
             { std::lock_guard<std::mutex> lk(rxFreeMu_); if (!rxFree_.empty()) { b.x = std::move(rxFree_.back()); rxFree_.pop_back(); } }
@@ -158,7 +158,7 @@ void Engine::ingest(cf32* x, size_t n) {
             b.mode = activeStd_.load();
             b.raw = pendingRaw_; pendingRaw_ = 0;
             rxPipe_->push(std::move(b));
-        } else feedRx(x, n);
+        } else feedRx(activeStd_.load(), x, n);
     }
     tRx_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - a0).count();
     tRxCpu_ += (double)(cpu::threadNs() - c0) * 1e-9;
@@ -651,7 +651,44 @@ void Engine::onTsPackets(const uint8_t* pk, size_t n, double secs) {
 
 // Auto mode alternates between the two receivers until one locks, then stays with it. Only the active receiver sees samples,
 // so idle searching costs one receiver, not two.
-void Engine::feedRx(const cf32* x, size_t n) { feedReceiver(activeStd_.load(), x, n); }
+void Engine::feedRx(int a, const cf32* x, size_t n) {
+    if (!onlyOn_.load(std::memory_order_relaxed) || only_.passesAll()) { feedReceiver(a, x, n); return; }
+    onlyBuf_.clear();
+    only_.process(x, n, onlyBuf_);
+    if (!onlyBuf_.empty()) feedReceiver(a, onlyBuf_.data(), onlyBuf_.size());
+}
+
+// "Only the tuned channel": the switch, and the channel after a change of mode, rate, width or dial. On the analysis thread, the receiver idle.
+bool Engine::syncOnlyTuned() {
+    const int m = stdMode_.load();
+    const bool on = onlyReq_.load() && onlyTunedSupported(m), was = onlyOn_.load();
+    if (!on && !was) return false;
+    TunedWidth w;
+    double dial = 0;
+    if (on) {
+        TuneSettings t;
+        bool atDial;
+        { std::lock_guard<std::mutex> lk(tuneMu_); t = lastTune_; atDial = lastDev_.kind == DeviceInfo::File; }
+        TunedWidthInput in;
+        in.dialHz = t.centerHz; in.channelMhz = bwMhz_; in.isdbtMhz = t.isdbtBwMhz; in.captureMhz = t.bandwidthMhz; in.symbolRate = rxDvbs_.symbolRateSetting();
+        tunedWidth(m, in, w);
+        const ModeTuning* mt = modeTuning(m);   // the dial in the receiver's samples, as placeNarrowReceivers() has it (the decode shift is mixed out already)
+        const double o = mt && !atDial && !noTuneOffset_.load() ? -tuneOffsetAt(*mt, t.sampleRate) : 0.0;
+        only_.configure(rate_.load(), o + w.loHz, o + w.hiHz, w.transHz);
+        dial = t.centerHz;
+    }
+    if (on == was && m == onlyMode_ && dial == onlyDialHz_) return false;
+    only_.reset();   // nothing of the old channel in the new one
+    onlyMode_ = m; onlyDialHz_ = dial;
+    if (on == was) return false;   // a retune or another mode: the receiver has its own reset
+    onlyOn_ = on;
+    syncMultiTv(); syncWideAll(); syncSmartCube();   // the whole-span decoders stop before the next block, or start again
+    if (stdMode_.load() == 0) { resetReceiver(0); resetReceiver(1); }
+    else resetReceiver(activeStd_.load());
+    if (on) log("only the tuned channel: " + std::to_string((w.hiHz - w.loHz) / 1e3) + " kHz");
+    else log("only the tuned channel: off");
+    return true;
+}
 
 void Engine::setPluginSink(PluginIqSink f) {
     std::atomic_store(&pluginSink_, f ? std::make_shared<const PluginIqSink>(std::move(f)) : std::shared_ptr<const PluginIqSink>());
@@ -691,22 +728,23 @@ void Engine::feedReceiverImpl(int a, const cf32* x, size_t n) {
         if (auto sink = std::atomic_load(&pluginSink_)) (*sink)(reinterpret_cast<const float*>(x), n, rate_.load());
         return;
     }
-    if (fmCensusOn_.load(std::memory_order_relaxed) && a == 6) {   // the FM census: every station in the capture, beside the listened one
+    const bool all = !onlyOn_.load(std::memory_order_relaxed);   // "Only the tuned channel": the searches and the whole-span decoders rest
+    if (all && fmCensusOn_.load(std::memory_order_relaxed) && a == 6) {   // the FM census: every station in the capture, beside the listened one
         const double c = captureCentreHz(), r = rate_.load();
         if (!fmCensusReady_ || c != fmCensusC_ || r != fmCensusR_) { fmCensusC_ = c; fmCensusR_ = r; fmCensusReady_ = fmCensus_.configure(r, c); }
         if (fmCensusReady_) fmCensus_.feed(x, n);
     }
-    if (dabCensusOn_.load(std::memory_order_relaxed) && a == 3) {  // the DAB census: every ensemble in the capture, beside the listened one
+    if (all && dabCensusOn_.load(std::memory_order_relaxed) && a == 3) {  // the DAB census: every ensemble in the capture, beside the listened one
         const double c = captureCentreHz(), r = rate_.load();
         if (!dabCensusReady_ || c != dabCensusC_ || r != dabCensusR_) { dabCensusC_ = c; dabCensusR_ = r; dabCensusReady_ = dabCensus_.configure(r, c); }
         if (dabCensusReady_) dabCensus_.feed(x, n);
     }
-    if (amCensusOn_.load(std::memory_order_relaxed)) {             // the AM census: every carrier of the capture, analysis only
+    if (all && amCensusOn_.load(std::memory_order_relaxed)) {             // the AM census: every carrier of the capture, analysis only
         const double c = captureCentreHz(), r = rate_.load();
         if (!amCensusReady_ || c != amCensusC_ || r != amCensusR_) { amCensusC_ = c; amCensusR_ = r; amCensusReady_ = amCensus_.configure(r, c); }
         if (amCensusReady_) amCensus_.feed(x, n);
     }
-    if (amFindOn_.load(std::memory_order_relaxed)) {               // the AM signal finder: every AM carrier of the capture, analysis only
+    if (all && amFindOn_.load(std::memory_order_relaxed)) {               // the AM signal finder: every AM carrier of the capture, analysis only
         const double c = captureCentreHz(), r = rate_.load();
         if (!amFindReady_ || c != amFindC_ || r != amFindR_) {
             amFindC_ = c; amFindR_ = r; amFindCfgRaster_ = amFindRaster_; amFindSamples_ = 0;
@@ -715,16 +753,16 @@ void Engine::feedReceiverImpl(int a, const cf32* x, size_t n) {
         }
         if (amFindReady_) { amFind_.feed(x, n); amFindSamples_ += (double)n; amFindClock_ = amFindSamples_ / amFindR_; }
     }
-    if (pagerFindOn_.load(std::memory_order_relaxed) && a == 24) {   // the pager scan: every pager carrier of the capture, beside the mode's own receiver
+    if (all && pagerFindOn_.load(std::memory_order_relaxed) && a == 24) {   // the pager scan: every pager carrier of the capture, beside the mode's own receiver
         const double c = captureCentreHz(), r = rate_.load();
         if (!pagerFindReady_ || c != pagerFindC_ || r != pagerFindR_) { pagerFindC_ = c; pagerFindR_ = r; pagerFindReady_ = pagerFind_.configure(r, c); }
         if (pagerFindReady_) pagerFind_.feed(x, n);
     }
-    if (smartCubeOn_.load(std::memory_order_relaxed) && a == 62) { smartCube_.feed(x, n); return; }   // Smart CubeSat takes the capture
-    if (wideAllOn_.load(std::memory_order_relaxed)) { wideAll_.feed(x, n); return; }   // decode everything in view: the session takes the capture
-    if (vfoN_.load(std::memory_order_relaxed)) vfoFeed(x, n);   // multi-VFO: the extra channels on the same capture (the mode's own receiver still gets the samples below)
+    if (all && smartCubeOn_.load(std::memory_order_relaxed) && a == 62) { smartCube_.feed(x, n); return; }   // Smart CubeSat takes the capture
+    if (all && wideAllOn_.load(std::memory_order_relaxed)) { wideAll_.feed(x, n); return; }   // decode everything in view: the session takes the capture
+    if (all && vfoN_.load(std::memory_order_relaxed)) vfoFeed(x, n);   // multi-VFO: the extra channels on the same capture (the mode's own receiver still gets the samples below)
     if (mtvActive_.load(std::memory_order_relaxed) && mtvMatches(a)) { if (auto m = mtvGet()) { m->feed(x, n); return; } }   // multi-channel TV: one receiver per channel of the span
-    if (wideOn_.load(std::memory_order_relaxed) && WideModes::supports(a)) {
+    if (all && wideOn_.load(std::memory_order_relaxed) && WideModes::supports(a)) {
         if (a == 24) wide_.setPagerOptions(rxPager_.protocols(), rxPager_.pocsagBauds(), rxPager_.selcall());   // the screens' POCSAG / FLEX / baud choice reaches every carrier
         if (a == 24 || a == 25) wide_.setNarrowChannels(rxPager_.narrowChannel(), rxPacket_.narrowChannel());   // the 12.5 / 25 kHz choice too
         if (a == 25) wide_.setPacketOptions(rxPacket_.fixBits(), rxPacket_.emphasis());                         // and fix bits / emphasis
