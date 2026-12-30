@@ -443,7 +443,7 @@ public:
     void clearSecondary() { setSecondary(0, 0); }
     int secondaryStandard() const { return secStd_.load(); }   // the engine standard code asked for, 0 = none
     bool secondaryRunning() const { return secAct_.load() >= 0; }
-    static double secondaryOffsetHz(const DeviceInfo& dev, int stdMode);   // how far above its frequency the second mode expects the radio centre
+    static double secondaryOffsetHz(const DeviceInfo& dev, int stdMode, double rateHz = 0);   // how far above its frequency the second mode expects the radio centre
     std::string secondaryNote() const { std::lock_guard<std::mutex> lk(secNoteMu_); return secNote_; }
     uint64_t secondaryDropped() const { return secDropped_.load(); }   // samples the second receiver lost (a live radio only)
     double secondaryRate() const { return secRate_.load(); }   // the rate it decodes at: its mode's own, the capture resampled down to it

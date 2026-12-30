@@ -43,5 +43,18 @@ int main() {
     CHECK(p.pilotPct > 3.5f && p.pilotPct < 6.5f, "pilot %.2f %%", p.pilotPct);
     CHECK(e.droppedSamples() == 0, "dropped %llu", (unsigned long long)e.droppedSamples());
     e.stop();
+    // slow radio rates: the station stays inside the capture (#681: at 500 kS/s it sat on the edge, at 250 kS/s outside)
+    for (double r : {500e3, 250e3}) {
+        t.sampleRate = r;
+        CHECK(e.start(dev, t, fo), "start at %.0f", r);
+        bool stereo = false;
+        enginetest::SignalClock slow(e, 14.0);
+        while (!stereo && slow.on(seq)) {
+            if (e.latestRx(rx, seq)) { seq = rx.seq; stereo = rx.standard == 108 && rx.cquam.state == 2 && rx.cquam.stereo; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK(stereo, "no station at %.0f S/s: %s", r, cquamSummary(rx.cquam).c_str());
+        e.stop();
+    }
     return testSummary("cquam engine");
 }

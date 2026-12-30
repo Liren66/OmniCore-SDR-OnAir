@@ -77,9 +77,9 @@ struct CaptureShifter {
 }   // namespace
 
 // As engine_start.cpp for the first mode: none for a recording or a source that tunes at the dial
-double Engine::secondaryOffsetHz(const DeviceInfo& dev, int sm) {
+double Engine::secondaryOffsetHz(const DeviceInfo& dev, int sm, double rateHz) {
     const ModeTuning* mt = modeTuning(sm);
-    return !mt || dev.kind == DeviceInfo::File || dev.tunesAtDial() ? 0.0 : mt->tuneOffsetHz;
+    return !mt || dev.kind == DeviceInfo::File || dev.tunesAtDial() ? 0.0 : tuneOffsetAt(*mt, rateHz);
 }
 
 // Shifts the second mode's frequency to where its receiver expects the channel: the centre of a radio tuned for that mode alone (its
@@ -93,7 +93,7 @@ bool Engine::placeSecondary(std::string& why) {
     DeviceInfo dev;
     { std::lock_guard<std::mutex> lk(tuneMu_); dev = lastDev_; }
     const bool file = dev.kind == DeviceInfo::File;
-    const double toff = secondaryOffsetHz(dev, sm);
+    const double toff = secondaryOffsetHz(dev, sm, secRate_.load());
     const double vc = hz + toff;
     secShift_ = vc - centre;
     placeReceiver(activeStdFor(sm), -toff, file ? 0.0 : vc, file ? 0.0 : hz, hz);
@@ -144,16 +144,17 @@ bool Engine::startSecondaryLocked(bool keep) {
     bool ok;
     {
         std::lock_guard<std::mutex> fl(secFeedMu_);
+        // as a radio tuned for this mode alone: its own sample rate (or the capture's when that is lower), fresh tables
+        const ModeTuning* mt = modeTuning(sm);
+        double want = mt && mt->sampleRate > 0 ? mt->sampleRate : rate_.load();
+        if (secWantRate_.load() > 0) {   // a whole division of the capture's rate that is not below what the mode wants
+            want = secWantRate_.load();
+            const double k = std::floor(rate_.load() / want + 1e-9);
+            if (k >= 2) want = rate_.load() / k;
+        }
+        secRate_ = rate_.load() > want * 1.001 ? want : rate_.load();
         ok = placeSecondary(why);
-        if (ok) {   // as a radio tuned for this mode alone: its own sample rate (or the capture's when that is lower), fresh tables
-            const ModeTuning* mt = modeTuning(sm);
-            double want = mt && mt->sampleRate > 0 ? mt->sampleRate : rate_.load();
-            if (secWantRate_.load() > 0) {   // a whole division of the capture's rate that is not below what the mode wants
-                want = secWantRate_.load();
-                const double k = std::floor(rate_.load() / want + 1e-9);
-                if (k >= 2) want = rate_.load() / k;
-            }
-            secRate_ = rate_.load() > want * 1.001 ? want : rate_.load();
+        if (ok) {
             ensureReceiver(a, false);   // its callbacks and clocks: start() set up the first mode only
             ranAt_[a] = resets_.load();
             configureReceiver(a, secRate_.load());
