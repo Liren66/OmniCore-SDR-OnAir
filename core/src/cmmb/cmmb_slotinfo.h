@@ -61,6 +61,16 @@ inline const DataCarriers& dataCarriers() {
     return d;
 }
 
+// The scattered pilots (5.5.2) of an even and an odd symbol
+struct ScatteredPilots {
+    std::vector<uint16_t> pos[2];
+    ScatteredPilots() { for (int par = 0; par < 2; par++) for (int i = 0; i < geometry().validCarriers; i++) if (isScatteredPilot(par, i)) pos[par].push_back((uint16_t)i); }
+};
+inline const ScatteredPilots& scatteredPilots() {
+    static const ScatteredPilots p;
+    return p;
+}
+
 // The transmission indication information (5.5.1, Table 6): the sixteen pilots of every bit, the
 // value of the bit read from the BPSK constellation. The scattered pilots carry 1+0j, so they are
 // the channel: a pilot is derotated with the gain of its nearest scattered pilot before its sign is
@@ -102,11 +112,7 @@ inline cf32 slotGain(const cf32* carriers) {
     int n = 0;
     for (int s = 0; s < g.symbols; s++) {
         const cf32* c = carriers + (size_t)s * (size_t)g.validCarriers;
-        for (int i = 0; i < g.validCarriers; i++) {
-            if (!isScatteredPilot(s, i)) continue;
-            acc += c[i];
-            n++;
-        }
+        for (int i : scatteredPilots().pos[s & 1]) { acc += c[i]; n++; }
     }
     if (!n) return cf32(1.0f, 0.0f);
     return acc / (float)n;

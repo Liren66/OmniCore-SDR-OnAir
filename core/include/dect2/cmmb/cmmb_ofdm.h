@@ -13,9 +13,6 @@ class Fft {
 public:
     void forward(const cf32* in, cf32* out);   // in: 4096 values, out: 4096 values
     void inverse(const cf32* in, cf32* out);   // scaled by 1/4096
-private:
-    // The twiddle tables; shared between the copies of the object, built once.
-    std::shared_ptr<const struct FftData> data_;
 };
 
 // The beacon of 4.3.2: the transmitter identification signal and the two sync signals.
