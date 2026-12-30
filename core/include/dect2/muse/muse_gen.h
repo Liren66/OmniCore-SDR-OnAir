@@ -19,8 +19,8 @@ constexpr int kMuseToneAmplitude = 8000;
 void museTestColour(double x, double y, float rgb[3]);
 
 // One transmitted frame without sound (pre-emphasised levels). The luminance sampling phase is frameNo & 1 for field 0
-// and its opposite for field 1.
-std::vector<float> museTestFrame(int frameNo);
+// and its opposite for field 1. `colour` gives the picture.
+std::vector<float> museTestFrame(int frameNo, void (*colour)(double, double, float*) = museTestColour);
 
 // FM modulates a loop of line-rate levels to complex samples at amplitude 1. wobble adds a time-base error of 100 ns at
 // about 100 Hz and 20 ns at about 15.7 kHz.

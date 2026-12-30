@@ -42,7 +42,7 @@ public:
     void setAptNoiseFilter(bool on);                  // APT: the noise-adaptive line filter (on by default; a clean line passes unchanged)
     void setAptFmFeedback(bool on);                   // 4.1 APT: FM feedback demodulator (threshold extension); off by default (docs/SENSITIVITY-4.1.md)
     void setBlocking(bool blocking);                  // file sources: before the first feed; wait for the decoder instead of losing frames
-    void flush();                                     // tests and recordings: everything fed so far is decoded and reported
+    void flush();                                     // the end of a recording: everything fed so far is decoded and reported; reset() before feeding more
 
 private:
     struct Impl;
