@@ -257,6 +257,27 @@ jobs:
             echo "--- the thread that crashed"; gdb -batch -ex "bt 40" "$exe" "$c" 2>/dev/null | grep -E '^(#|Program terminated)'
             echo "--- every thread"; gdb -batch -ex "thread apply all bt 8" "$exe" "$c" 2>/dev/null | grep -E '^(#[0-9] .* in [a-z_]*[A-Z:]|Thread)' | head -n 200
           done
+      - name: Stacks of the crashes (macOS crash reports)
+        if: failure() && runner.os == 'macOS' && inputs.tests != ''
+        run: |
+          sleep 20   # the system writes the report a little after the crash
+          python3 - <<'PY'
+          import glob, json, os
+          files = sorted(glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/*.ips')) + glob.glob('/Library/Logs/DiagnosticReports/*.ips'), key=os.path.getmtime)[-6:]
+          if not files: print('no crash reports')
+          for f in files:
+              try:
+                  d = json.loads(open(f, errors='replace').read().split('\n', 1)[1])
+                  im = d.get('usedImages', [])
+                  print('=====', os.path.basename(f), d.get('exception', {}), d.get('vmregioninfo', '')[:300])
+                  for i, t in enumerate(d.get('threads', [])):
+                      hit = t.get('triggered', False)
+                      print('--- thread', i, t.get('name', ''), 'CRASHED' if hit else '')
+                      for k in t.get('frames', [])[:40 if hit else 6]:
+                          b = im[k['imageIndex']] if k.get('imageIndex', -1) < len(im) else {}
+                          print('  ', b.get('name', '?'), k.get('symbol', hex(k.get('imageOffset', 0))), '+', k.get('symbolLocation', 0), k.get('sourceFile', ''), k.get('sourceLine', ''))
+              except Exception as e: print(f, e)
+          PY
       - name: Upload SNR threshold CSV
         if: always() && inputs.os != 'windows'
         uses: actions/upload-artifact@v7

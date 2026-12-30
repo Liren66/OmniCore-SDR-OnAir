@@ -415,6 +415,7 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
     }
     if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }
     if (dpdNoticeNeeded(s)) { s.dpd.askNotice = true; return false; }   // what the observation receiver can take, once per receiver   // the radio notice is for a radio, not for a file
+    if (s.modeId == "paint") paintUseSaved(s);
     std::string err;
     TxRequest req = makeReq(s, *mode, carrier);
     if (const std::string no = txFileFor(mode->id, s.file, s.paintFile, paintWriteFailed(s.paintFile)).refuse; !no.empty() && !carrier) { s.error = tr(no.c_str()); return false; }
