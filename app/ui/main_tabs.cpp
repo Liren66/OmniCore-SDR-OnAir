@@ -141,7 +141,9 @@ static void mainTabsInner(App& a) {
     modeActionBar(a);   // the Undo of "Reset this mode" and the first start's note, while there is one
     gTightTabs = ImGui::GetContentRegionAvail().x < 760 * gUi;
     if (gTightTabs) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * gUi, ImGui::GetStyle().FramePadding.y));
+    ImGui::PushID(a.rxId);   // each receiver has a tab bar of its own: with one for all, picking a tab picked it in every receiver (#1084)
     const bool bar = kit::beginTabs("tabs");
+    ImGui::PopID();
     if (gTightTabs) ImGui::PopStyleVar();
     if (bar) {
         gMainTabBar = ImGui::GetCurrentTabBar();
