@@ -127,6 +127,10 @@ public:
     static constexpr double kGatePeak = 7.0;
     static constexpr double kSameLineRest = 2.0;   // seconds a line that is not ours is left alone, unless it grows
     static constexpr double kWatchEvery = 0.25;    // awake without frames (watch): seconds between two looks
+    // everyLink (S-band CCSDS, set before configure): links that decode far below where the fourth power shows a line. See signalLine().
+    static constexpr double kGateLine = 8.0, kGateClock = 6.0, kGatePair = 5.0;   // about one wake an hour on noise, each
+    static constexpr double kLookSec = 0.11, kRound = 3, kRoundSec = 0.2;   // a slow link gets shorter transforms; the time from look to look, in looks and at most
+    bool everyLink = false;
     bool canRest = false, resting = false, watch = false;
     int gone = 0;                       // looks in a row that found no line while watching
     double linePeak = 0;                // the line of the last look that found one
@@ -152,8 +156,11 @@ public:
         // loop bandwidths per symbol
         loopGains(m == Pm ? 0.004 * (spsNom_ / 4.0) : m == Bpsk ? 0.008 : 0.005, 0.707, cA_, cB_);
         tBl_ = m == Fsk ? 0.02 : 0.006;
-        lookLen_ = (size_t)kLookBlocks * kAcq * (size_t)ratio_;
+        lookLog_ = kAcqLog;
+        if (everyLink) while (lookLog_ > 12 && (double)kLookBlocks * (1 << lookLog_) / decRate > kLookSec) lookLog_--;
+        lookLen_ = ((size_t)kLookBlocks << lookLog_) * (size_t)ratio_;
         roundLen_ = std::max(lookLen_, (size_t)(kLookEvery * inRate));
+        if (everyLink && ratio > 1) roundLen_ = std::max(roundLen_, (size_t)std::min(kRound * (double)lookLen_, kRoundSec * inRate));
         resetAll();
     }
     void setOffset(double hz) { if (hz != offsetHz) failLeft_ = 0; offsetHz = hz; updateStep(); }   // the line left alone was at the old offset
@@ -179,7 +186,7 @@ public:
             if (keep_.size() < need_) return;
             double off = 0;
             const double peak = look(keep_.data() + (keep_.size() - lookLen_), lookLen_, off);
-            if (peak >= kGatePeak && !ignored(off, peak)) wake(off, peak, sink);
+            if (peak >= gate() && !ignored(off, peak)) wake(off, peak, sink);
             else {   // the end stays: a signal may have begun in it, too short to show
                 keep_.erase(keep_.begin(), keep_.end() - (std::ptrdiff_t)lookLen_);
                 need_ = lookLen_ + roundLen_;
@@ -196,9 +203,9 @@ public:
             double off = 0;
             const double peak = look(keep_.data(), lookLen_, off);
             keep_.clear(); toWatch_ = (int64_t)(kWatchEvery * inRate);
-            if (!(peak >= kGatePeak)) { gone++; continue; }
+            if (!(peak >= gate())) { gone++; continue; }
             gone = 0; linePeak = peak; lineOff_ = off;
-            if (std::fabs(off - currentCfo()) > 0.005 * sym) { cfoCoarse = off; startLoops(); }   // the loops ran away from the line
+            if (carrierSeen_ && std::fabs(off - currentCfo()) > 0.005 * sym) { cfoCoarse = off; startLoops(); }   // the loops ran away from the line
         }
     }
 
@@ -210,10 +217,11 @@ public:
         double off = 0;
         const double peak = look(keep_.data() + (keep_.size() - n), n, off);
         if (n < lookLen_ && whole) wake(off, peak, sink);
-        else if (peak >= (n < lookLen_ ? kGateShort : kGatePeak) && !ignored(off, peak)) wake(off, peak, sink);
+        else if (peak >= (n < lookLen_ ? gate() * kGateShort / kGatePeak : gate()) && !ignored(off, peak)) wake(off, peak, sink);
     }
 
 private:
+    double gate() const { return everyLink ? 1.0 : kGatePeak; }   // signalLine() gives its lines in units of their gates
     static constexpr double kSamePlace = 2000;   // Hz
     static constexpr double kGateShort = 20;     // fewer transforms to average: the peaks of noise are higher
     bool ignored(double off, double peak) const { return failLeft_ > 0 && std::fabs(off - failOff_) < kSamePlace && peak < 1.5 * failPeak_; }
@@ -253,7 +261,9 @@ private:
         }
     }
 
-    static constexpr int kAcq = 1 << 15, kLookBlocks = 4;
+    static constexpr int kAcqLog = 15, kAcq = 1 << kAcqLog, kLookBlocks = 4;
+    int lookLog_ = kAcqLog;             // of the transforms of a look
+    bool carrierSeen_ = true;           // the last look gives the carrier too, not only that there is a signal
     std::vector<cf32> keep_;            // the raw samples since the last look, and that look's
     size_t lookLen_ = 0, roundLen_ = 0, need_ = 0;
     int64_t failLeft_ = 0, toWatch_ = 0;
@@ -292,7 +302,17 @@ private:
     // The line of the signal in these raw samples, against the spectrum next to it (under kGatePeak: none). off: its carrier against offsetHz.
     double look(const cf32* x, size_t n, double& off) {
         std::vector<cfp> y;
-        y.reserve((size_t)kLookBlocks * kAcq);
+        narrowed(x, n, y);
+        if (everyLink) return signalLine(y, off);
+        if (powerLine(y, off) < kGatePeak) return 0;
+        // a steady carrier has a line in every power: without the carriers the line of a signal is still there
+        dropCarriers(y);
+        return powerLine(y, off);
+    }
+
+    // mixed to offsetHz, filtered and decimated as for the loops
+    void narrowed(const cf32* x, size_t n, std::vector<cfp>& y) {
+        y.reserve(n / (size_t)ratio_ + 1);
         const double w = -2 * kPi * offsetHz / inRate;
         const cfp st((float)std::cos(w), (float)std::sin(w));
         cfp rot(1, 0);
@@ -303,32 +323,38 @@ private:
             if ((i & 1023) == 1023) rot /= std::abs(rot);
             if (ratio_ == 1 || lookFir_.push(v, v)) y.push_back(v);
         }
-        if (powerLine(y, off) < kGatePeak) return 0;
-        // a steady carrier has a line in every power: without the carriers the line of a signal is still there
-        dropCarriers(y);
-        return powerLine(y, off);
     }
 
     // Where in keep_ the signal just found begins: the loops wander on the noise before it and then take longer. The line is followed back in
     // short pieces (1: noise); the start is where the sum of what they have above a quarter of the line is largest. Not clear: everything.
-    size_t signalStart() const {
+    size_t signalStart() {
         constexpr size_t kPiece = 4096;
-        if (ratio_ > 1) return 0;   // the line is buried in the noise of the whole band there
-        const int mult = mod == Bpsk ? 2 : 4;
-        const double w = -2 * kPi * std::remainder(mult * (offsetHz + cfoCoarse) / inRate, 1.0);
+        if (ratio_ > 1 && !everyLink) return 0;   // the line is buried in the noise of the whole band there
+        if (!carrierSeen_) return 0;
+        if (ratio_ > 1) {
+            std::vector<cfp> y;
+            narrowed(keep_.data(), keep_.size(), y);
+            return lineStart(y, cfoCoarse / decRate, (size_t)1 << (lookLog_ - 4)) * (size_t)ratio_;
+        }
+        return lineStart(keep_, (offsetHz + cfoCoarse) / inRate, kPiece);
+    }
+    // in x; carrier: in cycles a sample
+    template<class V> size_t lineStart(const V& x, double carrier, size_t kPiece) const {
+        const int mult = mod == Pm ? 1 : mod == Bpsk ? 2 : 4;   // a residual carrier is a line itself
+        const double w = -2 * kPi * std::remainder(mult * carrier, 1.0);
         const cfp st((float)std::cos(w), (float)std::sin(w));
-        const size_t pieces = keep_.size() / kPiece;
+        const size_t pieces = x.size() / kPiece;
         std::vector<double> m(pieces);
         for (size_t p = 0; p < pieces; p++) {
             cfp rot(1, 0), sum(0, 0);
             for (size_t i = p * kPiece; i < (p + 1) * kPiece; i++) {
-                cfp v = keep_[i] / std::sqrt(std::norm(keep_[i]) + 1e-20f);
+                cfp v = x[i] / std::sqrt(std::norm(x[i]) + 1e-20f);
                 for (int k = mult; k > 1; k /= 2) v *= v;
                 sum += v * rot; rot *= st;
             }
             m[p] = (double)std::norm(sum) / kPiece;
         }
-        const size_t inLook = std::min(pieces, lookLen_ / kPiece);
+        const size_t inLook = std::min(pieces, lookLen_ / (x.size() == keep_.size() ? 1 : (size_t)ratio_) / kPiece);
         double line = 0;
         for (size_t p = pieces - inLook; p < pieces; p++) line += m[p] / (double)inLook;
         if (line < 4) return 0;
@@ -340,10 +366,11 @@ private:
 
     // The strongest line in the power-law spectrum against the bins next to it
     double powerLine(const std::vector<cfp>& y, double& off) const {
-        constexpr int N = kAcq, kGuard = 16, kNear = 256;
+        const int N = 1 << lookLog_;
+        constexpr int kGuard = 16, kNear = 256;
         std::vector<float> re((size_t)N), im((size_t)N), pow((size_t)N, 0.f), win((size_t)N);
         for (int i = 0; i < N; i++) win[(size_t)i] = 0.5f - 0.5f * (float)std::cos(2 * kPi * i / N);
-        const int mult = mod == Pm ? 1 : mod == Bpsk ? 2 : 4;
+        const int mult = mod == Pm ? (everyLink ? 2 : 1) : mod == Bpsk ? 2 : 4;
         for (size_t at = 0; at + (size_t)N <= y.size(); at += (size_t)N) {
             const float* v = reinterpret_cast<const float*>(y.data() + at);
             for (int i = 0; i < N; i++) {
@@ -353,7 +380,7 @@ private:
                 for (int m = mult; m > 1; m /= 2) { const float t = a * a - c * c; c = 2 * a * c; a = t; }
                 re[(size_t)i] = a * win[(size_t)i]; im[(size_t)i] = c * win[(size_t)i];
             }
-            fftSplit(re.data(), im.data(), 15, false);
+            fftSplit(re.data(), im.data(), lookLog_, false);
             for (int i = 0; i < N; i++) pow[(size_t)i] += re[(size_t)i] * re[(size_t)i] + im[(size_t)i] * im[(size_t)i];
         }
         const auto bin = [&](int k) { return pow[(size_t)((k + 2 * N) % N)]; };
@@ -367,9 +394,70 @@ private:
         return c / std::max(1e-9, side / (2 * (kNear - kGuard)));
     }
 
+    // everyLink: a signal in the channel is told by what only its data make, steady carriers are taken out first. At least 1: there is one.
+    //   BPSK: the line at twice the carrier. PM with a residual carrier: the same line of its data, a carrier alone may be anybody's.
+    //   QPSK: the line at four times the carrier, or that of the envelope at the symbol rate, which is there at lower levels.
+    //   OQPSK: the square has two lines, a symbol rate above and below twice the carrier.
+    double signalLine(std::vector<cfp>& y, double& off) {
+        dropCarriers(y);
+        carrierSeen_ = true;
+        if (mod == Oqpsk) return clockPair(y, off) / kGatePair;
+        const double line = powerLine(y, off) / kGateLine;
+        if (mod != Qpsk || line >= 1) return line;
+        off = 0; carrierSeen_ = false;
+        return clockLine(y) / kGateClock;
+    }
+
+    // Spectrum of |y|^2 (square false) or y^2, the transforms of a look added up
+    std::vector<float> squareSpectrum(const std::vector<cfp>& y, bool square) const {
+        const int N = 1 << lookLog_;
+        std::vector<float> re((size_t)N), im((size_t)N), pow((size_t)N, 0.f);
+        for (size_t at = 0; at + (size_t)N <= y.size(); at += (size_t)N) {   // y has the window of dropCarriers
+            const float* v = reinterpret_cast<const float*>(y.data() + at);
+            for (int i = 0; i < N; i++) {
+                const float a = v[2 * i], c = v[2 * i + 1];
+                re[(size_t)i] = square ? a * a - c * c : a * a + c * c;
+                im[(size_t)i] = square ? 2 * a * c : 0.f;
+            }
+            fftSplit(re.data(), im.data(), lookLog_, false);
+            for (int i = 0; i < N; i++) pow[(size_t)i] += re[(size_t)i] * re[(size_t)i] + im[(size_t)i] * im[(size_t)i];
+        }
+        return pow;
+    }
+
+    double clockLine(const std::vector<cfp>& y) const {
+        constexpr int kGuard = 16, kNear = 256;
+        const int N = 1 << lookLog_, mid = (int)std::lround(sym / decRate * N);
+        const std::vector<float> pow = squareSpectrum(y, false);
+        const auto bin = [&](int k) { return (double)pow[(size_t)((k + 2 * N) % N)]; };
+        double top = 0, side = 0;
+        for (int k = -2; k <= 2; k++) top = std::max(top, bin(mid + k));
+        for (int d = kGuard + 1; d <= kNear; d++) side += bin(mid - d) + bin(mid + d);
+        return side > 0 ? top / (side / (2 * (kNear - kGuard))) : 0;
+    }
+
+    double clockPair(const std::vector<cfp>& y, double& off) const {
+        constexpr int kNear = 128;
+        const int N = 1 << lookLog_, step = (int)std::lround(sym / decRate * N), maxBin = (int)(0.45 * N / 2);
+        const std::vector<float> pow = squareSpectrum(y, true);
+        std::vector<double> sum((size_t)(N + 2 * kNear) + 1, 0.0);
+        for (int k = 0; k < N + 2 * kNear; k++) sum[(size_t)k + 1] = sum[(size_t)k] + (double)pow[(size_t)((k - kNear + N) % N)];
+        const auto rel = [&](int k) {   // against the bins around it
+            const int j = (k + 2 * N) % N;
+            const double around = sum[(size_t)(j + 2 * kNear)] - sum[(size_t)j];
+            return around > 0 ? (double)pow[(size_t)j] * (2 * kNear) / around : 0.0;
+        };
+        double top = 0;
+        int best = 0;
+        for (int k = -maxBin; k <= maxBin; k++) { const double v = 0.5 * (rel(k - step) + rel(k + step)); if (v > top) { top = v; best = k; } }
+        off = best * decRate / N / 2;
+        return top;
+    }
+
     // Bins that stand far above their neighbours are carriers (a modulated signal is flat over so few bins)
-    static void dropCarriers(std::vector<cfp>& y) {
-        constexpr int N = kAcq, kGuard = 16, kNear = 64;
+    void dropCarriers(std::vector<cfp>& y) const {
+        const int N = 1 << lookLog_;
+        constexpr int kGuard = 16, kNear = 64;
         std::vector<float> re((size_t)N), im((size_t)N);
         std::vector<double> sum((size_t)(N + 2 * kNear) + 1);
         for (size_t at = 0; at + (size_t)N <= y.size(); at += (size_t)N) {
@@ -377,7 +465,7 @@ private:
                 const float g = 0.5f - 0.5f * (float)std::cos(2 * kPi * i / N);
                 re[(size_t)i] = y[at + (size_t)i].real() * g; im[(size_t)i] = y[at + (size_t)i].imag() * g;
             }
-            fftSplit(re.data(), im.data(), 15, false);
+            fftSplit(re.data(), im.data(), lookLog_, false);
             const auto p = [&](int k) { const size_t j = (size_t)((k + N) % N); return (double)re[j] * re[j] + (double)im[j] * im[j]; };
             sum[0] = 0;
             for (int k = 0; k < N + 2 * kNear; k++) sum[(size_t)k + 1] = sum[(size_t)k] + p(k - kNear);
@@ -387,7 +475,7 @@ private:
                 if (p(k) * (2 * (kNear - kGuard)) > 30 * (lo + hi)) drop.push_back(k);
             }
             for (int k : drop) re[(size_t)k] = im[(size_t)k] = 0;
-            fftSplit(re.data(), im.data(), 15, true);
+            fftSplit(re.data(), im.data(), lookLog_, true);
             for (int i = 0; i < N; i++) y[at + (size_t)i] = cfp(re[(size_t)i], im[(size_t)i]);
         }
     }

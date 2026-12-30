@@ -352,8 +352,9 @@ struct Sd3Receiver::Impl {
                 dvb->setLogCallback([this](const std::string& s) { say(s); });
             }
         } else if (rate > 0) {
-            dem.canRest = P == kSd3Cdas || P == kSd3GoesSd;
-            dem.onWake = [this]() { wokeIn = pieceAt(); for (auto& d : def) d.reset(); defUse = -1; nrzPrev = 0; };
+            dem.everyLink = P == kSd3Sband;
+            dem.canRest = P == kSd3Cdas || P == kSd3GoesSd || (dem.everyLink && link.mod != kSd3Fsk);
+            dem.onWake = [this]() { wokeIn = pieceAt(); for (auto& d : def) d.reset(); defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; };
             if (dem.canRest) { lastGoodIn = -1; lastGood = 0; fedIn = 0; }   // the state shown does not outlive a reset
             dem.configure(rate, link.sym, toMod(link.mod), link.rrc);
             dem.setOffset(offset);
@@ -744,7 +745,7 @@ struct Sd3Receiver::Impl {
         }
     }
 
-    // CDAS and GOES SD
+    // CDAS, GOES SD and the S-band links. Of those a line without frames is never left alone: the levels above are not known for each link
     void processResting(const cf32* x, size_t n) {
         while (n > 0) {
             const size_t k = (size_t)std::min<int64_t>((int64_t)n, kPiece - nIn % kPiece);
@@ -758,12 +759,14 @@ struct Sd3Receiver::Impl {
     void pieceDone() {
         if (dem.resting) return;
         if (sensor && sdDec.locked()) markGood();
-        const double since = (double)(nIn - std::max(lastGoodIn, wokeIn)) / rate;
+        // frames without a check are also found in noise, now and then: they do not keep the demodulator awake, the line of the signal does
+        const bool checked = !dem.everyLink || link.rsI > 0;
+        const double since = (double)(nIn - (checked ? std::max(lastGoodIn, wokeIn) : wokeIn)) / rate;
         if (lastGoodIn >= 0 && nIn - lastGoodIn <= kPiece) goodOff = dem.currentCfo();
         dem.watch = since > kGiveUp / 2;
         const bool ours = lastGoodIn >= 0 && std::fabs(dem.currentCfo() - goodOff) < kOurs;
         if (since > kGiveUp && dem.gone >= 2) dem.giveUp(false);
-        else if (since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);
+        else if (!dem.everyLink && since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);
     }
 
     void flushKept() {

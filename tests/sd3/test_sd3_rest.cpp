@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// GK-2A CDAS and GOES SD rest while there is only noise, and a signal that begins later is received from its start. Simulated only.
+// GK-2A CDAS, GOES SD and the S-band links rest while there is only noise, and a signal that begins later is received from its start. Simulated only.
 #include "dect2/common/stable_random.h"
 #include "dect2/sd3/sd3_gen.h"
 #include "dect2/sd3/sd3_rx.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
+#include <string>
 #include <limits>
 #include <random>
 #include <vector>
@@ -19,19 +21,20 @@ constexpr size_t kBlock = 1 << 14;
 constexpr double kPi = 3.14159265358979323846;
 
 struct Bench {
-    int p;
+    int p, link;
     double rate;
     Sd3Receiver rx;
     std::vector<cf32> pool, b;
     std::mt19937 rng{5};
     int64_t at = 0;
-    explicit Bench(int profile) : p(profile), rate(sd3Profile(profile).sampleRate), rx(profile), pool((size_t)1 << 21), b(kBlock) {
+    explicit Bench(int profile, int l = 0) : p(profile), link(l), rate(sd3Profile(profile).sampleRate), rx(profile), pool((size_t)1 << 21), b(kBlock) {
         dect2::normal_distribution<float> nd(0.f, 1.f);
         for (auto& v : pool) v = cf32(nd(rng), nd(rng));
+        rx.setLink(link);
         rx.configure(rate);
     }
     // the noise of the generator at this Es/N0, a dimension
-    double sigma(double snr) const { return 0.4 * std::sqrt(rate / sd3LinkAt(p, 0).sym / 2 / std::pow(10.0, snr / 10)); }
+    double sigma(double snr) const { return 0.4 * std::sqrt(rate / sd3LinkAt(p, link).sym / 2 / std::pow(10.0, snr / 10)); }
     // slope: a first-order filter's (0.17: 3 dB from end to end); tone: a steady carrier's amplitude
     void noise(double sec, double sg, double slope = 0, double tone = 0) {
         cf32 y(0, 0);
@@ -56,7 +59,7 @@ struct Bench {
         }
     }
     Sd3GenConfig gen(double snr, double cfo) const {
-        Sd3GenConfig g; g.profile = p; g.rate = rate; g.snrDb = snr; g.cfoHz = cfo; g.clockPpm = 10; g.seed = 3; g.phaseDeg = 50;
+        Sd3GenConfig g; g.profile = p; g.link = link; g.rate = rate; g.snrDb = snr; g.cfoHz = cfo; g.clockPpm = 10; g.seed = 3; g.phaseDeg = 50;
         return g;
     }
     Sd3Telemetry now() { rx.flush(); Sd3Telemetry t; rx.telemetry(t, 0); return t; }
@@ -225,8 +228,84 @@ static void unframedFirst() {
     CHECK(used > 0.1 && used < 0.65, "goessd: a signal of %s: %.0f %% demodulated", sd3Profile(1).id, 100 * used);   // tried for a second, left alone for two
 }
 
+// S-band CCSDS, a link of each modulation and code near its threshold: noise costs a fraction of a signal, also with a steady carrier in it or a slope,
+// and a signal after it, 0.2 of its symbol rate off, gives the frames it gives without the noise. Then it fades for longer than a wake lasts.
+static void sbandLinks() {
+    const struct { const char* id; double snr, sec, part; } links[] = {
+        {"uvsqsatng_s_dump_5", 2, 0.3, 0.35}, {"aim_dump", 8, 0.3, 0.35}, {"jason3_link", 9, 0.5, 0.5}, {"timed_dump", 9, 0.3, 0.35}, {"mats_dump", 11, 0.4, 0.35},
+        {"uvsqsatng_s_dump_oqpsk3125", 8, 0.4, 0.5}, {"cosmos_2558_dump", 11, 0.5, 0.6}, {"xmm_newton_s_link", 5, 1.2, 0.8}};
+    for (const auto& k : links) {
+        int at = -1;
+        for (int i = 0; i < sd3LinkCount(kSd3Sband); i++) if (std::string(sd3LinkAt(kSd3Sband, i).id) == k.id) at = i;
+        CHECK(at >= 0, "no link %s", k.id);
+        const Sd3Link& l = sd3LinkAt(kSd3Sband, at);
+        const int rails = l.mod == kSd3Qpsk || l.mod == kSd3Oqpsk ? 2 : 1;
+        const double frames = k.sec * l.sym * rails / (l.conv ? 2 : 1) / l.frameBits;
+        Bench r(kSd3Sband, at);
+        const double sg = r.sigma(k.snr);
+        r.noise(0.6, sg); r.noise(0.6, sg, 0.17); r.noise(0.6, sg, 0, 0.2);
+        const Sd3Telemetry q = r.now();
+        const double used = (double)r.rx.demodulated() / (1.8 * r.rate);
+        CHECK(used == 0 && q.blocksOk == 0 && q.state == 0, "%s: %.0f %% of the noise demodulated, state %d", k.id, 100 * used, q.state);
+        Sd3Generator g(r.gen(99, 0.2 * l.sym));
+        r.signalIn(g, k.sec, sg);
+        const uint64_t first = r.now().blocksOk;
+        r.noise(2.5, sg);
+        const uint64_t d = r.rx.demodulated();
+        r.noise(0.5, sg);
+        CHECK(r.rx.demodulated() == d, "%s: awake 2.5 s after the signal", k.id);
+        r.signalIn(g, k.sec, sg);
+        const uint64_t again = r.now().blocksOk - first;
+        // the loops alone, on a signal that is already found: the same samples with and without them
+        std::vector<cf32> x = recording(r, 0, k.snr, 0.4, 0), z(x.size());
+        for (size_t i = 0; i < z.size(); i++) z[i] = (float)sg * r.pool[i % r.pool.size()];
+        Sd3Receiver on(kSd3Sband), off(kSd3Sband);
+        for (Sd3Receiver* v : {&on, &off}) { v->setLink(at); v->configure(r.rate); }
+        const std::clock_t c2 = std::clock();
+        for (int i = 0; i < 3; i++) feedAll(on, x, kBlock);
+        const std::clock_t c3 = std::clock();
+        for (int i = 0; i < 3; i++) feedAll(off, z, kBlock);
+        const double part = (double)(std::clock() - c3) / (double)std::max<std::clock_t>(1, c3 - c2);
+        printf("  %-26s after noise %llu, after a gap %llu of %.0f frames, noise costs %.2f of a signal\n", k.id, (unsigned long long)first,
+               (unsigned long long)again, frames, part);
+        CHECK((double)first >= frames - std::max(4.0, 0.1 * frames), "%s: %llu frames of %.0f after noise", k.id, (unsigned long long)first, frames);
+        CHECK((double)again >= frames - std::max(4.0, 0.1 * frames), "%s: %llu frames of %.0f after a gap", k.id, (unsigned long long)again, frames);
+        CHECK(part < k.part, "%s: noise costs %.2f of a signal", k.id, part);
+    }
+}
+
+// The same for blocks of any size, samples that are not finite and a recording that ends 60 ms into the signal, on a link that is decimated (PM)
+static void sbandRecordings() {
+    int at = 0;
+    while (std::string(sd3LinkAt(kSd3Sband, at).id) != "cosmos_2558_dump") at++;
+    Bench r(kSd3Sband, at);
+    uint64_t used = 0;
+    const auto frames = [&](const std::vector<cf32>& x, size_t block) {
+        Sd3Receiver rx(kSd3Sband);
+        rx.setLink(at); rx.configure(r.rate); feedAll(rx, x, block); rx.flush();
+        used = rx.demodulated();
+        Sd3Telemetry t; rx.telemetry(t, 0);
+        return t.blocksOk;
+    };
+    std::vector<cf32> x = recording(r, 0.3, 12, 0.4, 0.2);
+    const uint64_t want = frames(x, kBlock), samples = used;
+    CHECK(want >= 20, "PM recording: %llu frames", (unsigned long long)want);
+    for (size_t block : {(size_t)777, (size_t)65536, (size_t)1000000}) {
+        const uint64_t got = frames(x, block);
+        CHECK(got == want && used == samples, "PM, blocks of %zu: %llu frames, not %llu", block, (unsigned long long)got, (unsigned long long)want);
+    }
+    for (size_t i = 5000; i < x.size(); i += 300007) x[i] = cf32(std::numeric_limits<float>::quiet_NaN(), 0);
+    const uint64_t holes = frames(x, kBlock);
+    const uint64_t last = frames(recording(r, 0.3, 12, 0.06, 0), kBlock);
+    printf("  PM recording: %llu frames, with NaN %llu, in the last 60 ms %llu\n", (unsigned long long)want, (unsigned long long)holes, (unsigned long long)last);
+    CHECK(holes + 3 >= want, "PM with samples that are not finite: %llu frames of %llu", (unsigned long long)holes, (unsigned long long)want);
+    CHECK(last >= 1, "PM signal in the last 60 ms: no frame");
+}
+
 int main() {
     afterReset();
+    sbandRecordings();
+    sbandLinks();
     unframedFirst();
     blockSizes();
     recordingEnds();
