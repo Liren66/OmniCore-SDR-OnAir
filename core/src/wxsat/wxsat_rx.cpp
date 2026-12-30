@@ -470,6 +470,7 @@ struct WxsatReceiver::Impl {
     int defUse = -1;
     // NRZ-M
     int nrzPrev = 0;
+    float headSize[wxsat::kRdasSoft] = {};   // RDAS: |symbol| of the header of the running frame
     // QPSK Viterbi
     std::vector<int8_t> pairs;
     int pairsSince = 0, xt = 0;
@@ -613,7 +614,10 @@ struct WxsatReceiver::Impl {
         if (P == kWxElektroRdas || P == kWxArktikaRdas || P == kWxNoaaGac) {   // hard bits, a block at a time
             unsigned b = 0;
             for (int k = 0; k < Demod::M; k++) b |= (unsigned)(I[k] > 0) << (Demod::M - 1 - k);
-            if (P != kWxNoaaGac) { const unsigned d = b ^ (b >> 1 | (unsigned)nrzPrev << (Demod::M - 1)); nrzPrev = (int)(b & 1); b = d; }
+            if (P != kWxNoaaGac) { const unsigned d = b ^ (b >> 1 | (unsigned)nrzPrev << (Demod::M - 1)); nrzPrev = (int)(b & 1); b = d;
+                const int at = def[0].position();
+                if (at >= 32) for (int k = 0; k < Demod::M && at + k < wxsat::kRdasSoft; k++) headSize[at + k] = std::fabs(I[k]);
+            }
             def[0].pushBits(b, Demod::M);
             dem.synced = def[0].locked();
             return;
@@ -765,7 +769,7 @@ struct WxsatReceiver::Impl {
         std::memcpy(c, f, wxsat::kCadu);
         meteor::pnXor(c + 4, wxsat::kCadu - 4);
         good();
-        const int vc = wxsat::rdasVcid(c);
+        const int vc = wxsat::rdasVcid(c, headSize);
         tel.vcid = vc; tel.vcidFrames[vc & 63]++;
         tel.scid = c[4] << 2 | c[5] >> 6;
         const uint8_t* p = c + 24;

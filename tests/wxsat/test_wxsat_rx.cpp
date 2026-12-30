@@ -225,6 +225,25 @@ static void sameCases() {
             before = x.blocksOk;
         }
     }
+    {   // the channel number of an RDAS frame: the generator sends one frame of channel 2, then two of channel 4; at 4 dB one frame in 40
+        // would go to the wrong picture if the two copies in the header were not weighed by the size of their symbols
+        const std::vector<cf32> v = signalOf(kWxElektroRdas, 45e6, 0.25, 4, 90e3, 12);
+        WxsatReceiver rx(kWxElektroRdas); rx.configure(45e6);
+        rx.feed(v.data(), v.size());
+        const WxsatTelemetry t = telOf(rx);
+        const int n = (int)t.blocksOk, ir = (int)t.vcidFrames[4], vis = (int)t.vcidFrames[2], off = std::max(std::abs(3 * vis - n) / 3, std::abs(3 * ir - 2 * n) / 3);
+        printf("  RDAS channels at 4 dB: %d frames, %d and %d\n", n, ir, vis);
+        CHECK(n > 900 && off <= 5, "RDAS channels: %d frames, %d of channel 4, %d of channel 2", n, ir, vis);
+        uint8_t c[wxsat::kCadu] = {};
+        float size[wxsat::kRdasSoft];
+        for (float& x : size) x = 1.f;
+        c[5] = 4 << 1; c[11] = 2 << 1;
+        CHECK(wxsat::rdasVcid(c, size) == 2, "two sure copies: the fixed order");
+        size[44] = 0.1f; CHECK(wxsat::rdasVcid(c, size) == 2, "the first copy is weak");
+        size[44] = 1.f; size[92] = 0.1f; CHECK(wxsat::rdasVcid(c, size) == 4, "the second copy is weak");
+        size[93] = 0.f; size[92] = 1.f; CHECK(wxsat::rdasVcid(c, size) == 2, "a weak symbol that does not explain it");
+        c[11] = 7 << 1; CHECK(wxsat::rdasVcid(c, size) == 4, "one copy only");
+    }
     // bits in groups go into the frames as they do one by one, upright and inverted, with bit errors
     std::mt19937 rng(5);
     std::vector<uint8_t> bits;
