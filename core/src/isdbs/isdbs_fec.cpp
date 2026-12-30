@@ -4,11 +4,19 @@
 // ISDB-S: the coding of a frame, see isdbs_fec.h.
 #include "isdbs_fec.h"
 #include "dect2/common/bits.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#if (defined(__ARM_NEON) && defined(__aarch64__)) && !defined(DECT2_NO_SIMD)
+#include <arm_neon.h>
+#define ISDBS_NEON 1
+#elif defined(__SSE2__) && !defined(DECT2_NO_SIMD)
+#include <immintrin.h>
+#define ISDBS_SSE2 1
+#endif
 
 namespace dect2 {
 namespace isdbs {
@@ -93,7 +101,7 @@ const std::vector<uint8_t>& mainPrbs() {
 }
 }  // namespace
 
-uint8_t prbsByte(int f, int s, int b) { return mainPrbs()[(size_t)((f * kSlots + s) * 204 + b - 1)]; }
+const uint8_t* prbsRow(int f, int s) { return mainPrbs().data() + (f * kSlots + s) * 204; }
 
 const std::vector<uint8_t>& tmccPrbs() {
     // started at the first TMCC bit after W1 of the first frame (BO.1408 6.4) and, as read here, clocked only over TMCC bits
@@ -280,6 +288,352 @@ void tc8Uncoded(const Layout& L, int g, const cf32* frame, const uint8_t* states
         const cf32 p = psk8Point((int)(((o & 1) << 1) | (o >> 1)));
         w[i - from] = (frame[dataPos(G.sym0 + i)] * std::conj(p)).real() < 0 ? 1 : 0;
     }
+}
+
+// ============================================================================ decoder in 16 bit integers
+namespace {
+constexpr float kAmp = 2048.f;               // a symbol of unit amplitude; the front end keeps them below 8
+constexpr int kBitMax = kCostMax / 2;        // the cost of one wrong coded bit
+
+DECT2_SIMD_BODY void quantBody(const cf32* in, int n, int16_t* re, int16_t* im) {
+    const float* x = reinterpret_cast<const float*>(in);
+    for (int i = 0; i < n; i++) {
+        float a = x[2 * i] * kAmp, b = x[2 * i + 1] * kAmp;
+        a = a < 16383.f ? a : 16383.f; b = b < 16383.f ? b : 16383.f;
+        a = a > -16383.f ? a : -16383.f; b = b > -16383.f ? b : -16383.f;
+        re[i] = (int16_t)(int32_t)a; im[i] = (int16_t)(int32_t)b;
+    }
+}
+DECT2_AVX2_DISPATCH(void, quant, (const cf32* in, int n, int16_t* re, int16_t* im), (in, n, re, im))
+
+inline int iabs(int v) { return v < 0 ? -v : v; }
+
+// TC8PSK. The four pairs of opposite points lie on the lines at 0, 45, 90 and 135 degrees; `line` tells which one a coded pair is on and
+// `flip` whether its point W = 0 is on the far side.
+struct Axes { int line[4]; uint8_t flip[4]; };
+const Axes& axes() {
+    static const Axes a = [] {
+        Axes t{};
+        const float c = kInvSqrt2;
+        const cf32 dir[4] = {cf32(1, 0), cf32(c, c), cf32(0, 1), cf32(-c, c)};
+        for (int xy = 0; xy < 4; xy++) {
+            const cf32 p = psk8Point(((xy & 1) << 1) | (xy >> 1));   // W = 0, Y = xy & 1, X = xy >> 1
+            for (int l = 0; l < 4; l++) {
+                const float v = (p * std::conj(dir[l])).real();
+                if (std::fabs(v) > 0.99f) { t.line[xy] = l; t.flip[xy] = v < 0; }
+            }
+        }
+        return t;
+    }();
+    return a;
+}
+
+DECT2_SIMD_BODY void tc8CostsBody(const int16_t* re, const int16_t* im, int n, const Axes& ax, Cost* out, uint8_t* sign) {
+    int16_t mag[4][256], neg[4][256];
+    for (int i = 0; i < n; i++) {
+        const int a = re[i], b = im[i];
+        const int u = ((a + b) * 11585) >> 14, v = ((b - a) * 11585) >> 14;
+        const int m0 = iabs(a), m1 = iabs(u), m2 = iabs(b), m3 = iabs(v);
+        mag[0][i] = (int16_t)m0; mag[1][i] = (int16_t)m1; mag[2][i] = (int16_t)m2; mag[3][i] = (int16_t)m3;
+        neg[0][i] = (int16_t)(a < 0); neg[1][i] = (int16_t)(u < 0); neg[2][i] = (int16_t)(b < 0); neg[3][i] = (int16_t)(v < 0);
+    }
+    const int16_t* m[4]; const int16_t* g[4];
+    for (int k = 0; k < 4; k++) { m[k] = mag[ax.line[k]]; g[k] = neg[ax.line[k]]; }
+    const int f = ax.flip[0] | ax.flip[1] << 1 | ax.flip[2] << 2 | ax.flip[3] << 3;
+    int16_t* o = out[0].c;
+    for (int i = 0; i < n; i++) {
+        const int16_t a = m[0][i], b = m[1][i], c = m[2][i], d = m[3][i];
+        const int16_t p = a > b ? a : b, q = c > d ? c : d, top = p > q ? p : q;
+        o[4 * i] = (int16_t)((int16_t)(top - a + 8) >> 4); o[4 * i + 1] = (int16_t)((int16_t)(top - b + 8) >> 4);
+        o[4 * i + 2] = (int16_t)((int16_t)(top - c + 8) >> 4); o[4 * i + 3] = (int16_t)((int16_t)(top - d + 8) >> 4);
+    }
+    for (int i = 0; i < n; i++) sign[i] = (uint8_t)((g[0][i] | g[1][i] << 1 | g[2][i] << 2 | g[3][i] << 3) ^ f);
+}
+DECT2_AVX2_DISPATCH(void, tc8Costs, (const int16_t* re, const int16_t* im, int n, const Axes& ax, Cost* out, uint8_t* sign), (re, im, n, ax, out, sign))
+
+// from the soft bits x and y of each step (> 0 means 0; what they cost when they are wrong)
+DECT2_SIMD_BODY void bitCostsBody(const int16_t* x, const int16_t* y, int n, Cost* out) {
+    int16_t* o = out[0].c;
+    for (int i = 0; i < n; i++) {
+        const int16_t a = x[i], b = y[i];
+        const int16_t x0 = a < 0 ? (int16_t)-a : (int16_t)0, x1 = a > 0 ? a : (int16_t)0, y0 = b < 0 ? (int16_t)-b : (int16_t)0, y1 = b > 0 ? b : (int16_t)0;
+        o[4 * i] = (int16_t)(x0 + y0); o[4 * i + 1] = (int16_t)(x0 + y1); o[4 * i + 2] = (int16_t)(x1 + y0); o[4 * i + 3] = (int16_t)(x1 + y1);
+    }
+}
+DECT2_AVX2_DISPATCH(void, bitCosts, (const int16_t* x, const int16_t* y, int n, Cost* out), (x, y, n, out))
+
+DECT2_SIMD_BODY void softBitsBody(const int16_t* v, int n, int mul, int16_t* out) {
+    for (int i = 0; i < n; i++) {
+        int q = (v[i] * mul) >> 14;
+        q = q < kBitMax ? q : kBitMax;
+        out[i] = (int16_t)(q > -kBitMax ? q : -kBitMax);
+    }
+}
+DECT2_AVX2_DISPATCH(void, softBits, (const int16_t* v, int n, int mul, int16_t* out), (v, n, mul, out))
+constexpr int kMulBpsk = 2048;               // 64 * 4 for a unit amplitude (kAmp), in 1 / 2^14
+constexpr int kMulQpsk = 1448;               // 64 * 4 / sqrt(2)
+
+// what a step's register (input, state before) sends
+const std::array<uint8_t, 128>& outputs() {
+    static const std::array<uint8_t, 128> t = [] { std::array<uint8_t, 128> v{}; for (unsigned w = 0; w < 128; w++) v[w] = (uint8_t)convOut(w & 63, (int)(w >> 6)); return v; }();
+    return t;
+}
+
+// The path costs grow by at most kCostMax a step and lie at most 6 kCostMax apart: with the smallest taken off every eight steps they stay
+// below 14 * 2046 + the rounding, inside 16 bits.
+constexpr int kNorm = 8;
+constexpr int16_t kFar = 6 * kCostMax;       // a state that is not the start
+
+// Add, compare, select for all steps; dec[t] bit s: state s after step t came from the odd one of its two predecessors.
+// The branches into state j (input 0) come from 2j and 2j + 1, those into j + 32 (input 1) from the same two. Both generators use the input
+// and the oldest bit, so flipping either flips both outputs: with a what 2j -> j sends, 2j + 1 -> j and 2j -> j + 32 send a ^ 3 and
+// 2j + 1 -> j + 32 sends a. The outputs are linear in the state, so that the vector of j = 8 v .. 8 v + 7 is one of only four
+// arrangements of the step's costs.
+struct Arrange { uint8_t perm[8]; uint8_t block[4]; };   // a(j) = perm[j & 7] ^ block[j >> 3]
+const Arrange& arrange() {
+    static const Arrange a = [] {
+        Arrange t{};
+        for (int j = 0; j < 8; j++) t.perm[j] = (uint8_t)convOut((unsigned)(j << 1), 0);
+        for (int v = 0; v < 4; v++) t.block[v] = (uint8_t)convOut((unsigned)(v << 4), 0);
+        return t;
+    }();
+    return a;
+}
+
+#if defined(ISDBS_NEON)
+void acs(const Cost* c, int n, int16_t* pm0, uint64_t* dec) {
+    const Arrange& ar = arrange();
+    uint8x16_t idx[4];
+    for (int k = 0; k < 4; k++) {
+        uint8_t b[16];
+        for (int j = 0; j < 8; j++) { const int e = ar.perm[j] ^ k; b[2 * j] = (uint8_t)(2 * e); b[2 * j + 1] = (uint8_t)(2 * e + 1); }
+        idx[k] = vld1q_u8(b);
+    }
+    static const uint8_t kBit[16] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+    const uint8x16_t bit = vld1q_u8(kBit);
+    const int k0 = ar.block[0], k1 = ar.block[1], k2 = ar.block[2], k3 = ar.block[3];
+    int16x8_t p0 = vld1q_s16(pm0), p1 = vld1q_s16(pm0 + 8), p2 = vld1q_s16(pm0 + 16), p3 = vld1q_s16(pm0 + 24);
+    int16x8_t p4 = vld1q_s16(pm0 + 32), p5 = vld1q_s16(pm0 + 40), p6 = vld1q_s16(pm0 + 48), p7 = vld1q_s16(pm0 + 56);
+    for (int t = 0; t < n; t++) {
+        const uint8x16_t cv = vreinterpretq_u8_s16(vcombine_s16(vld1_s16(c[t].c), vdup_n_s16(0)));
+        const int16x8_t b[4] = {vreinterpretq_s16_u8(vqtbl1q_u8(cv, idx[0])), vreinterpretq_s16_u8(vqtbl1q_u8(cv, idx[1])),
+                                vreinterpretq_s16_u8(vqtbl1q_u8(cv, idx[2])), vreinterpretq_s16_u8(vqtbl1q_u8(cv, idx[3]))};
+        int16x8_t lo[4], hi[4];
+        uint8x16_t dl[2], dh[2];
+        uint16x8_t gl[4], gh[4];
+        const auto fly = [&](int v, int16x8_t a, int16x8_t z, int k) __attribute__((always_inline)) {
+            const int16x8_t e = vuzp1q_s16(a, z), o = vuzp2q_s16(a, z);
+            const int16x8_t c0 = vaddq_s16(e, b[k]), c1 = vaddq_s16(o, b[k ^ 3]), c2 = vaddq_s16(e, b[k ^ 3]), c3 = vaddq_s16(o, b[k]);
+            lo[v] = vminq_s16(c0, c1); hi[v] = vminq_s16(c2, c3);
+            gl[v] = vcgtq_s16(c0, c1); gh[v] = vcgtq_s16(c2, c3);
+        };
+        fly(0, p0, p1, k0); fly(1, p2, p3, k1); fly(2, p4, p5, k2); fly(3, p6, p7, k3);
+        for (int k = 0; k < 2; k++) {
+            dl[k] = vandq_u8(vuzp1q_u8(vreinterpretq_u8_u16(gl[2 * k]), vreinterpretq_u8_u16(gl[2 * k + 1])), bit);
+            dh[k] = vandq_u8(vuzp1q_u8(vreinterpretq_u8_u16(gh[2 * k]), vreinterpretq_u8_u16(gh[2 * k + 1])), bit);
+        }
+        const uint8x16_t s = vpaddq_u8(vpaddq_u8(dl[0], dl[1]), vpaddq_u8(dh[0], dh[1]));
+        dec[t] = vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(s, s)), 0);
+        p0 = lo[0]; p1 = lo[1]; p2 = lo[2]; p3 = lo[3]; p4 = hi[0]; p5 = hi[1]; p6 = hi[2]; p7 = hi[3];
+        if ((t & (kNorm - 1)) == kNorm - 1) {
+            const int16x8_t m = vminq_s16(vminq_s16(vminq_s16(p0, p1), vminq_s16(p2, p3)), vminq_s16(vminq_s16(p4, p5), vminq_s16(p6, p7)));
+            const int16x8_t w = vdupq_n_s16(vminvq_s16(m));
+            p0 = vsubq_s16(p0, w); p1 = vsubq_s16(p1, w); p2 = vsubq_s16(p2, w); p3 = vsubq_s16(p3, w);
+            p4 = vsubq_s16(p4, w); p5 = vsubq_s16(p5, w); p6 = vsubq_s16(p6, w); p7 = vsubq_s16(p7, w);
+        }
+    }
+    const int16x8_t p[8] = {p0, p1, p2, p3, p4, p5, p6, p7};
+    for (int k = 0; k < 8; k++) vst1q_s16(pm0 + 8 * k, p[k]);
+}
+#else
+#if defined(ISDBS_SSE2)
+void acsBase(const Cost* c, int n, int16_t* pm0, uint64_t* dec) {
+    const Arrange& ar = arrange();
+    __m128i sel[4];                          // where perm[j] is 0, 1, 2, 3
+    for (int k = 0; k < 4; k++) {
+        int16_t m[8];
+        for (int j = 0; j < 8; j++) m[j] = ar.perm[j] == k ? -1 : 0;
+        sel[k] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(m));
+    }
+    __m128i p[8];
+    for (int k = 0; k < 8; k++) p[k] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pm0 + 8 * k));
+    for (int t = 0; t < n; t++) {
+        __m128i d[4], b[4], lo[4], hi[4], gl[4], gh[4];
+        for (int k = 0; k < 4; k++) d[k] = _mm_set1_epi16(c[t].c[k]);
+        for (int k = 0; k < 4; k++)
+            b[k] = _mm_or_si128(_mm_or_si128(_mm_and_si128(sel[0], d[k]), _mm_and_si128(sel[1], d[1 ^ k])),
+                                _mm_or_si128(_mm_and_si128(sel[2], d[2 ^ k]), _mm_and_si128(sel[3], d[3 ^ k])));
+        for (int v = 0; v < 4; v++) {
+            const __m128i x = p[2 * v], y = p[2 * v + 1], ba = b[ar.block[v]], bb = b[ar.block[v] ^ 3];
+            const __m128i e = _mm_packs_epi32(_mm_srai_epi32(_mm_slli_epi32(x, 16), 16), _mm_srai_epi32(_mm_slli_epi32(y, 16), 16));
+            const __m128i o = _mm_packs_epi32(_mm_srai_epi32(x, 16), _mm_srai_epi32(y, 16));
+            const __m128i c0 = _mm_add_epi16(e, ba), c1 = _mm_add_epi16(o, bb), c2 = _mm_add_epi16(e, bb), c3 = _mm_add_epi16(o, ba);
+            lo[v] = _mm_min_epi16(c0, c1); hi[v] = _mm_min_epi16(c2, c3);
+            gl[v] = _mm_cmpgt_epi16(c0, c1); gh[v] = _mm_cmpgt_epi16(c2, c3);
+        }
+        const uint64_t a0 = (unsigned)_mm_movemask_epi8(_mm_packs_epi16(gl[0], gl[1])), a1 = (unsigned)_mm_movemask_epi8(_mm_packs_epi16(gl[2], gl[3]));
+        const uint64_t a2 = (unsigned)_mm_movemask_epi8(_mm_packs_epi16(gh[0], gh[1])), a3 = (unsigned)_mm_movemask_epi8(_mm_packs_epi16(gh[2], gh[3]));
+        dec[t] = a0 | a1 << 16 | a2 << 32 | a3 << 48;
+        for (int v = 0; v < 4; v++) { p[v] = lo[v]; p[4 + v] = hi[v]; }
+        if ((t & (kNorm - 1)) == kNorm - 1) {
+            __m128i m = p[0];
+            for (int k = 1; k < 8; k++) m = _mm_min_epi16(m, p[k]);
+            m = _mm_min_epi16(m, _mm_shuffle_epi32(m, 0x4e));
+            m = _mm_min_epi16(m, _mm_shuffle_epi32(m, 0xb1));
+            m = _mm_min_epi16(m, _mm_srli_epi32(m, 16));
+            m = _mm_set1_epi16((int16_t)_mm_extract_epi16(m, 0));
+            for (int k = 0; k < 8; k++) p[k] = _mm_sub_epi16(p[k], m);
+        }
+    }
+    for (int k = 0; k < 8; k++) _mm_storeu_si128(reinterpret_cast<__m128i*>(pm0 + 8 * k), p[k]);
+}
+#else
+void acsBase(const Cost* c, int n, int16_t* pm, uint64_t* dec) {
+    const Arrange& ar = arrange();
+    int16_t nx[64];
+    for (int t = 0; t < n; t++) {
+        uint64_t d = 0;
+        for (int j = 0; j < 32; j++) {
+            const int a = ar.perm[j & 7] ^ ar.block[j >> 3];
+            const int ca = c[t].c[a], cb = c[t].c[a ^ 3], e = pm[2 * j], o = pm[2 * j + 1];
+            const int c0 = e + ca, c1 = o + cb, c2 = e + cb, c3 = o + ca;
+            nx[j] = (int16_t)(c0 > c1 ? c1 : c0); nx[j + 32] = (int16_t)(c2 > c3 ? c3 : c2);
+            d |= (uint64_t)(c0 > c1) << j | (uint64_t)(c2 > c3) << (j + 32);
+        }
+        dec[t] = d;
+        const int w = (t & (kNorm - 1)) == kNorm - 1 ? *std::min_element(nx, nx + 64) : 0;
+        for (int s = 0; s < 64; s++) pm[s] = (int16_t)(nx[s] - w);
+    }
+}
+#endif
+#if defined(DECT2_X86_DISPATCH) && defined(ISDBS_SSE2)
+DECT2_AVX2_TARGET void acsAvx2(const Cost* c, int n, int16_t* pm0, uint64_t* dec) {
+    const Arrange& ar = arrange();
+    __m256i idx[2][4];                       // j = 0..15 and 16..31, for each arrangement (b = the step's costs in both halves)
+    for (int h = 0; h < 2; h++) for (int k = 0; k < 4; k++) {
+        uint8_t b[32];
+        for (int j = 0; j < 16; j++) { const int e = ar.perm[j & 7] ^ ar.block[2 * h + (j >> 3)] ^ k; b[2 * j] = (uint8_t)(2 * e); b[2 * j + 1] = (uint8_t)(2 * e + 1); }
+        idx[h][k] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b));
+    }
+    const __m256i uz = _mm256_setr_epi8(0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15, 0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15);
+    __m256i p[4];
+    for (int k = 0; k < 4; k++) p[k] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(pm0 + 16 * k));
+    for (int t = 0; t < n; t++) {
+        long long cw;
+        std::memcpy(&cw, c[t].c, 8);
+        const __m256i cv = _mm256_set1_epi64x(cw);
+        __m256i lo[2], hi[2], gl[2], gh[2];
+        for (int v = 0; v < 2; v++) {
+            const __m256i x = _mm256_permute4x64_epi64(_mm256_shuffle_epi8(p[2 * v], uz), 0xd8), y = _mm256_permute4x64_epi64(_mm256_shuffle_epi8(p[2 * v + 1], uz), 0xd8);
+            const __m256i e = _mm256_permute2x128_si256(x, y, 0x20), o = _mm256_permute2x128_si256(x, y, 0x31);
+            const __m256i ba = _mm256_shuffle_epi8(cv, idx[v][0]), bb = _mm256_shuffle_epi8(cv, idx[v][3]);
+            const __m256i c0 = _mm256_add_epi16(e, ba), c1 = _mm256_add_epi16(o, bb), c2 = _mm256_add_epi16(e, bb), c3 = _mm256_add_epi16(o, ba);
+            lo[v] = _mm256_min_epi16(c0, c1); hi[v] = _mm256_min_epi16(c2, c3);
+            gl[v] = _mm256_cmpgt_epi16(c0, c1); gh[v] = _mm256_cmpgt_epi16(c2, c3);
+        }
+        const uint64_t a = (unsigned)_mm256_movemask_epi8(_mm256_permute4x64_epi64(_mm256_packs_epi16(gl[0], gl[1]), 0xd8));
+        const uint64_t b = (unsigned)_mm256_movemask_epi8(_mm256_permute4x64_epi64(_mm256_packs_epi16(gh[0], gh[1]), 0xd8));
+        dec[t] = a | b << 32;
+        p[0] = lo[0]; p[1] = lo[1]; p[2] = hi[0]; p[3] = hi[1];
+        if ((t & (kNorm - 1)) == kNorm - 1) {
+            const __m256i w = _mm256_min_epi16(_mm256_min_epi16(p[0], p[1]), _mm256_min_epi16(p[2], p[3]));
+            __m128i m = _mm_min_epi16(_mm256_castsi256_si128(w), _mm256_extracti128_si256(w, 1));
+            m = _mm_min_epi16(m, _mm_shuffle_epi32(m, 0x4e));
+            m = _mm_min_epi16(m, _mm_shuffle_epi32(m, 0xb1));
+            m = _mm_min_epi16(m, _mm_srli_epi32(m, 16));
+            const __m256i s = _mm256_broadcastw_epi16(m);
+            for (int k = 0; k < 4; k++) p[k] = _mm256_sub_epi16(p[k], s);
+        }
+    }
+    for (int k = 0; k < 4; k++) _mm256_storeu_si256(reinterpret_cast<__m256i*>(pm0 + 16 * k), p[k]);
+}
+#endif
+void acs(const Cost* c, int n, int16_t* pm, uint64_t* dec) {
+#if defined(DECT2_X86_DISPATCH) && defined(ISDBS_SSE2)
+    if (cpuHasAvx2()) return acsAvx2(c, n, pm, dec);
+#endif
+    acsBase(c, n, pm, dec);
+}
+#endif
+}  // namespace
+
+void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out) {
+    if (n <= 0) return;
+    static thread_local std::vector<uint64_t> dec;
+    if (dec.size() < (size_t)n) dec.resize((size_t)n);
+    int16_t pm[64];
+    for (int s = 0; s < 64; s++) pm[s] = startState < 0 || s == startState ? (int16_t)0 : kFar;
+    acs(c, n, pm, dec.data());
+    unsigned s = endState >= 0 ? (unsigned)endState : (unsigned)(std::min_element(pm, pm + 64) - pm);
+    const uint8_t* o = outputs().data();
+    const uint64_t* d = dec.data();
+    for (int t = n - 1; t >= 0; t--) {
+        const unsigned w = (s << 1) | (unsigned)((d[t] >> s) & 1);   // the register of step t: the input on top of the state before
+        out[t] = (uint8_t)((((unsigned)sign[t] >> o[w]) & 1) << 1 | w >> 6);
+        s = w & 63;
+    }
+}
+
+void headerCosts(const cf32* frame, int nbits, Cost* out, uint8_t* sign) {
+    int16_t re[kHeaderSyms], im[kHeaderSyms], v[kHeaderSyms], x[kHeaderBits], y[kHeaderBits];
+    quant(frame, 2 * nbits, re, im);
+    softBits(re, 2 * nbits, kMulBpsk, v);
+    for (int i = 0; i < nbits; i++) { x[i] = v[2 * i]; y[i] = v[2 * i + 1]; }
+    bitCosts(x, y, nbits, out);
+    std::memset(sign, 0, (size_t)nbits);
+}
+
+void groupCosts(const Layout& L, int g, const cf32* frame, int from, int to, Cost* out, uint8_t* sign) {
+    const Layout::Group& G = L.groups[(size_t)g];
+    int16_t re[kBlockData], im[kBlockData];
+    if (G.mod == kTc8psk23) {
+        const Axes& ax = axes();
+        for (int i = from; i < to;) {        // up to the next burst at a time
+            const int d = G.sym0 + i, n = std::min(to - i, kBlockData - d % kBlockData);
+            quant(frame + dataPos(d), n, re, im);
+            tc8Costs(re, im, n, ax, out + (i - from), sign + (i - from));
+            i += n;
+        }
+        return;
+    }
+    std::memset(sign, 0, (size_t)(to - from));
+    // the soft coded bits in the order they were sent: those of the steps `from`.. (from a whole period on)
+    const Punct& P = punct(G.mod);
+    int perPeriod = 0;
+    for (int k = 0; k < P.k; k++) perPeriod += (P.x[k] == '1') + (P.y[k] == '1');
+    const int bitsPerSym = G.mod == kBpsk12 ? 1 : 2, nSym = G.count * kSlotSyms;
+    const int p0 = from / P.k, p1 = (to + P.k - 1) / P.k;
+    const int s0 = p0 * perPeriod / bitsPerSym, s1 = std::min(nSym, (p1 * perPeriod + bitsPerSym - 1) / bitsPerSym);
+    static thread_local std::vector<int16_t> ser, xs, ys;
+    ser.assign((size_t)((s1 - s0) * bitsPerSym + 2 * perPeriod), 0);
+    int16_t* o = ser.data();
+    for (int i = s0; i < s1;) {
+        const int d = G.sym0 + i, n = std::min(s1 - i, kBlockData - d % kBlockData);
+        quant(frame + dataPos(d), n, re, im);
+        if (bitsPerSym == 1) {
+            softBits(re, n, kMulBpsk, o);
+        } else {
+            int16_t a[kBlockData], b[kBlockData];
+            softBits(re, n, kMulQpsk, a);
+            softBits(im, n, kMulQpsk, b);
+            for (int k = 0; k < n; k++) { o[2 * k] = a[k]; o[2 * k + 1] = b[k]; }
+        }
+        o += n * bitsPerSym;
+        i += n;
+    }
+    const int16_t* v = ser.data() + (p0 * perPeriod - s0 * bitsPerSym);
+    const size_t steps = (size_t)((p1 - p0) * P.k);
+    xs.resize(steps); ys.resize(steps);
+    int at[2][8];                            // where in a period's bits the x and y of each step are, -1: not sent
+    for (int k = 0, q = 0; k < P.k; k++) { at[0][k] = P.x[k] == '1' ? q++ : -1; at[1][k] = P.y[k] == '1' ? q++ : -1; }
+    for (int k = 0; k < P.k; k++) for (int c = 0; c < 2; c++) {
+        int16_t* to16 = (c ? ys.data() : xs.data()) + k;
+        const int a = at[c][k];
+        if (a < 0) for (int p = 0; p < p1 - p0; p++) to16[p * P.k] = 0;
+        else for (int p = 0; p < p1 - p0; p++) to16[p * P.k] = v[p * perPeriod + a];
+    }
+    const int skip = from - p0 * P.k;
+    bitCosts(xs.data() + skip, ys.data() + skip, to - from, out);
 }
 
 }  // namespace isdbs

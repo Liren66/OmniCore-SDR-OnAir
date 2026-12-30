@@ -13,7 +13,9 @@
 #include "dect2/wifi/wifi_proto.h"
 #include "dect2/wifi/wifi_rx.h"
 #include "dect2/wifi/wifi_tel.h"
-#include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/dsp_compat.h"
+#include "../ble/ble_simd.h"
+#include "../wifi/wifi_simd.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -21,6 +23,7 @@
 #include <functional>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace dect2 {
@@ -48,7 +51,7 @@ namespace {
 // The burst gate (rid_rx.h): which windows of the input the Wi-Fi demodulator is handed
 class BurstGate {
 public:
-    static constexpr int kF = 128;          // FFT size
+    static constexpr int kF = 128;          // FFT size (2^7)
     static constexpr int kPre = 4, kPost = 8;   // windows handed on before and after a window with energy
     static constexpr int kHist = 64;        // windows the noise floor is taken from (every 16th)
     using Out = std::function<void(const cf32*, size_t)>;
@@ -61,14 +64,17 @@ public:
         bpw_ = std::max(2, (int)std::lround(rate / 5e6));   // blocks of kF per window: 4 at 20 Msps (25.6 us)
         W_ = bpw_ * kF;
         ring_.assign((size_t)W_ * (kPre + 1), cf32(0, 0));
-        buf_.assign(kF, cf32(0, 0));
-        wifi_.bins.clear();
+        wifi_.bins.clear(); wifi_.runs.clear();
         bleOn_ = bleOn;
         for (int k = 0; k < kF; k++) {
             const double f = (k < kF / 2 ? k : k - kF) * rate / kF;
             if (live && std::fabs(f) < 0.25e6) continue;                 // the radio's DC spike
             if (bleOn && std::fabs(f - bleOff) <= 1.2e6) continue;       // a BLE packet should not open the Wi-Fi demodulator
             if (std::fabs(f - wifiOff) <= 9.0e6 && std::fabs(f) <= 0.47 * rate) wifi_.bins.push_back(k);
+        }
+        for (int k : wifi_.bins) {
+            if (!wifi_.runs.empty() && wifi_.runs.back().first + wifi_.runs.back().second == k) wifi_.runs.back().second++;
+            else wifi_.runs.push_back({k, 1});
         }
         wifi_.thr = 1.2f;   // 0.8 dB in about 16 MHz: an 802.11b frame at -6 dB SNR in the channel still opens it
         reset();
@@ -82,8 +88,9 @@ public:
     void push(const cf32* x, size_t n, const Out& toBle, const Out& toWifi) {
         while (n) {
             const size_t k = std::min(n, (size_t)(W_ - fill_));
-            std::copy(x, x + k, ring_.begin() + (ptrdiff_t)((size_t)(nWin_ % (kPre + 1)) * (size_t)W_ + (size_t)fill_));   // straight into its slot
-            for (size_t i = 0; i < k; i++) power_ += (double)std::norm(x[i]);
+            cf32* to = ring_.data() + (size_t)(nWin_ % (kPre + 1)) * (size_t)W_ + (size_t)fill_;   // straight into its slot, broken samples as zero
+            wifi::copyClean(x, k, to);
+            power_ += (double)ble::energy(reinterpret_cast<const float*>(to), (int)(2 * k));
             nPower_ += k;
             fill_ += (int)k; x += k; n -= k;
             if (fill_ == W_) { window(toBle, toWifi); fill_ = 0; }
@@ -95,6 +102,7 @@ public:
 private:
     struct Band {
         std::vector<int> bins;
+        std::vector<std::pair<int, int>> runs;   // the same bins as first bin and count
         float hist[kHist] = {};
         int hn = 0, hp = 0, upd = 0;
         float q = 0, thr = 1.5f;
@@ -122,9 +130,10 @@ private:
         const int R = kPre + 1;
         const cf32* cur = ring_.data() + (size_t)(nWin_ % R) * (size_t)W_;
         for (int blk = 0; blk < bpw_; blk += 2) {   // half of the window is enough to see a burst
-            std::copy(cur + blk * kF, cur + (blk + 1) * kF, buf_.begin());
-            fft_.forward(buf_.data());
-            for (int k : wifi_.bins) ew += std::norm(buf_[(size_t)k]);
+            const float* __restrict v = reinterpret_cast<const float*>(cur + blk * kF);
+            for (int k = 0; k < kF; k++) { re_[k] = v[2 * k]; im_[k] = v[2 * k + 1]; }
+            fftSplit(re_, im_, 7, false);
+            for (const auto& r : wifi_.runs) ew += ble::energy(re_ + r.first, r.second) + ble::energy(im_ + r.first, r.second);
         }
         update(wifi_, ew);
         nWin_++;
@@ -137,8 +146,8 @@ private:
     }
 
     Band wifi_;
-    Fft fft_{kF};
-    std::vector<cf32> ring_, buf_;   // ring_: the last kPre + 1 windows
+    float re_[kF] = {}, im_[kF] = {};
+    std::vector<cf32> ring_;   // ring_: the last kPre + 1 windows
     double rate_ = 0;
     int bpw_ = 4, W_ = 512, fill_ = 0;
     int64_t nWin_ = 0;

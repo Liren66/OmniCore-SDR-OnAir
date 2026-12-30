@@ -3,6 +3,7 @@
 
 // Bluetooth LE advertising monitor (see ble_rx.h).
 #include "dect2/ble/ble_rx.h"
+#include "ble_simd.h"
 #include "dect2/wirecap/wire.h"
 #include "dect2/automation/engine.h"
 #include "dect2/results/results_io.h"
@@ -12,6 +13,7 @@
 #include "dect2/dsp/gen_util.h"
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -30,11 +32,16 @@ namespace {
 using dect2::math::kPi;
 constexpr double kOut = 4e6;              // demodulator rate: 4 samples per bit
 constexpr int kSps = 4;
-constexpr int kMean = 160;                // the running mean the bits are sliced against: 40 bits (preamble and access address)
+constexpr int kMean = 160;                // the mean the bits are sliced against: 40 bits
+constexpr int kLag = 120;                 // it ends this many samples after the bit, so from the first address bit on it is the packet's own. With the samples
+                                          // before the bit it is the noise before the packet, and an offset of 100 kHz loses the address
+constexpr double kTrack = 1.0 / 256;      // the packet's middle follows the carrier over about this many bits (Bluetooth allows 50 kHz of drift in a packet)
 constexpr int kMaxBytes = ble::kMaxPdu + 3;
 constexpr int kNeed = (kMaxBytes * 8 + 2) * kSps + 8;   // samples after the access address a candidate waits for
-constexpr int kHist = 40 * kSps + 16;     // samples kept before the oldest pending candidate
-constexpr int kBlock = 1024;              // input samples mixed at a time
+constexpr int kHist = 40 * kSps + 16;     // samples kept before the oldest pending candidate (and at least kMean)
+constexpr int kBlock = 256;               // 4 Msps samples made at a time (a multiple of 64)
+constexpr int kKeep = kHist + kNeed + 2 * kBlock;   // the most samples that are still needed after a block
+constexpr double kHzUnit = 2;             // the frequencies are integers in this unit: a sum of 4 x kMean of the largest, 1 MHz, has room twice in 32 bits
 
 }
 
@@ -48,24 +55,28 @@ struct BleReceiver::Impl {
 
     double rate = 0, offset = 0;
     int64_t nIn = 0;
-    // front end: mixer, low-pass FIR (computed only where an output sample needs it), linear interpolation to 4 Msps
-    std::complex<double> lo{1, 0}, loStep{1, 0};
+    // Front end: the input is mixed and collected in whole blocks of K samples, whatever the calls bring, so the packets do not depend on them. The
+    // mixer's table starts over with each block; the last samples of the block before are turned to the new block's phase, and what the filter gives
+    // is turned by the block's own (one product per output, not per input sample).
+    int K = kBlock, fill = 0;
+    std::complex<double> lo{1, 0}, loBlock{1, 0};
     int loCount = 0;
-    int L = 1;
-    std::vector<float> taps, hr, hi;      // hr / hi: the mixed input, the last L samples of the block before first (a window is contiguous)
-    std::vector<std::complex<float>> stepTab;   // loStep^j for j < kBlock: the mixer of a block without a recurrence (it vectorises)
-    bool twoStage = false;                // the filter in two stages (initFront): taps at the input rate, tapsB at 4 Msps over the ring br / bi
-    int LB = 1, bp = 0;
-    std::vector<float> tapsB, br, bi;
+    int L = 1, tapsN = 1;                 // the taps, and with the zeros that fill up a multiple of 8
+    std::vector<float> taps, hr, hi;      // hr / hi: the last L samples of the block before, then this block
+    std::vector<std::complex<float>> stepTab;
+    enum class Front { Whole, Direct, Between } front = Front::Between;   // initFront
+    int D = 1;                            // Whole: input samples per output
+    int LB = 1;
+    std::vector<float> tapsB, br, bi;     // Whole: the second filter, and its input (LB - 1 samples of the past first)
     double step = 1;
-    int64_t outK = 0;
-    std::complex<float> yF{0, 0}, prevY{0, 0};
-    // demodulator at 4 Msps
-    float box[kSps] = {}; int boxPos = 0; float boxSum = 0;
-    std::vector<float> meanBuf; int meanPos = 0; double meanSum = 0;
-    uint32_t reg[kSps] = {};
-    std::vector<float> fb, pb;            // smoothed frequency (Hz) and power, from global index base
-    int64_t base = 0, g = -1, skipUntil = 0;
+    int64_t outK = 0, nBlock = 0;         // the next output; the input sample the block starts at
+    // demodulator at 4 Msps. Everything the search and the decoder read is in arrays with the past in front: index = position - base + kHist
+    std::vector<float> yr, yi;            // the filtered samples
+    std::vector<int32_t> sm;              // the frequency summed over a bit (4 samples), in kHzUnit
+    int32_t fz[kBlock + 3] = {};          // the frequency of each sample, the last three of the block before first
+    int32_t mean = 0;                     // the sum of the last kMean of sm (integers: exact, it cannot drift)
+    uint64_t hard[2] = {};                // the hard bits of the last 128 samples
+    int64_t base = 0, got = 0, done = 0, skipUntil = 0;   // the first position kept; samples filtered; samples searched
     struct Cand { int64_t at; int errs; };
     std::deque<Cand> cands;
     // results
@@ -84,7 +95,6 @@ struct BleReceiver::Impl {
 
     void initFront() {
         lo = 1; loCount = 0;
-        loStep = rate > 0 ? std::polar(1.0, -2 * kPi * offset / rate) : std::complex<double>(1, 0);
         step = rate / kOut;
         // windowed sinc (Hamming), unit gain at DC, reversed: the dot runs over the history oldest first
         auto design = [](std::vector<float>& h, int n, double fc) {
@@ -105,32 +115,37 @@ struct BleReceiver::Impl {
         // the second one at 4 Msps (cut-off 2 MHz over 1.5 us: flat to 0.9 MHz, stopband from 3.1 MHz), then the same 650 kHz filter at 4 Msps:
         // the same response for less than half the arithmetic. (The demodulator does better at some sampling phases than at others, so the delay is
         // kept as it was: on the generator's packets a delay off by a fraction of a 4 Msps sample cost up to a third of them at 9 dB.)
-        twoStage = rate > 0 && step >= 2 && std::fabs(step - std::round(step)) < 1e-9;
-        if (twoStage) {
+        front = rate > 0 && step >= 2 && std::fabs(step - std::round(step)) < 1e-9 ? Front::Whole : rate > 0 && step == 1 ? Front::Direct : Front::Between;
+        if (front == Front::Whole) {
             // its delay a whole number of 4 Msps samples, so the instants the demodulator sees fall where they did with one stage
-            L = 2 * (int)std::lround(step) * 3 + 1;
+            D = (int)std::lround(step);
+            L = 2 * D * 3 + 1;
             design(taps, L, 2.0e6 / rate);
             LB = std::max(15, (int)std::ceil(6.5 * kOut / 1e6)) | 1;
             design(tapsB, LB, 650e3 / kOut);
-            br.assign((size_t)LB * 2, 0.f); bi.assign((size_t)LB * 2, 0.f); bp = 0;
+            br.assign((size_t)(LB + kBlock + 32), 0.f); bi = br;
+            K = kBlock * D;
         } else {
             L = std::max(15, (int)std::ceil(6.5 * rate / 1e6)) | 1;
             design(taps, L, 650e3 / rate);
+            K = front == Front::Direct ? kBlock : std::max(kBlock, L);   // the outputs of a block are at most as many as its samples
         }
-        hr.assign((size_t)(L + kBlock), 0.f); hi.assign((size_t)(L + kBlock), 0.f);
-        stepTab.resize(kBlock);
-        yo.assign((size_t)(kBlock + 2), std::complex<float>(0, 0));
-        for (int j = 0; j < kBlock; j++) { const std::complex<double> v = std::polar(1.0, -2 * kPi * offset / std::max(rate, 1.0) * j); stepTab[(size_t)j] = std::complex<float>((float)v.real(), (float)v.imag()); }
-        outK = 0; nIn = 0;
-        yF = prevY = std::complex<float>(0, 0);
+        tapsN = (L + 7) & ~7;
+        taps.resize((size_t)tapsN, 0.f);
+        hr.assign((size_t)(L + K + 32), 0.f); hi = hr;
+        stepTab.resize((size_t)K);
+        const double w = -2 * kPi * offset / std::max(rate, 1.0);
+        for (int j = 0; j < K; j++) stepTab[(size_t)j] = std::complex<float>(std::polar(1.0, w * j));
+        loBlock = std::polar(1.0, w * K);
+        outK = 0; nIn = 0; nBlock = 0; fill = 0;
     }
 
     void resetDemod() {
-        for (float& b : box) b = 0;
-        boxPos = 0; boxSum = 0;
-        meanBuf.assign(kMean, 0.f); meanPos = 0; meanSum = 0;
-        for (uint32_t& r : reg) r = 0;
-        fb.clear(); pb.clear(); base = 0; g = -1; skipUntil = 0;
+        base = got = done = 0; skipUntil = skipUntilPkt = 0;
+        const size_t room = (size_t)(3 * kKeep + kHist + std::max(K, kBlock) + 64);
+        yr.assign(room, 0.f); yi.assign(room, 0.f); sm.assign(room, 0);
+        for (int32_t& f : fz) f = 0;
+        mean = 0; hard[0] = hard[1] = 0;
         cands.clear();
     }
 
@@ -173,126 +188,98 @@ struct BleReceiver::Impl {
 
     // ---------------------------------------------------------------- front end
 
-    // A block of input (at most kBlock samples): mixed to 0 Hz, then the low-pass FIR at the instants an output sample needs (linear interpolation
-    // to 4 Msps between two of them). The mixer of the block is the phase at its start times a table of the step's powers, so the loop has no
-    // dependency from one sample to the next; the phase at the start goes on in double precision.
-    void block(const cf32* x, int k) {
-        float* rr = hr.data() + L;
-        float* ri = hi.data() + L;
-        const std::complex<float> l0((float)lo.real(), (float)lo.imag());
-        const std::complex<float>* st = stepTab.data();
-        double pw = 0;
-        for (int j = 0; j < k; j++) {
-            float re = x[j].real(), im = x[j].imag();
-            if (!(std::fabs(re) <= 3.0e38f) || !(std::fabs(im) <= 3.0e38f)) re = im = 0;   // not finite
-            pw += (double)re * re + (double)im * im;
-            const std::complex<float> w = l0 * st[j];
-            rr[j] = re * w.real() - im * w.imag();
-            ri[j] = re * w.imag() + im * w.real();
-        }
-        power += pw;
-        lo *= std::polar(1.0, -2 * kPi * offset / rate * k);
-        if (++loCount >= 64) { lo /= std::abs(lo); loCount = 0; }
-        // outputs: sample f of the stream is at buffer index f - nIn + L (the window of L samples ending there starts at f - nIn + 1)
-        const int64_t end = nIn + k;
-        if (yo.size() < (size_t)((double)k / step) + 4) yo.resize((size_t)((double)k / step) + 4);
+    // Up to a block's rest of the input
+    void take(const cf32* x, int k) {
+        float* rr = hr.data() + L + fill;
+        float* ri = hi.data() + L + fill;
+        ble::mix(reinterpret_cast<const float*>(x), reinterpret_cast<const float*>(stepTab.data() + fill), rr, ri, k);
+        power += (double)ble::energy(rr, k) + (double)ble::energy(ri, k);   // the mixer's gain is 1
+        nPower += k;
+        nIn += k;
+        fill += k;
+        if (fill == K) { block(); fill = 0; }
+    }
+
+    // A whole block: the low-pass FIR at the instants an output sample needs (linear interpolation to 4 Msps between two of them)
+    void block() {
+        float* oa = yr.data() + (got - base + kHist);
+        float* ob = yi.data() + (got - base + kHist);
+        const float lc = (float)lo.real(), ls = (float)lo.imag();
         int no = 0;
-        for (;;) {
-            const double t = outK * step;
-            const int64_t f = (int64_t)std::floor(t);
-            const float fr = (float)(t - (double)f);
-            const bool interp = fr >= 1e-6f;
-            if (f + (interp ? 1 : 0) >= end) break;
-            float o[2];
-            genutil::dot2(taps.data(), hr.data() + (f - nIn + 1), hi.data() + (f - nIn + 1), L, o);
-            if (twoStage) {   // no interpolation: the instants fall on input samples
-                br[(size_t)bp] = br[(size_t)(bp + LB)] = o[0];
-                bi[(size_t)bp] = bi[(size_t)(bp + LB)] = o[1];
-                bp = bp + 1 == LB ? 0 : bp + 1;
-                genutil::dot2(tapsB.data(), br.data() + bp, bi.data() + bp, LB, o);
-                outK++;
-                yo[(size_t)(no++)] = std::complex<float>(o[0], o[1]);
-                continue;
+        if (front == Front::Whole) {
+            no = kBlock;
+            ble::decimate(taps.data(), tapsN, hr.data() + 1, hi.data() + 1, D, br.data() + LB - 1, bi.data() + LB - 1, no);   // output k ends at input k D
+            ble::rotate(br.data() + LB - 1, bi.data() + LB - 1, lc, ls, no);
+            ble::firSym(tapsB.data(), LB / 2, br.data(), oa, no);
+            ble::firSym(tapsB.data(), LB / 2, bi.data(), ob, no);
+            std::memmove(br.data(), br.data() + no, sizeof(float) * (size_t)(LB - 1));
+            std::memmove(bi.data(), bi.data() + no, sizeof(float) * (size_t)(LB - 1));
+        } else if (front == Front::Direct) {
+            no = kBlock;
+            ble::firSym(taps.data(), L / 2, hr.data() + 1, oa, no);
+            ble::firSym(taps.data(), L / 2, hi.data() + 1, ob, no);
+            ble::rotate(oa, ob, lc, ls, no);
+        } else {
+            // sample f of the stream is at buffer index f - nBlock + L (the window of L samples ending there starts at f - nBlock + 1)
+            for (const int64_t end = nBlock + K;;) {
+                const double t = (double)outK * step;
+                const int64_t f = (int64_t)std::floor(t);
+                const float fr = (float)(t - (double)f);
+                const bool interp = fr >= 1e-6f;
+                if (f + (interp ? 1 : 0) >= end) break;
+                float a[2], b[2];   // two windows, one sample apart
+                const int64_t at = f - nBlock + 1;
+                ble::decimate(taps.data(), tapsN, hr.data() + at, hi.data() + at, 1, a, b, interp ? 2 : 1);
+                oa[no] = interp ? a[0] * (1 - fr) + a[1] * fr : a[0];
+                ob[no] = interp ? b[0] * (1 - fr) + b[1] * fr : b[0];
+                no++; outK++;
             }
-            std::complex<float> y(o[0], o[1]);
-            if (interp) {
-                genutil::dot2(taps.data(), hr.data() + (f - nIn + 2), hi.data() + (f - nIn + 2), L, o);
-                y = y * (1 - fr) + std::complex<float>(o[0], o[1]) * fr;
-            }
-            outK++;
-            yo[(size_t)(no++)] = y;
+            ble::rotate(oa, ob, lc, ls, no);
         }
-        demodBlock(yo.data(), no);
-        // the last L samples become the history of the next block
-        std::memmove(hr.data(), hr.data() + k, sizeof(float) * (size_t)L);
-        std::memmove(hi.data(), hi.data() + k, sizeof(float) * (size_t)L);
-        nIn = end;
+        got += no;
+        while (got - done >= 64) search((int)std::min<int64_t>((got - done) & ~(int64_t)63, kBlock));
+        process();
+        // the last L samples become the history of the next block, turned to its phase
+        std::memmove(hr.data(), hr.data() + K, sizeof(float) * (size_t)L);
+        std::memmove(hi.data(), hi.data() + K, sizeof(float) * (size_t)L);
+        ble::rotate(hr.data(), hi.data(), (float)loBlock.real(), (float)-loBlock.imag(), L);
+        lo *= loBlock;
+        if (++loCount >= 64) { lo /= std::abs(lo); loCount = 0; }
+        nBlock += K;
     }
 
     // ---------------------------------------------------------------- demodulator
 
-    // atan2 to about 1e-6 rad (a minimax polynomial for atan on [0, 1] and the octant): no library call, and it vectorises. The frequency it gives is
-    // off by well under 1 Hz, against 250 kHz of deviation.
-    static inline float fastAtan2(float y, float x) {
-        const float ax = std::fabs(x), ay = std::fabs(y);
-        const float mx = std::max(ax, ay), mn = std::min(ax, ay);
-        const float a = mx > 0 ? mn / mx : 0.f;
-        const float q = a * a;
-        float r = a * (0.99997726f + q * (-0.33262347f + q * (0.19354346f + q * (-0.11643287f + q * (0.05265332f + q * -0.01172120f)))));
-        r = ay > ax ? 1.57079632679f - r : r;
-        r = x < 0 ? 3.14159265359f - r : r;
-        return y < 0 ? -r : r;
-    }
-
-    // The demodulator for a block of 4 Msps samples: the instantaneous frequency of all of them first (no dependency between samples), then the
-    // smoothing, the slicer and the access address search sample by sample, on locals
-    std::vector<std::complex<float>> yo;   // the block's 4 Msps samples
-    std::vector<float> fz;
-    void demodBlock(const std::complex<float>* y, int cnt) {
-        if (cnt <= 0) return;
-        fz.resize((size_t)cnt);
-        {
-            std::complex<float> p = prevY;
-            const float kf = (float)(kOut / (2 * kPi));
-            for (int j = 0; j < cnt; j++) {
-                const std::complex<float> v = y[j];
-                const float zr = v.real() * p.real() + v.imag() * p.imag(), zi = v.imag() * p.real() - v.real() * p.imag();   // v conj(p)
-                fz[(size_t)j] = fastAtan2(zi, zr) * kf;
-                p = v;
-            }
-            prevY = p;
-        }
-        const size_t o = fb.size();
-        fb.resize(o + (size_t)cnt); pb.resize(o + (size_t)cnt);
-        float* fo = fb.data() + o;
-        float* po = pb.data() + o;
-        for (int j = 0; j < cnt; j++) po[j] = std::norm(y[j]);
-        float bs = boxSum;
-        double ms = meanSum;
-        int bpos = boxPos, mpos = meanPos;
-        int64_t gg = g;
-        for (int j = 0; j < cnt; j++) {
-            const float fHz = fz[(size_t)j];
-            bs += fHz - box[bpos]; box[bpos] = fHz; bpos = (bpos + 1) & (kSps - 1);
-            const float sm = bs / kSps;
-            ms += sm - meanBuf[(size_t)mpos]; meanBuf[(size_t)mpos] = sm; if (++mpos == kMean) mpos = 0;
-            fo[j] = sm;
-            gg++;
-            const int ph = (int)(gg & (kSps - 1));
-            const uint32_t bit = sm > (float)(ms / kMean) ? 1u : 0u;
-            reg[ph] = (reg[ph] >> 1) | (bit << 31);
-            if (gg >= skipUntil) {
-                const int e = bits::popcount32(reg[ph] ^ ble::kAdvAccess);
-                if (e <= 1) { cands.push_back({gg, e}); skipUntil = gg + kSps; tel.aaHits++; }
+    // cnt samples (a multiple of 64, at most kBlock) from done on: their frequency, the smoothing, the slicer against a mean around each bit, and the
+    // access address in the hard bits (kLag late), 64 positions at a time
+    void search(int cnt) {
+        const size_t o = (size_t)(done - base + kHist);
+        ble::discriminate(yr.data() + o, yi.data() + o, (float)(kOut / (2 * kPi) / kHzUnit), fz + 3, cnt);
+        int32_t* s = sm.data() + o;
+        ble::box(fz + 3, s, cnt);
+        std::memmove(fz, fz + cnt, 3 * sizeof fz[0]);
+        int32_t cmp[kBlock];                   // below 0: a one
+        mean = ble::slice(s, kMean, kLag, mean, cmp, cnt);
+        for (int j = 0; j < cnt; j += 64) {
+            const uint64_t w = ble::signBits64(cmp + j), h1 = hard[1], h0 = hard[0];
+            hard[0] = h1; hard[1] = w;
+            uint64_t one = 0;
+            for (uint64_t hit = ble::matchAddress(ble::kAdvAccess, w, h1, h0, one); hit; hit &= hit - 1) {
+                const int b = std::countr_zero(hit);
+                const int64_t at = done + j + b - kLag;
+                if (at < skipUntil) continue;
+                cands.push_back({at, (int)(one >> b & 1)});
+                skipUntil = at + kSps;
+                tel.aaHits++;
             }
         }
-        boxSum = bs; meanSum = ms; boxPos = bpos; meanPos = mpos; g = gg;
+        done += cnt;
     }
 
-    float at(int64_t k) const { return fb[(size_t)(k - base)]; }
+    float at(int64_t k) const { return (float)sm[(size_t)(k - base + kHist)] * (float)(kHzUnit / kSps); }
 
     void process() {
-        const int64_t end = base + (int64_t)fb.size();
+        const int64_t end = done;
         while (!cands.empty() && cands.front().at + kNeed < end) {
             const Cand c = cands.front();
             cands.pop_front();
@@ -300,12 +287,13 @@ struct BleReceiver::Impl {
             decode(c);
         }
         // drop what no candidate needs any more
-        const int64_t keepFrom = (cands.empty() ? end : cands.front().at) - kHist;
-        if (keepFrom - base > 65536) {
-            const size_t drop = (size_t)(keepFrom - base);
-            fb.erase(fb.begin(), fb.begin() + (ptrdiff_t)drop);
-            pb.erase(pb.begin(), pb.begin() + (ptrdiff_t)drop);
-            base += (int64_t)drop;
+        const int64_t keepFrom = std::max<int64_t>(0, cands.empty() ? end - kLag : cands.front().at);
+        if (got - base > 2 * kKeep) {
+            const size_t drop = (size_t)(keepFrom - base), n = (size_t)(got - keepFrom + kHist);
+            std::memmove(yr.data(), yr.data() + drop, n * sizeof(float));
+            std::memmove(yi.data(), yi.data() + drop, n * sizeof(float));
+            std::memmove(sm.data(), sm.data() + drop, n * sizeof(int32_t));
+            base = keepFrom;
         }
     }
     int64_t skipUntilPkt = 0;
@@ -315,7 +303,7 @@ struct BleReceiver::Impl {
         int64_t best = -1; double bestEye = -1e30, m1b = 0, m0b = 0;
         for (int d = -1; d < kSps; d++) {
             const int64_t c = cd.at + d;
-            if (c - 31 * kSps < base) continue;
+            if (c - 31 * kSps < 0) continue;
             double m1 = 0, m0 = 0; int n1 = 0, n0 = 0;
             for (int k = 0; k < 32; k++) {
                 const float v = at(c - (31 - k) * kSps);
@@ -334,7 +322,7 @@ struct BleReceiver::Impl {
         double A[3][3] = {}, B[3] = {};
         for (int k = 1; k < 39; k++) {
             const int64_t pos = best - (int64_t)(39 - k) * kSps;
-            if (pos < base) continue;
+            if (pos < 0) continue;
             const double x[3] = {1, known[k] ? 1.0 : -1.0, (known[k - 1] ? 1.0 : -1.0) + (known[k + 1] ? 1.0 : -1.0)};
             const double v = at(pos);
             for (int r = 0; r < 3; r++) { B[r] += x[r] * v; for (int c = 0; c < 3; c++) A[r][c] += x[r] * x[c]; }
@@ -358,7 +346,7 @@ struct BleReceiver::Impl {
         double var = 0; int nv = 0;
         for (int k = 1; k < 39; k++) {
             const int64_t pos = best - (int64_t)(39 - k) * kSps;
-            if (pos < base) continue;
+            if (pos < 0) continue;
             const double m = cf[0] + cf[1] * (known[k] ? 1 : -1) + cf[2] * ((known[k - 1] ? 1 : -1) + (known[k + 1] ? 1 : -1));
             var += (at(pos) - m) * (at(pos) - m); nv++;
         }
@@ -367,43 +355,60 @@ struct BleReceiver::Impl {
         static thread_local std::vector<uint8_t> dec;
         dec.assign((size_t)(N + 1) * 4, 0);
         double met[4], nm[4];
+        double drift[4] = {}, ne[4] = {};               // how far the carrier has moved since the access address, along each state's path
         for (double& m : met) m = 1e300;
         met[known[38] << 1 | known[39]] = 0;            // state (a(j-1), a(j)) at j = -1: the access address' last two bits
         double lev[8];                                  // the model's level for (a(j-1), a(j), a(j+1))
         for (int q = 0; q < 8; q++) lev[q] = cf[0] + cf[1] * ((q >> 1 & 1) ? 1 : -1) + cf[2] * (((q >> 2) & 1 ? 1 : -1) + ((q & 1) ? 1 : -1));
-        for (int j = -1; j < N - 1; j++) {
-            const double v = at(best + (int64_t)(j + 1) * kSps);
-            for (double& m : nm) m = 1e300;
-            uint8_t* d = &dec[(size_t)(j + 1) * 4];
-            for (int st = 0; st < 4; st++) {
-                if (met[st] >= 1e299) continue;
-                for (int b = 0; b < 2; b++) {
-                    const double e = v - lev[st << 1 | b];
-                    const double m = met[st] + e * e;
-                    const int ns = (st << 1 | b) & 3;
-                    if (m < nm[ns]) { nm[ns] = m; d[ns] = (uint8_t)st; }
+        int run = -1;                                     // the next step
+        auto extend = [&](int to) {
+            for (int& j = run; j < to - 1; j++) {
+                const double v = at(best + (int64_t)(j + 1) * kSps);
+                for (double& m : nm) m = 1e300;
+                uint8_t* d = &dec[(size_t)(j + 1) * 4];
+                for (int st = 0; st < 4; st++) {
+                    if (met[st] >= 1e299) continue;
+                    const double u = v - drift[st];
+                    for (int b = 0; b < 2; b++) {
+                        const double e = u - lev[st << 1 | b];
+                        const double m = met[st] + e * e;
+                        const int ns = (st << 1 | b) & 3;
+                        if (m < nm[ns]) { nm[ns] = m; d[ns] = (uint8_t)st; ne[ns] = e; }
+                    }
                 }
+                double nd[4];
+                for (int k = 0; k < 4; k++) nd[k] = drift[d[k]] + kTrack * std::clamp(ne[k], -dev, dev);
+                for (int k = 0; k < 4; k++) { met[k] = nm[k]; drift[k] = nd[k]; }
             }
-            for (int k = 0; k < 4; k++) met[k] = nm[k];
-        }
-        int st = 0;
-        for (int k = 1; k < 4; k++) if (met[k] < met[st]) st = k;
-        static thread_local std::vector<uint8_t> bits;
-        bits.assign(N, 0);
-        for (int j = N - 1; j >= 0; j--) {                // the state after step j - 1 holds a(j) in its low bit
-            bits[(size_t)j] = (uint8_t)(st & 1);
-            st = dec[(size_t)j * 4 + (size_t)st];
-        }
+        };
+        // The first bytes of the PDU from the best path over the steps run so far
         uint8_t raw[kMaxBytes];
-        for (int j = 0; j < kMaxBytes; j++) {
-            uint8_t v = 0;
-            for (int b = 0; b < 8; b++) if (bits[(size_t)(8 * j + b)]) v |= (uint8_t)(1 << b);
-            raw[j] = v;
-        }
+        auto trace = [&](int bytes) {
+            int st = 0;
+            for (int k = 1; k < 4; k++) if (met[k] < met[st]) st = k;
+            std::memset(raw, 0, sizeof raw);
+            for (int j = run; j >= 0; j--) {                  // the state after step j - 1 holds a(j) in its low bit
+                if (j < 8 * bytes) raw[j >> 3] |= (uint8_t)((st & 1) << (j & 7));
+                st = dec[(size_t)j * 4 + (size_t)st];
+            }
+        };
         const int hint = hintChannel();
+        uint8_t head[2] = {};
         int order[3] = {37, 38, 39};
         if (hint) { order[0] = hint; int k = 1; for (int c = 37; c <= 39; c++) if (c != hint) order[k++] = c; }
-        for (int ch : order) {
+        // Only as far as the packet goes: the header, then for each channel's whitening the length it gives (the tuned channel first, then the shortest),
+        // each with some bits after it for the paths to merge. If none passes the CRC, once more over the longest a packet can be.
+        constexpr int kTail = 24;
+        extend(16 + kTail); trace(2); std::memcpy(head, raw, 2);
+        auto lengthOn = [&](int ch) { uint8_t h[2] = {head[0], head[1]}; ble::whiten(h, 2, ch); return (int)h[1]; };
+        std::sort(order + (hint ? 1 : 0), order + 3, [&](int x, int y) { const int lx = lengthOn(x), ly = lengthOn(y); return lx != ly ? lx < ly : x < y; });
+        for (int att = 0; att < 6; att++) {
+            const int ch = order[att % 3];
+            if (att == 3 && run >= N - 1) break;
+            if (att < 3) {
+                extend(std::min(N, (2 + lengthOn(ch) + 3) * 8 + kTail));
+                trace(kMaxBytes);
+            } else if (att == 3) { extend(N); trace(kMaxBytes); }
             uint8_t pdu[kMaxBytes];
             memcpy(pdu, raw, 2);
             ble::whiten(pdu, 2, ch);
@@ -420,8 +425,9 @@ struct BleReceiver::Impl {
             const int64_t pEnd = best + (int64_t)total * 8 * kSps;
             skipUntilPkt = pEnd;
             skipUntil = std::max(skipUntil, pEnd);
-            double pw = 0; int np = 0;
-            for (int64_t k = std::max(base, best - 32 * kSps); k < pEnd; k++) { pw += pb[(size_t)(k - base)]; np++; }
+            const int64_t pBeg = std::max<int64_t>(0, best - 32 * kSps);
+            const int np = (int)(pEnd - pBeg);
+            const double pw = (double)ble::energy(yr.data() + (pBeg - base + kHist), np) + (double)ble::energy(yi.data() + (pBeg - base + kHist), np);
             const float rssi = (float)(10 * std::log10(pw / std::max(1, np) + 1e-20));
             const double snr = var > 0 ? 10 * std::log10(dev * dev / var) : 40;
             snrAvg = tel.blocksOk == 0 ? snr : 0.8 * snrAvg + 0.2 * snr;
@@ -574,13 +580,11 @@ void BleReceiver::feed(const cf32* x, size_t n) {
     for (size_t i = 0; i < n;) {
         // in blocks, cut at the reports
         const int64_t toReport = std::max<int64_t>(1, (int64_t)std::ceil(m.nextReport) - m.nIn);
-        const int k = (int)std::min<int64_t>({(int64_t)(n - i), (int64_t)kBlock, toReport});
-        m.block(x + i, k);
+        const int k = (int)std::min<int64_t>({(int64_t)(n - i), (int64_t)(m.K - m.fill), toReport});
+        m.take(x + i, k);
         i += (size_t)k;
-        if ((double)m.nIn >= m.nextReport) { m.process(); m.nextReport += 0.25 * m.rate; m.report(); }
+        if ((double)m.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); }
     }
-    m.nPower += (int64_t)n;
-    m.process();
 }
 
 std::string BleReceiver::saveResults() const {

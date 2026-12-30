@@ -46,6 +46,7 @@ struct GenConfig {
     uint32_t syncAa = 0x50655F2A, syncCrcInit = 0x1234AB;
     Base base;                          // filled by defaultBase() when subgroups is empty
     std::vector<uint8_t> bigInfo;       // the BIGInfo bytes (kBigInfoPlain / kBigInfoEncrypted long); default: 33 test bytes (ignored when big.on)
+    bool noBigInfo = false;             // the periodic packets carry no BIGInfo, as those of a broadcaster whose BIG has stopped
     BigGen big;
 };
 // The SDU number idx of BIS n (deterministic: the loopback test compares the received SDUs with it)

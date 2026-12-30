@@ -135,6 +135,13 @@ int main(int argc, char** argv) {
         CHECK(g.play(e, 41), "the engine did not start");
         Seen s = gsmrCells(e, 6);
         printf("GSM-R, off: tuned %d, strong %d\n", s.dial, s.strong);
+        if (!s.strong) {   // what the receiver says instead
+            GsmrTelemetry t;
+            e.gsmr().telemetry(t, 0);
+            printf("  %s; mode %d, %.1f s of signal, level %.1f dB, %zu cells\n", gsmrSummary(t).c_str(), e.activeStandard(), t.timeSec, (double)t.levelDb, t.cells.size());
+            for (const auto& c : t.cells) printf("  cell %.3f MHz: %.1f dB, BSIC %d, seen %d\n", c.freqHz / 1e6, (double)c.levelDb, c.bsic, (int)c.seen);
+            for (const auto& v : t.events) printf("  %.1f s: %s\n", v.sec, v.text.c_str());
+        }
         CHECK(s.strong, "off: the strong carrier is missing");
         e.setOnlyTuned(true); settle(e);
         s = gsmrCells(e, 6);

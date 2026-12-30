@@ -11,6 +11,7 @@
 #include "dect2/wifi/wifi_chan.h"
 #include "dect2/wifi/wifi_ofdm.h"
 #include "dect2/engine/channelizer.h"
+#include "wifi_simd.h"
 #include "dect2/dsp/gen_util.h"
 #include <algorithm>
 #include <cstdint>
@@ -32,6 +33,7 @@ namespace {
 using dect2::math::kPi;
 constexpr double kOut = 20e6;             // working rate: 20 samples a 1 Mbit/s symbol
 constexpr int kSps = 20;
+constexpr int kBlk = 1024;                // samples the 802.11b search takes at a time
 constexpr int kBack = 10;                 // symbols before the SFD's last one where a decode starts (inside SYNC)
 constexpr int kMargin = 3 * kSps;         // samples past a packet's end a decode waits for (the timing tracker may move)
 constexpr int kWin = 12;                  // samples over which the 20 phase detectors' SFD hits are compared
@@ -49,6 +51,53 @@ uint16_t sfdShortPattern() {
 }
 const uint16_t kSfdShortPat = sfdShortPattern();
 constexpr int kAllOne = 1 << 30;          // demod(): no DQPSK part
+constexpr int kChunk = 64;                // samples of one word of decisions: the search goes on in whole words
+constexpr int kEnergyMem = 96;            // symbols the smoothed correlation energy of a phase looks back
+
+// n samples (a multiple of 8) at 20 Msps, yr / yi with the kSps - 1 samples before them: their power, and the correlation with the Barker sequence
+// of the symbol each of them ends. The sequence is 11 chips over 20 samples: nine of two samples and two of one, so sums of pairs save half the work.
+// Then the sign of Re(c conj(c a symbol ago)); cr / ci have kSps values before them.
+DECT2_SIMD_BODY void barkerBlockBody(const float* yr, const float* yi, int n, float* pw, float* cr, float* ci, float* dr) {
+    static const int at[11] = {0, 2, 4, 6, 8, 10, 11, 13, 15, 17, 19};   // the first sample of each chip
+    float chip[11];
+    for (int k = 0; k < 11; k++) chip[k] = (float)wifi::kBarker[k];
+    auto corr = [&](const float* y, float* out) {
+        float two[kBlk + kSps];
+        const float* o = y - (kSps - 1);
+        for (int j = 0; j < n + kSps - 2; j++) two[j] = o[j] + o[j + 1];
+        for (int j = 0; j < n; j += 8) {
+            Vec8f a, b, s;
+            DECT2_VEC_LOAD(a, o + j + 10); DECT2_VEC_LOAD(b, o + j + 19);
+            s = a * chip[5] + b * chip[10];
+            for (int k = 0; k < 10; k++) if (k != 5) { DECT2_VEC_LOAD(a, two + j + at[k]); s += a * chip[k]; }
+            s *= 1.0f / kSps;
+            DECT2_VEC_STORE(out + j, s);
+        }
+    };
+    corr(yr, cr); corr(yi, ci);
+    for (int j = 0; j < n; j += 8) {
+        Vec8f a, b, c, d;
+        DECT2_VEC_LOAD(a, yr + j); DECT2_VEC_LOAD(b, yi + j);
+        c = a * a + b * b; DECT2_VEC_STORE(pw + j, c);
+        DECT2_VEC_LOAD(a, cr + j); DECT2_VEC_LOAD(b, cr + j - kSps); DECT2_VEC_LOAD(c, ci + j); DECT2_VEC_LOAD(d, ci + j - kSps);
+        a = a * b + c * d; DECT2_VEC_STORE(dr + j, a);
+    }
+}
+DECT2_AVX2_DISPATCH(void, barkerBlock, (const float* yr, const float* yi, int n, float* pw, float* cr, float* ci, float* dr), (yr, yi, n, pw, cr, ci, dr))
+
+double sumPower(const cf32* x, size_t n) {
+    const float* v = reinterpret_cast<const float*>(x);
+    double s = 0;
+    for (size_t i = 0; i < 2 * n; i += 512) {
+        Vec8f a = {}, t;
+        size_t j = i;
+        const size_t e = std::min(2 * n, i + 512);
+        for (; j + 8 <= e; j += 8) { DECT2_VEC_LOAD(t, v + j); a += t * t; }
+        for (int k = 0; k < 8; k++) s += a[k];
+        for (; j < e; j++) s += (double)v[j] * v[j];
+    }
+    return s;
+}
 } // namespace
 
 struct WifiReceiver::Impl {
@@ -70,34 +119,24 @@ struct WifiReceiver::Impl {
         double freqMhz = 0;             // absolute (0: a file, unknown)
     };
     std::vector<std::unique_ptr<Sub>> subs;
-    std::vector<cf32> san, tmp;
+    std::vector<cf32> san, tmp;          // the input without broken samples; a channel at 20 Msps
     bool dsss = true;                   // the 802.11b chain runs: 2.4 GHz or an unknown band
     int band = 0;
 
     double rate = 0, offset = 0;
     int64_t nIn = 0;
-    // front end: mixer and linear interpolation to 20 Msps
-    std::complex<double> lo{1, 0}, loStep{1, 0};
-    int loCount = 0;
-    static constexpr int kBlock = 1024;   // input samples mixed at a time
-    std::vector<std::complex<float>> stepTab, mixed;   // loStep^j for j < kBlock (the mixer without a recurrence); a mixed block
-    std::vector<float> linR, linI, corR, corI;         // at 20 Msps: the last kSps - 1 mixed samples and the block after them; the block's correlations
-    double step = 1;
-    bool direct = true;
-    int64_t outK = 0;
-    std::complex<float> yPrev{0, 0};
-    // Barker correlator over one symbol (20 samples)
-    float taps[kSps] = {};
-    float hr[2 * kSps] = {}, hi[2 * kSps] = {};
-    int hp = 0;
-    int64_t nOut = 0;
-    // correlator output and input power, from global index base
+    // 802.11b, at 20 Msps: the samples not searched yet with the last kSps - 1 before them (yr, yi; nY of them), and from global index base on the
+    // correlation each sample ends (cr, ci) and its power (pw)
+    float yr[kSps - 1 + kChunk + kBlk] = {}, yi[kSps - 1 + kChunk + kBlk] = {};
+    int nY = 0;
     std::vector<float> cr, ci, pw;
-    int64_t base = 0, g = -1;
-    int64_t doneTo = INT64_MAX;          // inside workBlock: cr / pw hold the block ahead of the search; process() looks only up to here
-    // the 20 phase detectors
-    struct Chain { std::complex<float> prev{0, 0}; uint8_t scr = 0; uint64_t h = 0; float e = 0; };
-    Chain ch[kSps];
+    int64_t base = 0;
+    int64_t doneTo = INT64_MAX;          // while searching: process() looks only up to here
+    // decisions of the 20 phases as bits, 64 samples a word: whether the phase turned, and that descrambled. The last kHistW words come before the block's
+    static constexpr int kHistW = 16;
+    uint64_t rawW[kHistW + kBlk / 64] = {}, dscW[kHistW + kBlk / 64] = {};
+    struct Hit { int64_t at; bool shortPre; };
+    std::vector<Hit> hits;               // SFDs with their preamble in the block
     bool winOpen = false, winShort = false; int64_t winStart = 0, winBest = 0; float winE = 0;
     // the packet being decoded; shortPre: the short preamble (header at 2 Mbit/s); rate: the MPDU's (1 or 2 Mbit/s)
     struct Pend { int64_t at = 0, alt = 0; int stage = 0; int64_t need = 0; int bytes = 0; bool shortPre = false; int rate = 1; };
@@ -158,26 +197,12 @@ struct WifiReceiver::Impl {
         accept(p, n, (int)n + 4, in.rssiDb, sigSec(), ch, b);
     }
 
-    void initFront() {
-        lo = 1; loCount = 0;
-        loStep = rate > 0 ? std::polar(1.0, -2 * kPi * offset / rate) : std::complex<double>(1, 0);
-        stepTab.resize(kBlock); mixed.resize(kBlock);
-        for (int j = 0; j < kBlock; j++) { const std::complex<double> v = std::polar(1.0, rate > 0 ? -2 * kPi * offset / rate * j : 0.0); stepTab[(size_t)j] = std::complex<float>((float)v.real(), (float)v.imag()); }
-        direct = std::fabs(rate - kOut) < 1;
-        step = rate / kOut;
-        outK = 0; nIn = 0;
-        yPrev = 0;
-        for (int i = 0; i < kSps; i++) taps[i] = (float)wifi::kBarker[i * 11 / kSps] / kSps;
-        for (float& v : hr) v = 0;
-        for (float& v : hi) v = 0;
-        hp = 0; nOut = 0;
-        linR.assign((size_t)(kSps - 1 + kBlock), 0.f); linI.assign((size_t)(kSps - 1 + kBlock), 0.f);
-        corR.assign((size_t)kBlock, 0.f); corI.assign((size_t)kBlock, 0.f);
-    }
-
     void resetDemod() {
-        cr.clear(); ci.clear(); pw.clear(); base = 0; g = -1;
-        for (Chain& c : ch) c = Chain();
+        nIn = 0;
+        std::fill(std::begin(yr), std::end(yr), 0.f); std::fill(std::begin(yi), std::end(yi), 0.f); nY = 0;
+        std::fill(std::begin(rawW), std::end(rawW), 0); std::fill(std::begin(dscW), std::end(dscW), 0); hits.clear();
+        // a symbol of silence before the first sample
+        cr.assign(kSps, 0.f); ci.assign(kSps, 0.f); pw.assign(kSps, 0.f); base = -kSps;
         winOpen = false; pending = false; busyUntil = 0;
     }
 
@@ -207,7 +232,6 @@ struct WifiReceiver::Impl {
     }
     void resetState() {
         { std::lock_guard<std::mutex> lk(mu); rate = rateSet; offset = offsetSet; }
-        initFront();
         resetDemod();
         power = 0; nPower = 0; nextReport = reportSec * rate; lastGood = -100;
         tel.inputRate = rate;
@@ -223,129 +247,104 @@ struct WifiReceiver::Impl {
         snrAvg = 0; snrSet = false;
     }
 
-    // ---------------------------------------------------------------- front end
-
-    // A block of input (at most kBlock samples), mixed to 0 Hz with the phase at its start times a table of the step's powers (no dependency
-    // from one sample to the next, so it vectorises; the phase at the start goes on in double precision), then sample by sample through the
-    // correlator. A frame whose samples are all in is decoded at once, not at the end of feed(): a pending frame holds the search for the next.
-    void block(const cf32* x, int k) {
-        const std::complex<float> l0((float)lo.real(), (float)lo.imag());
-        const std::complex<float>* st = stepTab.data();
-        std::complex<float>* y = mixed.data();
-        double pwr = 0;
-        for (int j = 0; j < k; j++) {
-            float re = x[j].real(), im = x[j].imag();
-            if (!(std::fabs(re) <= 3.0e38f) || !(std::fabs(im) <= 3.0e38f)) re = im = 0;   // not finite
-            pwr += (double)re * re + (double)im * im;
-            const std::complex<float> w = l0 * st[j];
-            y[j] = std::complex<float>(re * w.real() - im * w.imag(), re * w.imag() + im * w.real());
-        }
-        power += pwr;
-        lo *= std::polar(1.0, -2 * kPi * offset / rate * k);
-        if (++loCount >= 64) { lo /= std::abs(lo); loCount = 0; }
-        if (direct) { workBlock(y, k); return; }
-        for (int j = 0; j < k; j++) {
-            {
-                // linear interpolation between the previous input sample (index nIn - 1) and this one
-                const int64_t i = nIn;
-                for (;;) {
-                    const double t = outK * step;
-                    if (t > (double)i) break;
-                    const float fr = (float)(t - (double)(i - 1));
-                    work(yPrev * (1 - fr) + y[j] * fr);
-                    outK++;
-                }
-                yPrev = y[j];
-                nIn++;
-            }
-            if (pending && base + (int64_t)cr.size() - kSps >= pd.need) process();
-        }
-    }
-
-    // work() for a block at 20 Msps: the power and the Barker correlations of the whole block first (a short FIR along the block, which
-    // vectorises), then the preamble search sample by sample
-    void workBlock(const std::complex<float>* y, int k) {
-        float* lr = linR.data();
-        float* li = linI.data();
-        for (int j = 0; j < k; j++) { lr[kSps - 1 + j] = y[j].real(); li[kSps - 1 + j] = y[j].imag(); }
-        const size_t o = pw.size();
-        pw.resize(o + (size_t)k); cr.resize(o + (size_t)k); ci.resize(o + (size_t)k);
-        float* pp = pw.data() + o;
-        for (int j = 0; j < k; j++) pp[j] = lr[kSps - 1 + j] * lr[kSps - 1 + j] + li[kSps - 1 + j] * li[kSps - 1 + j];
-        float* ar = corR.data();
-        float* ai = corI.data();
-        for (int j = 0; j < k; j++) { ar[j] = 0; ai[j] = 0; }
-        for (int t = 0; t < kSps; t++) {   // the window of sample j: samples j - kSps + 1 .. j, oldest first
-            const float h = taps[t];
-            const float* sr = lr + t;
-            const float* si = li + t;
-            for (int j = 0; j < k; j++) { ar[j] += h * sr[j]; ai[j] += h * si[j]; }
-        }
-        // the history of the next block, and the ring work() uses
-        for (int t = 0; t < kSps - 1; t++) { lr[t] = lr[k + t]; li[t] = li[k + t]; }
-        for (int j = std::max(0, k - kSps); j < k; j++) { hr[hp] = hr[hp + kSps] = y[j].real(); hi[hp] = hi[hp + kSps] = y[j].imag(); hp = hp + 1 == kSps ? 0 : hp + 1; }
-        // cr / ci / pw hold the whole block now; process() is held to the samples searched so far (doneTo), so it trims nothing still needed
-        const int64_t first = base + (int64_t)o;   // global index of the block's first sample in cr / pw
-        for (int j = 0; j < k; j++) {
-            g++;
-            nIn++;
-            const int64_t at = first + j - base;
-            if (nOut < kSps && ++nOut < kSps) { cr[(size_t)at] = 0; ci[(size_t)at] = 0; continue; }   // the first kSps - 1 samples: no full window yet
-            cr[(size_t)at] = ar[j]; ci[(size_t)at] = ai[j];
-            detect(std::complex<float>(ar[j], ai[j]));
-            if (pending && first + j + 1 - kSps >= pd.need) { doneTo = first + j + 1; process(); doneTo = INT64_MAX; }
-        }
-    }
-
-    __attribute__((always_inline)) void work(std::complex<float> y) {   // inlined: a call per sample stored the two floats and loaded them as one 8-byte value (store-forwarding stall)
-        hr[hp] = hr[hp + kSps] = y.real();
-        hi[hp] = hi[hp + kSps] = y.imag();
-        hp = hp + 1 == kSps ? 0 : hp + 1;
-        pw.push_back(std::norm(y));
-        if (++nOut < kSps) { cr.push_back(0); ci.push_back(0); g++; return; }
-        float o[2];
-        genutil::dot2(taps, hr + hp, hi + hp, kSps, o);   // the symbol that started kSps - 1 samples ago
-        cr.push_back(o[0]); ci.push_back(o[1]);
-        g++;
-        detect(std::complex<float>(o[0], o[1]));
-    }
-
     // ---------------------------------------------------------------- preamble search
 
-    void detect(std::complex<float> c) {
-        const int64_t at = g - (kSps - 1);   // where this correlation's symbol starts (cr / pw are indexed by sample)
-        Chain& k = ch[(size_t)(at % kSps)];
-        const std::complex<float> d = c * std::conj(k.prev);
-        k.prev = c;
-        const uint8_t bit = d.real() < 0 ? 1 : 0;
-        const uint8_t desc = (uint8_t)(bit ^ (k.scr >> 3 & 1) ^ (k.scr >> 6 & 1));
-        k.scr = (uint8_t)(((k.scr << 1) | bit) & 0x7F);
-        k.h = k.h << 1 | desc;
-        k.e = 0.9f * k.e + 0.1f * std::norm(c);
-        if (winOpen && at > winStart + kWin) {
-            winOpen = false;
-            tel.sfdHits++;
-            if (!pending && winBest >= busyUntil) {
-                // The phase whose SFD came first is not always the correlation peak: a radio rate resampled to 20 Msps (24 or 26 Msps) lets a weak
-                // phase on the Barker sidelobes decode the preamble first while the peak's own detector misses the window. The header is read at
-                // the phase with the most energy within half a symbol, and at the first phase when that fails.
-                int64_t peak = winBest; float pe = -1;
-                for (int o = -kSps / 2; o < kSps / 2; o++) {
-                    const float e = ch[(size_t)(((winBest + o) % kSps + kSps) % kSps)].e;
-                    if (e > pe) { pe = e; peak = winBest + o; }
+    // Samples at 20 Msps, mixed to the channel's centre
+    void dsssFeed(const cf32* x, size_t n) {
+        while (n) {
+            const int k = (int)std::min<size_t>(n, (size_t)(kBlk + kChunk - nY));
+            const float* v = reinterpret_cast<const float*>(x);
+            float* r = yr + kSps - 1 + nY;
+            float* q = yi + kSps - 1 + nY;
+            for (int j = 0; j < k; j++) { r[j] = v[2 * j]; q[j] = v[2 * j + 1]; }
+            nY += k; x += k; n -= (size_t)k;
+            const int m = std::min(nY & ~(kChunk - 1), kBlk);
+            if (!m) return;
+            searchBlock(m);
+            std::memmove(yr, yr + m, sizeof(float) * (size_t)(kSps - 1 + nY - m));
+            std::memmove(yi, yi + m, sizeof(float) * (size_t)(kSps - 1 + nY - m));
+            nY -= m;
+        }
+    }
+
+    // m samples (a multiple of 64): the correlations and decisions of all of them first, then the events among them in the order of time: an SFD, the
+    // end of a window in which the phases are compared, a packet whose samples are all in. Noise has next to none.
+    void searchBlock(int m) {
+        const size_t o = pw.size();
+        const int64_t g0 = base + (int64_t)o;            // global index of the first sample
+        pw.resize(o + (size_t)m); cr.resize(o + (size_t)m); ci.resize(o + (size_t)m);
+        float dr[kBlk];
+        barkerBlock(yr + kSps - 1, yi + kSps - 1, m, pw.data() + o, cr.data() + o, ci.data() + o, dr);
+        const int nw = m / 64;
+        // the word k symbols before word w
+        auto back = [](const uint64_t* v, int w, int k) { const int s = k * kSps, q = s >> 6, r = s & 63; return r ? v[w - q] << r | v[w - q - 1] >> (64 - r) : v[w - q]; };
+        for (int i = 0; i < nw; i++) {
+            const int w = kHistW + i;
+            uint64_t v = 0;
+            for (int k = 0; k < 8; k++) v |= (uint64_t)wifi::signBits8(dr + 64 * i + 8 * k) << (8 * k);
+            rawW[w] = v;
+            dscW[w] = v ^ back(rawW, w, 4) ^ back(rawW, w, 7);
+            // the 16 bits of an SFD: noise is out after a few
+            for (int sh = 0; sh < 2; sh++) {
+                const uint16_t pat = sh ? kSfdShortPat : kSfdPat;
+                uint64_t c = ~0ull;
+                for (int k = 0; k < 16 && c; k++) { const uint64_t d = back(dscW, w, k); c &= (pat >> k & 1) ? d : ~d; }
+                for (; c; c &= c - 1) {
+                    const int bit = __builtin_ctzll(c);
+                    int ones = 0;                        // of the 32 SYNC bits before it, all ones (short preamble: zeros) but for one at most
+                    for (int k = 16; k < 48; k++) ones += (int)(back(dscW, w, k) >> bit & 1);
+                    if (sh ? ones <= 1 : ones >= 31) hits.push_back({g0 + 64 * i + bit - (kSps - 1), sh != 0});
                 }
-                pending = true; pd = Pend(); pd.at = peak; pd.alt = winBest; pd.shortPre = winShort;
-                pd.need = std::max(peak, winBest) + (int64_t)(winShort ? 26 : 50) * kSps + kMargin;   // one symbol more: the peak may belong to the next   // the header: 48 bits at 1 Mbit/s, or at 2 Mbit/s after the short SFD
-                busyUntil = pd.need;
             }
         }
-        if ((uint16_t)k.h == kSfdPat && bits::popcount64(k.h >> 16 & 0xFFFFFFFFull) >= 31 && at >= busyUntil) {
-            if (!winOpen) { winOpen = true; winStart = at; winBest = at; winE = k.e; winShort = false; }
-            else if (k.e > winE) { winE = k.e; winBest = at; winShort = false; }
-        } else if ((uint16_t)k.h == kSfdShortPat && bits::popcount64(k.h >> 16 & 0xFFFFFFFFull) <= 1 && at >= busyUntil) {   // short preamble: SYNC is scrambled zeros
-            if (!winOpen) { winOpen = true; winStart = at; winBest = at; winE = k.e; winShort = true; }
-            else if (k.e > winE) { winE = k.e; winBest = at; winShort = true; }
+        std::memmove(rawW, rawW + nw, sizeof(uint64_t) * kHistW);
+        std::memmove(dscW, dscW + nw, sizeof(uint64_t) * kHistW);
+        std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.at < b.at; });
+        const int64_t end = g0 + m - (kSps - 1);         // symbols that start before here have their correlation
+        size_t h = 0;
+        for (;;) {
+            const int64_t tClose = winOpen ? winStart + kWin + 1 : INT64_MAX, tHit = h < hits.size() ? hits[h].at : INT64_MAX;
+            const int64_t t = std::min({tClose, tHit, pending ? pd.need : INT64_MAX});
+            if (t >= end) break;
+            if (t == tClose) closeWindow(t);
+            else if (t == tHit) { takeHit(hits[h]); h++; }
+            else { doneTo = t + kSps; process(); doneTo = INT64_MAX; }
         }
+        hits.clear();
+        trim(end - 1);
+    }
+
+    // The smoothed energy (0.9 of the old and 0.1 of the new each symbol) of the phase of symbol start `at`
+    float energy(int64_t at) const {
+        double e = 0, f = 0.1;
+        for (int k = 0; k < kEnergyMem; k++, f *= 0.9) e += f * (double)std::norm(cAt(at - (int64_t)k * kSps));
+        return (float)e;
+    }
+
+    void closeWindow(int64_t now) {
+        winOpen = false;
+        tel.sfdHits++;
+        if (pending || winBest < busyUntil) return;
+        // The phase whose SFD came first is not always the correlation peak: a radio rate resampled to 20 Msps (24 or 26 Msps) lets a weak
+        // phase on the Barker sidelobes decode the preamble first while the peak's own detector misses the window. The header is read at
+        // the phase with the most energy within half a symbol, and at the first phase when that fails.
+        int64_t peak = winBest; float pe = -1;
+        for (int o = -kSps / 2; o < kSps / 2; o++) {
+            const int64_t at = winBest + o;
+            const float e = energy(now - ((now - at) % kSps + kSps) % kSps);   // the phase's last symbol so far
+            if (e > pe) { pe = e; peak = at; }
+        }
+        pending = true; pd = Pend(); pd.at = peak; pd.alt = winBest; pd.shortPre = winShort;
+        pd.need = std::max(peak, winBest) + (int64_t)(winShort ? 26 : 50) * kSps + kMargin;   // the header: 48 bits at 1 Mbit/s, or at 2 Mbit/s after the short SFD; one symbol more: the peak may belong to the next
+        busyUntil = pd.need;
+    }
+
+    void takeHit(const Hit& x) {
+        if (x.at < busyUntil) return;
+        const float e = energy(x.at);
+        if (!winOpen) { winOpen = true; winStart = x.at; }
+        else if (!(e > winE)) return;
+        winBest = x.at; winE = e; winShort = x.shortPre;
     }
 
     // ---------------------------------------------------------------- packet decode
@@ -493,15 +492,15 @@ struct WifiReceiver::Impl {
             tel.phy = 0;
             accept(f.data(), n, (int)f.size(), rssi, (double)pd.at / kOut);
         }
-        // drop what no decode needs any more
-        const int64_t keepFrom = (pending ? pd.at : end) - (int64_t)(kBack + 2) * kSps;
-        if (keepFrom - base > (1 << 20)) {
-            const size_t drop = (size_t)(keepFrom - base);
-            cr.erase(cr.begin(), cr.begin() + (ptrdiff_t)drop);
-            ci.erase(ci.begin(), ci.begin() + (ptrdiff_t)drop);
-            pw.erase(pw.begin(), pw.begin() + (ptrdiff_t)drop);
-            base += (int64_t)drop;
-        }
+    }
+
+    // drop what no decode needs any more; end: the last symbol start searched
+    void trim(int64_t end) {
+        const int64_t keepFrom = (pending ? std::min(pd.at, end) : end) - (int64_t)(kEnergyMem + 4) * kSps;
+        if (keepFrom - base <= 1 << 14) return;
+        const ptrdiff_t drop = (ptrdiff_t)(keepFrom - base);
+        for (std::vector<float>* v : {&cr, &ci, &pw}) v->erase(v->begin(), v->begin() + drop);
+        base += drop;
     }
 
     // A frame whose FCS passed: count it, and for beacons, probe responses and FILS discovery frames update the access point's row.
@@ -658,35 +657,26 @@ void WifiReceiver::feed(const cf32* x, size_t n) {
         if (m.rate > 0) { m.nIn += (int64_t)n; if ((double)m.nIn >= m.nextReport) { m.nextReport += m.reportSec * m.rate; m.report(); } }
         return;
     }
-    // the OFDM receivers (5 / 6 GHz, and 2.4 GHz beacons sent at 6 Mbit/s and up): every 20 MHz channel through its own channel filter
-    if (!m.subs.empty()) {
-        const cf32* src = x;
-        bool bad = false;
-        for (size_t i = 0; i < n && !bad; i++) bad = !std::isfinite(x[i].real()) || !std::isfinite(x[i].imag());
-        if (bad) { m.san.assign(x, x + n); for (cf32& v : m.san) if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0); src = m.san.data(); }
-        for (auto& sb : m.subs) {
-            m.tmp.clear();
-            sb->cf.process(src, n, m.tmp);
-            sb->rx.feed(m.tmp.data(), m.tmp.size());
-        }
-    }
-    if (!m.dsss) {   // 5 / 6 GHz: no 802.11b chain; the clock, level and reports still run
-        for (size_t i = 0; i < n; i++) { const float re = x[i].real(), im = x[i].imag(); if (std::isfinite(re) && std::isfinite(im)) m.power += (double)re * re + (double)im * im; }
-        m.nPower += (int64_t)n;
-        m.nIn += (int64_t)n;
-        while ((double)m.nIn >= m.nextReport) { m.nextReport += m.reportSec * m.rate; m.report(); }
-        return;
-    }
+    // In blocks, cut at the reports. Every 20 MHz channel goes through its own channel filter (mixer, and resampler to 20 Msps when the radio's rate is
+    // another) to its OFDM receiver (5 / 6 GHz, and 2.4 GHz beacons sent at 6 Mbit/s and up); on 2.4 GHz there is one, and 802.11b reads the same samples.
     for (size_t i = 0; i < n;) {
-        // in blocks, cut at the reports
         const int64_t toReport = std::max<int64_t>(1, (int64_t)std::ceil(m.nextReport) - m.nIn);
-        const int k = (int)std::min<int64_t>({(int64_t)(n - i), (int64_t)Impl::kBlock, toReport});
-        m.block(x + i, k);
-        i += (size_t)k;
-        if ((double)m.nIn >= m.nextReport) { m.process(); m.nextReport += m.reportSec * m.rate; m.report(); }
+        const size_t k = (size_t)std::min<int64_t>({(int64_t)(n - i), (int64_t)4096, toReport});
+        m.san.resize(k);
+        wifi::copyClean(x + i, k, m.san.data());
+        m.power += sumPower(m.san.data(), k);
+        m.nPower += (int64_t)k;
+        m.nIn += (int64_t)k;
+        for (auto& sb : m.subs) {
+            const cf32* y = m.san.data();
+            size_t ny = k;
+            if (sb->offHz != 0 || std::fabs(m.rate - kOut) >= 1) { m.tmp.clear(); sb->cf.process(y, k, m.tmp); y = m.tmp.data(); ny = m.tmp.size(); }
+            sb->rx.feed(y, ny);
+            if (m.dsss) m.dsssFeed(y, ny);
+        }
+        i += k;
+        if ((double)m.nIn >= m.nextReport) { m.nextReport += m.reportSec * m.rate; m.report(); }
     }
-    m.nPower += (int64_t)n;
-    m.process();
 }
 
 std::string WifiReceiver::saveResults() const {

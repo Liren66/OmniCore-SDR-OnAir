@@ -474,6 +474,7 @@ void drawCoordinateGrid(ImDrawList* dl, ImVec2 p0, ImVec2 size, int zoom) {
     const keepcol::Scope<ImDrawList> keep(dl, ImGui::GetFrameCount());   // the grid has the colour picked, in the Light theme too (#1008)
     const float left = p0.x, right = p0.x + size.x;
     const float top = p0.y, bottom = p0.y + size.y;
+    const float captions = (blockedCode ? 3 : onlineMap || gAny ? 1 : 2) * ImGui::GetTextLineHeightWithSpacing() + 2;   // the lines of text along the bottom (draw(), legend()): no label over them
     const double ws = worldSize(zoom);
     const double x0 = gCx - size.x * 0.5, x1 = gCx + size.x * 0.5;
     const double y0 = gCy - size.y * 0.5, y1 = gCy + size.y * 0.5;
@@ -517,7 +518,7 @@ void drawCoordinateGrid(ImDrawList* dl, ImVec2 p0, ImVec2 size, int zoom) {
         if (gridLongitudeLabels != 2) {
             char buf[48]; fmt(longitude, lonStep, false, buf, sizeof(buf));
             const float w = ImGui::CalcTextSize(buf).x;
-            const float ly = gridLongitudeLabels == 0 ? top + 4 : bottom - ImGui::GetTextLineHeight() - 4;
+            const float ly = gridLongitudeLabels == 0 ? top + 4 : bottom - captions - ImGui::GetTextLineHeight() - 4;
             if (x + 5 + w < right - 3) label(ImVec2(x + 5, ly), buf);
         }
     }
@@ -533,7 +534,7 @@ void drawCoordinateGrid(ImDrawList* dl, ImVec2 p0, ImVec2 size, int zoom) {
             char buf[48]; fmt(latitude, latStep, true, buf, sizeof(buf));
             const float w = ImGui::CalcTextSize(buf).x;
             const float lx = gridLatitudeLabels == 0 ? left + 5 : right - w - 5;
-            if (y + ImGui::GetTextLineHeight() < bottom - 3) label(ImVec2(lx, y + 3), buf);
+            if (y + ImGui::GetTextLineHeight() < bottom - captions - 3) label(ImVec2(lx, y + 3), buf);
         }
     }
 }
@@ -629,8 +630,11 @@ bool draw(View& v, ImVec2 size) {
         snprintf(m, sizeof m, "Map server refused (%d): change the map tile server in Settings > Network and updates.", (int)blockedCode);
         dl->AddText(ImVec2(p0.x + 8, p0.y + size.y - 3 * ImGui::GetTextLineHeightWithSpacing() - 6), IM_COL32(255, 200, 90, 255), ellipsize(m, size.x - 16).c_str());
     }
-    if (onlineMap || gAny) { const ImVec2 ts = ImGui::CalcTextSize(kCredit); dl->AddText(ImVec2(p0.x + size.x - ts.x - 6, p0.y + size.y - ts.y - 3), u32(gScheme.label, 220), kCredit); }
-    else {   // a line above the caption the screens put along the bottom (legend()), cut short in a narrow map
+    if (onlineMap || gAny) {
+        const ImVec2 ts = ImGui::CalcTextSize(kCredit);
+        dl->AddRectFilled(ImVec2(p0.x, p0.y + size.y - ImGui::GetTextLineHeightWithSpacing() - 4), ImVec2(p0.x + size.x, p0.y + size.y), tint(panelColour(), 170));   // the credit and legend() stay readable over the tiles
+        dl->AddText(ImVec2(p0.x + size.x - ts.x - 6, p0.y + size.y - ts.y - 3), u32(gScheme.label, 220), kCredit);
+    } else {   // a line above the caption the screens put along the bottom (legend()), cut short in a narrow map
         const char* m = !onlineMap ? "map switched off: rough outline only" : missing ? "loading the map..." : "no map tiles (no network, or no picture decoder on this system): rough outline only";
         dl->AddText(ImVec2(p0.x + 8, p0.y + size.y - 2 * ImGui::GetTextLineHeightWithSpacing() - 6), u32(gScheme.label), ellipsize(m, size.x - 16).c_str());
     }

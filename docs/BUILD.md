@@ -11,12 +11,16 @@ brew install cmake rust pkg-config hackrf soapysdr libusb ffmpeg glfw python
 # Debian / Ubuntu
 sudo apt install build-essential cmake cargo python3 pkg-config libhackrf-dev libsoapysdr-dev libusb-1.0-0-dev \
   libglfw3-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+# FreeBSD, as root (libusb is part of the system)
+pkg install cmake ninja pkgconf python3 rust hackrf ffmpeg glfw curl
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON
 cmake --build build -j "$(getconf _NPROCESSORS_ONLN)"   # one job per core (a bare -j starts hundreds and can run out of memory)
 ```
 
 The tests are not built unless you ask for them: they are about 2,400 more programs. To work on the code, configure with `-DDECT2_BUILD_TESTS=ON`, build the test you need (`cmake --build build --target test_sync`) and run it (`ctest --test-dir build -R '^sync$'`).
+
+On **FreeBSD** the build and a few tests are checked on 64-bit PCs, in a virtual machine: no radio has been tried there yet. The screen reader support is left out, because its library is only made for Linux, macOS and Windows.
 
 The app is `build/dect2`. Without a radio, open an IQ recording through the *IQ recording file* source, or run the command-line receiver on it:
 
@@ -46,7 +50,7 @@ Configure with a clean `build` folder after changing these. Other options in `CM
 4. Get the source and build:
    ```sh
    git clone https://github.com/adswill/OnAir-SDR.git
-   cd OnAir
+   cd OnAir-SDR
    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON
    cmake --build build
    ```

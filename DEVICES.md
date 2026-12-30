@@ -52,8 +52,12 @@ The radio list offers **Tuner 1** (SMA), **Tuner 2** (SMA), and **Tuner 1 Hi-Z**
 1 kHz to 2 GHz; Hi-Z covers 1 kHz to 30 MHz. The gain slider uses the appropriate LNA table for that input. Antenna power is offered
 only on Tuner 2; leave it off unless the connected equipment needs it.
 
-- Single-tuner mode, one input at a time. Simultaneous dual-tuner operation, diversity, and master/slave sharing with another application
-  are not implemented. Multiple OnAir receivers cannot claim the same physical RSPduo at once.
+- Both tuners at once (5.9): give a second receiver the tuner the first one does not use. Each then has its own frequency, gain and antenna,
+  at 2 MS/s at most (the API's limit for two tuners). A first receiver running faster than that keeps the radio to itself: the second one says
+  so; set the first one to 2 MS/s or lower and start the second again. When the second one starts or stops, the first is interrupted for a moment. Tested against
+  a simulated API only, not on a real RSPduo yet.
+- One receiver alone uses the radio as before, up to 10 MS/s. Tuner 1 and Tuner 1 Hi-Z are two sockets of one tuner: only one at a time.
+- Diversity and master/slave sharing with another application are not implemented.
 - Output sample rates: 62.5 kS/s to 10 MS/s, using the API's decimation below 2 MS/s. A rate change stops and restarts the stream.
   API 3.15 rejects 10.66 MS/s on the tested device; requests above 10 MS/s are capped with a note about the actual rate.
 - Frequency, gain, PPM correction, and RF/MW and DAB notch filters can change while receiving. Failed starts and rate-change restarts

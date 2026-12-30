@@ -37,7 +37,7 @@ struct AuracastBroadcast {
     std::string audioStatus;               // "audio not received (...)" or what is playing
     uint64_t controlPdus = 0;              // BIG Control PDUs heard (unencrypted BIGs)
     uint64_t chMapUpdates = 0;             // BIG_CHANNEL_MAP_IND applied at its instant
-    bool bigTerminated = false; int bigTerminateReason = 0;   // BIG_TERMINATE_IND reached its instant: the BIG is no longer followed (Controller error code)
+    bool bigTerminated = false; int bigTerminateReason = 0;   // BIG_TERMINATE_IND reached its instant: the BIG is no longer followed (Controller error code; 0: its BIGInfo disappeared from the periodic packets)
 };
 
 struct AuracastTelemetry {
