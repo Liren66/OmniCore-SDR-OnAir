@@ -595,7 +595,7 @@ protected:
     // Whether the other tuner's receiver, which this one would join, leaves room for it. A refusal changes nothing.
     bool mayJoin(const TuneSettings& s, std::string& err) {
         SdrplaySession& ses = *ses_;
-        if (ses.calls->stuck()) return noAnswer(err);
+        if (ses.uninitStuck || ses.calls->stuck()) return noAnswer(err);
         const double other = ses.applied[1 - idx_].rate;
         if (!ses.dual && other > kDuoMaxRate + 1) {
             char b[260];
@@ -740,26 +740,32 @@ protected:
     bool configure(const TuneSettings& s, std::string& err, bool live) override {
         SdrplaySession& ses = *ses_;
         Lock lk(ses.mu);
-        if (!live && ses.dual && ses.member[idx_] == this && !ses.member[1 - idx_]) {   // alone since the other one stopped: its restart gets the whole radio back
+        const bool stopped = !live || !deviceOpen();   // (a change made while the radio was being opened again: its stream has not started, so all of it can be set)
+        // An Uninit that was given up, or any call that still hangs: the late call may give the radio back at any moment, so nothing more is written
+        // or started. The radio counts as lost, and the stream thread closes it and opens it again.
+        const bool lost = stopped && ch_ && (ses.uninitStuck || !answers());
+        if (lost) { dropChannel(); removed_ = true; }
+        if (!live && !lost && ses.dual && ses.member[idx_] == this && !ses.member[1 - idx_]) {   // alone since the other one stopped: its restart gets the whole radio back
             lk.unlock();
             closeDevice();
             return openDevice(s, err);
         }
         if (!ch_ && !ses.switching && !removed_) return false;
-        if (!deviceOpen()) live = false;   // a change made while the radio was being opened again: its stream has not started, so all of it can be set
+        live = !stopped;
         if (!live) {
             initState_ = 0;
             hdrPlan_ = wantsHdrPlan(s);   // HDR works only on the low IF 1620 kHz plan (sdrplay_api_min.h), whatever "lowif" says
-            if (!ses.dual && !ses.switching && !run_) capped_ = false;
+            const bool shared = ses.switching || (ses.dual && !(lost && !ses.member[1 - idx_]));   // (lost while alone: it comes back as a whole)
+            if (!shared && !run_) capped_ = false;
             RatePlan p = planRate(s, hdrPlan_);
-            if ((ses.dual || ses.switching) && p.out > kDuoMaxRate + 1) { capped_ = true; p = planRate(s, false); }
+            if (shared && p.out > kDuoMaxRate + 1) { capped_ = true; p = planRate(s, false); }
             rate_ = p.out;
             requested_ = s.sampleRate;
             checkRate(s.sampleRate, err);
         }
         if (!live || !ch_) ses.applied[idx_] = {s, rate_};
         if (!ch_) return true;   // the radio is on its way to both tuners, or about to be opened again: it gets these settings then
-        if (!answers() && live) {
+        if (live && !answers()) {
             DIAG_ERROR(436899, "The SDRplay API service does not answer, so the new settings are not applied (restart the service).");
             err = "SDRplay: the radio did not take the new settings: the SDRplay API service does not answer";
             return false;
@@ -960,7 +966,7 @@ protected:
             if (!run_) return false;
             lk.lock();
         }
-        if (removed_ || ses.removed || !ch_) { initState_ = 1; return false; }
+        if (removed_ || ses.removed || !ch_ || (!ses.streaming && (ses.uninitStuck || ses.calls->stuck()))) { initState_ = 1; return false; }   // (stuck: see configure())
         {
             std::lock_guard<std::mutex> sl(ses.slot[idx_].m);
             ses.slot[idx_].src = this;
