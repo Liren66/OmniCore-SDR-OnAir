@@ -5,9 +5,9 @@
 #include "dect2/common/bits.h"
 #include "dect2/satweak/satweak_fec.h"
 #include "dect2/goes/goes_rx.h"
+#include "goes_look.h"
 #include "dect2/dsp/rrc.h"
 #include "dect2/results/results_io.h"
-#include "dect2/dsp/fftutil.h"
 #include "dect2/goes/goes_proto.h"
 #include "dect2/goes/goes_tel.h"
 #include "dect2/meteor/meteor_proto.h"
@@ -28,7 +28,6 @@ constexpr double kRolloff = 0.5;
 constexpr double kGoesSymbolRate = 927000.0;
 constexpr int kFrameSyms = 2 * 8 * meteor::kCaduBytes;    // 16384 code symbols a frame
 constexpr int kSyncFrames = 3;                             // frames the sync search looks over
-constexpr int kAcqFft = 4096, kAcqBlocks = 8, kAcqMaxBlocks = 64;
 
 using dect2::dsp::rrc;
 
@@ -101,18 +100,27 @@ struct GoesReceiver::Impl {
     double cPhase = 0, cFreq = 0, cAlpha = 0, cBeta = 0;
     float lockM = 0, meanAbs = 0.5f, meanIm2 = 0.1f;
     bool acq = true, carrierLock = false;
-    std::vector<cf32> acqBuf;
-    std::vector<float> acqSpec;
-    int acqBlocks = 0;
     int64_t sinceAcq = 0, lowLock = 0;
     uint64_t okAtAcq = 0;
-    std::vector<double> rejected;         // carrier offsets tried that did not lock (a DC spike, a symbol rate line): skipped next time
-    std::unique_ptr<Fft> fft;
+    // Rest on noise (acq): the raw samples are only kept, and every kLookEvery of signal the last ones are looked at (goes_look.h). With a
+    // carrier line in them the loops start on the samples kept, so the start of a signal is not lost.
+    static constexpr double kLookEvery = 0.05;
+    goes::CarrierLook looker;
+    std::vector<cf32> keep;
+    size_t lookLen = 0, keepLen = 0, keepNeed = 0;
+    // Awake without a lock, the samples are kept again beside the loops and looked at: only without a line in them the loops stop
+    enum Check { None, Lost, NoLock };
+    Check check = None;
+    int lostHere = 0;
+    std::vector<double> tried;            // offsets that did not lock (a spur, a symbol rate line): another line goes first
+    int64_t restIn = 0;                   // input samples passed at rest
+    std::atomic<uint64_t> worked{0};      // input samples that went through the loops
     // symbols -> code
     int64_t symIdx = 0;
     std::vector<float> syncBuf;           // soft symbols (> 0 = code bit 1) for the sync search
     int64_t syncBase = 0;                 // symbol index of syncBuf[0]
     int64_t nextSearch = 0;
+    bool firstSync = true;                // no frame start found yet since the loops started
     bool symSync = false, g2inv = true;
     int alignParity = 0;
     float firstOfPair = 0;
@@ -123,17 +131,10 @@ struct GoesReceiver::Impl {
     bool qpsk = false;                    // GK-2A HRIT: QPSK, G1 on I and G2 on Q; the receiver turns the serial order and polarity up in the sync search
     bool swapIQ = false;
     std::vector<float> syncBuf2;          // the same symbols with I and Q swapped (QPSK: a quarter turn swaps them)
+    float lastIm = 0;                     // offset QPSK: the Q of the last symbol
     float meanErr2 = 0.1f;
     std::string tag = "GOES HRIT";
     int dialect = 0;
-    // coarse location of the signal in a capture much wider than it (decimation > 1): an averaged power spectrum of the raw samples
-    bool coarseDone = false, useCoarse = false;
-    int nWide = 0, wideBlocks = 0;
-    std::unique_ptr<Fft> fftWide;
-    std::vector<cf32> wideBuf;
-    std::vector<float> widePsd;
-    std::vector<double> coarseRej;        // absolute offsets (Hz) the coarse search sent the fine search to and that did not lock
-    double coarseAbs = 0;
     uint64_t asmPattern = 0, asmPatternNrz = 0;   // the sync word through the convolutional encoder, as sent plainly / NRZ-M coded
     bool nrzm = false;                    // the frame bits are differentially coded (GOES-19 HRIT): the decoded bit is the change of the code bit
     uint8_t nrzPrev = 0;
@@ -185,7 +186,6 @@ struct GoesReceiver::Impl {
 
     void setup(double r) {
         rate = r;
-        useCoarse = r > 3.0 * symbolRate;      // the signal leaves room in the capture: locate it first
         D = std::max(1, (int)std::floor(r / (2.3 * symbolRate)));
         fs2 = r / D;
         sps = fs2 / symbolRate;
@@ -211,7 +211,10 @@ struct GoesReceiver::Impl {
         for (int i = -half; i <= half; i++) { h[(size_t)(i + half)] = (float)rrc(i / sps, kRolloff); e += h[(size_t)(i + half)] * h[(size_t)(i + half)]; }
         for (auto& v : h) v = (float)(v / std::sqrt(e));
         mf.set(h);
-        fft = std::make_unique<Fft>(kAcqFft);
+        // a capture much wider than the signal: it may be anywhere in it
+        looker.configure(r, symbolRate, qpsk ? 4 : 2, D, r > 3.0 * symbolRate);
+        lookLen = looker.lookLen();
+        keepLen = std::max(lookLen + looker.blockLen(), (size_t)(kLookEvery * r));
         loopGains(0.004, 0.707, tAlpha, tBeta);
         resetState();
     }
@@ -226,131 +229,113 @@ struct GoesReceiver::Impl {
     void resetFec() {
         symSync = false; vit.reset(); vit.out().clear();
         fstate = 0; reg = 0; regBits = 0; collected = 0; misses = 0;
-        syncBuf.clear(); syncBuf2.clear(); syncBase = symIdx; nextSearch = symIdx + (int64_t)kSyncFrames * kFrameSyms + 64;
+        syncBuf.clear(); syncBuf2.clear(); syncBase = symIdx; nextSearch = symIdx + 2 * (int64_t)kFrameSyms + 64; firstSync = true;
     }
 
-    void resetState() {
-        cfo = 0; appliedOffset = offset.load(); setRot(); nco = 1;
+    // no signal: only keep the samples and look now and then
+    void rest() {
+        acq = true; carrierLock = false; keep.clear(); keepNeed = lookLen; tried.clear();
+        cfo = 0; startLoops();
+        constel.clear();
+        resetFec();
+    }
+
+    void startLoops() {
+        setRot(); nco = 1;
         lpf.clear(); mf.clear(); decPhase = 0;
         y.clear(); pos = 2 + sps; spsEst = sps; yprev = 0; agc = 1;
         resetCarrier();
-        rejected.clear(); coarseRej.clear(); coarseDone = false; nWide = 0; wideBuf.clear();
-        acq = true; carrierLock = false; acqBuf.clear(); acqSpec.assign(kAcqFft, 0.f); acqBlocks = 0; sinceAcq = 0; lowLock = 0;
+        sinceAcq = 0; lowLock = 0; okAtAcq = ok; check = None; lostHere = 0;
         meanAbs = 0.5f; meanIm2 = 0.1f; meanErr2 = 0.1f; swapIQ = false;
-        resetFec();
+    }
+
+    void resetState() {
+        appliedOffset = offset.load();
+        rest();
         asmb.reset();
         frameLockReported = carrierReported = false;
     }
 
-    // ---- coarse location: the strongest band as wide as the signal in the averaged spectrum of the raw samples (energy detection: a weak
-    // signal shows in the average long before the squared signal's line does), spurs clipped; the mixer is moved onto it and the fine search
-    // below finishes the job
-    void coarseFeed(cf32 v) {
-        if (nWide == 0) {
-            nWide = 4096;
-            while (nWide < 65536 && rate / nWide > 0.12 * symbolRate) nWide *= 2;   // bins of at most an eighth of the symbol rate
-            fftWide = std::make_unique<Fft>(nWide);
-            widePsd.assign((size_t)nWide, 0.f);
-            wideBlocks = 0;
-        }
-        wideBuf.push_back(v);
-        if ((int)wideBuf.size() < nWide) return;
-        for (int i = 0; i < nWide; i++) wideBuf[(size_t)i] *= (float)(0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / nWide));
-        fftWide->forward(wideBuf.data());
-        for (int i = 0; i < nWide; i++) widePsd[(size_t)i] += std::norm(wideBuf[(size_t)i]);
-        wideBuf.clear();
-        wideBlocks++;
-        const double binHz = rate / nWide;
-        // enough blocks that the average over the window is good to under 1 % (blocks x window bins >= 20000), at most a quarter second
-        if ((double)wideBlocks * std::max(3.0, std::ceil(1.5 * symbolRate / binHz)) < 20000 && (double)wideBlocks * nWide < 0.25 * rate && wideBlocks < 400) return;
-        std::vector<float> srt(widePsd);
-        std::nth_element(srt.begin(), srt.begin() + nWide / 2, srt.end());
-        const double med = std::max(1e-30f, srt[(size_t)nWide / 2]);
-        const int W = std::max(3, (int)std::ceil(1.5 * symbolRate / binHz));
-        std::vector<double> c((size_t)nWide + 1, 0.0);
-        for (int i = 0; i < nWide; i++) c[(size_t)i + 1] = c[(size_t)i] + std::min((double)widePsd[(size_t)i], 4 * med);   // a spur counts as at most 4 x the floor
-        double best = 0; int bi = -1;
-        for (int i = 0; i < nWide; i++) {
-            double sum = 0;
-            const int e = i + W;
-            sum = e <= nWide ? c[(size_t)e] - c[(size_t)i] : (c[(size_t)nWide] - c[(size_t)i]) + c[(size_t)(e - nWide)];
-            const double ctr = i + W / 2.0, f = (ctr < nWide / 2.0 ? ctr : ctr - nWide) * binHz;
-            bool skip = false;
-            for (double r : coarseRej) skip |= std::fabs(appliedOffset + cfo + f - r) < 0.4 * symbolRate;
-            if (!skip && sum > best) { best = sum; bi = i; }
-        }
-        coarseDone = true;
-        const double ratio = best / (W * med);
-        if (bi >= 0 && ratio > std::max(1.12, 1.0 + 6.0 / std::sqrt((double)wideBlocks * W))) {
-            const double ctr = bi + W / 2.0, f = (ctr < nWide / 2.0 ? ctr : ctr - nWide) * binHz;
-            if (std::fabs(f) > 0.15 * symbolRate) {            // only a signal clearly off the centre of the band needs the mixer moved
-                cfo += f;
-                setRot();
-                lpf.clear(); mf.clear(); decPhase = 0; y.clear(); pos = 2 + sps; yprev = 0; agc = 1;
-                acqBuf.clear(); std::fill(acqSpec.begin(), acqSpec.end(), 0.f); acqBlocks = 0;
-            }
-            coarseAbs = appliedOffset + cfo;
-        } else coarseAbs = 1e30;
-        std::fill(widePsd.begin(), widePsd.end(), 0.f);
-        wideBlocks = 0;
+    // Is there a signal in the samples kept? An offset already tried only when there is no other
+    goes::CarrierLook::Found findLine(goes::CarrierLook::Line& l) {
+        size_t end = keep.size();
+        while (end > 0 && keep[end - 1] == cf32(0, 0)) end--;      // the silence after the end of a recording hides nothing
+        const size_t blocks = end / looker.blockLen();
+        if (end < lookLen) return goes::CarrierLook::Nothing;
+        return looker.find(keep.data() + (end - blocks * looker.blockLen()), blocks, appliedOffset, [&](double hz, double width) {
+            return std::any_of(tried.begin(), tried.end(), [&](double r) { return std::fabs(hz - r) < width; });
+        }, l);
     }
 
-    // ---- coarse carrier from the squared signal
-    void acquire(cf32 v) {
-        {
-            const cf32 v2 = v * v;
-            acqBuf.push_back(qpsk ? v2 * v2 : v2);          // BPSK: the squared signal has a line at twice the offset; QPSK: the fourth power at four times
+    void look() {
+        goes::CarrierLook::Line l;
+        if (findLine(l)) { restIn -= (int64_t)keep.size(); start(l); return; }
+        // the end stays: a signal may have begun in it, too short to show
+        keep.erase(keep.begin(), keep.end() - (std::ptrdiff_t)lookLen);
+        keepNeed = keepLen;
+    }
+
+    // The input ends: what was kept since the last look
+    void flush() {
+        goes::CarrierLook::Line l;
+        if (acq && findLine(l)) { restIn -= (int64_t)keep.size(); start(l); }
+        report();
+    }
+
+    // Awake, but no lock: is the line still there?
+    void lookAgain() {
+        const Check why = check;
+        check = None;
+        if (decoding()) { keep.clear(); return; }
+        if (why == NoLock) { if (tried.size() > 6) tried.clear(); tried.push_back(cfo); }
+        goes::CarrierLook::Line l;
+        if (!findLine(l)) {
+            std::vector<cf32> end(keep.end() - (std::ptrdiff_t)lookLen, keep.end());
+            rest();
+            keep.swap(end); keepNeed = keepLen;
+            return;
         }
-        if ((int)acqBuf.size() < kAcqFft) return;
-        // Hann window: the radio's DC spike (a line in the squared signal too) must not leak into the bins of a weak real line
-        for (int i = 0; i < kAcqFft; i++) acqBuf[(size_t)i] *= (float)(0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / kAcqFft));
-        fft->forward(acqBuf.data());
-        for (int i = 0; i < kAcqFft; i++) acqSpec[(size_t)i] += std::norm(acqBuf[(size_t)i]);
-        acqBuf.clear();
-        if (++acqBlocks < kAcqBlocks || (acqBlocks & (kAcqBlocks - 1)) != 0) return;   // look after 8, 16, 32 and 64 blocks: a weak line gets longer to show
-        // the strongest line (or the strongest group of bins: an oscillator with phase noise smears the line over several bins, a quarter of
-        // the symbol rate in a bad case), leaving out offsets that were tried and did not lock (the radio's DC spike, the lines a symbol
-        // rate either side of the carrier's)
-        if (rejected.size() > 6) rejected.clear();
-        const double mult = qpsk ? 4.0 : 2.0;
-        const double binHz = fs2 / kAcqFft / mult;
-        double mean = 0;
-        for (int i = 0; i < kAcqFft; i++) mean += acqSpec[(size_t)i];
-        mean /= kAcqFft;
-        auto binFreq = [&](double k) { return cfo + (k < kAcqFft / 2.0 ? k : k - kAcqFft) * binHz; };
-        auto isRejected = [&](double f) { for (double r : rejected) if (std::fabs(f - r) < 4 * binHz) return true; return false; };
-        double bestMargin = 1.0, bestK = 0;
-        bool found = false;
-        static const int kWidths[] = {1, 5, 13, 33};
-        for (int W : kWidths) {
-            if (W > 1 && W * binHz > 0.4 * symbolRate) break;
-            double run = 0;
-            for (int i = 0; i < W; i++) run += acqSpec[(size_t)((kAcqFft - W / 2 + i) % kAcqFft)];
-            // run holds the window centred on bin 0; slide it round the circle
-            for (int c = 0; c < kAcqFft; c++) {
-                if (c > 0) { run += acqSpec[(size_t)((c + (W - 1) / 2) % kAcqFft)] - acqSpec[(size_t)(((c - 1 - W / 2) % kAcqFft + kAcqFft) % kAcqFft)]; }
-                const double thr = W == 1 ? std::max(3.0, 1.0 + 7.0 / std::sqrt((double)acqBlocks)) : 1.0 + 7.0 / std::sqrt((double)acqBlocks * W) + 0.15;
-                const double margin = run / (W * mean) / thr;
-                if (margin > bestMargin && !isRejected(binFreq(c))) {
-                    bestMargin = margin; bestK = c; found = true;
-                    if (W == 1) {
-                        const float l = acqSpec[(size_t)((c + kAcqFft - 1) % kAcqFft)], cc = acqSpec[(size_t)c], r = acqSpec[(size_t)((c + 1) % kAcqFft)];
-                        const float den = l - 2 * cc + r;
-                        if (std::fabs(den) > 1e-20f) bestK = c + 0.5 * (l - r) / den;
-                    }
-                }
+        // a fade: the loops are still on the line
+        if (why == Lost && std::fabs(l.hz - carrierHz()) < 8 * looker.lineBinHz() && ++lostHere < 2) { keep.clear(); return; }
+        resetFec();
+        // after a few offsets that did not lock, only the end of the samples goes through the loops again
+        if (tried.size() > 2) keep.erase(keep.begin(), keep.end() - (std::ptrdiff_t)lookLen);
+        start(l);
+    }
+
+    // the loops start where the signal in the samples kept begins
+    void start(const goes::CarrierLook::Line& l) {
+        cfo = l.hz;
+        startLoops();
+        acq = false;
+        front(keep.data(), keep.size());
+        y.erase(y.begin(), y.begin() + (std::ptrdiff_t)signalStart(lookLen / (size_t)D));
+        keep.clear();
+        timing();
+    }
+
+    // Where in y the signal just found begins: the loops wander on the noise before it and then take longer. The carrier line is followed back
+    // in short pieces; the start is where the sum of what they have above a quarter of the line is largest. Not clear: everything.
+    size_t signalStart(size_t inLook) const {
+        const size_t piece = qpsk ? 2048 : 512, pieces = y.size() / piece, tail = std::min(pieces, inLook / piece);
+        if (tail == 0) return 0;
+        std::vector<double> m(pieces);
+        for (size_t p = 0; p < pieces; p++) {
+            cf32 sum(0, 0);
+            for (size_t i = p * piece; i < (p + 1) * piece; i++) {
+                cf32 v = y[i] / std::sqrt(std::norm(y[i]) + 1e-30f);
+                v *= v;
+                sum += qpsk ? v * v : v;
             }
+            m[p] = (double)std::norm(sum) / (double)piece;
         }
-        if (found) {
-            const double k = bestK < kAcqFft / 2.0 ? bestK : bestK - kAcqFft;
-            cfo += k * binHz;
-            setRot();
-            resetCarrier();
-            acq = false; sinceAcq = 0; okAtAcq = ok;
-        }
-        if (acqBlocks < kAcqMaxBlocks && acq) return;     // keep adding blocks
-        std::fill(acqSpec.begin(), acqSpec.end(), 0.f);
-        acqBlocks = 0;
+        double line = 0;
+        for (size_t p = pieces - tail; p < pieces; p++) line += m[p] / (double)tail;
+        if (line < 6) return 0;
+        double acc = 0, top = 0;
+        size_t from = pieces;
+        for (size_t p = pieces; p-- > 0;) { acc += std::min(m[p], line) - (2 + (line - 2) / 4); if (acc > top) { top = acc; from = p; } }
+        return from == pieces || from < 2 ? 0 : (from - 1) * piece;   // a piece early
     }
 
     // ---- a symbol out of the timing loop
@@ -393,14 +378,18 @@ struct GoesReceiver::Impl {
                     if (l && !carrierReported) { carrierReported = true; char b[96]; snprintf(b, sizeof b, "%s: carrier locked, offset %.1f kHz", tag.c_str(), carrierHz() / 1000); addLog(b, true); }
                 }
                 lowLock = lockM < offT ? lowLock + 1 : 0;
-                if (lowLock > 60000) { acq = true; coarseDone = false; carrierLock = false; lowLock = 0; resetFec(); }
+                if (lowLock > 60000 && check == None) { lowLock = 0; check = Lost; }
                 // never locked to this one: try another line
-                if (!carrierLock && ok == okAtAcq && sinceAcq > 120000) { rejected.push_back(cfo); if (coarseAbs < 1e29) coarseRej.push_back(coarseAbs); if (coarseRej.size() > 8) coarseRej.erase(coarseRej.begin()); acq = true; coarseDone = false; resetFec(); }
+                if (!carrierLock && ok == okAtAcq && sinceAcq > 120000 && check == None) { sinceAcq = 30001; check = NoLock; }
             }
         }
         // soft code bits: BPSK +1 is code bit 0; QPSK sends G1 on I and G2 on Q
         if (!qpsk) codeSym(-re, 0);
-        else { codeSym(-re, -im); codeSym(-im, -re); }
+        else {
+            // locked a quarter turn off, offset QPSK has its rails a symbol apart too: the first of the pair is then the Q of the symbol before
+            codeSym(-re, oqpsk ? -lastIm : -im); codeSym(-im, -re);
+            lastIm = im;
+        }
         if (symIdx >= nextSearch) syncSearch();
     }
 
@@ -425,6 +414,9 @@ struct GoesReceiver::Impl {
         }
     }
 
+    // the symbols' time passed, also at rest
+    int64_t passedSyms() const { return symIdx + (int64_t)((double)restIn / rate * symbolRate * (qpsk ? 2 : 1)); }
+    bool decoding() const { return ok && passedSyms() - lastGoodSym < 4 * kFrameSyms; }
     double minInputRate() const { return std::max(200000.0, 2.1 * symbolRate); }
     double carrierHz() const { return cfo + cFreq / (2 * kPi) * symbolRate; }
 
@@ -436,17 +428,14 @@ struct GoesReceiver::Impl {
             if (qpsk) syncBuf2.erase(syncBuf2.begin(), syncBuf2.end() - need);
             syncBase = symIdx - need;
         }
-        nextSearch = symIdx + (int64_t)kFrameSyms * (fstate == 0 ? 2 : 4);
-        if (fstate != 0 || (int64_t)syncBuf.size() < need || acq) return;
-        // the 52 code bits of the sync word that do not depend on the encoder state, as +-1 for each G2 polarity
-        // (plain, and NRZ-M coded: a differentially coded stream only differs by a sign, which the search ignores)
-        float pat[4][64];
-        for (int j = 0; j < 64; j++)
-            for (int d = 0; d < 2; d++) {
-                const int bit = (int)(((d ? asmPatternNrz : asmPattern) >> (63 - j)) & 1);
-                pat[d * 2][j] = bit ? 1.f : -1.f;
-                pat[d * 2 + 1][j] = (bit ^ (j & 1)) ? 1.f : -1.f;
-            }
+        // right after a start two sync words do, when they fit well: a signal that has just begun is decoded from its first frames on
+        const int words = (int)std::min<int64_t>(kSyncFrames, ((int64_t)syncBuf.size() - 64) / kFrameSyms);
+        nextSearch = symIdx + (int64_t)kFrameSyms * (words < kSyncFrames ? 1 : fstate == 0 ? 2 : 4);
+        if (fstate != 0 || words < 2 || acq) return;
+        // the 52 code bits of the sync word that do not depend on the encoder state, as +-1, plain and NRZ-M coded (a differentially
+        // coded stream only differs by a sign, which the search ignores)
+        float pat[2][64];
+        for (int j = 0; j < 64; j++) for (int d = 0; d < 2; d++) pat[d][j] = (((d ? asmPatternNrz : asmPattern) >> (63 - j)) & 1) ? 1.f : -1.f;
         double norm = 0;
         for (float v : syncBuf) norm += std::fabs(v);
         norm /= (double)syncBuf.size();
@@ -457,19 +446,20 @@ struct GoesReceiver::Impl {
         for (int buf = 0; buf < (qpsk ? 2 : 1); buf++) {
             const std::vector<float>& sb = buf ? syncBuf2 : syncBuf;
             for (int o = 0; o < kFrameSyms; o += qpsk ? 2 : 1)
-                for (int g = 0; g < 4; g++) {
-                    double sc = 0;
-                    for (int m = 0; m < kSyncFrames; m++) {
+                for (int g = 0; g < 4; g += 2) {
+                    float sc[2] = {};
+                    for (int m = 0; m < words; m++) {
                         const float* sp = sb.data() + o + (size_t)m * kFrameSyms;
-                        float c = 0;
-                        for (int j = 12; j < 64; j++) c += sp[j] * pat[g][j];
-                        sc += std::fabs(c);
+                        float c[4] = {};
+                        for (int j = 12; j < 64; j += 4) for (int i = 0; i < 4; i++) c[i] += sp[j + i] * pat[g / 2][j + i];
+                        const float even = c[0] + c[2], odd = c[1] + c[3];     // the other G2 polarity turns the odd bits over
+                        sc[0] += std::fabs(even + odd); sc[1] += std::fabs(even - odd);
                     }
-                    if (sc > best) { best = sc; bo = o; bg = g; bb = buf; }
+                    for (int i = 0; i < 2; i++) if (sc[i] > best) { best = sc[i]; bo = o; bg = g + i; bb = buf; }
                 }
         }
-        const double q = best / (kSyncFrames * 52.0 * std::max(1e-9, norm));
-        if (q < 0.45) return;
+        const double q = best / (words * 52.0 * std::max(1e-9, norm));
+        if (q < (words < kSyncFrames ? 0.65 : 0.45)) return;
         const std::vector<float>& sb = bb ? syncBuf2 : syncBuf;
         const int64_t start = syncBase + bo;
         symSync = true;
@@ -480,8 +470,9 @@ struct GoesReceiver::Impl {
         alignParity = (int)(start & 1);
         vit.reset(); vit.out().clear(); retry.reset(); vitBits = 0;
         fstate = 0; reg = 0; regBits = 0;
-        // run the Viterbi decoder over what is buffered from a little before the newest sync word on, so this frame is not lost
-        const int64_t from = std::max(syncBase, start + (int64_t)(kSyncFrames - 1) * kFrameSyms - 256);
+        // run the Viterbi decoder over what is buffered from a little before the newest sync word on (after a start: the first one), so
+        // this frame is not lost
+        const int64_t from = std::max(syncBase, start + (int64_t)(firstSync ? 0 : words - 1) * kFrameSyms - 256);
         const float sc = 40.f / std::max(0.05f, meanAbs);
         int64_t k = from;
         if (((k - alignParity) & 1) != 0) k++;
@@ -496,6 +487,7 @@ struct GoesReceiver::Impl {
         auto& o = vit.out();
         for (uint8_t bit : o) frameBit(bit);
         o.clear();
+        firstSync = false;
     }
 
     // ---- decoded bits: the sync word and the 1020 bytes behind it
@@ -548,8 +540,9 @@ struct GoesReceiver::Impl {
             if (cb) { uint8_t cadu[meteor::kCaduBytes]; cadu[0] = 0x1A; cadu[1] = 0xCF; cadu[2] = 0xFC; cadu[3] = 0x1D; memcpy(cadu + 4, frame, sizeof frame); meteor::pnXor(cadu + 4, sizeof frame); cb(cadu); }
         }
         ok++;
+        tried.clear();
         corrected += (uint64_t)r;
-        lastGoodSym = symIdx;
+        lastGoodSym = passedSyms();
         if (!frameLockReported) { frameLockReported = true; addLog(tag + ": frames found, decoding", true); }
         asmb.push(v, (double)nIn / std::max(1.0, rate));
     }
@@ -633,41 +626,88 @@ struct GoesReceiver::Impl {
         if (drop > 0 && drop <= (int)y.size()) { y.erase(y.begin(), y.begin() + drop); pos -= drop; }
     }
 
-    void feed(const cf32* x, size_t n) {
-        y.reserve(y.size() + n / D + 8);
+    void feed(const cf32* x, size_t n, bool level = true) {
         const double off = offset.load();
         if (off != appliedOffset) { appliedOffset = off; setRot(); }
+        bool clean = level;                                  // the level shows that no sample is damaged
+        for (size_t i = 0; level && i < n; i += 256) {
+            const float* f = reinterpret_cast<const float*>(x + i);
+            const size_t m = 2 * std::min<size_t>(256, n - i);
+            float a[8] = {}, rest = 0;
+            size_t k = 0;
+            for (; k + 8 <= m; k += 8) for (int j = 0; j < 8; j++) a[j] += f[k + j] * f[k + j];
+            for (; k < m; k++) rest += f[k] * f[k];
+            for (float v : a) rest += v;
+            if (!(rest < kSane)) { clean = false; rest = 0; for (k = 0; k < m / 2; k++) rest += std::norm(finite(x[i + k])); }
+            levelAcc += rest;
+        }
+        if (level) levelN += (int64_t)n;
+        while (acq && n > 0) {
+            const size_t k = std::min(n, keepNeed - keep.size());
+            keepSamples(x, k, clean);
+            x += k; n -= k; nIn += (int64_t)k; restIn += (int64_t)k;
+            if (keep.size() == keepNeed) look();
+        }
+        // in pieces, so that a signal that ends in a long input goes back to rest soon
+        while (n > 0) {
+            const size_t k = std::min(kPiece, n);
+            front(x, k);
+            timing();
+            if (check != None) {
+                keepSamples(x, k, clean);
+                if (keep.size() >= keepLen) lookAgain();
+            }
+            x += k; n -= k; nIn += (int64_t)k;
+            if (acq) { feed(x, n, false); return; }
+        }
+    }
+    static constexpr size_t kPiece = 1 << 16;
+    static constexpr float kSane = 1e30f;
+    static cf32 finite(cf32 v) { return std::norm(v) < kSane ? v : cf32(0, 0); }   // a damaged sample counts as nothing
+
+    void keepSamples(const cf32* x, size_t n, bool clean) {
+        const size_t from = keep.size();
+        keep.insert(keep.end(), x, x + n);
+        if (clean) return;
+        for (size_t i = from; i < keep.size(); i += 256) {
+            const size_t e = std::min(keep.size(), i + 256);
+            const float* f = reinterpret_cast<const float*>(keep.data());
+            float a[8] = {};
+            size_t k = 2 * i;
+            for (; k + 8 <= 2 * e; k += 8) for (size_t j = 0; j < 8; j++) a[j] += f[k + j] * f[k + j];
+            for (; k < 2 * e; k++) a[0] += f[k] * f[k];
+            if (!(a[0] + a[1] + a[2] + a[3] + a[4] + a[5] + a[6] + a[7] < kSane)) for (k = i; k < e; k++) keep[k] = finite(keep[k]);
+        }
+    }
+
+    void front(const cf32* x, size_t n) {
+        worked.fetch_add(n, std::memory_order_relaxed);
+        y.reserve(y.size() + n / D + 8);
         for (size_t i = 0; i < n; i++) {
             nco *= rot;
             if (++ncoCount >= 1024) { nco /= std::abs(nco); ncoCount = 0; }
-            const cf32 v = x[i] * cf32((float)nco.real(), (float)nco.imag());
-            levelAcc += std::norm(x[i]); levelN++;
-            cf32 d = v;
-            if (acq && useCoarse && !coarseDone) { coarseFeed(v); continue; }
+            cf32 d = finite(x[i]) * cf32((float)nco.real(), (float)nco.imag());
             if (D > 1) {
-                lpf.push(v);
+                lpf.push(d);
                 if (++decPhase < D) continue;
                 decPhase = 0;
                 d = lpf.out();
             }
             mf.push(d);
-            const cf32 o = mf.out();
-            y.push_back(o);
-            if (acq) acquire(o);
-            
+            y.push_back(mf.out());
         }
-        timing();
     }
 
     void report() {
         GoesTelemetry t;
-        const bool decoding = ok && symIdx - lastGoodSym < 4 * kFrameSyms;
+        const bool decoding = this->decoding();
         t.state = decoding ? 3 : fstate != 0 ? 2 : carrierLock ? 1 : 0;
         t.cfoHz = carrierHz();
         const float n2 = std::max(1e-9f, 2 * meanIm2);
         // Es/N0 of a symbol: BPSK A^2 / (2 sigma^2); QPSK 2 a^2 / E|error|^2 (a: the amplitude of each component)
         t.snrDb = qpsk ? (float)(10 * std::log10(std::max(1e-6f, 2 * meanAbs * meanAbs / std::max(1e-9f, meanErr2))))
                        : (float)(10 * std::log10(std::max(1e-6f, meanAbs * meanAbs / n2)));
+        if (acq) t.snrDb = 0;
         t.qpsk = qpsk;
         t.levelDb = levelN ? (float)(10 * std::log10(std::max(1e-20, levelAcc / levelN))) : -200.f;
         levelAcc = 0; levelN = 0;
@@ -719,6 +759,7 @@ void GoesReceiver::setSymbolRate(double hz) {
     if (r > 0) configure(r);
 }
 double GoesReceiver::symbolRate() const { return p_->symbolRate; }
+uint64_t GoesReceiver::demodulated() const { return p_->worked.load(std::memory_order_relaxed); }
 void GoesReceiver::setSignalOffset(double hz) { p_->offset = hz; }
 void GoesReceiver::setQpsk(bool on) {
     if (p_->qpsk == on) return;
@@ -823,10 +864,15 @@ void GoesReceiver::feed(const cf32* x, size_t n) {
         const size_t left = (size_t)std::max<int64_t>(1, (int64_t)m.nextReport - m.nIn);
         const size_t k = std::min(n - i, left);
         if (m.rate >= m.minInputRate() - 1) m.feed(x + i, k);
-        m.nIn += (int64_t)k;
+        else m.nIn += (int64_t)k;
         i += k;
         if ((double)m.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); }
     }
+}
+
+void GoesReceiver::flush() {
+    Impl& m = *p_;
+    if (m.rate > 0 && m.rate >= m.minInputRate() - 1) m.flush();
 }
 
 bool GoesReceiver::telemetry(GoesTelemetry& out, uint64_t lastSeq) {
