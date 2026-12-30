@@ -167,6 +167,12 @@ static void testAuto() {
     CHECK(autoPick(builtInService(439.0e6), 439.0e6, 0).demod == 0, "70 cm repeaters: NFM");
     CHECK(!autoPick(builtInService(600e6), 600e6, 0).ok && !autoPick("tv", 600e6, 8e6).ok && !autoPick("", 3e9, 0).ok, "no rule: no change");
     CHECK(std::string(builtInService(2.4e9)).empty(), "no built-in range at 2.4 GHz");
+    // #1115: the band plan's step
+    CHECK(kSteps[bandStepIndex(5000)] == 5000 && kSteps[bandStepIndex(9000)] == 9000 && kSteps[bandStepIndex(200000)] == 200000, "a step of the list");
+    CHECK(std::string(kStepNames[bandStepIndex(8333.333)]) == "8.33 kHz", "airband 8.33 kHz");
+    CHECK(kSteps[bandStepIndex(20000)] == 10000 && bandStepIndex(0) == -1 && bandStepIndex(3) == -1, "one that lands on every channel, or none");
+    // #1112: 500 Hz is in the list, and a step saved before it came keeps its value
+    CHECK(kSteps[stepIndex(500)] == 500 && oldStepHz(2) == 1000 && oldStepHz(4) == 5000 && oldStepHz(13) == 100000 && oldStepHz(99) == 100000, "old saved steps");
 }
 
 static void testZoom() {

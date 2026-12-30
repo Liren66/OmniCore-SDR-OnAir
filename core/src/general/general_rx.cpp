@@ -1268,6 +1268,7 @@ ModeTuning generalTuning() {
     t.bandwidthMhz = 1.6;
     t.minSampleRate = 250000;
     t.tuneOffsetHz = 250000;      // the radio sits above the dial: the DC spike stays out of a channel up to WFM width
+    t.offsetByRate = true;
     return t;
 }
 

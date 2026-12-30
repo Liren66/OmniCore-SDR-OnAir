@@ -27,7 +27,14 @@ struct ModeTuning {
     // What the engine skips of "Remove DC spike" and "IQ correction" (iq_correct.h) for this mode, because it would harm it (tests/engine/test_iq_modes.cpp):
     bool carrierAtCentre = false;   // the wanted signal can have a carrier on the radio's centre, which the DC removal would take with the spike
     bool notCircular = false;       // the wanted signal is not circular around the centre, which the blind IQ estimate would take for an imbalance
+    bool offsetByRate = false;      // tuneOffsetHz shrinks with a slow sample rate (tuneOffsetAt): a receiver used at any rate, whose channel would else leave the capture
 };
+
+// How far above the user's frequency the radio of the mode is tuned at this sample rate (#1114). With offsetByRate it is at most an eighth of
+// the rate: the channel stays near the middle of the spectrum at every rate and still off the DC spike. rateHz 0 = not known.
+inline double tuneOffsetAt(const ModeTuning& t, double rateHz) {
+    return t.offsetByRate && rateHz > 0 && t.tuneOffsetHz > rateHz / 8 ? rateHz / 8 : t.tuneOffsetHz;
+}
 
 // Registry (modes.cpp): nullptr when the code or the id is not one of these modes
 const ModeTuning* modeTuning(int stdMode);

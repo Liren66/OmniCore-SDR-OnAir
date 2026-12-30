@@ -761,6 +761,7 @@ ModeTuning shortwaveTuning() {
     t.bandwidthMhz = 1.6;
     t.minSampleRate = 250000;
     t.tuneOffsetHz = 20000;          // as HF digital: the radio sits 20 kHz above the dial, away from its DC spike
+    t.offsetByRate = true;
     return t;
 }
 

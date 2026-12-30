@@ -159,7 +159,7 @@ double Engine::captureCentreHz() const {
     if (k == DeviceInfo::File && fileCentreHz_.load() > 0) return fileCentreHz_.load();   // a recording: its own centre, whatever the VFO
     if (k == DeviceInfo::File || k == DeviceInfo::Audio || k == DeviceInfo::Hamlib) return t.centerHz;   // dial frequency (sound card / Hamlib + audio IQ)
     const ModeTuning* mt = modeTuning(stdMode_.load());
-    return t.centerHz + (mt && !noTuneOffset_.load() ? mt->tuneOffsetHz : 0);   // the radio's centre (with offset tuning the samples are shifted back to it)
+    return t.centerHz + (mt && !noTuneOffset_.load() ? tuneOffsetAt(*mt, t.sampleRate) : 0);   // the radio's centre (with offset tuning the samples are shifted back to it)
 }
 
 // The receivers that can run as the second mode, set up for a sample rate (start() does it for all of them at the capture's)
@@ -641,7 +641,7 @@ void Engine::placeReceiverAsPrimary(int a, bool setOffset) {
     const bool file = k == DeviceInfo::File;
     const bool noOff = file || k == DeviceInfo::Audio || k == DeviceInfo::Hamlib;
     const ModeTuning* mt = modeTuning(stdMode_.load());
-    placeReceiver(a, mt && !noOff ? -mt->tuneOffsetHz : 0.0, file ? 0.0 : radioTune(t).centerHz, file ? 0.0 : t.centerHz, t.centerHz, setOffset);
+    placeReceiver(a, mt && !noOff ? -tuneOffsetAt(*mt, t.sampleRate) : 0.0, file ? 0.0 : radioTune(t).centerHz, file ? 0.0 : t.centerHz, t.centerHz, setOffset);
     placedAct_ = a;
 }
 

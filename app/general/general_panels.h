@@ -42,4 +42,5 @@ void generalScanBar(App& a);
 bool generalToneSquelch();   // the Tone squelch is in use (a tone takes about a second to read)
 void generalScanInfo(const App& a, bool& sqOn, bool& squelchOpen, bool& isLive, double& stepHzOut);   // general_ui.cpp: squelch on / open, the receiver delivering, the tuning step
 // app/bandplan/bandplan_ui.cpp: the bounds of the active plan's narrowest band holding hz, with its channel raster (Hz, 0: none); false: none
+double bandPlanStepAt(const App& a, double hz);   // the band's own channel step, 0 when the plan gives none
 bool bandPlanBoundsAt(const App& a, double hz, double& loHz, double& hiHz, double& stepHz, std::string& bandName);

@@ -136,9 +136,10 @@ void Engine::ingest(cf32* x, size_t n) {
     if (spurNotch_.load(std::memory_order_relaxed) && !wholeSpan) {   // "Clean the input": the radio's own spurs, never the wanted channel
         const double r = rate_.load();
         if (r != spurRate_) { spurRate_ = r; spurn_.configure(r); }
-        double bw = 0, rf = captureCentreHz(), tuneOff = 0;
-        if (const ModeTuning* mt = modeTuning(act + 1)) { bw = mt->bandwidthMhz * 1e6; tuneOff = mt->tuneOffsetHz; }
-        { std::lock_guard<std::mutex> lk(tuneMu_); bw = std::max(bw, lastTune_.bandwidthMhz * 1e6); }
+        double bw = 0, rf = captureCentreHz(), tuneOff = 0, tuneBw = 0, tuneRate = 0;
+        { std::lock_guard<std::mutex> lk(tuneMu_); tuneBw = lastTune_.bandwidthMhz * 1e6; tuneRate = lastTune_.sampleRate; }
+        if (const ModeTuning* mt = modeTuning(act + 1)) { bw = mt->bandwidthMhz * 1e6; tuneOff = tuneOffsetAt(*mt, tuneRate); }
+        bw = std::max(bw, tuneBw);
         // a wide channel (more than a third of the capture) protects all of it; a mode that tunes off its channel has it on either side of the centre
         if (bw > r / 3) bw = r;
         spurn_.setChannel(decodeShiftHz_.load() + (tuneOff != 0 ? -tuneOff : 0), bw, rf, tuneOff != 0 ? tuneOff : 0);
