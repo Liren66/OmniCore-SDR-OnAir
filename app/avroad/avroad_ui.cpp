@@ -86,7 +86,7 @@ template <int V> void tab(App& a) {
     if (t.rows.empty()) { ImGui::TextDisabled("%s", tr("nothing decoded yet")); return; }
     if (ImGui::BeginTable("##avr", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("ID")); ImGui::TableSetupColumn(tr("Decoded"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Position"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const AvRoadRow& r : t.rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.1f", r.timeSec);

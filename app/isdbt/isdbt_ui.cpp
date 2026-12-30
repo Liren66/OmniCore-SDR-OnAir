@@ -120,7 +120,7 @@ void isdbtReceiverTab(App& a) {
         if (ImGui::BeginTable("isdbtlayers", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableSetupColumn(tr("Layer")); ImGui::TableSetupColumn(tr("Segments")); ImGui::TableSetupColumn(tr("Modulation")); ImGui::TableSetupColumn(tr("Code rate"));
             ImGui::TableSetupColumn(tr("Interleaving")); ImGui::TableSetupColumn(tr("Bit rate")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn("Reed-Solomon");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (int i = 0; i < 3; i++) {
                 const auto& L = t.isdbt.layer[i];
                 if (!L.segments) continue;

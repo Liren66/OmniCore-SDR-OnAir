@@ -214,7 +214,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("Country")); ImGui::TableSetupColumn(tr("System")); ImGui::TableSetupColumn(tr("Cell"));
         ImGui::TableSetupColumn("LA"); ImGui::TableSetupColumn("BN"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Scramble"));   // #408: the control channel number is back
         ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Last"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         auto num = [](int v) { if (v >= 0) ImGui::Text("%d", v); else ImGui::TextUnformatted("-"); };
         for (size_t i = 0; i < t.cells.size(); i++) {
             const auto& c = t.cells[i];
@@ -238,7 +238,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("Started")); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Group"));
         ImGui::TableSetupColumn(tr("Talking party")); ImGui::TableSetupColumn(tr("Encryption"));
         ImGui::TableSetupColumn(tr("Voice frames")); ImGui::TableSetupColumn(tr("Decoded")); ImGui::TableSetupColumn(tr("Recording"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.calls) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%s%s", ago(c.startWall).c_str(), c.active ? tr(" (on air)") : "");
@@ -256,7 +256,7 @@ void tab(App& a) {
     if (ImGui::BeginTable("##tpolact", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, h * 0.14f))) {
         ImGui::TableSetupColumn(tr("Group")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("D scramble"));
         ImGui::TableSetupColumn(tr("Encryption")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Last"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.activations) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); if (c.groupId >= 0) ImGui::Text("%d", c.groupId); else ImGui::TextUnformatted("-");
@@ -273,7 +273,7 @@ void tab(App& a) {
         if (ImGui::BeginTable("##tpolnb", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, h * 0.12f))) {
             ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn("BN"); ImGui::TableSetupColumn(tr("Cell"));
             ImGui::TableSetupColumn(tr("Parameters"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& n : t.neighbours) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::Text("%d", n.channelId);
@@ -290,7 +290,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Count"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 3.5f);
         ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& m : t.msgs) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(m.channel.c_str());

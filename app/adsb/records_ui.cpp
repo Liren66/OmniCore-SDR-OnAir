@@ -66,7 +66,7 @@ void recordsPanel() {
     if (v.empty()) { ImGui::TextDisabled("%s", tr("No records yet: they fill as the modes hear positions.")); return; }
     if (ImGui::BeginTable("##recbt", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Who")); ImGui::TableSetupColumn(tr("When")); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : v) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%s%s%s", r.category.c_str(), r.band.empty() ? "" : " ", r.band.c_str());

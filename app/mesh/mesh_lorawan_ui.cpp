@@ -97,7 +97,7 @@ void lorawanDevices(const App& a, bool compact) {
         if (ImGui::BeginTable("##lwd_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Device"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn("SNR");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             if (on) for (const auto* d : sortedDevices(a, false)) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::TextColored(protoColour(5), "%s", d->id.c_str());
@@ -125,7 +125,7 @@ void lorawanDevices(const App& a, bool compact) {
     ImGui::TableSetupColumn(tr("Missed"), ImGuiTableColumnFlags_WidthFixed, hdrW("Missed", "999")); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, hdrW("MHz", "868.500"));
     ImGui::TableSetupColumn(tr("Packets"), ImGuiTableColumnFlags_WidthFixed, hdrW("Packets", "999 / 99 / 9"));
     ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthFixed, hdrW("Last", "Unconfirmed down")); ImGui::TableSetupColumn(tr("Port")); ImGui::TableSetupColumn(tr("MAC / status"), ImGuiTableColumnFlags_WidthFixed, 260 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (const auto* d : devs) {
             ImGui::TableNextRow();
@@ -169,7 +169,7 @@ void lorawanFrames(const App& a) {
     ImGui::TableSetupColumn(tr("MAC commands"), ImGuiTableColumnFlags_WidthFixed, 180 * gUi); ImGui::TableSetupColumn("MIC", ImGuiTableColumnFlags_WidthFixed, hdrW("MIC", "DEADBEEF"));
     ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5"));
     ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, hdrW("MHz", "868.500")); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthFixed, 380 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     size_t shown = 0;
     if (on) {
         for (size_t i = t.packets.size(); i-- > 0;) {

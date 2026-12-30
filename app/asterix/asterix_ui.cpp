@@ -210,7 +210,7 @@ void tableView(App& a) {
         ImGui::TableSetupColumn(tr("Cat")); ImGui::TableSetupColumn(tr("Source")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Callsign"));
         ImGui::TableSetupColumn(tr("Squawk")); ImGui::TableSetupColumn("FL"); ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Course")); ImGui::TableSetupColumn("V/S");
         ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Age")); ImGui::TableSetupColumn(tr("Reports"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& k : t.tracks) {
             if (!catShown(k.cat)) continue;
             ImGui::TableNextRow();
@@ -244,7 +244,7 @@ void sourcesView(App& a) {
     const dect2::AsterixTelemetry& t = S.tel;
     if (ImGui::BeginTable("##asts", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn("SAC/SIC"); ImGui::TableSetupColumn("CAT 021"); ImGui::TableSetupColumn("CAT 048"); ImGui::TableSetupColumn("CAT 062"); ImGui::TableSetupColumn(tr("Records")); ImGui::TableSetupColumn(tr("Last"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& s : t.sources) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d/%d", s.sac, s.sic);

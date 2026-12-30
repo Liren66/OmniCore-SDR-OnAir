@@ -144,7 +144,7 @@ void atsc3ReceiverTab(App& a) {
     if (t.services.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("waiting for the service list (sent about once a second)")); ImGui::PopTextWrapPos(); } return; }
     if (ImGui::BeginTable("atsc3svc", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn("Id"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Delivery")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         static const char* cats[] = {"?", "TV", "Radio", "App", "Guide", "Alerts", "DRM"};
         for (auto& s : t.services) {
             ImGui::TableNextRow();

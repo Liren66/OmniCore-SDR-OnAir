@@ -102,7 +102,7 @@ void nrfTables(const Snapshot& sn) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn("PID"); ImGui::TableSetupColumn("CRC");
             ImGui::TableSetupColumn(tr("Copies")); ImGui::TableSetupColumn(tr("Payload (hex)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Text"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& f : sn.nrf.frames) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(f.utc).c_str());
@@ -118,7 +118,7 @@ void nrfTables(const Snapshot& sn) {
         }
     } else if (ImGui::BeginTable("##e32d", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, h))) {
         ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn("CRC"); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Frames"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : sn.nrf.devices) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%s", d.address.c_str());
@@ -143,7 +143,7 @@ void wifiTables(const Snapshot& sn) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("SSID", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("BSSID"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("dBm");
             ImGui::TableSetupColumn(tr("Security")); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn(tr("Clients")); ImGui::TableSetupColumn(tr("Seen"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (size_t i = 0; i < W.aps.size(); i++) {
                 const dect2::esp32::WifiAp& a = W.aps[i];
                 ImGui::TableNextRow();
@@ -163,7 +163,7 @@ void wifiTables(const Snapshot& sn) {
         if (ImGui::BeginTable("##e32c", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, h))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("MAC"); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn(tr("Network")); ImGui::TableSetupColumn("dBm"); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Asked for"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& c : W.clients) {
                 std::string net = c.bssid.empty() ? "-" : c.bssid;
                 for (const auto& a : W.aps) if (a.bssid == c.bssid && !a.ssid.empty()) { net = a.ssid; break; }
@@ -217,7 +217,7 @@ void bleTable(const Snapshot& sn) {
     if (!ImGui::BeginTable("##e32b", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn("dBm"); ImGui::TableSetupColumn("PDU"); ImGui::TableSetupColumn(tr("Seen")); ImGui::TableSetupColumn(tr("Data (hex)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& b : sn.ble) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(b.addr.c_str());
@@ -233,7 +233,7 @@ void bleTable(const Snapshot& sn) {
 void ieeeTable(const Snapshot& sn) {
     if (!ImGui::BeginTable("##e32z", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("dBm"); ImGui::TableSetupColumn(tr("Frame (hex)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& f : sn.ieee) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(f.utc).c_str());
@@ -250,7 +250,7 @@ void cc1101Table(const Snapshot& sn) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("dBm"); ImGui::TableSetupColumn("LQI"); ImGui::TableSetupColumn("CRC");
     ImGui::TableSetupColumn(tr("Data (hex, or pulse widths in us)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Text"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& f : sn.cc1101) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(f.utc).c_str());

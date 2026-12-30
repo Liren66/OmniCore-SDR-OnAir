@@ -171,7 +171,7 @@ void framesView(App& a) {
     ImGui::TableSetupColumn("CRC"); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Offset kHz"));
     if (showSync) ImGui::TableSetupColumn(tr("Sync bins"), ImGuiTableColumnFlags_WidthFixed);
     ImGui::TableSetupColumn(tr("Payload hex")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
     while (clip.Step())
@@ -215,7 +215,7 @@ void decodersView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn(tr("Bandwidth")); ImGui::TableSetupColumn(tr("Sync")); ImGui::TableSetupColumn(tr("In band")); ImGui::TableSetupColumn(tr("Preambles"));
     ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("CRC errors")); ImGui::TableSetupColumn(tr("Header / sync failed"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& d : t.decoders) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%d", d.sf);

@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include <direct.h>
 #endif
+#include "ui/table_widths.h"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "gfx/plot.h"

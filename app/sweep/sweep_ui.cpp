@@ -224,7 +224,7 @@ void surveyPanel(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Bandwidth kHz")); ImGui::TableSetupColumn(tr("Occupancy %"));
         ImGui::TableSetupColumn(tr("Mean dB above floor")); ImGui::TableSetupColumn(tr("Peak dB above floor"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& p : S.persist) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.4f", p.freqHz / 1e6);
@@ -251,7 +251,7 @@ void surveyPanel(App& a) {
     ImGui::Text("%s", tr("Quietest slots"));
     if (ImGui::BeginTable("##quiet", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders)) {
         ImGui::TableSetupColumn(tr("From MHz")); ImGui::TableSetupColumn(tr("Width kHz")); ImGui::TableSetupColumn(tr("Occupancy %")); ImGui::TableSetupColumn(tr("Peak dB above floor"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& q : S.quiet) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.4f", q.startHz / 1e6);
@@ -380,7 +380,7 @@ void surveyTab(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Bandwidth kHz")); ImGui::TableSetupColumn(tr("Peak dBFS"));
         ImGui::TableSetupColumn(tr("SNR dB")); ImGui::TableSetupColumn(tr("Best SNR dB")); ImGui::TableSetupColumn(tr("Seen")); ImGui::TableSetupColumn(tr("Last seen"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < (int)recs.size(); i++) {
             const auto& r = recs[i];
             ImGui::TableNextRow();

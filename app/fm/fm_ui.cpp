@@ -694,7 +694,7 @@ void fmRadioTab(App& a) {
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 34 * gUi); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
         ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn(tr("Sound"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < a.fmScan.results.size(); i++) {
             const auto& r = a.fmScan.results[i];
             if (!r.found) continue;
@@ -871,7 +871,7 @@ void fmScanTab(App& a) {
         ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi); ImGui::TableSetupColumn(tr("Sound"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn("RDS", ImGuiTableColumnFlags_WidthFixed, 50 * gUi); ImGui::TableSetupColumn("PI", ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
         ImGui::TableSetupColumn(tr("Radio text"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < s.results.size(); i++) {
             const auto& r = s.results[i];
             if (!r.found) continue;

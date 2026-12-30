@@ -90,7 +90,7 @@ void framesView(App& a) {
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* h : {"Time UTC", "Satellite", "SF", "BW", "Doppler Hz", "Rate Hz/s", "SNR dB", "Level", "CRC", "Payload hex", "Text"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& r : t.log) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(r.wallTime).c_str());
@@ -146,7 +146,7 @@ void presetsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
     for (const char* h : {"MHz", "SF", "BW kHz", "Sure?", "Direction"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const auto& v = dect2::lorasat::presets();
     for (size_t i = 0; i < v.size(); i++) {
         const auto& p = v[i];

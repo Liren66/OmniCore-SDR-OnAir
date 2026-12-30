@@ -373,7 +373,7 @@ void resultsPanel(App& a, const std::string& pid, const std::string& mid) {
         if (ImGui::BeginTable((std::string("##pt") + t.id).c_str(), (int)t.cols.size(), ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(-1, h))) {
             for (const auto& c : t.cols) ImGui::TableSetupColumn(c.name.c_str());
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             std::string tmp;
             for (size_t r = t.rows.size(); r-- > 0;) {   // newest first
                 ImGui::TableNextRow();

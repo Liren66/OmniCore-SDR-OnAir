@@ -325,7 +325,7 @@ void monitorTab() {
     if (ImGui::BeginTable("##rfiact", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders, ImVec2(0, 100 * gUi))) {
         ImGui::TableSetupColumn(tr("Likely source")); ImGui::TableSetupColumn(tr("Confidence")); ImGui::TableSetupColumn(tr("From MHz"));
         ImGui::TableSetupColumn(tr("To MHz")); ImGui::TableSetupColumn(tr("Spacing kHz"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const Finding& f : S.mon.active()) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%s", kindText(f.kind));
@@ -341,7 +341,7 @@ void monitorTab() {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Event")); ImGui::TableSetupColumn(tr("MHz"));
         ImGui::TableSetupColumn(tr("dB above baseline")); ImGui::TableSetupColumn(tr("Likely source"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const auto& lg = S.mon.log();
         for (size_t i = lg.size(); i-- > 0;) {
             const Alert& x = lg[i];
@@ -433,7 +433,7 @@ void walkTab() {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("dB above the quiet level")); ImGui::TableSetupColumn(tr("Position"));
         ImGui::TableSetupColumn(tr("Strongest spur MHz")); ImGui::TableSetupColumn(tr("Likely source"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = rd.size(); i-- > 0 && rd.size() - i <= 200;) {
             const Reading& r = rd[i];
             ImGui::TableNextRow();

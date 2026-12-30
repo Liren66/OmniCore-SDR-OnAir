@@ -219,7 +219,7 @@ void logView(App& a) {
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Computer UTC")); ImGui::TableSetupColumn(tr("Minute")); ImGui::TableSetupColumn(tr("Symbols"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& l : log) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(l.wallTime).c_str());

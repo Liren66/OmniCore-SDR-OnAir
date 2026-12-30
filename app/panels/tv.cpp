@@ -587,7 +587,7 @@ static void multiChannelTable(App& a) {
     ImGui::TableSetupColumn(tr("State"));
     ImGui::TableSetupColumn(tr("Services")); ImGui::TableSetupColumn(tr(sat ? "MER dB" : "SNR dB"));
     ImGui::TableSetupColumn(tr("Load")); if (sat) ImGui::TableSetupColumn(tr("Mode")); else ImGui::TableSetupColumn(tr("Network"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const TvChannelRow& r : rows) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

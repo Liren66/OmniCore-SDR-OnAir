@@ -129,7 +129,7 @@ void decodeList(App& a, const HamsciTelemetry& t) {
     if (!ImGui::BeginTable("##hslist", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("dB")); ImGui::TableSetupColumn(tr("Hz")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const HamsciLine& l : t.lines) {
         ImGui::TableNextRow();
@@ -183,7 +183,7 @@ void sidTab(App& a, const HamsciTelemetry& t, State& s) {
     if (ImGui::BeginTable("##sidt", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("Level dB")); ImGui::TableSetupColumn(tr("Change dB"));
         ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Sudden change")); ImGui::TableSetupColumn(tr("Site"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int n = 0;
         const hamsci::SidStation* tab = hamsci::sidStations(n);
         ImGui::PushFont(a.mono, 0);
@@ -333,7 +333,7 @@ void openingRows(App& a, const State& s) {
     if (s.openRows.empty()) return;
     if (!ImGui::BeginTable("##hsopen", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Event")); ImGui::TableSetupColumn(tr("dB"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const OpenRow& r : s.openRows) {
         ImGui::TableNextRow();
@@ -354,7 +354,7 @@ void evtTab(App& a, const HamsciTelemetry& t, State& s, int K) {
         static const double kNom[5] = {7.83, 14.1, 20.3, 26.3, 32.5};
         if (ImGui::BeginTable("##schpk", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
             ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Published Hz")); ImGui::TableSetupColumn(tr("Found Hz")); ImGui::TableSetupColumn(tr("dB over baseline")); ImGui::TableSetupColumn("Q");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             ImGui::PushFont(a.mono, 0);
             for (int m = 0; m < 5; m++) {
                 const bool ok = (size_t)m < e.peakHz.size() && e.peakHz[(size_t)m] > 0;

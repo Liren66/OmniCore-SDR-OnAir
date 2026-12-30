@@ -173,7 +173,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Sensor")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn("dBFS");
     ImGui::TableSetupColumn(tr("Payload")); ImGui::TableSetupColumn(tr("Decoded"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const dect2::AntFrameLog& f : t.log) {
         ImGui::TableNextRow();
@@ -233,7 +233,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##ant_l", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Sensor"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Value")); ImGui::TableSetupColumn(tr("Heard"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const AntDevice* sel = selected(t);
     for (const AntDevice& d : t.devices) {
         ImGui::TableNextRow();

@@ -134,7 +134,7 @@ void antennaTab(App& a) {
     ImGui::Spacing();
     if (!d.results().empty() && ImGui::BeginTable("dirres", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("Heading")); ImGui::TableSetupColumn(tr("Score")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Lost")); ImGui::TableSetupColumn(tr("Lock")); ImGui::TableSetupColumn(tr("Multipath"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const int best = d.recommendation().bestIndex;
         for (size_t i = 0; i < d.results().size(); i++) {
             const DirResult& r = d.results()[i];

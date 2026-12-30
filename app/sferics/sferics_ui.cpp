@@ -91,7 +91,7 @@ void recent(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Over floor (dB)")); ImGui::TableSetupColumn(tr("Width (us)")); ImGui::TableSetupColumn(tr("Flash"));
     ImGui::TableSetupColumn(tr("Signal time (s)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const dect2::SfericsStrike& s : t.recent) {
         ImGui::TableNextRow();

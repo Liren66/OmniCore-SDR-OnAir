@@ -280,7 +280,7 @@ void candidatesPanel() {
         ImGui::TableSetupColumn(tr("Check value"));
         ImGui::TableSetupColumn(tr("Whitening"));
         ImGui::TableSetupColumn(tr("Score"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < r.candidates.size(); i++) {
             const pl::Candidate& c = r.candidates[i];
             ImGui::TableNextRow();
@@ -377,7 +377,7 @@ void fieldsTab(const pl::Candidate& c) {
         ImGui::TableSetupColumn(tr("Entropy (bits per byte)"));
         ImGui::TableSetupColumn(tr("Distinct values"));
         ImGui::TableSetupColumn(tr("Note"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const pl::Column& col : S.fields.cols) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
@@ -425,7 +425,7 @@ void crcTab(const pl::Candidate& c) {
     if (ImGui::BeginTable("##plcrc", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp)) {
         const char* heads[] = {N_("Name"), N_("Packets"), N_("Covers bytes"), N_("Polynomial"), N_("Init"), N_("XOR out"), N_("Reflect"), N_("Byte order")};
         for (const char* h : heads) ImGui::TableSetupColumn(tr(h));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const pl::CrcHit& h : c.crc) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);

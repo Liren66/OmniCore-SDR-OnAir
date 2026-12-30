@@ -197,7 +197,7 @@ void analyserView(App& a) {
         ImGui::TextDisabled("%s", tr("symbol-rate candidates"));
         if (ImGui::BeginTable("##pskrates", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn(tr("rate")); ImGui::TableSetupColumn(tr("strength")); ImGui::TableSetupColumn(tr("from"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& r : t.rates) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::Text("%.2f Bd", r.baud);

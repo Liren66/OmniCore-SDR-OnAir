@@ -218,7 +218,7 @@ void framesView(App& a) {
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr(dect2::timefmt::headComputer())); ImGui::TableSetupColumn(tr("Frame"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Result"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& l : t.log) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(dateText(l.wallTime, false).c_str());

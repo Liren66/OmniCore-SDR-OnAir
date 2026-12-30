@@ -493,7 +493,7 @@ void bands(const dect2::IonoTelemetry& t) {
     if (!ImGui::BeginTable("##iobands", n + 1, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn(tr("Band"));
     for (int i = 0; i < n; i++) ImGui::TableSetupColumn(paths[(size_t)i].name.c_str());
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& b : io::hfBands()) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

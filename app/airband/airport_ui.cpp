@@ -325,7 +325,7 @@ void airportSection(App& a, const std::function<void(const std::vector<dect2::Ai
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Code")); ImGui::TableSetupColumn(tr("Airport"), ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn(tr("Place")); ImGui::TableSetupColumn(tr("km")); ImGui::TableSetupColumn(tr("Freq."));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& hit : S.hits) {
                 const dect2::Airport& ap = db.all()[hit.index];
                 ImGui::TableNextRow();

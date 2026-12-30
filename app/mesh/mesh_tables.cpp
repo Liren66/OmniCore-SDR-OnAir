@@ -95,7 +95,7 @@ void nodeTable(const App& a, bool compact) {
         ImGui::TableSetupColumn("SNR dB", ImGuiTableColumnFlags_WidthFixed, hdrW("SNR dB", "-12.5")); ImGui::TableSetupColumn(tr("Hops"), ImGuiTableColumnFlags_WidthFixed, hdrW("Hops", "3/7"));
         ImGui::TableSetupColumn(tr("Battery"), ImGuiTableColumnFlags_WidthFixed, hdrW("Battery", "powered")); ImGui::TableSetupColumn(tr("Packets"), ImGuiTableColumnFlags_WidthFixed, hdrW("Packets", "99999"));
     }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (const dect2::MeshNode* n : sortedNodes(a)) {
             ImGui::TableNextRow();
@@ -167,7 +167,7 @@ void telemetryTable(const App& a) {
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Node"), ImGuiTableColumnFlags_WidthFixed, 180 * gUi); ImGui::TableSetupColumn(tr("Battery"));
     ImGui::TableSetupColumn(tr("Voltage")); ImGui::TableSetupColumn(tr("Ch util")); ImGui::TableSetupColumn(tr("Air tx")); ImGui::TableSetupColumn(tr("Temp"));
     ImGui::TableSetupColumn(tr("Humidity")); ImGui::TableSetupColumn(tr("Pressure")); ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         ImGuiListClipper clip;   // up to 2000 rows: draw only the visible ones
         std::vector<const dect2::MeshReading*> rows;
@@ -231,7 +231,7 @@ void packetTable(const App& a) {
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Net")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
     ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Content")); ImGui::TableSetupColumn(tr("Hops")); ImGui::TableSetupColumn("SNR dB");
     ImGui::TableSetupColumn("SF / BW"); ImGui::TableSetupColumn(tr("Jumps")); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (size_t i = t.packets.size(); i-- > 0;) {
             const dect2::MeshPacket& p = t.packets[i];
@@ -294,7 +294,7 @@ void aprsTable(const App& a, bool compact) {
         if (ImGui::BeginTable("##maprs_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn("SNR");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             if (on) for (const auto* s : sortedStations(a)) {
                 ImGui::TableNextRow();
                 ImGui::PushID(aprsKey(*s).c_str());
@@ -318,7 +318,7 @@ void aprsTable(const App& a, bool compact) {
     ImGui::TableSetupColumn(tr("Frames"), ImGuiTableColumnFlags_WidthFixed, hdrW("Frames", "9999")); ImGui::TableSetupColumn(tr("Path"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
     ImGui::TableSetupColumn(tr("Status"), ImGuiTableColumnFlags_WidthFixed, hdrW("Status", "Emergency"));
     ImGui::TableSetupColumn(tr("Comment"), ImGuiTableColumnFlags_WidthFixed, 320 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (const auto* s : sortedStations(a)) {
             ImGui::TableNextRow();

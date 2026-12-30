@@ -142,7 +142,7 @@ void beamView(const App& a, const dect2::ThurayaTelemetry& t) {
     if (s.hasNeighbours && ImGui::BeginTable("##thnb", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn(tr("Neighbour")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn("MHz");
         ImGui::TableSetupColumn(tr("BCCH slot / frame")); ImGui::TableSetupColumn(tr("Centre offset"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         static const char* dirs[6] = {"N", "NE", "SE", "S", "SW", "NW"};
         for (size_t i = 0; i < s.neighbours.size(); i++) {
             const auto& n = s.neighbours[i];
@@ -175,7 +175,7 @@ void beamView(const App& a, const dect2::ThurayaTelemetry& t) {
         if (g.visible() > 0 && ImGui::BeginTable("##thgps", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
             ImGui::TableSetupColumn("PRN"); ImGui::TableSetupColumn(tr("Doppler")); ImGui::TableSetupColumn(tr("Code phase"));
             ImGui::TableSetupColumn(tr("Over")); ImGui::TableSetupColumn(tr("Height")); ImGui::TableSetupColumn(tr("Speed"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& sv : g.sats) {
                 if (sv.prn <= 0) continue;
                 ImGui::TableNextRow();
@@ -200,7 +200,7 @@ void beamView(const App& a, const dect2::ThurayaTelemetry& t) {
             ImGui::TableSetupColumn("PRN"); ImGui::TableSetupColumn(tr("Health")); ImGui::TableSetupColumn(tr("Eccentricity"));
             ImGui::TableSetupColumn(tr("Inclination")); ImGui::TableSetupColumn(tr("Orbit radius")); ImGui::TableSetupColumn(tr("Clock"));
             ImGui::TableSetupColumn(g.hasTime ? tr("Over (now)") : tr("Over (reference time)"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& sv : al.sats) {
                 if (!sv.valid) continue;
                 ImGui::TableNextRow();
@@ -229,7 +229,7 @@ void carrierView(const dect2::ThurayaTelemetry& t) {
         ImGui::TableSetupScrollFreeze(0, 1);
         for (const char* h : {"Carrier", "MHz", "Role", "SNR", "Bursts", "CRC ok / bad", "Voice / data", "Signalling clear / ciphered", "Busy slots"})
             ImGui::TableSetupColumn(tr(h));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.carriers) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); if (c.arfcn) ImGui::Text("%d", c.arfcn); else ImGui::TextDisabled("?");
@@ -256,7 +256,7 @@ void eventView(const App& a, const dect2::ThurayaTelemetry& t) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("Kind"));
         ImGui::TableSetupColumn(tr("What"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& e : t.events) {
             if (!((S.kinds >> e.kind) & 1)) continue;
             ImGui::TableNextRow();
@@ -415,7 +415,7 @@ void investigateView(const App& a, const dect2::ThurayaTelemetry& t) {
     else if (ImGui::BeginTable("##thos", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Over floor")); ImGui::TableSetupColumn(tr("Seen"));
         ImGui::TableSetupColumn(tr("Fits"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& o : t.otherSignals) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.4f", o.freqMhz);
@@ -430,7 +430,7 @@ void investigateView(const App& a, const dect2::ThurayaTelemetry& t) {
     if (t.gpsChecks.empty()) ImGui::TextDisabled("%s", tr("needs the GPS broadcast channel and the almanac from the paging channel"));
     else if (ImGui::BeginTable("##thgc", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn("PRN"); ImGui::TableSetupColumn(tr("Apart")); ImGui::TableSetupColumn(tr("Broadcast orbit against the almanac"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& g : t.gpsChecks) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", g.prn);
@@ -463,7 +463,7 @@ void investigateView(const App& a, const dect2::ThurayaTelemetry& t) {
     else if (ImGui::BeginTable("##thsc", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn(tr("At")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("Segment"));
         ImGui::TableSetupColumn(tr("Before / after (bits, hex)"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.siChanges.rbegin(); it != t.siChanges.rend(); ++it) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.0f s", it->sec);
@@ -478,7 +478,7 @@ void investigateView(const App& a, const dect2::ThurayaTelemetry& t) {
     else if (ImGui::BeginTable("##thun", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn(tr("What")); ImGui::TableSetupColumn(tr("Count")); ImGui::TableSetupColumn(tr("Carrier"));
         ImGui::TableSetupColumn(tr("Raw (broadcast only)"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& u : t.unknowns) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(u.what.c_str());

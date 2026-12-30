@@ -453,7 +453,7 @@ void dataTab(App& a) {
         ImGui::TableSetupColumn(tr("Type"));
         ImGui::TableSetupColumn(tr("Port"));
         ImGui::TableSetupColumn(tr("State"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& l : t.lots) {
             ImGui::TableNextRow(ImGuiTableRowFlags_None, th + 4 * gUi);
             ImGui::TableNextColumn();
@@ -490,7 +490,7 @@ void dataTab(App& a) {
         ImGui::TableSetupColumn(tr("Transport"));
         ImGui::TableSetupColumn(tr("Content"));
         ImGui::TableSetupColumn(tr("Received"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : t.dataServices) {
             any = true;
             ImGui::TableNextRow();

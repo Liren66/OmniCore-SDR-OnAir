@@ -295,7 +295,7 @@ void receiver(App& a) {
         ImGui::TableSetupColumn(tr("Setting"), ImGuiTableColumnFlags_WidthFixed, hdrW("Setting", "LoRa APRS EU")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn(tr("BW kHz"));
         ImGui::TableSetupColumn("CR"); ImGui::TableSetupColumn(tr("Sync")); ImGui::TableSetupColumn(tr("Frames"), ImGuiTableColumnFlags_WidthFixed, hdrW("Frames", "out of band")); ImGui::TableSetupColumn(tr("Bad"), ImGuiTableColumnFlags_WidthFixed, hdrW("Bad", "99999"));
         ImGui::TableSetupColumn(tr("Last SNR"), ImGuiTableColumnFlags_WidthFixed, hdrW("Last SNR", "-12.5"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : t.decoders) {
             if (!d.inBand && d.protocol >= 3) continue;    // the 70 cm list is long: only the channels in the capture
             ImGui::TableNextRow();
@@ -322,7 +322,7 @@ void receiver(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Net")); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Count"), ImGuiTableColumnFlags_WidthFixed, hdrW("Count", "99999"));
         ImGui::TableSetupColumn(tr("Share")); ImGui::TableSetupColumn(tr("Per min"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.counts) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextColored(protoColour(c.protocol), "%s", protoTag(c.protocol));

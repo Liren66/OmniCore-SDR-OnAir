@@ -231,7 +231,7 @@ void passesTable() {
         ImGui::TableSetupColumn(tr("In"));
         ImGui::TableSetupColumn(tr("Max el"));
         ImGui::TableSetupColumn(tr("Signal"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const double now = nowUnix();
         const std::vector<TxEntry> tx = {};
         (void)tx;
@@ -259,7 +259,7 @@ void carriersTable(App& a, const SmartStatus& st) {
         ImGui::TableSetupColumn(tr("SNR"));
         ImGui::TableSetupColumn(tr("Status"));
         ImGui::TableSetupColumn(tr("Packets"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const SmartCarrier& c : st.carriers) {
             ImGui::PushID(c.id);
             ImGui::TableNextRow();
@@ -336,7 +336,7 @@ void packetsTable(App& a, const std::vector<SmartPacket>& v) {
     if (ImGui::BeginTable("##csm_pk", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, listH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Satellite"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Framing")); ImGui::TableSetupColumn(tr("Bytes"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < v.size() && i < 400; i++) {
             const SmartPacket& p = v[i];
             const uint64_t key = (uint64_t)(p.timeSec * 1000.0) * 31u + p.data.size();

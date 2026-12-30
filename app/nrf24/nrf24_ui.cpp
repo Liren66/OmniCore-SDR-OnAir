@@ -46,7 +46,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn("PID"); ImGui::TableSetupColumn("CRC");
     ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Copies")); ImGui::TableSetupColumn(tr("Payload (hex)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Text"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& f : fr) {
         ImGui::TableNextRow();
@@ -71,7 +71,7 @@ void devicesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn("CRC");
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Frames"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& d : dv) {
         ImGui::TableNextRow();
@@ -92,7 +92,7 @@ void burstsView(App& a) {
     if (!ImGui::BeginTable("##nrfu", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Duration")); ImGui::TableSetupColumn("dB", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& b : bs) {
         ImGui::TableNextRow();

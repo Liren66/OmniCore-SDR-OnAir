@@ -140,7 +140,7 @@ void satTable(App& a, bool compact) {
     ImGui::TableSetupColumn(tr("Doppler"));
     ImGui::TableSetupColumn(compact ? "pos" : "position");
     if (!compact) { ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("Es/N0"); ImGui::TableSetupColumn(tr("packets")); ImGui::TableSetupColumn(tr("bad")); }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::vector<const OrbcommSat*> v;
     for (const auto& s : t.sats) v.push_back(&s);
     std::sort(v.begin(), v.end(), [](const OrbcommSat* x, const OrbcommSat* y) { return x->lastHeard > y->lastHeard; });

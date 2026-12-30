@@ -366,7 +366,7 @@ void carouselView(App& a, const std::vector<int>* pids) {
             ImGui::TableSetupColumn(tr("Size"), ImGuiTableColumnFlags_WidthFixed, 90.f * gUi);
             ImGui::TableSetupColumn(tr("Complete"), ImGuiTableColumnFlags_WidthFixed, 80.f * gUi);
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             // the files as a tree of their folders: a broadcast carousel has a thousand files and more
             std::vector<const dect2::DsmccFileInfo*> order;
             for (const auto& f : c.files) order.push_back(&f);

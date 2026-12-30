@@ -103,7 +103,7 @@ void linesView(App& a, const dect2::SatDetectTelemetry& t) {
     ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("Drift Hz/s")); ImGui::TableSetupColumn(tr("Seconds"));
     ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn(tr("Fit Hz"));
     if (issMode) ImGui::TableSetupColumn("##open");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int row = 0;
     for (const auto& l : t.lines) {
         ImGui::TableNextRow();
@@ -203,7 +203,7 @@ void channelsView(App& a, const dect2::SatDetectTelemetry& t) {
     if (!ImGui::BeginTable("##sdchan", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY)) return;
     ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Width kHz")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("Duty %")); ImGui::TableSetupColumn(tr("Bursts")); ImGui::TableSetupColumn(tr("Channel"));
     ImGui::TableSetupColumn(tr("Hours"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : t.channels) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

@@ -108,7 +108,7 @@ void wiresharkWindow(App& a) {
         ImGui::TableSetupColumn(tr("On"));
         ImGui::TableSetupColumn(tr("Packets"));
         ImGui::TableSetupColumn(tr("Link type"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < wire::kChanCount; i++) {
             const wire::ChanInfo& c = wire::kChans[i];
             const wire::Stats s = hub.stats((wire::Chan)i);

@@ -61,7 +61,7 @@ void linksView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("Packet rate")); ImGui::TableSetupColumn(tr("Hop channels heard"));
     ImGui::TableSetupColumn(tr("Spread")); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Level"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& d : dv) {
         if (d.proto != dect2::rclink::Crossfire) continue;
         const Facts f = factsOf(d.lastDetail);
@@ -84,7 +84,7 @@ void identificationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("What was measured"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& f : fr) {
         if (f.proto != dect2::rclink::Crossfire) continue;

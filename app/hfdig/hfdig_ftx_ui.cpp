@@ -213,7 +213,7 @@ void decodeTable(App& a, const dect2::HfdigFtxTelemetry& f, bool wsprOnly) {
         ImGui::TableSetupColumn(tr("Ctry"));
         ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
     }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     double lastSlot = -1;
     int lastMode = -1;
     for (size_t i = f.decodes.size(); i-- > 0;) {   // newest slot first

@@ -97,7 +97,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(dispatch ? tr("Speed km/h") : tr("Action"));
         ImGui::TableSetupColumn(dispatch ? tr("Km post") : tr("Tail ID"));
         ImGui::TableSetupColumn(dispatch ? tr("Cars") : tr("Pressure kPa"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < t.messages.size(); ++i) {
             const Message& m = t.messages[i];
             ImGui::TableNextRow();

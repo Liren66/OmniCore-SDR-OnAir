@@ -4,6 +4,7 @@
 // Iridium > Sky: every Iridium satellite above the horizon from the user's TLEs, the ones identified by their Doppler marked with the number the
 // header gives them, the receiver's frequency error that falls out of the fit, and the ground circle of the newest beams. Automatic: it needs the
 // receiver position (Settings) and TLEs (Receive > Passes downloads them); nothing is configured here.
+#include "../ui/table_widths.h"
 #include "iridium_sky.h"
 #include "dect2/iridium/iridium_doppler.h"
 #include "dect2/iridium/iridium_tel.h"
@@ -106,7 +107,7 @@ void iridiumSkyView(App& a, float W, float H) {
     if (idents.empty()) ImGui::TextDisabled("%s", tr("none identified yet"));
     else if (ImGui::BeginTable("##iri_ids", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Header #")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn("NORAD"); ImGui::TableSetupColumn(tr("Seen")); ImGui::TableSetupColumn(tr("Fit")); ImGui::TableSetupColumn(tr("Sure")); ImGui::TableSetupColumn(tr("El / Az"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& i : idents) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", i.satId);

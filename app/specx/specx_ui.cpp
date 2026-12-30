@@ -650,7 +650,7 @@ void sweepPanel(App& a, float h) {
     if (ImGui::BeginTable("##sxfound", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerV, ImVec2(tw, h - ImGui::GetFrameHeightWithSpacing()))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Centre")); ImGui::TableSetupColumn("BW -3 dB"); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Sym. rate"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int i = 0;
         for (const auto& m : w.found) {
             ImGui::TableNextRow(); ImGui::TableNextColumn();

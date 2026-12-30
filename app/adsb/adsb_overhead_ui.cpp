@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // ADS-B overhead log (planefence): the Overhead view, the "now overhead" line, the day's CSV in the data folder. Core: dect2/adsb/adsb_overhead.h.
+#include "../ui/table_widths.h"
 #include "dect2/common/incognito.h"
 #include "adsb_internal.h"
 #include "dect2/adsb/adsb_overhead.h"
@@ -120,7 +121,7 @@ void overheadView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Closest")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Altitude")); ImGui::TableSetupColumn(tr("Callsign"));
     ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn("ICAO", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
         const auto& p = *it;
         ImGui::TableNextRow();

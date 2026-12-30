@@ -421,7 +421,7 @@ void keyTable() {
         ImGui::TableSetupColumn(tr("Talkgroup / ID / NAC / CC"), ImGuiTableColumnFlags_WidthStretch, 2.f);
         ImGui::TableSetupColumn(tr("Key"), ImGuiTableColumnFlags_WidthStretch, 2.4f);
         ImGui::TableSetupColumn("##act", ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < (int)keys.size(); i++) {
             const VoiceKey& k = keys[i];
             ImGui::PushID(i);

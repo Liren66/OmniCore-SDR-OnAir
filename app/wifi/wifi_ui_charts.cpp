@@ -3,6 +3,7 @@
 
 // Wi-Fi channels screen: a per-band summary (networks, standards, security) and the channel occupancy chart of the chosen band: networks per
 // channel as bars, the strongest level on top, so the quietest channel of a band is easy to pick (see wifi_ui_int.h).
+#include "../ui/table_widths.h"
 #include "wifi_ui_int.h"
 #include "dect2/wifi/wifi_chan.h"
 #include "dect2/wifi/wifi_proto.h"
@@ -24,7 +25,7 @@ static void summary(const dect2::WifiTelemetry& t) {
     if (!ImGui::BeginTable("##wfsum", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("Networks")); ImGui::TableSetupColumn(tr("Beacons")); ImGui::TableSetupColumn("ax / be");
     ImGui::TableSetupColumn("WPA3 / OWE"); ImGui::TableSetupColumn(tr("Open")); ImGui::TableSetupColumn(tr("Strongest"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (int b = 0; b < 3; b++) {
         int n = 0, ax = 0, w3 = 0, open = 0;
         uint64_t beacons = 0;

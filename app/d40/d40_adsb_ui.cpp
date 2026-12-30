@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // ADS-B: track replay. Every position fix is kept (bounded) and a slider shows where every aircraft was up to the last hour back. docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "d40_ui.h"
 #include "../ui/typography.h"
 #include "dect2/adsb/adsb_loiter.h"
@@ -52,7 +53,7 @@ void d40AdsbReplayView(App& a, double refLat, double refLon, const std::function
     if (ImGui::BeginTable("##d40replay", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY)) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn(tr("Latitude")); ImGui::TableSetupColumn(tr("Longitude")); ImGui::TableSetupColumn(tr("Altitude ft")); ImGui::TableSetupColumn(tr("Distance km"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& s : sky) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

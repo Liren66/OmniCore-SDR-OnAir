@@ -89,7 +89,7 @@ void framesView(App& a) {
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn("Home ID");
     ImGui::TableSetupColumn(tr("Source > destination")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Seq")); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("Command"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
     while (clip.Step())
@@ -139,7 +139,7 @@ void nodesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Home ID"); ImGui::TableSetupColumn(tr("Node")); ImGui::TableSetupColumn(tr("Role")); ImGui::TableSetupColumn(tr("Sent")); ImGui::TableSetupColumn(tr("Addressed"));
     ImGui::TableSetupColumn(tr("Encrypted")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Last seen")); ImGui::TableSetupColumn(tr("Last command class"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& n : t.nodes) {
         if (!keep(n)) continue;
         ImGui::TableNextRow();
@@ -168,7 +168,7 @@ void networksView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Home ID"); ImGui::TableSetupColumn(tr("Nodes")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Encrypted"));
     ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& n : t.networks) {
         ImGui::TableNextRow();
         ImGui::PushID((int)n.homeId);
@@ -194,7 +194,7 @@ void channelsView(App& a) {
     const dect2::ZwaveTelemetry& t = a.rx.zwave;
     if (!ImGui::BeginTable("##zwc", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("In the band taken in")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Failed checks"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : t.chans) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%.2f", c.mhz);
@@ -281,7 +281,7 @@ void healthView(App& a) {
     if (gHealthHome.empty()) { ImGui::TextDisabled("%s", tr("no home ID picked")); return; }
     if (!ImGui::BeginTable("##zwh", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     for (const char* c : {"Node", "Frames", "Retries", "No ack", "Level", "Every", "Note"}) ImGui::TableSetupColumn(tr(c));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& [id, n] : gHealth.nodes()) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(tr(id.c_str()));

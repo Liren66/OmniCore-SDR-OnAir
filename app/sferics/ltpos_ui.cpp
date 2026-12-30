@@ -162,7 +162,7 @@ void stationsPane(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Timing")); ImGui::TableSetupColumn(tr("Error")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("In fixes")); ImGui::TableSetupColumn(tr("Last"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const dect2::LtStationRow& r : t.stations) {
         ImGui::TableNextRow();
@@ -249,7 +249,7 @@ void strikesList(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Lat")); ImGui::TableSetupColumn(tr("Lon")); ImGui::TableSetupColumn(tr("Error (km)")); ImGui::TableSetupColumn(tr("Stations"));
     ImGui::TableSetupColumn(tr("Residual"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const dect2::LtStrikeRow& s : t.strikes) {
         ImGui::TableNextRow();

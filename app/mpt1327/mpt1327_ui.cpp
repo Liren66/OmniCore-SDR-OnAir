@@ -24,7 +24,7 @@ void messageTable(const dect2::MptTelemetry& t, float height) {
     ImGui::TableSetupColumn(tr("Called"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
     ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthFixed, 56 * gUi);
     ImGui::TableSetupColumn(tr("Detail"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = t.rows.size(); i-- > 0;) {   // newest first
         const dect2::MptMessageRow& r = t.rows[i];
         ImGui::TableNextRow();
@@ -57,7 +57,7 @@ void channelTable(const dect2::MptTelemetry& t) {
     ImGui::TableSetupColumn(tr("Seen"), ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
     ImGui::TableSetupColumn(tr("Last called"));
     ImGui::TableSetupColumn(tr("Last caller"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const dect2::MptChannelRow& c : t.channels) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%d", c.channel);
@@ -88,7 +88,7 @@ void callTable(const dect2::MptTelemetry& t) {
     ImGui::TableSetupColumn(tr("Slot"), ImGuiTableColumnFlags_WidthFixed, 40 * gUi);
     ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
     ImGui::TableSetupColumn(tr("State"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const dect2::MptCall& c : t.calls) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%d/%d", c.called >> 13, c.called & 8191);

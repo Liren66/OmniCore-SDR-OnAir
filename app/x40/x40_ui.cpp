@@ -113,7 +113,7 @@ void ssbLimitTable(const App& a, bool on) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("A row passes when its measured depth reaches the limit. Empty: no limit. Carrier leak and opposite sideband are under the tone; IMD under PEP."));
     if (!ImGui::BeginTable("##ssblim", 4)) return;
     ImGui::TableSetupColumn(tr("Product")); ImGui::TableSetupColumn(tr("Limit (dBc)")); ImGui::TableSetupColumn(tr("Measured")); ImGui::TableSetupColumn(tr("Result"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (SsbProduct p : order) {
         const int i = (int)p;
         ImGui::TableNextRow();
@@ -233,7 +233,7 @@ template <int V> void tab(App& a) {
     if (ImGui::BeginTable("##x40", notchCol ? 5 : 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("ID")); ImGui::TableSetupColumn(tr("Decoded"), ImGuiTableColumnFlags_WidthStretch);
         if (notchCol) ImGui::TableSetupColumn(tr("Notch"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int ri = 0;
         for (const X40Row& r : t.rows) {
             ImGui::PushID(ri++);

@@ -191,7 +191,7 @@ void weatherView(App& a, std::string& sel) {
         ImGui::TableSetupColumn(tr("Humidity %"));
         ImGui::TableSetupColumn(tr("Pressure hPa"));
         ImGui::TableSetupColumn(tr("km"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         double rl = 0, ro = 0; receiverLocation(rl, ro);
         for (const PacketStation* s : wx) {
             const AprsWx& w = s->wx;
@@ -247,7 +247,7 @@ void messagesView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("Id")); ImGui::TableSetupColumn(tr("Kind"));
         ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.messages.rbegin(); it != t.messages.rend(); ++it) {
             const AprsMessage& m = *it;
             if (m.kind == AprsMsgKind::Message) continue;

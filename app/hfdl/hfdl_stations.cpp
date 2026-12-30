@@ -276,7 +276,7 @@ void panel(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Ground station")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Bearing"));
     ImGui::TableSetupColumn(tr("Active now (kHz, click to tune)"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Updated")); ImGui::TableSetupColumn(tr("Source"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& s : n) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%d %s", s.id, s.name.c_str());

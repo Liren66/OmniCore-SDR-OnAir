@@ -235,7 +235,7 @@ void messageView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("AES"); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Flight"));
         ImGui::TableSetupColumn(tr("Label")); ImGui::TableSetupColumn(tr("Meaning")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         if (on) {
             for (size_t i = t.messages.size(); i-- > 0;) {          // newest on top
@@ -508,7 +508,7 @@ void aircraftView(const App& a) {
     ImGui::TableSetupColumn(tr("AES address")); ImGui::TableSetupColumn(tr("Registration")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn(tr("Messages"));
     ImGui::TableSetupColumn(tr("Last label")); ImGui::TableSetupColumn(tr("Log-on")); ImGui::TableSetupColumn(tr("Last heard"));
     ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Alt ft"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (const auto& c : t.aircraft) {
             ImGui::TableNextRow();
@@ -532,7 +532,7 @@ void logonView(const App& a) {
     if (!ImGui::BeginTable("##aolog", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Event")); ImGui::TableSetupColumn(tr("AES address")); ImGui::TableSetupColumn("GES"); ImGui::TableSetupColumn(tr("Channel"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (size_t i = t.logons.size(); i-- > 0;) {
             const auto& l = t.logons[i];
@@ -558,7 +558,7 @@ void channelView(const App& a) {
     ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn("bit/s");
     ImGui::TableSetupColumn(tr("Level dB")); ImGui::TableSetupColumn("Eb/N0 dB"); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("UW miss"));
     ImGui::TableSetupColumn(tr("SUs ok / bad")); ImGui::TableSetupColumn(tr("Raw BER"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int n = 0;
     for (const auto& c : t.channels) {
         n++;
@@ -584,7 +584,7 @@ void suView(const App& a) {
     if (!ImGui::BeginTable("##aosu", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Count")); ImGui::TableSetupColumn(tr("Meaning"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (const auto& s : t.suTypes) {
             ImGui::TableNextRow();
@@ -619,7 +619,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##aol_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("AES"); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Msgs"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : t.aircraft) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(c.aesId ? aes(c.aesId).c_str() : "-");

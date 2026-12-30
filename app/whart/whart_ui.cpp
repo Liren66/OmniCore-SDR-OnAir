@@ -44,7 +44,7 @@ void networksView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Network ID")); ImGui::TableSetupColumn(tr("Devices")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Advertisements"));
     ImGui::TableSetupColumn(tr("Join control")); ImGui::TableSetupColumn(tr("Advertised channels")); ImGui::TableSetupColumn(tr("Heard on"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Last heard"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& n : v) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%04X", n.networkId);
@@ -66,7 +66,7 @@ void devicesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Network ID")); ImGui::TableSetupColumn(tr("Nickname")); ImGui::TableSetupColumn("EUI-64");
     ImGui::TableSetupColumn(tr("Role")); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Last frame"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& d : v) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextDisabled("%s", dect2::timefmt::clock(d.lastWall).c_str());
@@ -88,7 +88,7 @@ void channelsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("In window")); ImGui::TableSetupColumn(tr("WirelessHART frames"));
     ImGui::TableSetupColumn(tr("Other 802.15.4 frames")); ImGui::TableSetupColumn(tr("Share"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     uint64_t top = 1;
     for (int k = 0; k < dect2::kWhChannels; k++) top = std::max(top, t.perChannel[k]);
     for (int k = 0; k < dect2::kWhChannels; k++) {
@@ -110,7 +110,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Network ID")); ImGui::TableSetupColumn(tr("Type"));
     ImGui::TableSetupColumn(tr("Priority")); ImGui::TableSetupColumn(tr("From > to")); ImGui::TableSetupColumn(tr("Frame"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int n = 0;
     for (const auto& f : v) {
         if (n++ >= 300) break;

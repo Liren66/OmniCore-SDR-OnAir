@@ -320,7 +320,7 @@ void framesTable(const char* id, const mb::Definition& d, const C& frames, float
         ImGui::TableSetupColumn(h.c_str());
     }
     ImGui::TableSetupColumn(tr("Display"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)frames.size());
     while (clip.Step()) {
@@ -635,7 +635,7 @@ bool formView(mb::Definition& d) {
             ImGui::TableSetupColumn(tr("Units"));
             ImGui::TableSetupColumn(tr("Names (0=off, 1=on)"));
             ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (size_t i = 0; i < d.fields.size(); i++) {
                 mb::Field& f = d.fields[i];
                 ImGui::PushID((int)i);

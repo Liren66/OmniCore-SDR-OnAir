@@ -319,7 +319,7 @@ void packetsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Octets")); ImGui::TableSetupColumn("CRC"); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("Offset")); ImGui::TableSetupColumn(tr("Payload"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const EsgPacket& p : t.packets) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(dect2::timefmt::clock(p.wallTime).c_str());

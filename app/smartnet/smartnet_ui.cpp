@@ -147,7 +147,7 @@ void tab(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("Frequency"));
         ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Seconds")); ImGui::TableSetupColumn(tr("Sound (s)")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::SmartnetCall& c : t.calls) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextColored(c.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", c.listening ? tr("listening") : c.state.c_str());
@@ -166,7 +166,7 @@ void tab(App& a) {
     }
     if (!t.talkgroups.empty() && typo::collapsingHeader(trw("Talkgroups"), ImGuiTreeNodeFlags_DefaultOpen) && ImGui::BeginTable("sntg", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Last unit")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Type"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::SmartnetTalkgroup& g : t.talkgroups) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextColored(g.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", tgdirui::withName(dect2::TgKind::SmartNet, std::to_string(g.tg), (uint32_t)g.tg).c_str());
@@ -194,7 +194,7 @@ void list(App& a) {
     const dect2::SmartnetTelemetry& t = a.rx.smartnet;
     if (ImGui::BeginTable("snmsg", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Time (s)")); ImGui::TableSetupColumn("OSW"); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::SmartnetRow& r : t.rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.1f", r.timeSec);

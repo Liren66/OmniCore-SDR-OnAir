@@ -445,7 +445,7 @@ void cellTable(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wide) for (const char* h : {"MHz", "Name", "Network", "LA", "Colour", "Air encryption", "Carrier", "Level", "SNR", "Last heard"}) ImGui::TableSetupColumn(h);   // Name: #837
     else for (const char* h : {"MHz", "Name", "Network", "LA", "Colour", "Air encryption", "Heard"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < t.cells.size(); i++) {
         const auto& c = t.cells[i];
         ImGui::TableNextRow();
@@ -564,7 +564,7 @@ void messageView(App& a) {
         ImGui::TableSetupColumn(tr("To"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
         ImGui::TableSetupColumn(tr("Kind"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn(tr("Content"), 0, 1.f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : t.sds) {
             ImGui::TableNextRow();
             char tb[16]; const time_t tt = (time_t)r.wallTime; struct tm tmv; 
@@ -683,7 +683,7 @@ void talkgroupView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("GSSI")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("First heard"));
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Frequency"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& kv : gTg) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::Text("%u", kv.first); ImGui::PopFont();

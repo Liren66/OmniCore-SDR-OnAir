@@ -350,7 +350,7 @@ void reportsView(App& a) {
         ImGui::TableSetupColumn("MMSI", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
         ImGui::TableSetupColumn(tr("Kind"), 0, 1.f);
         ImGui::TableSetupColumn(tr("Content"), 0, 2.2f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = apps.rbegin(); it != apps.rend(); ++it) {
             const auto& r = *it;
             if (filter && r.category != filter - 1) continue;
@@ -520,7 +520,7 @@ void vesselTable(App& a, bool compact) {
     ImGui::TableSetupColumn("SOG kn", 0, 0, 3);
     ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_DefaultSort, 0, 4);
     if (!compact) { ImGui::TableSetupColumn(tr("Pos"), 0, 0, 5); ImGui::TableSetupColumn(tr("Ch"), 0, 0, 6); }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs()) {
         if (sp->SpecsCount > 0) { S.sortCol = (int)sp->Specs[0].ColumnUserID; S.sortDir = sp->Specs[0].SortDirection == ImGuiSortDirection_Descending ? -1 : 1; }
     }
@@ -587,7 +587,7 @@ void counters(App& a) {
         static const char* const hd[4] = {"AIS 1", "AIS 2", "Ch 75", "Ch 76"};
         for (int i = 0; i < nc; i++) ImGui::TableSetupColumn(hd[chs[i]]);
         ImGui::TableSetupColumn(tr("Total"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int k = 1; k <= 32; k++) {
             const int ty = k == 32 ? 0 : k;
             if (ty >= 28) continue;
@@ -609,7 +609,7 @@ void channelStats(App& a) {
     if (ImGui::BeginTable("##ais_ch", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Good"));
         ImGui::TableSetupColumn(tr("Bad")); ImGui::TableSetupColumn(tr("per min")); ImGui::TableSetupColumn(tr("Level dBFS")); ImGui::TableSetupColumn(tr("Noise dBFS"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int c = 0; c < 4; c++) {
             if (!(t.channelMask >> c & 1) && !t.channelOk[c]) continue;   // a pair the capture does not hold
             ImGui::TableNextRow();

@@ -630,7 +630,7 @@ void dabTransmittersTab(App& a) {
         ImGui::TableSetupColumn("TII"); ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Level"));
         ImGui::TableSetupColumn(tr("Transmitter"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Bearing")); ImGui::TableSetupColumn(tr("Power"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : rows) {
             const Heard& h = *r.h;
             ImGui::TableNextRow();

@@ -41,7 +41,7 @@ void telegramsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn("NID_C"); ImGui::TableSetupColumn("NID_BG"); ImGui::TableSetupColumn("N_PIG");
     ImGui::TableSetupColumn("N_TOTAL"); ImGui::TableSetupColumn("M_VERSION"); ImGui::TableSetupColumn(tr("Copies")); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& t : tg) {
         ImGui::TableNextRow();
@@ -73,7 +73,7 @@ void balisesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("NID_C"); ImGui::TableSetupColumn("NID_BG"); ImGui::TableSetupColumn(tr("Balise in group")); ImGui::TableSetupColumn(tr("Group size"));
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Count"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& b : bl) {
         ImGui::TableNextRow();
@@ -94,7 +94,7 @@ void burstsView(App& a) {
     if (!ImGui::BeginTable("##ebiu", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Bits")); ImGui::TableSetupColumn(tr("Duration")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("First bits (hex) and hint"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& b : bs) {
         ImGui::TableNextRow();

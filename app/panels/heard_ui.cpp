@@ -174,7 +174,7 @@ void heardWindow(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Who")); ImGui::TableSetupColumn(tr("What")); ImGui::TableSetupColumn(tr("Modes"));
         ImGui::TableSetupColumn(tr("Messages")); ImGui::TableSetupColumn(tr("First heard (UTC)")); ImGui::TableSetupColumn(tr("Last heard (UTC)")); ImGui::TableSetupColumn(tr("Position"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < S.rows.size(); i++) {
             const st::Heard& h = S.rows[i];
             ImGui::PushID((int)i);

@@ -72,7 +72,7 @@ void wmbusMineView(App& a) {
     const int64_t now = (int64_t)time(nullptr);
     if (ImGui::BeginTable("##wmmine", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y * 0.45f))) {
         ImGui::TableSetupColumn(tr("Mine")); ImGui::TableSetupColumn(tr("Meter")); ImGui::TableSetupColumn(tr("Register")); ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : a.rx.wmbus.devices) {
             const std::string k = keyOf(d);
             ImGui::TableNextRow(); ImGui::PushID(k.c_str());

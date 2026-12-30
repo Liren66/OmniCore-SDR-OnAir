@@ -320,7 +320,7 @@ void windowPanel(App& a) {
     }
     if (ImGui::BeginTable("##prtracks", 5, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Range km")); ImGui::TableSetupColumn(tr("Rate m/s")); ImGui::TableSetupColumn(tr("Doppler Hz")); ImGui::TableSetupColumn("SNR");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const double lam = S.radar ? S.radar->config().caf.lambda() : 3.0;
         for (const Track& t : S.tracks) {
             if (!t.confirmed) continue;

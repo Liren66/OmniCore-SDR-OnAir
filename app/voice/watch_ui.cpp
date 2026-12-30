@@ -98,7 +98,7 @@ void watchView(App& a, const char* mode, const std::function<void(const WatchEnt
         ImGui::TableSetupColumn(tr("Beep"));
         ImGui::TableSetupColumn(tr("Record"));
         ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const WatchEntry& e0 : list) {
             WatchEntry e = e0;
             bool ch = false;
@@ -148,7 +148,7 @@ void watchView(App& a, const char* mode, const std::function<void(const WatchEnt
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Watching")); ImGui::TableSetupColumn(tr("Mode"));
         ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Sec"));
         ImGui::TableSetupColumn(tr("Flags")); ImGui::TableSetupColumn(tr("Recording"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const Row& r : rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clockOf(r.c.wallStart).c_str());

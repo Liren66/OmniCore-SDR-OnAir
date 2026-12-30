@@ -50,7 +50,7 @@ void tab(App& a) {
             ImGui::TableSetupColumn(tr("Phase code"));
             ImGui::TableSetupColumn(tr("Margin (dB)"));
             ImGui::TableSetupColumn(tr("9th pulse"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             int sec = 0;
             for (const dect2::loran::Station& s : t.stations) {
                 ImGui::TableNextRow();

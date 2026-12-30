@@ -839,7 +839,7 @@ void tilesMenu(ImVec4 buttonColour) {
             ImGui::TableSetupColumn(tr("kept"));
             if (session) ImGui::TableSetupColumn(tr("this session"));
             ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             auto cell = [](long cnt, uint64_t b) { if (cnt) ImGui::Text("%ld  (%s)", cnt, sizeText(b).c_str()); else ImGui::TextDisabled("-"); };
             for (int z = 0; z <= kMaxZoom; z++) {
                 if (!uk.n[z] && !ut.n[z]) continue;

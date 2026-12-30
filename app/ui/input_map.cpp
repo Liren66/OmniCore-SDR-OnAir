@@ -251,7 +251,7 @@ void editor() {
             ImGui::TableSetupColumn(tr("Key"), ImGuiTableColumnFlags_WidthStretch, 1.f);
             ImGui::TableSetupColumn(tr("Second key"), ImGuiTableColumnFlags_WidthStretch, 1.f);
             ImGui::TableSetupColumn("##b", ImGuiTableColumnFlags_WidthFixed, 230 * gUi);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             const char* lastGroup = "";
             const std::string q = gFind;
             for (int i = 0; i < kActions; i++) {
@@ -319,7 +319,7 @@ void editor() {
             ImGui::TableSetupColumn(tr("Keys held"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
             ImGui::TableSetupColumn(tr("Over the spectrum"));
             ImGui::TableSetupColumn(tr("Over the waterfall"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (int c = 0; c < kCombos; c++) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);

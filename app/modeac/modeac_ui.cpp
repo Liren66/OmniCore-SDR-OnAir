@@ -76,7 +76,7 @@ void codesTable(App& a, bool compact) {
     ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthFixed, 38 * gUi);
     if (!compact) { ImGui::TableSetupColumn(tr("Ident"), ImGuiTableColumnFlags_WidthFixed, 44 * gUi); ImGui::TableSetupColumn(tr("Replies")); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn(tr("Age")); }
     ImGui::TableSetupColumn(tr("Aircraft"), ImGuiTableColumnFlags_WidthFixed, 130 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) for (const auto& c : t.codes) {
         ImGui::TableNextRow();
         ImGui::PushID((int)c.bits);

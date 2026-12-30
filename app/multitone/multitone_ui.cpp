@@ -89,7 +89,7 @@ void txView(App& a) {
         ImGui::TableSetupScrollFreeze(1, 1);
         ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Deviation"));
         ImGui::TableSetupColumn(tr("Kind (unverified)")); ImGui::TableSetupColumn(tr("Tones"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& x : t.tx) {
             ImGui::TableNextRow();
             ImGui::PushID((int)x.id);
@@ -156,7 +156,7 @@ void tonesView(App& a) {
     if (!ImGui::BeginTable("##mttone", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Total time")); ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& x : t.tones) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%.1f Hz", x.hz);

@@ -115,7 +115,7 @@ void dronesView(App& a) {
     ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("UA type")); ImGui::TableSetupColumn(tr("Status")); ImGui::TableSetupColumn(tr("Position"));
     ImGui::TableSetupColumn(tr("Alt")); ImGui::TableSetupColumn(tr("Height")); ImGui::TableSetupColumn(tr("Speed / track")); ImGui::TableSetupColumn(tr("Operator"));
     ImGui::TableSetupColumn(tr("Via")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int shown = 0;
     for (const auto& d : t.drones) {
         if (!passes(d)) continue;
@@ -302,7 +302,7 @@ void messagesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Via")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)log.size());
     while (clip.Step())

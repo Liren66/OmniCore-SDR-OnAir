@@ -353,7 +353,7 @@ void dataPanel(App& a, float w, float h, const DrmService& s) {
             ImGui::TableSetupColumn(tr("type"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
             ImGui::TableSetupColumn(tr("size"), ImGuiTableColumnFlags_WidthStretch, 1.f);
             ImGui::TableSetupColumn(tr("seen"), ImGuiTableColumnFlags_WidthStretch, 0.7f);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (size_t i = 0; i < v.objects.size(); i++) {
                 const DrmObjectInfo& o = v.objects[i];
                 ImGui::TableNextRow();
@@ -483,7 +483,7 @@ void programmeGuide(App& a, const DrmService& service) {
         if (ImGui::BeginTable("##drm_epg", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 180.f * gUi))) {
             ImGui::TableSetupColumn(tr("Time"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("12-31 23:59").x + 6 * gUi);
             ImGui::TableSetupColumn(tr("Programme"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& programme : guide.programmes) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -813,7 +813,7 @@ void panel(App& a) {
     ImGui::TableSetupColumn(tr("Days"));
     ImGui::TableSetupColumn(tr("Language / target"));
     ImGui::TableSetupColumn(tr("Status"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int id = 0;
     for (const Row& r : rows) {
         const ds::Broadcast& b = *r.b;
@@ -910,7 +910,7 @@ static void stationBook(App& a, const DrmTelemetry& t) {
     ImGui::Separator();
     if (!ImGui::TreeNode(trw("Stations heard"))) return;
     if (ImGui::BeginTable("##drmbook", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY, ImVec2(0, 180 * gUi))) {
-        ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Language")); ImGui::TableSetupColumn(tr("Programme")); ImGui::TableSetupColumn(tr("Frequencies, kHz")); ImGui::TableHeadersRow();
+        ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Language")); ImGui::TableSetupColumn(tr("Programme")); ImGui::TableSetupColumn(tr("Frequencies, kHz")); tablew::headersRow();
         int row = 0;
         for (const auto& e : book.newestFirst()) {
             ImGui::PushID(row++);

@@ -257,7 +257,7 @@ void callTable(App& a, float h) {
     ImGui::TableSetupColumn(tr("FEC err"), ImGuiTableColumnFlags_WidthFixed, 52 * gUi);
     ImGui::TableSetupColumn(tr("Alias / note"), ImGuiTableColumnFlags_WidthFixed, 160 * gUi);
     ImGui::TableSetupColumn(tr("Flags"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (const DmrCall* pc : sortedCalls(t)) {
             const DmrCall& c = *pc;
@@ -305,7 +305,7 @@ void messageTable(App& a, float h) {
     ImGui::TableSetupColumn(tr("Format"), ImGuiTableColumnFlags_WidthFixed, 180 * gUi);
     ImGui::TableSetupColumn("CRC", ImGuiTableColumnFlags_WidthFixed, 36 * gUi);
     ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthFixed, 260 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         for (size_t i = t.messages.size(); i-- > 0;) {
             const DmrMessage& m = t.messages[i];
@@ -345,7 +345,7 @@ void tgActivity(const DmrTelemetry& t) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The talkgroup with the most airtime in the last 2 minutes. It only changes when another one is clearly busier for a while."));
     if (ImGui::BeginTable("##dmrtg", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Airtime s")); ImGui::TableSetupColumn(tr("Radios")); ImGui::TableSetupColumn(tr("Last 50 min"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < rows.size() && i < 8; i++) {
             const auto& r = rows[i];
             ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::Text("%u", r.tg);
@@ -385,7 +385,7 @@ void tgFreqTable(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Slot")); ImGui::TableSetupColumn(tr("Calls"));
     ImGui::TableSetupColumn(tr("Airtime s")); ImGui::TableSetupColumn(tr("Radios")); ImGui::TableSetupColumn(tr("Last heard"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const int64_t now = (int64_t)time(nullptr);
     for (const auto* r : rows) {
         ImGui::TableNextRow(); ImGui::TableNextColumn();
@@ -514,7 +514,7 @@ void list(App& a) {
     ImGui::TableSetupColumn(tr("From"), ImGuiTableColumnFlags_WidthStretch, 1.f);
     ImGui::TableSetupColumn(tr("To"), ImGuiTableColumnFlags_WidthStretch, 1.f);
     ImGui::TableSetupColumn("s", ImGuiTableColumnFlags_WidthFixed, 38 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const DmrCall* pc : sortedCalls(t)) {
         const DmrCall& c = *pc;
         ImGui::TableNextRow();

@@ -143,7 +143,7 @@ void table(float h) {
         for (const char* l : {tr("Update"), tr("Check"), tr("Really delete"), tr("Keep")}) w += ImGui::CalcTextSize(l).x + 2 * st.FramePadding.x;
         ImGui::TableSetupColumn(tr("Action"), ImGuiTableColumnFlags_WidthFixed, w + 3 * st.ItemSpacing.x + 4 * gUi);
     }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::string lastCat;
     for (const Pack& p : cat) {
         if (!u.filter.empty() && p.title.find(u.filter) == std::string::npos && p.category.find(u.filter) == std::string::npos) continue;

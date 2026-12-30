@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "../ui/table_widths.h"
 #include "radar/radar_timeline_ui.h"
 #include "i18n/i18n.h"
 #include "imgui.h"
@@ -23,7 +24,7 @@ void drawRadarTimeline(const RadarTimeline& tl, float rowH, const std::function<
     ImGui::TableSetupColumn(tr("Radar"), ImGuiTableColumnFlags_WidthFixed, 160 * gUi);
     ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Hits"), ImGuiTableColumnFlags_WidthFixed, 56 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const RadarEmitter& e : tl.emitters()) {
         ImGui::TableNextRow(0, rowH);
         ImGui::TableNextColumn(); ImGui::TextUnformatted(label(e).c_str());

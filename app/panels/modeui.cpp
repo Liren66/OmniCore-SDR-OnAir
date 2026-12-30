@@ -649,7 +649,7 @@ void wideCarriersTable(App& a, float h) {
     ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Seen")); ImGui::TableSetupColumn(tr("Age"));
     ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_NoSort);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::vector<const WideCarrier*> rows;
     const std::string f = filter;
     for (const WideCarrier& c : a.rx.wide) {

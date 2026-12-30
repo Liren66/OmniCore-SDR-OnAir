@@ -130,7 +130,7 @@ void uplinksView(App& a) {
         ImGui::TableSetupColumn(tr("Offset"));
         ImGui::TableSetupColumn(tr("Level"));
         ImGui::TableSetupColumn(tr("Rate"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < ms.size(); i++) {
             const auto& m = ms[i];
             ImGui::TableNextRow();
@@ -183,7 +183,7 @@ void zonesView(App&) {
     if (!ImGui::BeginTable("##sfxz", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
     ImGui::TableSetupColumn(tr("Zone")); ImGui::TableSetupColumn(tr("Uplink")); ImGui::TableSetupColumn(tr("Downlink")); ImGui::TableSetupColumn(tr("Rate"));
     ImGui::TableSetupColumn(tr("Where"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (int i = 0; i < n; i++) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(z[i].name);
@@ -242,7 +242,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##sfx_l", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Device ID"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Counter")); ImGui::TableSetupColumn("n");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const Row& r : rows) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();

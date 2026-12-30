@@ -122,7 +122,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("bytes"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn("profile / Es/N0", ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
         ImGui::TableSetupColumn(tr("content"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::KappPacket& p : t.packets) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(p.atSec).c_str());

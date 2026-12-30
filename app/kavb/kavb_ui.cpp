@@ -161,7 +161,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("stream"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
         ImGui::TableSetupColumn(tr("seq"), ImGuiTableColumnFlags_WidthFixed, 60 * gUi);
         ImGui::TableSetupColumn(tr("bytes"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::KavbPacketInfo& p : t.recent) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(p.atSec).c_str());

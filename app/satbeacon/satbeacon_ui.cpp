@@ -108,7 +108,7 @@ void carrierView(App& a) {
     plot("##sbrf", t.rfSpectrum, -t.inputRate / 2e3, t.inputRate / 2e3, std::max(100.f * gUi, ImGui::GetContentRegionAvail().y * 0.45f), IM_COL32(120, 170, 240, 255));
     if (ImGui::BeginTable("##sblines", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("lines")); ImGui::TableSetupColumn(tr("offset")); ImGui::TableSetupColumn(tr("level")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& l : t.lines) {
             ImGui::TableNextRow();
@@ -153,7 +153,7 @@ void telemetryView(App& a) {
     if (ImGui::BeginTable("##sbframes", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, std::max(100.f * gUi, ImGui::GetContentRegionAvail().y)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Frame")); ImGui::TableSetupColumn(tr("Errors")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& f : t.frames) {
             ImGui::TableNextRow();
@@ -224,7 +224,7 @@ void decodedView(App& a) {
     if (ImGui::BeginTable("##sbfields", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX, ImVec2(0, std::max(140.f * gUi, ImGui::GetContentRegionAvail().y)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Value")); ImGui::TableSetupColumn(tr("Unit")); ImGui::TableSetupColumn(tr("Raw")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& f : t.fields) {
             ImGui::TableNextRow();
