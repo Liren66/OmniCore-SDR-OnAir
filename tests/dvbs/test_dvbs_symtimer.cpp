@@ -17,13 +17,13 @@ using namespace dect2::dvbs;
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
 
-// QPSK shaped with a raised cosine's root at two samples per symbol, the symbols (1 + ppm) faster than nominal, with noise
-static SplitBuf makeSignal(size_t symbols, double ppm, float noise) {
+// QPSK shaped with a raised cosine's root at `sps` samples per symbol, the symbols (1 + ppm) faster than nominal, with noise
+static SplitBuf makeSignal(size_t symbols, double ppm, float noise, double sps = 2, double alpha = 0.35) {
     std::mt19937 rng(7);
     std::normal_distribution<float> nd;
     std::vector<cf32> a(symbols + 32);
     for (auto& v : a) v = cf32((rng() & 1) ? 0.7071f : -0.7071f, (rng() & 1) ? 0.7071f : -0.7071f);
-    const double alpha = 0.35, pi = 3.14159265358979;
+    const double pi = 3.14159265358979;
     auto rrc = [&](double t) {
         if (std::fabs(t) < 1e-9) return 1 - alpha + 4 * alpha / pi;
         const double q = 4 * alpha * t;
@@ -31,9 +31,9 @@ static SplitBuf makeSignal(size_t symbols, double ppm, float noise) {
         return (std::sin(pi * t * (1 - alpha)) + q * std::cos(pi * t * (1 + alpha))) / (pi * t * (1 - q * q));
     };
     SplitBuf s;
-    s.resize(symbols * 2);
-    for (size_t i = 0; i < symbols * 2; i++) {
-        const double t = 0.5 * (double)i * (1 + ppm * 1e-6) + 0.2;
+    s.resize((size_t)((double)symbols * sps));
+    for (size_t i = 0; i < s.size(); i++) {
+        const double t = (double)i / sps * (1 + ppm * 1e-6) + 0.2;
         double re = 0, im = 0;
         for (long k = std::max(0L, (long)t - 9); k <= (long)t + 10 && k < (long)a.size(); k++) { const double h = rrc(t - (double)k); re += h * a[(size_t)k].real(); im += h * a[(size_t)k].imag(); }
         s.re[i] = (float)re + noise * nd(rng); s.im[i] = (float)im + noise * nd(rng);
@@ -41,9 +41,9 @@ static SplitBuf makeSignal(size_t symbols, double ppm, float noise) {
     return s;
 }
 
-static std::vector<cf32> runTimer(const SplitBuf& in, bool block, const std::vector<size_t>& cuts, double* offset = nullptr, bool matched = false, double bnT = 0.004) {
+static std::vector<cf32> runTimer(const SplitBuf& in, bool block, const std::vector<size_t>& cuts, double* offset = nullptr, bool matched = false, double bnT = 0.004, double alpha = 0.35) {
     SymbolTimer t;
-    if (matched) t.configureMatched(0.35, 128); else t.configure(0.35, 6, 128);
+    if (matched) t.configureMatched(alpha, 128); else t.configure(alpha, 6, 128);
     t.setLoop(bnT, 0.707);
     t.setBlockLoop(block);
     std::vector<cf32> out;
@@ -138,6 +138,26 @@ int main() {
         CHECK(10 * std::log10(best) < -35, "merged filter: %.1f dB away", 10 * std::log10(best));
         CHECK(ea < eb * 1.02, "merged filter: symbol error %.4g against %.4g", ea / 25000, eb / 25000);
     }
+
+    // the same at ratios that use every row of the filter bank and make it longer (above 1), and at other roll-offs
+    for (const double alpha : {0.35, 0.20, 0.05})
+        for (const double ratio : {0.683, 0.911, 1.117}) {
+            const SplitBuf wide = makeSignal(60000, 80, 0.05f, 2 * ratio, alpha);
+            double e[2];
+            for (int k = 0; k < 2; k++) {
+                PolyResampler rs;
+                if (k == 0) rs.configureMatched(ratio, alpha, 6, 256); else rs.configure(ratio, 256);
+                SplitBuf two;
+                rs.process(wide, wide.size(), two);
+                const auto y = runTimer(two, k == 0, {two.size()}, nullptr, k == 0, 0.004, alpha);
+                CHECK(y.size() > 59000, "ratio %.3f: %zu symbols", ratio, y.size());
+                e[k] = 0;
+                for (size_t i = 30000; i < 55000 && i < y.size(); i++) e[k] += std::pow(std::fabs(y[i].real()) - 0.7071, 2) + std::pow(std::fabs(y[i].imag()) - 0.7071, 2);
+                e[k] = 10 * std::log10(e[k] / 25000);
+            }
+            printf("roll-off %.2f, ratio %.3f: error of the symbols %.2f dB merged, %.2f dB in two passes\n", alpha, ratio, e[0], e[1]);
+            CHECK(e[0] < e[1] + 0.2, "roll-off %.2f, ratio %.3f: symbol error %.2f dB, in two passes %.2f dB", alpha, ratio, e[0], e[1]);
+        }
 
     // the equalizer with fixed taps against the plain sum
     float wr[CmaEqualizer::kTaps], wi[CmaEqualizer::kTaps];

@@ -1,6 +1,7 @@
 // Dot products for the DVB-S/S2 filters: one set of taps against several data windows (n a multiple of 8).
 // NEON and SSE2 intrinsics where available, plain code with independent partial sums elsewhere.
 #pragma once
+#include <cstdint>
 #include <cstddef>
 #include "dect2/dsp/simd.h"
 #if (defined(__ARM_NEON) || defined(__aarch64__)) && !defined(DECT2_NO_SIMD)
@@ -481,17 +482,17 @@ inline void dot2(const float* h, const float* a0, const float* a1, int n, float*
 // out[3] = the same one sample earlier. bank: `phases` (a power of two) rows of 8 taps; tap 3 of row 0 is the sample at the instant itself. Every variant adds
 // in the same order without a fused step, so they give the same bits.
 struct InterpBlock { float v[4][8]; };
-inline void interpAt(double t, double step, int phases, long* at, int* row) {
+inline void interpAt(double t, double step, int phases, int64_t* at, int* row) {
     int shift = 0;
     while ((1 << shift) < phases) shift++;
     for (int k = 0; k < 8; k++) {
-        const long q = (long)((t + k * step) * phases + 0.5);
+        const int64_t q = (int64_t)((t + k * step) * phases + 0.5);   // (a long has 32 bits on Windows)
         row[k] = (int)(q & (phases - 1)) * 8;
         at[k] = (q >> shift) - 3;
     }
 }
 inline void interp8Scalar(const float* bank, int phases, const float* xr, const float* xi, double t, double step, InterpBlock& out) {
-    long at[8];
+    int64_t at[8];
     int row[8];
     interpAt(t, step, phases, at, row);
     for (int k = 0; k < 8; k++) {
@@ -506,7 +507,7 @@ inline void interp8Scalar(const float* bank, int phases, const float* xr, const 
 }
 #if defined(DVBS_AVX2_DOT)
 __attribute__((target("avx2"))) inline void interp8Avx2(const float* bank, int phases, const float* xr, const float* xi, double t, double step, InterpBlock& out) {
-    long at[8];
+    int64_t at[8];
     int row[8];
     interpAt(t, step, phases, at, row);
     for (int g = 0; g < 8; g += 4) {
@@ -527,7 +528,7 @@ __attribute__((target("avx2"))) inline void interp8Avx2(const float* bank, int p
 #endif
 inline void interp8(const float* bank, int phases, const float* xr, const float* xi, double t, double step, InterpBlock& out) {
 #if defined(DVBS_NEON) && defined(__aarch64__)
-    long at[8];
+    int64_t at[8];
     int row[8];
     interpAt(t, step, phases, at, row);
     for (int g = 0; g < 8; g += 4) {
