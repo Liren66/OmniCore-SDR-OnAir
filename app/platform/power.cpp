@@ -137,9 +137,11 @@ bool sessionAway() {
 #if defined(_WIN32)
 bool displayMoved() { return gGate.moved(); }
 void displaySettled() { gGate.settled(); }
+void displayUnsettled() { gGate.unsettled(); }
 #else
 bool displayMoved() { return false; }
 void displaySettled() {}
+void displayUnsettled() {}
 #endif
 
 bool sampleUsage(Usage& u) {
