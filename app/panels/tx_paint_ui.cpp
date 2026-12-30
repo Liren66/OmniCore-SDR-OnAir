@@ -148,10 +148,10 @@ int connectedProfile(const TxUi& s, std::string& name, double& maxRateHz) {
 }
 
 // A kind of transmitter is picked: its band, and a level that suits it (an SSB transmitter's ALC must not work, see tx_paint.h).
-void useProfile(TxUi& s, PaintUi& u, int i) {
+void useProfile(TxUi& s, PaintUi& u, int i, bool byHand = true) {
     const PaintProfile& q = paintProfiles()[(size_t)i];
     u.profile = i;
-    plat::prefs().setS("paintProfile", q.id);
+    plat::prefs().setS(byHand ? "paintProfile" : "paintFollowed", q.id);
     paramsSet(s, {{"paint.lowKhz", q.lowHz / 1e3}, {"paint.highKhz", q.highHz / 1e3}, {"paint.rowMs", q.kind == PaintKind::Audio ? 100.0 : 20.0},
                   {"paint.levelDb", !strcmp(q.id, "ssb") ? -50.0 : 0.0}});
 }
@@ -210,17 +210,21 @@ void paintPanel(TxUi& s, bool running) {
     const auto& profs = paintProfiles();
     if (!u.inited) {
         u.inited = true;
-        const std::string id = plat::prefs().getS("paintProfile", "ssb");
+        const std::string id = plat::prefs().getS("paintProfile", plat::prefs().getS("paintFollowed", "ssb"));
         for (int i = 0; i < (int)profs.size(); i++) if (id == profs[(size_t)i].id) u.profile = i;
         u.rows = (int)std::min(600L, std::max(16L, plat::prefs().getI("paintRows", 150)));
     }
     u.profile = std::min(std::max(0, u.profile), (int)profs.size() - 1);
-    PaintProfile p = profs[(size_t)u.profile];
 
     // the transmitter the signal goes to now: does the picture fit it
     std::string connName;
     double connRate = 0;
     const int conn = connectedProfile(s, connName, connRate);
+    // Until a kind of transmitter was picked by hand the settings follow the connected one: made for an SSB transceiver (-50 dB) the picture
+    // is less than one step of a HackRF's 8 bits, and nothing went out. Once for each, so what the user then changes stays.
+    if (!running && conn >= 0 && plat::prefs().getS("paintProfile", "").empty() && plat::prefs().getS("paintFollowed", "ssb") != profs[(size_t)conn].id)
+        useProfile(s, u, conn, false);
+    PaintProfile p = profs[(size_t)u.profile];
     // the chosen radio's own fastest rate narrows what the kind of transmitter takes
     if (conn == u.profile && p.kind == PaintKind::Iq && connRate > 0) {
         p.maxRateHz = std::min(p.maxRateHz, connRate);
@@ -368,7 +372,7 @@ void paintPanel(TxUi& s, bool running) {
     const PaintImage* ed = paintEditorImage(rev);
     const PaintImage img = ed ? *ed : paintTestCard();
     char kb[220];
-    snprintf(kb, sizeof kb, "%d|%d|%.6g|%.6g|%.6g|%.6g|%d%d%d|%.4g", ed ? rev : -1, (int)x.kind, x.rateHz, x.lowHz, x.highHz, x.rowSec, x.bottomFirst, x.mirror, x.blackWhite, x.gamma);
+    snprintf(kb, sizeof kb, "%d|%d|%.6g|%.6g|%.6g|%.6g|%d%d%d%d|%.4g", ed ? rev : -1, (int)x.kind, x.rateHz, x.lowHz, x.highHz, x.rowSec, x.bottomFirst, x.mirror, x.blackWhite, x.sweep, x.gamma);
     if (u.shownKey != kb) {
         u.shownKey = kb;
         u.planErr.clear();
