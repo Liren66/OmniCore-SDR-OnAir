@@ -278,10 +278,10 @@ std::string txSetText(const std::map<std::string, std::string>& sets) {
 
 std::map<std::string, std::string> txSetFromText(const std::string& text) {
     std::map<std::string, std::string> out;
-    for (const std::string& item : split(text, ';')) {
+    for (const std::string& item : str::split(text, ';')) {
         const size_t eq = item.find('=');
         if (eq == std::string::npos) continue;
-        const std::string k = txSetUnescape(trim(item.substr(0, eq)));
+        const std::string k = txSetUnescape(str::trimChars(item.substr(0, eq), " \t"));
         const std::string v = txSetUnescape(item.substr(eq + 1));
         if (k.empty() || v.empty()) continue;
         out[k] = v;
