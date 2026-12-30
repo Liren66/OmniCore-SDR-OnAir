@@ -21,6 +21,8 @@ using namespace dect2;
 
 namespace {
 
+float gWeak = 0.52f;   // noise at which the weak-signal test loses code words
+
 void feedTx(CdrTransmitter& tx, CdrReceiver& rx, int subframes, float noiseSigma = 0.f, uint32_t seed = 1) {
     std::vector<cf32> sub;
     uint32_t s = seed ? seed : 1;
@@ -199,6 +201,34 @@ void testFallbackRateDiscoveryNotInSi() {
           (unsigned long long)tl.muxOk, (unsigned long long)tl.muxBad, tl.capacityBytes);
 }
 
+// A weak signal that loses a code word in most frames plays on, as it does with equal protection: the learned rates are kept.
+void testWeakSignalKeepsLearnedRates() {
+    uint64_t ok[2] = {0, 0}, bad[2] = {0, 0};
+    for (int u = 0; u < 2; u++) {
+        CdrTxConfig cfg;
+        cfg.tm = 1; cfg.sm = 1; cfg.alloc = 1;
+        cfg.msdMod = cdr::k64Qam;
+        cfg.sdiMod = cdr::kQpsk;
+        cfg.rate = 3; cfg.rateLo = 3;
+        cfg.uniform = u == 1;
+        CdrTransmitter tx(cfg);
+        CHECK(tx.ok(), "weak-signal config valid");
+        if (!tx.ok()) return;
+        CdrReceiver rx;
+        rx.setListen(0);
+        rx.configure(cdr::kFs);
+        feedTx(tx, rx, 14, 0.02f, 61);
+        CdrTelemetry a, b;
+        rx.telemetry(a, 0);
+        CHECK(a.muxOk >= 2, "learned on the strong signal (%llu)", (unsigned long long)a.muxOk);
+        feedTx(tx, rx, 48, gWeak, 62);
+        rx.telemetry(b, 0);
+        ok[u] = b.muxOk - a.muxOk; bad[u] = b.blocksBad - a.blocksBad;
+    }
+    printf("weak 64QAM at %.3f: frames read %llu unequal, %llu equal; bad code words %llu, %llu\n", gWeak, (unsigned long long)ok[0], (unsigned long long)ok[1], (unsigned long long)bad[0], (unsigned long long)bad[1]);
+    CHECK(bad[1] >= ok[1] && ok[1] >= 4 && ok[0] + 1 >= ok[1], "unequal protection reads as many frames as equal");
+}
+
 void testSustainedNoisyUnequalBudgetAndTelemetry() {
     CdrTxConfig cfg;
     cfg.tm = 1;
@@ -236,11 +266,13 @@ void testSustainedNoisyUnequalBudgetAndTelemetry() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1) { gWeak = (float)atof(argv[1]); testWeakSignalKeepsLearnedRates(); return fails ? 1 : 0; }
     testSiRoundTrip();
     testIssue1069SameRate();
     testLiveTransitionsAndUnchangedSiReconfig();
     testFallbackRateDiscoveryNotInSi();
+    testWeakSignalKeepsLearnedRates();
     testSustainedNoisyUnequalBudgetAndTelemetry();
     printf("cdr_unequal: %s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;

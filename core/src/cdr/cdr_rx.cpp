@@ -811,15 +811,25 @@ struct CdrReceiver::Impl {
                 clearUepRates();
             }
             if (!uepRates.empty()) {
-                size_t totalBits = 0;
-                for (int r : uepRates) totalBits += (size_t)cdrLdpc(r).k();
-                info.resize(totalBits);
-                size_t off = 0;
+                // Three bad frames in a row: the station may have changed its rates, or the signal is weak. The learned rates stay in use (a weak
+                // signal keeps playing), and a code word that fails is tried at the others, until one fails at all of them (bounds the work).
+                bool probe = uepBadFrames >= 3;
+                std::vector<uint8_t> tmp(kLdpcBits);
                 for (int c = 0; c < cw; c++) {
-                    const CdrLdpc& code = cdrLdpc(uepRates[(size_t)c]);
-                    const CdrLdpc::Result r = code.decode(&llr[(size_t)c * kLdpcBits], &info[off], 40);
-                    off += (size_t)code.k();
+                    int& rate = uepRates[(size_t)c];
+                    CdrLdpc::Result r = cdrLdpc(rate).decode(&llr[(size_t)c * kLdpcBits], tmp.data(), 40);
                     iters += r.iterations;
+                    if (!r.ok && probe) {
+                        std::vector<uint8_t> other(kLdpcBits);
+                        for (int k = 3; k >= 0 && !r.ok; k--) {
+                            if (k == rate) continue;
+                            r = cdrLdpc(k).decode(&llr[(size_t)c * kLdpcBits], other.data(), 20);
+                            iters += r.iterations;
+                            if (r.ok) { rate = k; tmp.swap(other); }
+                        }
+                        probe = r.ok;
+                    }
+                    info.insert(info.end(), tmp.begin(), tmp.begin() + cdrLdpc(rate).k());
                     if (r.ok) { tel.blocksOk++; okWords++; } else tel.blocksBad++;
                 }
                 haveAlignedInfo = true;
@@ -888,15 +898,14 @@ struct CdrReceiver::Impl {
                         uepBadFrames = 0;
                     } else if (okWords == cw) {
                         uepBadFrames = 0;
-                    } else if (++uepBadFrames >= 3) {
-                        // A cached rate map where later codewords keep failing even though the header parses is stale.
-                        clearUepRates();
+                    } else {
+                        uepBadFrames++;
                     }
                 }
                 applyServiceFrame(sf);
             } else {
                 tel.muxBad++;
-                if (!si.uniform && !uepRates.empty() && ++uepBadFrames >= 3) clearUepRates();
+                if (!si.uniform && !uepRates.empty()) uepBadFrames++;
             }
         } else {
             tel.capacityBytes = 0;
