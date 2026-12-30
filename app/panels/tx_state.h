@@ -113,6 +113,8 @@ struct TxUi {
     // full control (docs/TX-CONTROL-3.8.md): the radio's analogue filter (0 = automatic), the typed gain stages of a SoapySDR radio, the schedule
     double filterKhz = 0;
     char stageGains[128] = {};
+    std::map<std::string, std::string> txSettings;   // the chosen radio's typed driver TX settings and gain stages (DeviceInfo::txSettings), saved per radio
+    std::string txSettingsFor;                        // the radioKey txSettings was loaded for
     char schedAt[12] = {};                   // "HH:MM[:SS]" UTC of the first start; empty: when Start is pressed
     double schedEverySec = 0;                // then again every so many seconds (0: once)
     int schedCount = 0;                      // in all (0: until cancelled)
@@ -244,9 +246,10 @@ void stepSettings(App& a, TxUi& s, const DeviceInfo* radio, int conflict, const 
 TxCalibration calibrationFor(const std::string& radioKey);                          // this radio's TX calibration (empty when none was saved)
 void saveCalibration(const std::string& radioKey, const TxCalibration& c);
 void controlApply(const TxUi& s, TxRequest& r);                                       // filter, gain stages, calibration of the chosen radio into a request
+std::string pinnedStages(TxUi& s, const DeviceInfo* radio);                           // "PAD=40, IAMP=0": the gain stages that do not follow the level ("" = none)
 void loadControlPrefs(TxUi& s);                                                       // filter, stages, schedule from the settings (once)
 void resetControl(TxUi& s);                                                           // the radio and timing choices back to automatic (not the calibration)
-void radioControlPanel(TxUi& s, const DeviceInfo* radio, bool running);              // Advanced > Radio: filter, gain stages
+void radioControlPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running);      // Advanced > Radio: filter, driver TX settings and gain stages
 void schedulePanel(TxUi& s, bool running);                                            // Advanced > Timing: start at, repeat every, times
 void calibrationPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running);      // Advanced > Calibration of this radio
 void powerReadout(TxUi& s, const DeviceInfo* radio);                                  // the predicted output power and "Set the level for"

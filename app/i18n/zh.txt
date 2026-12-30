@@ -16815,3 +16815,33 @@ It is shown over the picture, with a remote control here.	它显示在画面之�
 It opens in your web browser.	它会在您的网页浏览器中打开。
 Close the channel's app (Esc).\nKeys: R, G, Y and B are the colour keys; the arrows, Enter, Backspace (back) and 0 to 9 work too.	关闭频道应用（Esc）。\n按键：R、G、Y、B 为彩色键；方向键、Enter、Backspace（返回）和 0 至 9 也可使用。
 Previous messages	历史消息
+Driver transmit settings	驱动发射设置
+This driver lists no transmit settings of its own.	此驱动程序未列出自身的发射设置。
+The driver's own transmit settings show up here once this radio has been opened once.	此无线电打开一次后，驱动程序自身的发射设置会显示在这里。
+A transmit setting of the radio's SoapySDR driver (%s).	无线电的 SoapySDR 驱动程序的发射设置 (%s)。
+%s (SoapySDR driver setting %s, device-wide)	%s（SoapySDR 驱动程序设置 %s，设备范围）
+%s (SoapySDR driver setting %s, transmit)	%s（SoapySDR 驱动程序设置 %s，发射）
+Low-noise amplifier	低噪声放大器
+Variable-gain amplifier	可变增益放大器
+Transimpedance amplifier	跨阻放大器
+Programmable-gain amplifier	可编程增益放大器
+RF amplifier	射频放大器
+RF gain	射频增益
+IF gain	中频增益
+Baseband gain	基带增益
+Mixer gain	混频器增益
+Attenuator	衰减器
+IF gain reduction	中频增益衰减
+RF gain reduction (LNA state)	射频增益衰减（LNA 状态）
+LNA gain	LNA 增益
+Tuner gain	调谐器增益
+Output pad	输出衰减器
+Intermediate amplifier	中间放大器
+Gain stage	增益级
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	无线电驱动程序的发射增益单元 (%s)，单位为 dB。手动设置时，它会在总增益之后写入，覆盖总增益为该级设定的值；其他级仍跟随总增益。在开始和重新调谐时发送给驱动程序。
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	电台的发射天线输出，列自其 SoapySDR 驱动程序。在启动和重新调谐时发送给驱动程序。
+follows level	跟随电平
+Follow level	跟随电平
+Set by hand in Advanced: %s	在“高级”中手动设置：%s
+Read settings	读取设置
+Opens the radio for a moment to read which settings its driver has. Nothing is transmitted.	短暂打开电台，读取其驱动程序提供的设置。不会发射任何信号。

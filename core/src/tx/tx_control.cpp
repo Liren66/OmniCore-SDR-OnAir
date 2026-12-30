@@ -6,12 +6,16 @@
 #include "dect2/common/str.h"
 #include "dect2/tx/tx.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <limits>
+#include <string_view>
 
 namespace dect2 {
 
@@ -226,6 +230,63 @@ std::string txStageGainsText(const std::map<std::string, std::string>& radio) {
         s += b;
     }
     return s;
+}
+
+// The typed settings are kept as "key=value" items separated by ';': a '%', a ';', a control character (or a '=' in a key) in a driver
+// setting's name or value is written as %XX, so a password or a path comes back exactly as it was typed.
+std::string txSetEscape(std::string_view v, bool key) {
+    std::string r;
+    r.reserve(v.size());
+    for (const unsigned char c : v) {
+        if (c == '%' || c == ';' || c < 32 || c == 127 || (key && c == '=')) r += std::format("%{:02X}", static_cast<unsigned>(c));
+        else r += static_cast<char>(c);
+    }
+    return r;
+}
+
+std::string txSetUnescape(std::string_view v) {
+    std::string r;
+    r.reserve(v.size());
+    for (size_t i = 0; i < v.size(); i++) {
+        if (v[i] == '%' && i + 2 < v.size()) {
+            const char* begin = v.data() + i + 1;
+            const char* end = begin + 2;
+            unsigned value = 0;
+            const auto [ptr, ec] = std::from_chars(begin, end, value, 16);
+            if (ec == std::errc{} && ptr == end) {
+                r += static_cast<char>(value);
+                i += 2;
+                continue;
+            }
+        }
+        r += v[i];
+    }
+    return r;
+}
+
+std::string txSetText(const std::map<std::string, std::string>& sets) {
+    std::string s;
+    for (const auto& kv : sets) {
+        if (kv.first.empty() || kv.second.empty()) continue;
+        if (!s.empty()) s += ';';
+        s += txSetEscape(kv.first, true);
+        s += '=';
+        s += txSetEscape(kv.second, false);
+    }
+    return s;
+}
+
+std::map<std::string, std::string> txSetFromText(const std::string& text) {
+    std::map<std::string, std::string> out;
+    for (const std::string& item : str::split(text, ';')) {
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string k = txSetUnescape(str::trimChars(item.substr(0, eq), " \t"));
+        const std::string v = txSetUnescape(item.substr(eq + 1));
+        if (k.empty() || v.empty()) continue;
+        out[k] = v;
+    }
+    return out;
 }
 
 TxHwPlan hackrfTxPlan(const TxTune& t) {

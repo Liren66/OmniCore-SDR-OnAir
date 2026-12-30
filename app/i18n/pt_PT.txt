@@ -8193,3 +8193,28 @@ Record TV	Gravar TV
 Separate files	Ficheiros separados
 One file with both	Um ficheiro com ambos
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Guarda a imagem e o som recebidos. A imagem é MPEG-2 num ficheiro .mkv; o som é WAV ou FLAC conforme escolhido ao lado de Gravar áudio.
+Driver transmit settings	Ajustes de transmissão do driver
+This driver lists no transmit settings of its own.	Este driver não lista ajustes de transmissão próprios.
+The driver's own transmit settings show up here once this radio has been opened once.	Os ajustes de transmissão próprios do driver aparecem aqui depois que este rádio for aberto uma vez.
+A transmit setting of the radio's SoapySDR driver (%s).	Uma definição de transmissão do controlador SoapySDR do rádio (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (definição do controlador SoapySDR %s, de todo o dispositivo)
+%s (SoapySDR driver setting %s, transmit)	%s (definição do controlador SoapySDR %s, transmissão)
+Low-noise amplifier	Amplificador de baixo ruído
+Variable-gain amplifier	Amplificador de ganho variável
+Transimpedance amplifier	Amplificador de transimpedância
+Programmable-gain amplifier	Amplificador de ganho programável
+RF amplifier	Amplificador de RF
+RF gain	Ganho de RF
+IF gain	Ganho de FI
+Baseband gain	Ganho de banda base
+Mixer gain	Ganho do misturador
+Attenuator	Atenuador
+IF gain reduction	Redução de ganho de FI
+RF gain reduction (LNA state)	Redução de ganho de RF (estado do LNA)
+LNA gain	Ganho do LNA
+Tuner gain	Ganho do sintonizador
+Output pad	Atenuador de saída
+Intermediate amplifier	Amplificador intermédio
+Gain stage	Estágio de ganho
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Um elemento de ganho de transmissão do controlador do rádio (%s), em dB. Fixado à mão, é escrito depois do ganho global, substituindo o que o ganho global dá a este estágio; os outros estágios continuam a seguir o ganho global. Enviado ao controlador em Iniciar e ao ressintonizar.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	A saída de antena de transmissão do rádio, conforme listada pelo controlador SoapySDR. Enviada ao controlador no arranque e ao ressintonizar.

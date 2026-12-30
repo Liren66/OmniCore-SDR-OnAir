@@ -389,7 +389,12 @@ void txTopBar(App& a, ImVec2 disp) {
             if (!s.gainSet || s.gainDb < radio->txGainMinDb - 1e-3 || s.gainDb > radio->txGainMaxDb + 1e-3) { s.gainDb = (float)radio->txGainMinDb; s.gainSet = true; }
             ImGui::SliderFloat("##txlvl", &s.gainDb, (float)radio->txGainMinDb, (float)radio->txGainMaxDb, "%.1f dB");
         } else ImGui::InputFloat("##txlvl", &s.gainDb, 0, 0, "%.1f dB");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The radio's output level. Start low."));
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted(tr("The radio's output level. Start low."));
+            if (const std::string pinned = pinnedStages(s, radio); !pinned.empty()) ImGui::Text(tr("Set by hand in Advanced: %s"), pinned.c_str());
+            ImGui::EndTooltip();
+        }
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();

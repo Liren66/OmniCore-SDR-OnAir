@@ -405,3 +405,28 @@ Record TV
 Separate files
 One file with both
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.
+Driver transmit settings
+This driver lists no transmit settings of its own.
+The driver's own transmit settings show up here once this radio has been opened once.
+A transmit setting of the radio's SoapySDR driver (%s).
+%s (SoapySDR driver setting %s, device-wide)
+%s (SoapySDR driver setting %s, transmit)
+Low-noise amplifier
+Variable-gain amplifier
+Transimpedance amplifier
+Programmable-gain amplifier
+RF amplifier
+RF gain
+IF gain
+Baseband gain
+Mixer gain
+Attenuator
+IF gain reduction
+RF gain reduction (LNA state)
+LNA gain
+Tuner gain
+Output pad
+Intermediate amplifier
+Gain stage
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.
