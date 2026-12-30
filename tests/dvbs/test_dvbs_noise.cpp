@@ -326,6 +326,39 @@ int main() {
         CHECK(skirt > 1000, "the carrier's skirt was taken: centre at bin %.0f", skirt);
         CHECK(second < 1000, "a second carrier beside a stronger one: centre at bin %.0f", second);
     });
+    // A weak carrier well away from a stronger and wider one is no skirt of it, however weak: its level is mostly noise, which the bare noise between the two
+    // is not much under. And when the user has chosen the weak one, a look that does not show it gives nothing, not the strong one.
+    for (int segments : {48, 200}) jobs.add([segments] {
+        std::mt19937_64 g(5);
+        std::gamma_distribution<double> gam(segments, 1.0 / segments);
+        const auto look = [&](double weakDb) {
+            std::vector<double> p(4096);
+            for (int k = 0; k < 4096; k++) {
+                const double f = (k - 2048) / 4096.0;
+                p[(size_t)k] = gam(g) * (1 + (std::fabs(f - 0.2) < 0.15 ? 25.1 : 0) + (std::fabs(f + 0.25) < 0.05 ? std::pow(10.0, weakDb / 10) : 0));
+            }
+            return p;
+        };
+        for (double db : {-4.0, -5.0, -6.0, -7.0}) {
+            int listed = 0, chosen = 0;
+            for (int l = 0; l < 60; l++) {
+                const std::vector<double> p = look(db);
+                bool there = false;
+                for (const SpectrumResult& r : analyseAllPsd(p, 1.0, segments)) there = there || std::fabs(r.centerHz + 0.25) < 0.03;
+                listed += there;
+                chosen += std::fabs(analysePsd(p, 1.0, segments, -0.25, true).centerHz + 0.25) < 0.03;
+            }
+            CHECK(listed == 60 && chosen == 60, "%.0f dB beside a strong carrier, %d segments: listed in %d, chosen in %d of 60 looks", db, segments, listed, chosen);
+        }
+        int other = 0, own = 0;
+        for (int l = 0; l < 60; l++) {
+            const std::vector<double> p = look(-90);
+            const SpectrumResult r = analysePsd(p, 1.0, segments, -0.25, true), q = analysePsd(p, 1.0, segments, 0.15, true);
+            other += r.valid && r.centerHz > 0;
+            own += q.valid && std::fabs(q.centerHz - 0.2) < 0.03;
+        }
+        CHECK(other == 0 && own == 60, "the chosen carrier is not there: another one in %d of 60 looks; chosen 0.05 beside its centre: found in %d", other, own);
+    });
     // at the lowest sample rate the receiver waits for 20 ms of input at most
     jobs.add([] {
         const double fs = 2e6;

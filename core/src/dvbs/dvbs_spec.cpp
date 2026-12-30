@@ -394,16 +394,21 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
 } // namespace
 
 // Whether r is the skirt of a stronger carrier found before it (one that an echo or an overdriven radio ripples is measured too narrow, and what is left
-// of it beside the blanked part looks like a carrier of its own): much narrower, and the spectrum does not dip on the way to it. Between two carriers it does.
-static bool isSkirt(const SpectrumResult& r, const std::vector<SpectrumResult>& found, const std::vector<double>& smooth, double fs) {
+// of it beside the blanked part looks like a carrier of its own): much narrower, and the spectrum does not dip on the way to it. Between two carriers it does:
+// a short dip well under r's level, or, for a weak carrier whose level is mostly noise, a stretch half as wide as r that is nearer the noise floor than r.
+static bool isSkirt(const SpectrumResult& r, const std::vector<SpectrumResult>& found, const std::vector<double>& smooth, const std::vector<double>& sums, double floorLin, double fs) {
     const int n = (int)smooth.size();
     const auto bin = [&](double hz) { return std::max(0, std::min(n - 1, (int)std::lround(hz / fs * n + n / 2.0))); };
+    const auto mean = [&](int a, int count) { return (sums[(size_t)(a + count)] - sums[(size_t)a]) / count; };
+    const int stretch = std::max(12, std::min(n / 2, (int)(0.5 * r.rateHz / fs * n)));
+    const double own = mean(std::max(0, std::min(n - stretch, bin(r.centerHz) - stretch / 2)), stretch), halfway = 0.5 * (own + floorLin);
     for (const SpectrumResult& s : found) {
         if (s.levelDb < r.levelDb || r.rateHz > 0.5 * s.rateHz) continue;
         const int from = bin(r.centerHz), to = bin(r.centerHz < s.centerHz ? s.edgeLoHz : s.edgeHiHz), step = from < to ? 1 : -1;
         const double least = 0.7 * smooth[(size_t)from];
         bool dips = false;
         for (int k = from; k != to && !dips; k += step) dips = smooth[(size_t)k] < least;
+        for (int k = std::min(from, to); k + stretch <= std::max(from, to) && !dips; k++) dips = mean(k, stretch) < halfway;
         if (!dips) return true;
     }
     return false;
@@ -418,6 +423,11 @@ static std::vector<SpectrumResult> collectCarriers(const std::vector<double>& ps
     std::vector<SpectrumResult> found;
     const int n = (int)p.size();
     const std::vector<double> smooth = boxcar(psd, std::max(2, n / 512));
+    std::vector<double> sums((size_t)n + 1, 0.0);
+    for (int k = 0; k < n; k++) sums[(size_t)k + 1] = sums[(size_t)k] + psd[(size_t)k];
+    std::vector<double> sorted(smooth);
+    std::nth_element(sorted.begin(), sorted.begin() + n / 8, sorted.end());
+    const double floorLin = sorted[(size_t)(n / 8)];
     for (int it = 0; it < maxCarriers; it++) {
         std::pair<int, int> reg{0, -1};
         const SpectrumResult r = analyseOne(p, fs, segments, &reg);
@@ -433,12 +443,12 @@ static std::vector<SpectrumResult> collectCarriers(const std::vector<double>& ps
             continue;
         }
         if (r.zscore < 8.f) break;
-        if (found.empty() || !isSkirt(r, found, smooth, fs)) found.push_back(r);
+        if (found.empty() || !isSkirt(r, found, smooth, sums, floorLin, fs)) found.push_back(r);
         if (early && it < kFewRounds) *early = found.size();
         const double bin = fs / n, w = r.edgeHiHz - r.edgeLoHz;
         const int a = std::max(0, (int)std::floor((r.edgeLoHz - 0.35 * w) / bin + n / 2.0)), b = std::min(n - 1, (int)std::ceil((r.edgeHiHz + 0.35 * w) / bin + n / 2.0));
-        const double floorLin = std::pow(10.0, r.floorDb / 10.0);
-        for (int k = a; k <= b; k++) p[(size_t)k] = floorLin;
+        const double blank = std::pow(10.0, r.floorDb / 10.0);
+        for (int k = a; k <= b; k++) p[(size_t)k] = blank;
     }
     return found;
 }
@@ -460,7 +470,8 @@ SpectrumResult analysePsd(const std::vector<double>& psd, double fs, int segment
     if (pick && !found.empty()) {
         const SpectrumResult* b = &found[0];
         for (const auto& r : found) if (std::fabs(r.centerHz - pickHz) < std::fabs(b->centerHz - pickHz)) b = &r;
-        return *b;
+        // The one the user chose may be too weak in this look. Another one is no replacement for it: a carrier's width of drift is allowed for, or 2 % of the span.
+        return std::fabs(b->centerHz - pickHz) <= std::max(b->rateHz, 0.02 * fs) ? *b : SpectrumResult();
     }
     found.resize(early);          // not the user's pick: one of the strongest
     if (found.empty()) return first;
