@@ -106,7 +106,7 @@ DECT2_SIMD_BODY void viterbiForwardBody(const float* soft, int n, const float* s
         std::memcpy(m, nm, sizeof nm);
     }
 }
-DECT2_AVX2_DISPATCH(static void, viterbiForward, (const float* soft, int n, const float* sa, const float* sb, float* m, uint32_t* dec), (soft, n, sa, sb, m, dec))
+DECT2_AVX2_DISPATCH(void, viterbiForward, (const float* soft, int n, const float* sa, const float* sb, float* m, uint32_t* dec), (soft, n, sa, sb, m, dec))
 
 int viterbiDecode(const float* soft, int n, uint8_t* out) {
     std::vector<uint32_t> dec((size_t)n * 2);
