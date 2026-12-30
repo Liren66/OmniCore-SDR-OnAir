@@ -21,7 +21,7 @@ namespace dect2::muse {
 namespace {
 
 constexpr int kTaps = 12, kPhases = 256, kAcquireLines = 8, kConfirmLines = 5;
-constexpr int kTries = 4, kPulseLines = 2 * kLines + 2, kBarredWindows = 8;
+constexpr int kTries = 4, kPulseLines = 2 * kLines + 2, kSeenPulseLines = 8 * kLines, kBarredWindows = 8;
 constexpr int kLineSteps = 2 * kCols, kFitReach = 12;   // the search works in half symbols; the fit reaches 10 of them to either side
 constexpr float kMinGain = 0.35f, kClearGain = 0.55f, kMaxGain = 1.8f, kMaxResidual = 36.0f;
 
@@ -241,7 +241,7 @@ void LineSync::putLine(double from, double to) {
         }
     }
     sincePulse_++;
-    if (atPulse()) { sincePulse_ = 0; pulseSeen_ = true; }
+    if (atPulse()) { sincePulse_ = 0; pulseSeen_ = true; barred_ = 0; }
     prev_[0].swap(prev_[1]);
     prev_[1] = line_;
 }
@@ -290,8 +290,10 @@ bool LineSync::track() {
     windowLines_++;
     if (found) consecutive_ = 0;
     else { missed_++; consecutive_++; windowMissed_++; }
-    if (consecutive_ > 64 || windowMissed_ > 96 || sincePulse_ > kPulseLines) {
-        if (!pulseSeen_) { barred_ = kBarredWindows; barredPos_ = pos_; barredPeriod_ = period_; }
+    if (consecutive_ > 64 || windowMissed_ > 96 || sincePulse_ > (pulseSeen_ ? kSeenPulseLines : kPulseLines)) {   // a place that had a pulse is the real one: damaged pulses do not cost it soon
+        if (!pulseSeen_ && sincePulse_ > kPulseLines) {   // not after a fade: that place may be the real one
+            barred_ = kBarredWindows; barredPos_ = pos_; barredPeriod_ = period_;
+        }
         locked_ = false;
         row_ = -1;
         frameStarted_ = false;

@@ -117,6 +117,38 @@ static void falseSync() {
           (unsigned long long)r.t.blocksOk);
 }
 
+// Frame pulses in only one of six frames: a place that had a pulse is kept. And a short signal, a fade before its first pulse, the signal again:
+// the real place is not left out of the search
+static void damagedPulses() {
+    std::vector<float> levels;
+    for (int f = 0; f < 6; f++) {
+        std::vector<float> one = museTestFrame(f & 1);
+        for (int row = 0; f > 0 && row < 2; row++) std::fill(&one[(size_t)row * muse::kCols + muse::kSyncCols], &one[(size_t)row * muse::kCols] + muse::kCols, 128.0f);
+        levels.insert(levels.end(), one.begin(), one.end());
+    }
+    const std::vector<cf32> loop = museModulate(levels, 32e6);
+    Rx r(32e6);
+    r.feed(cut(loop, loop.size() / 60 * 53, loop.size() * 2), 4096);   // from inside the last frame: the good pulse comes with the next
+    CHECK(r.t.locks == 1 && r.t.frames >= 10, "damaged frame pulses: %llu locks, %llu pictures", (unsigned long long)r.t.locks, (unsigned long long)r.t.frames);
+}
+
+static void fadeBeforePulse() {
+    std::vector<float> levels = museTestFrame(0);
+    const std::vector<float> second = museTestFrame(1);
+    levels.insert(levels.end(), second.begin(), second.end());
+    const std::vector<cf32> loop = museModulate(levels, 32e6);
+    uint64_t locks = 0;
+    for (size_t k = 0; k < 8; k++) {
+        std::vector<cf32> v = cut(loop, 100000 + k * 260417, 1600000);
+        const std::vector<cf32> gap = carrier(0, 0, 0.02f, 0.003);
+        std::copy(gap.begin(), gap.end(), v.begin() + 128000);
+        Rx r(32e6);
+        r.feed(v, 4096);
+        locks += r.t.locks;
+    }
+    CHECK(locks == 16, "a fade before the first frame pulse: %llu locks in 8 runs, 16 wanted", (unsigned long long)locks);
+}
+
 // Line syncs in only so many of every eight lines, and a weaker one in every line if wanted; nothing else
 static uint64_t locksWith(int present, float gain, float other = 0) {
     std::vector<float> levels((size_t)800 * muse::kCols, 128.0f);
@@ -146,6 +178,8 @@ template <class F> static double cpu(F work) {
 int main() {
     colourEdges();
     falseSync();
+    damagedPulses();
+    fadeBeforePulse();
     CHECK(locksWith(5, 1.0f) == 1, "syncs in five of eight lines are not enough");
     CHECK(locksWith(4, 1.4f) == 0, "syncs in four of eight lines are enough");
     CHECK(locksWith(4, 1.7f, 0.7f) == 1, "the second best place is not tried");
