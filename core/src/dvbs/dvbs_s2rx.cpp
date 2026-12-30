@@ -858,7 +858,22 @@ struct S2Rx::Impl {
         return (double)bad / (double)nChecks;
     }
 
+    // One frame of the window can be spoilt although the signal is good: over the first ones the symbol clock still settles, and a symbol it slips in the
+    // middle leaves no word of the code at any frequency. The next frames are tried then, before the frequency is left to the loop, which starts up to a
+    // dozen cycles per frame off and creeps to the right one over seconds.
     bool acquireByHeaders(const S2HuntResult& h, const cf32* win, size_t n, S2HuntResult& out) {
+        S2HuntResult from = h;
+        for (int f = 0; f < 5; f++) {
+            size_t nextPos = 0;
+            if (acquireByFrame(from, win, n, out, nextPos)) return true;
+            if (nextPos <= from.firstPos) return false;
+            from.firstPos = nextPos;
+        }
+        return false;
+    }
+
+    // nextPos: the header after the frame that was tried, when there is one
+    bool acquireByFrame(const S2HuntResult& h, const cf32* win, size_t n, S2HuntResult& out, size_t& nextPos) {
         int md = 0, rt = 0;
         if (h.modcod < 1 || !s2ModcodSplit(h.modcod, md, rt)) return false;
         const S2Dims dm = s2Dims(md, rt, h.shortFrame);
@@ -891,6 +906,7 @@ struct S2Rx::Impl {
             }
             pq[t] = (size_t)bq;
         }
+        nextPos = pq[1];
         // the symbols between the two headers: one frame plus what the clock slipped
         const int D = (int)(pq[1] - pq[0]);
         const cf32 s1 = headerSum(pq[0], w0), s2 = headerSum(pq[1], w0);
@@ -1002,6 +1018,7 @@ struct S2Rx::Impl {
 
     S2HuntResult acquire(const S2HuntResult& h, const cf32* win, size_t n) {
         plNDetected = 0;
+        verified = false;
         if (h.headers < 2 || h.firstPos + 90 >= n) return h;
         plN = o.plCode_.load() < 0 ? 0 : o.plCode_.load();
         if (o.plCode_.load() < 0 && h.pilots && !o.sfPil_.load()) {
@@ -1019,8 +1036,10 @@ struct S2Rx::Impl {
         }
         { std::lock_guard<std::mutex> lk(statMu); st.plScramblingCode = plN; }
         S2HuntResult r;
+        verified = true;
         if (acquireVl(h, win, n, r)) return r;
         if (acquireByHeaders(h, win, n, r)) return r;
+        verified = false;
         return acquireByLoop(h, win, n);
     }
 
@@ -1530,7 +1549,11 @@ struct S2Rx::Impl {
     std::vector<uint8_t> outPk;
     bool roLow = false;
     static constexpr int kRelocks = 3;
-    int relockLeft = kRelocks;               // searches again after locks that decode nothing (kept over begin(); a decoded frame refills it)
+    int relockLeft = kRelocks;               // searches again after locks that decode nothing (kept over begin(); a decoded frame refills it, and a signal that gets strong enough)
+    static constexpr int kGuessRelocks = 8;
+    int guessLeft = kGuessRelocks;           // the same for locks on a guessed frequency of a signal that is strong enough
+    double relockOver = -99;                 // the strongest signal, in dB over its threshold, that was given up so
+    std::atomic<bool> verified{false};       // the acquisition saw code words at the frequency it chose; if not, the frequency is a guess
 
     void deposit(Result&& r) {
         std::lock_guard<std::mutex> lk(resMu);
@@ -1573,7 +1596,7 @@ struct S2Rx::Impl {
             if (r.dropped) { st.fecBad++; st.dropped++; st.consecutiveBad++; }
             else if (r.ok) {
                 st.fecOk++; st.consecutiveBad = 0;
-                relockLeft = kRelocks;
+                relockLeft = kRelocks; guessLeft = kGuessRelocks; relockOver = -99;
                 if (r.f32Saved) f32SavedCnt++;
                 st.ldpcIterAvg = st.ldpcIterAvg == 0 ? r.iters : 0.9 * st.ldpcIterAvg + 0.1 * r.iters;
                 st.ldpcOnGpu = r.gpu; if (r.gpu) st.ldpcGpuFrames++;
@@ -1585,7 +1608,15 @@ struct S2Rx::Impl {
                 // number of cycles per frame off (the headers cannot tell), which no later frame would correct. Search again, a few times
                 // (a signal below the threshold of its MODCOD keeps its MER and constellation display between the tries).
                 // 16 frames: near the threshold the first few frames after a good lock fail while the loops settle, and a search then costs more
-                if (st.fecOk == 0 && st.consecutiveBad >= 16 && relockLeft > 0) { relockLeft--; relock = true; }
+                // A lock on a guessed frequency, taken when the signal was too weak to check it, is left sooner once the signal is strong enough to
+                // decode, and the searches before that are no reason to give up. A signal that stays as it is gets a limited number of them.
+                const double over = r.vlIdx >= 0 ? -99 : st.merDb - s2QefEsN0(r.mod, r.rate, r.sh);
+                const bool guess = !verified.load() && over > -1;
+                if (st.fecOk == 0 && st.consecutiveBad >= (guess ? 6 : 16)) {
+                    if (over > relockOver + 0.7) { relockLeft = kRelocks; guessLeft = kGuessRelocks; }
+                    int& left = guess ? guessLeft : relockLeft;
+                    if (left > 0) { left--; relock = true; relockOver = std::max(relockOver, over); }
+                }
             }
             const uint64_t tot = st.fecOk + st.fecBad;
             if (tot > 0 && (tot % 10000) == 0) {

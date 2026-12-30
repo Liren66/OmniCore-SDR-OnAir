@@ -198,6 +198,17 @@ int main() {
             CHECK(best < 0.6, "a signal rising from %.1f dB under the threshold within %.0f s: first packet %.2f s after it", up.below, up.over, best);
         });
     }
+    // Near its threshold a signal that is there from the start: the symbol clock slips in the first frames, and the carrier frequency has to come from a
+    // later one. Left to the loop it is up to a dozen cycles per frame off, and nothing decodes for one or two seconds.
+    {
+        auto late = std::make_shared<std::atomic<int>>(0);
+        auto left = std::make_shared<std::atomic<int>>(20);
+        for (unsigned seed = 20; seed < 40; seed++) jobs.add([=] {
+            const Seen s = run(make({0.5e6, 2e6, 1.3, 0, 1.5, seed, 0, 0, false}), 2e6, 0.5e6, 65536);
+            if (s.lost(0.5e6) > 0.5) ++*late;
+            if (--*left == 0) CHECK(*late <= 1, "0.5 Msym/s at 1.3 dB from the start: %d of 20 later than 0.5 s", late->load());
+        });
+    }
     // Hunting goes on for up to 13 s at the place and rate measured when the signal was weakest: a rise during the hunt ends it
     jobs.add([] {
         const double fs = 2e6, rs = 0.5e6;
