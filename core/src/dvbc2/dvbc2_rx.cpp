@@ -165,7 +165,7 @@ struct Reception {
 struct Dvbc2Receiver::Impl : Reception {
     // ---- configuration and threading
     double inRate = 0;
-    bool ok = false;
+    bool ok = false;                               // a rate that can be received; written under mu, with no worker running
     double centerHz = 0, sigOffset = 0;            // in use by the worker
     double wantCenter = 0, wantOffset = 0;         // set from outside (under mu); a change restarts the reception
     std::function<void(const std::string&)> logCb;
@@ -206,7 +206,7 @@ struct Dvbc2Receiver::Impl : Reception {
 
     // ---------------------------------------------------------------- threading
     void start() {
-        stop = false;
+        { std::lock_guard<std::mutex> lk(mu); stop = false; }
         th = std::thread([this] { loop(); });
     }
     void join() {
@@ -256,15 +256,20 @@ struct Dvbc2Receiver::Impl : Reception {
     // ---------------------------------------------------------------- configuration
     void configure(double rate) {
         join();
-        queue.clear(); doReset = drain = busy = false;   // the worker is not running
-        centerHz = wantCenter; sigOffset = wantOffset;
+        {   // the worker is not running; until the new rate is in place feed() and flush() from other threads return at once
+            std::lock_guard<std::mutex> lk(mu);
+            ok = false;
+            queue.clear(); doReset = drain = busy = false;
+            centerHz = wantCenter; sigOffset = wantOffset;
+        }
         inRate = rate;
-        ok = std::isfinite(rate) && rate >= 8e6 - 1;
-        useRr = ok && std::fabs(rate - kSampleRate) > 1.0;
-        if (useRr) { double err = 0; if (!rr.configure(rate, kSampleRate, &err, 7.8e6)) ok = false; else lookRr = rr; }
-        useClock = ok && rate >= 1.07 * kSampleRate;
+        bool good = std::isfinite(rate) && rate >= 8e6 - 1;
+        useRr = good && std::fabs(rate - kSampleRate) > 1.0;
+        if (useRr) { double err = 0; if (!rr.configure(rate, kSampleRate, &err, 7.8e6)) good = false; else lookRr = rr; }
+        useClock = good && rate >= 1.07 * kSampleRate;
+        { std::lock_guard<std::mutex> lk(mu); ok = good; }
         resetState();
-        if (ok) start();
+        if (good) start();
     }
     // the state of a new receiver with the present settings
     void resetState() {
@@ -1224,14 +1229,18 @@ struct Dvbc2Receiver::Impl : Reception {
 Dvbc2Receiver::Dvbc2Receiver() : p_(new Impl) {}
 Dvbc2Receiver::~Dvbc2Receiver() { p_->join(); }
 void Dvbc2Receiver::configure(double rate) { p_->configure(rate); }
-bool Dvbc2Receiver::ready() const { return p_->ok; }
+bool Dvbc2Receiver::ready() const {
+    std::lock_guard<std::mutex> lk(p_->mu);
+    return p_->ok;
+}
 void Dvbc2Receiver::reset() {
     { std::lock_guard<std::mutex> lk(p_->mu); p_->restart(); }
     p_->cv.notify_one();
 }
 void Dvbc2Receiver::feed(const cf32* x, size_t n) {
-    if (!p_->ok || n == 0) return;
+    if (n == 0) return;
     std::unique_lock<std::mutex> lk(p_->mu);
+    if (!p_->ok) return;
     if (p_->queue.size() >= kMaxQueue) {
         if (p_->blocking) p_->idleCv.wait(lk, [&] { return p_->queue.size() < kMaxQueue || p_->stop; });
         else { p_->dropped += n; return; }
@@ -1254,8 +1263,8 @@ void Dvbc2Receiver::setCenterHz(double hz) { p_->change(p_->wantCenter, hz); }
 void Dvbc2Receiver::selectPlp(int sliceId, int plpId) { p_->wantSlice = sliceId; p_->wantPlp = plpId; }
 void Dvbc2Receiver::setBlocking(bool b) { p_->blocking = b; }
 void Dvbc2Receiver::flush() {
-    if (!p_->ok) return;
     std::unique_lock<std::mutex> lk(p_->mu);
+    if (!p_->ok) return;
     p_->drain = true;
     p_->cv.notify_one();
     p_->idleCv.wait(lk, [&] { return (p_->queue.empty() && !p_->busy && !p_->doReset && !p_->drain) || p_->stop; });

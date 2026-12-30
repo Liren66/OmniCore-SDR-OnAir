@@ -9,13 +9,16 @@
 #include "dect2/dvbc2/dvbc2_rx.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace dect2;
@@ -237,6 +240,46 @@ static void testBroken(const Signal& s) {
     }
 }
 
+// ---------------------------------------------------------------- configure() while other threads feed and wait
+// ends the program when what it guards has not finished in time (a call that never returns cannot be joined)
+struct Watchdog {
+    std::atomic<bool> done{false};
+    std::thread th;
+    Watchdog(const char* what, int secs) : th([this, what, secs] {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(secs);
+        while (!done) {
+            if (std::chrono::steady_clock::now() > end) { printf("FAIL %s: hangs\n", what); fflush(stdout); std::_Exit(1); }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }) {}
+    ~Watchdog() { done = true; th.join(); }
+};
+static void testConfigure() {
+    const std::vector<cf32> x = white(200000, 7);         // long blocks: configure() mostly comes while one is being copied into the queue
+    Watchdog dog("feed() during configure()", 60);
+    Rx r;
+    std::atomic<bool> stop{false};
+    std::atomic<int> turn{0}, calls{0};
+    std::thread other([&] {
+        for (int seen = 0, n = 0; !stop;) {               // at most 20 blocks for each configure(): the queue is never full
+            if (turn != seen) { seen = turn; n = 0; }
+            if (n < 20) { r.rx.feed(x.data(), x.size()); n++; calls++; } else std::this_thread::yield();
+        }
+    });
+    for (int i = 0; i < 50; i++) {
+        const int before = calls;
+        turn++;
+        while (calls < before + 2) std::this_thread::yield();
+        r.rx.configure(i % 2 ? kRate : kSampleRate);
+        CHECK(r.rx.ready(), "configure() %d: not ready", i);
+    }
+    stop = true;
+    other.join();
+    const Dvbc2Telemetry t = r.now();
+    CHECK(t.state == 0 && r.out.empty(), "configure() during feed(): state %d, %zu bytes", t.state, r.out.size());
+    printf("configure() during feed(): %d blocks\n", calls.load());
+}
+
 int main() {
     const Signal s = makeSignal(1, 0.4);
     testNoise();
@@ -245,6 +288,7 @@ int main() {
     testRestart(s);
     testBlocks(s);
     testBroken(s);
+    testConfigure();
     printf("%s (%d failures)\n", g_fail ? "FAILED" : "OK", g_fail);
     return g_fail ? 1 : 0;
 }
