@@ -66,7 +66,7 @@ void ToneScene::sequential(const char* setId, const std::string& digits, double 
     double t = t0;
     char prev = 0;
     for (char c : digits) {
-        const double f = (c == prev) ? st->rep : st->digit[c - '0'];
+        const double f = (c == prev) ? st->rep : tones::seqToneHz(*st, c);
         const double sec = toneMs / 1000.0;
         // a keyed tone: phase continuous per tone, 1 ms raised edges
         pad(t + sec);
