@@ -34,6 +34,22 @@ int main() {
         const bool ok = good > 1000 && t.blocksBad == 0;
         std::printf("%s  %s: %ld good packets, blocks %llu good %llu bad\n", ok ? "ok  " : "FAIL", c.name, good, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad); fails += !ok;
     }
+    // QPSK at its threshold with echoes that turn at 20 and -14 Hz: the average in time has to be as short as this movement asks for, which shows
+    // in the errors of the pilots by less than half a percent. An average over the whole slot loses about 60 more of the 720 code words of a run.
+    {
+        sc.tx.mod = Modulation::Qpsk; sc.tx.rate = LdpcRate::Half;
+        unsigned long long ok = 0;
+        for (uint32_t seed = 1; seed <= 3; seed++) {
+            sc.seed = seed; x.resize(6000000); Signal(sc, testPacketSource(seed)).generate(x.data(), x.size());
+            const std::vector<cf32> y = echo::apply(x, {{60, -3, 20, 1.0 * seed}, {150, -6, -14, 2.0 * seed}}, sc.rate, 2);
+            CmmbReceiver rx; rx.configure(sc.rate, 8.0); rx.setConfig(sc.tx); rx.setDecoderThreads(0); rx.setLossless(true);
+            for (size_t i = 0; i < y.size(); i += 50000) rx.feed(&y[i], std::min<size_t>(50000, y.size() - i));
+            rx.flush();
+            Telemetry t; rx.telemetry(t, 0); ok += t.blocksOk;
+        }
+        const bool enough = ok >= 1360;
+        std::printf("%s  QPSK at the threshold, echoes turning at 20 Hz: %llu good code words\n", enough ? "ok  " : "FAIL", ok); fails += !enough;
+    }
     std::printf(fails ? "cmmb_echo: %d FAILED\n" : "cmmb_echo: all passed\n", fails);
     return fails ? 1 : 0;
 }

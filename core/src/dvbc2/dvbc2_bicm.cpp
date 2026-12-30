@@ -132,7 +132,8 @@ const LdpcCode& ldpcCode(const Fec& f) {
     static std::mutex mu;
     static std::map<int, std::unique_ptr<LdpcCode>> cache;
     if (f.cod >= 1 && f.cod <= 4) {   // DVB-T2's tables: PLP_COD 2 .. 5 there
-        PlpFec t; t.shortFrame = !f.fecType; t.rate = f.cod + 1; t.mod = f.mod;
+        PlpFec t; t.shortFrame = !f.fecType; t.rate = f.cod + 1;
+        t.mod = 1;   // the code does not depend on it, and DVB-T2 has no 1024- and 4096-QAM: it would give (and keep) an empty code
         return ldpcFor(t);
     }
     std::lock_guard<std::mutex> lk(mu);
