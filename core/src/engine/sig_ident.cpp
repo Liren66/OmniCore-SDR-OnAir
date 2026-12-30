@@ -4,6 +4,7 @@
 // Signal identifier (sig_ident.h): measures a carrier from its samples and ranks the modes it could be.
 #include "dect2/common/thread_name.h"
 #include "dect2/engine/sig_ident.h"
+#include "sig_find.h"
 #include "sig_known.h"
 #include "dect2/dmr/dmr_proto.h"
 #include "dect2/dpmr/dpmr_proto.h"
@@ -990,7 +991,6 @@ static void denseWindow(const cf32*& x, size_t& n, size_t want) {
     x += bs * B; n = wb * B;
 }
 
-static std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double thrDb);
 
 // The measurement (spectrum, symbol rate, modulation, syncs) does not depend on the frequency, the priors or the verify step: it is made once
 // and ranked once for each of os[0..nos) (they share loHz / hiHz). Each result's ms is its own ranking; sharedMs is the measurement.
@@ -1792,80 +1792,6 @@ std::string toText(const Result& r) {
 }
 
 // ---------------------------------------------------------------------------------------------------- regions
-
-static std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double thrDb) {
-    std::vector<Region> out;
-    if (!x || n < 4096 || fs <= 0) return out;
-    n = std::min<size_t>(n, (size_t)4 << 20);
-    size_t N = pow2At((size_t)std::ceil(fs / 2000.0));
-    N = std::max<size_t>(4096, std::min<size_t>(N, 65536));
-    while (N > 1024 && N * 8 > n) N >>= 1;
-    std::vector<float> win(N);
-    double ws = 0, ws2 = 0;
-    for (size_t i = 0; i < N; i++) {
-        const double t = 2 * kPi * i / N;
-        win[i] = (float)(0.35875 - 0.48829 * std::cos(t) + 0.14128 * std::cos(2 * t) - 0.01168 * std::cos(3 * t));
-        ws += win[i]; ws2 += (double)win[i] * win[i];
-    }
-    const double enbw = N * ws2 / (ws * ws);
-    std::vector<double> acc(N, 0.0);
-    const size_t segs = std::min<size_t>(256, (n - N) / (N / 2) + 1);
-    const double stride = segs > 1 ? (double)(n - N) / (segs - 1) : 0;
-    Fft F((int)N);
-    std::vector<cf32> b(N);
-    for (size_t s = 0; s < segs; s++) {
-        const size_t o0 = (size_t)(s * stride);
-        for (size_t i = 0; i < N; i++) b[i] = x[o0 + i] * win[i];
-        F.forward(b.data());
-        for (size_t i = 0; i < N; i++) acc[i] += std::norm(b[i]);
-    }
-    std::vector<float> db(N);
-    for (size_t i = 0; i < N; i++) db[i] = (float)dB(acc[(i + N / 2) % N] / segs / (ws * ws));
-    specx::SpecView v;
-    v.db = db.data(); v.n = (int)N; v.binHz = fs / N; v.f0Hz = -fs / 2; v.enbw = enbw;
-    // the runs above the floor, then each one widened to where the smoothed level meets the floor again (the skirts of a wide signal are below the
-    // detection threshold at modest SNR) and runs that touch merged (FM: the stereo and RDS parts beside the carrier)
-    const specx::Floor fl = specx::fitFloor(v);
-    std::vector<float> sm(N);
-    for (size_t i = 0; i < N; i++) {
-        double a = 0; int c = 0;
-        for (int j = -3; j <= 3; j++) { const long k = (long)i + j; if (k >= 0 && k < (long)N) { a += lin(db[(size_t)k]); c++; } }
-        sm[i] = (float)dB(a / c);
-    }
-    struct Run { long lo, hi; };
-    std::vector<Run> runs;
-    for (const auto& m : specx::detect(v, thrDb, 3)) {
-        if (!m.valid) continue;
-        long lo = (long)std::floor(v.bin(m.loHz)), hi = (long)std::ceil(v.bin(m.hiHz));
-        const long w = hi - lo, limit = std::max<long>(8, 2 * w);
-        long k = lo;
-        while (k > 0 && lo - k < limit && sm[(size_t)(k - 1)] > fl.at((double)(k - 1)) + 2.5) k--;
-        lo = k;
-        k = hi;
-        while (k + 1 < (long)N && k - hi < limit && sm[(size_t)(k + 1)] > fl.at((double)(k + 1)) + 2.5) k++;
-        hi = k;
-        runs.push_back({lo, hi});
-    }
-    std::sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) { return a.lo < b.lo; });
-    std::vector<Run> merged;
-    for (const Run& r : runs) {
-        if (!merged.empty() && r.lo <= merged.back().hi + std::max<long>(std::max<long>(4, (long)(1500.0 / v.binHz)), (merged.back().hi - merged.back().lo) / 8)) merged.back().hi = std::max(merged.back().hi, r.hi);   // lines up to 1.5 kHz apart are one signal (a tone-modulated FM carrier is a comb)
-        else merged.push_back(r);
-    }
-    for (const Run& r : merged) {
-        const specx::Measure m = specx::measure(v, v.freq((double)r.lo), v.freq((double)r.hi));
-        if (!m.valid) continue;
-        Region g;
-        g.loHz = v.freq((double)r.lo); g.hiHz = v.freq((double)r.hi); g.centreHz = m.obwHz > 0 ? m.obwCentreHz : m.centreHz;
-        g.bwHz = m.obwHz > 0 ? m.obwHz : m.bw3Hz; g.snrDb = m.snrDb; g.powerDb = m.powerDb;
-        // the radio's own DC spike (the offset of a zero-IF or 8-bit converter, the LO leaking in: an RTL-SDR, a HackRF): a line one or two bins wide
-        // exactly on the centre. It was listed as a signal, and as the strongest one in a quiet span it was what "identify the strongest" measured
-        // (an unmodulated carrier). A real carrier tuned onto the very centre is still identified when it is clicked (regionAt falls back to the click).
-        if (std::fabs(g.centreHz) <= 2 * v.binHz && g.bwHz <= 3 * v.binHz) continue;
-        out.push_back(g);
-    }
-    return out;
-}
 
 Region regionAt(const cf32* x, size_t n, double fs, double clickOffHz, double fallbackWidthHz) {
     Region best;
