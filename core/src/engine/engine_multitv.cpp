@@ -63,7 +63,7 @@ void Engine::onMultiPackets(const uint8_t* pk, size_t n, double secs, const TsSn
 // Called on the analysis thread every round: starts, changes or stops the multi-channel receivers when the switch, the mode, the capture's rate or
 // the channel width changed. With the switch off (or a capture that holds one channel) nothing here touches the single receiver.
 void Engine::syncMultiTv() {
-    const bool on = mtvOn_.load();
+    const bool on = mtvOn_.load() && !onlyOn_.load();
     const int sm = stdMode_.load(), mx = mtvMax_.load(), grid = mtvGrid_.load();
     const double rate = rate_.load(), bw = bwMhz_;
     if (on == mtvKeyOn_ && sm == mtvKeyStd_ && mx == mtvKeyMax_ && grid == mtvKeyGrid_ && rate == mtvKeyRate_ && bw == mtvKeyBw_) return;
@@ -127,7 +127,7 @@ void Engine::syncMultiTv() {
 
 // "Decode everything in view" (setWideAll): configures the session for the capture on the analysis thread; a new rate or centre starts the search again
 void Engine::syncWideAll() {
-    const bool on = wideAllOn_.load();
+    const bool on = wideAllOn_.load() && !onlyOn_.load();
     const double rate = rate_.load(), centre = wideAllCentre_.load();
     if (on == wideAllKeyOn_ && (!on || (rate == wideAllKeyRate_ && centre == wideAllKeyCentre_))) { if (on) wideAll_.setBudget(wideAllBudget_.load()); return; }
     wideAllKeyOn_ = on; wideAllKeyRate_ = rate; wideAllKeyCentre_ = centre;
@@ -149,7 +149,7 @@ void Engine::syncWideAll() {
 
 // Smart CubeSat: configured on the analysis thread for the capture; a new rate or centre starts the search again
 void Engine::syncSmartCube() {
-    const bool on = smartCubeOn_.load();
+    const bool on = smartCubeOn_.load() && !onlyOn_.load();
     const double rate = rate_.load(), centre = wideAllCentre_.load();
     if (on == smartKeyOn_ && (!on || (rate == smartKeyRate_ && centre == smartKeyCentre_))) return;
     smartKeyOn_ = on; smartKeyRate_ = rate; smartKeyCentre_ = centre;

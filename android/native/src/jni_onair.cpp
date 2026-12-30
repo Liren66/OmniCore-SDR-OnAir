@@ -554,6 +554,8 @@ FN(void, nativeGeneral)(JNIEnv*, jobject, jint demod, jdouble widthHz, jboolean 
     if (widthHz > 0) g.setWidthHz(widthHz);
     g.setSquelch(sqOn, sqAuto, sqDb);
 }
+// Only the tuned channel (#1061): the receivers that search the capture keep to the dial; the app sets it again at every start of the program
+FN(void, nativeSetOnlyTuned)(JNIEnv*, jobject, jboolean on) { if (gB) gB->eng.setOnlyTuned(on); }
 FN(void, nativeSetDtmbWidth)(JNIEnv*, jobject, jint mhz) { gDtmbWidth = mhz == 6 || mhz == 8 ? mhz : 0; }
 FN(void, nativeFmDeemphasis)(JNIEnv*, jobject, jdouble us) { if (!gB) return; gB->eng.fm().setDeemphasis(us); }
 
