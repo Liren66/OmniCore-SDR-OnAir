@@ -44,6 +44,7 @@ int pmrChannelOf(double mhz) {
 } // namespace
 
 struct DpmrReceiver::Impl : voice::CallAudio {
+    voice::CallChannel channel;              // setChannelHz
     Impl() : voice::CallAudio("dpmr") {}
     std::mutex mu;
     double rateSet = 0, offsetSet = 0, tunedSet = 0;
@@ -468,6 +469,7 @@ struct DpmrReceiver::Impl : voice::CallAudio {
         voice::Monitor* mon = activeMonitor();
         if (mon) {   // the voice monitor (voice_monitor.h) lists the call and says whether it is played
             voice::CallInfo ci;
+            ci.carrierHz = channel.at(mon);
             ci.src = tel.now.src > 0 ? (uint32_t)tel.now.src : 0; ci.dst = tel.now.dst > 0 ? (uint32_t)tel.now.dst : 0;
             ci.group = tel.now.callType != dpmr::kIndividual; ci.emergency = tel.now.emergency; ci.codecMissing = !ambe || !ambe->ok();
             ci.errorRate = callBits > 200 ? (float)callBer / callBits : -1.f;
@@ -619,6 +621,7 @@ void DpmrReceiver::setLogCallback(std::function<void(const std::string&)> cb) { 
 void DpmrReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); }
 void DpmrReceiver::setMuted(bool m) { p_->muted = m; }
 void DpmrReceiver::setSilent(bool s) { p_->silent = s; }
+void DpmrReceiver::setChannelHz(double hz) { p_->channel.set(hz); }
 void DpmrReceiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void DpmrReceiver::setAudioTap(std::function<void(const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tapSet = std::move(cb); p_->tapReq = true; }
 void DpmrReceiver::setVoiceTap(std::function<void(const uint8_t bits[72])> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->vtapSet = std::move(cb); p_->tapReq = true; }

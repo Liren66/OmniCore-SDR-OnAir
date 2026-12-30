@@ -560,6 +560,22 @@ void Monitor::endCall(const CallInfo& c) {
     }
 }
 
+double Monitor::moveCarrier(double fromHz, double toHz) {
+    std::lock_guard<std::mutex> lk(mu_);
+    housekeepLocked(now());
+    CallInfo c; c.carrierHz = fromHz;
+    std::string from = streamKey(c, ""); from.resize(from.find('|') + 1);   // the carrier, any slot
+    const bool fine = toHz > 0 && std::fabs(toHz - fromHz) < 3000.0;
+    for (auto it = live_.begin(); it != live_.end();) {
+        if (it->first.compare(0, from.size(), from) != 0) { ++it; continue; }
+        if (fine) return fromHz;
+        if (cur_ == it->first) { cur_.clear(); curPrio_ = false; }
+        finishLocked(it->second);
+        it = live_.erase(it);
+    }
+    return toHz;
+}
+
 std::vector<CallEntry> Monitor::calls() const {
     std::lock_guard<std::mutex> lk(mu_);
     const double t = now();

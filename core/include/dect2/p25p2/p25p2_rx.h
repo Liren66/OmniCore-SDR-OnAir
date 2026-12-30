@@ -52,6 +52,7 @@ public:
     void setSystem(int wacn, int sysId, int nac);
     // What the control channel's grant said about the call on slot 1 or 2; the voice channel does not name it, as its MAC PDUs are not decoded
     // on a real channel. Used for a call that starts without IDs; dst == -1 clears the hint. carrierHz is shown in the voice monitor.
+    void setChannelHz(double hz);   // the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)
     void setCallHint(int slot, int src, int dst, bool group, double carrierHz);
     // Start a new call to follow: the receiver starts afresh and every report afterwards carries tag in P25p2Telemetry::followTag,
     // so a follower never reads what the previous call left behind.

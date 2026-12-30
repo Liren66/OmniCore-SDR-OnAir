@@ -60,6 +60,7 @@ int mlHex(const float* sb, int n, const HexTab& t) {
 } // namespace
 
 struct P25Receiver::Impl : voice::CallAudio {
+    voice::CallChannel channel;              // setChannelHz
     Impl() : voice::CallAudio("p25") {}
     std::mutex mu;
     double rateSet = 0, offsetSet = 0;
@@ -789,6 +790,7 @@ struct P25Receiver::Impl : voice::CallAudio {
         voice::Monitor* mon = activeMonitor();
         if (mon) {   // the voice monitor (voice_monitor.h) lists the call and says whether it is played
             voice::CallInfo ci;
+            ci.carrierHz = channel.at(mon);
             ci.src = tel.now.src > 0 ? (uint32_t)tel.now.src : 0; ci.dst = tel.now.dst > 0 ? (uint32_t)tel.now.dst : 0;
             ci.group = tel.now.group; ci.emergency = tel.now.emergency; ci.encrypted = !clear; ci.codecMissing = !imbe || !imbe->ok();
             ci.errorRate = berBits > 1000 ? (float)berErr / (float)berBits : -1.f;
@@ -934,6 +936,7 @@ void P25Receiver::setLogCallback(std::function<void(const std::string&)> cb) { s
 void P25Receiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); }
 void P25Receiver::setMuted(bool m) { p_->muted = m; }
 void P25Receiver::setSilent(bool s) { p_->silent = s; }
+void P25Receiver::setChannelHz(double hz) { p_->channel.set(hz); }
 void P25Receiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void P25Receiver::setAudioTap(std::function<void(const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tapSet = std::move(cb); p_->tapReq = true; }
 void P25Receiver::setVoiceTap(std::function<void(const uint8_t bits[144], bool clear)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->vtapSet = std::move(cb); p_->tapReq = true; }

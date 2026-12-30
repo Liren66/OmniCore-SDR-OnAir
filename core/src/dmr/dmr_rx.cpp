@@ -171,6 +171,7 @@ struct DmrReceiver::Impl {
 
     // The voice monitor (voice_monitor.h) chooses which call is played: one at a time per mode, the user's mute / allow / priority lists,
     // hold, squelch. A silent receiver (a wide-capture carrier not listened to, a test) asks none unless one was set (setVoiceMonitor).
+    voice::CallChannel channel;              // setChannelHz
     voice::Monitor* monSet = nullptr;
     std::function<bool(const voice::CallInfo&)> filter;
     voice::CallInfo playing;                 // the call whose voice is in aud8
@@ -223,6 +224,7 @@ struct DmrReceiver::Impl {
         voice::CallInfo ci;
         if (mon || filter) {
             const Link::VoiceCtx v = link.slotContext(slot);
+            ci.carrierHz = channel.at(mon);
             ci.src = v.src; ci.dst = v.dst; ci.group = v.kind != 1; ci.slot = slot; ci.emergency = v.emergency; ci.errorRate = v.ber; ci.alias = v.alias;
             if (v.kind == 2) ci.dst = 0xFFFFFF;
             if (v.cc >= 0) ci.access = "CC " + std::to_string(v.cc);
@@ -730,6 +732,7 @@ void DmrReceiver::setLogCallback(std::function<void(const std::string&)> cb) { s
 void DmrReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); }
 void DmrReceiver::setMuted(bool m) { p_->muted = m; }
 void DmrReceiver::setSilent(bool s) { p_->silent = s; }
+void DmrReceiver::setChannelHz(double hz) { p_->channel.set(hz); }
 void DmrReceiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void DmrReceiver::setVoiceFilter(std::function<bool(const voice::CallInfo&)> cb) { p_->filter = std::move(cb); }
 void DmrReceiver::setListenSlot(int s) { p_->listenSlot = s == 1 || s == 2 ? s : 0; }

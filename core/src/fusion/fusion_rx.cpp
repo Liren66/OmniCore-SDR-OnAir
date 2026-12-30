@@ -75,6 +75,7 @@ struct FusionReceiver::Impl {
         if (!ambeTried) { ambeTried = true; auto a = std::make_unique<NxdnAmbe>(); if (a->ok()) ambe = std::move(a); }
         return ambe.get();
     }
+    voice::CallChannel channel;              // setChannelHz
     voice::Monitor* monSet = nullptr;   // setVoiceMonitor; else voice::monitor("ysf") while not silent
     voice::CallInfo playing;            // the call being played
     voice::Monitor* activeMonitor() { return monSet ? monSet : silent.load() ? nullptr : &voice::monitor("ysf"); }
@@ -446,6 +447,7 @@ struct FusionReceiver::Impl {
         voice::Monitor* mon = activeMonitor();
         if (mon) {   // the voice monitor (voice_monitor.h) lists the call and says whether it is played
             voice::CallInfo ci;
+            ci.carrierHz = channel.at(mon);
             ci.srcText = tel.src; ci.dstText = tel.dest; ci.group = tel.callMode != 3;
             { std::lock_guard<std::mutex> lk(codecMu); ci.codecMissing = !codec && !ambeFor(v); }
             if (tel.squelch >= 0 && tel.squelch < 127) ci.access = tel.squelch ? "SQL " + std::to_string(tel.squelch) : std::string("SQL off");
@@ -546,6 +548,7 @@ void FusionReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.
 void FusionReceiver::setMuted(bool m) { p_->muted = m; }
 void FusionReceiver::setSilent(bool s) { p_->silent = s; }
 void FusionReceiver::setMbeFallback(bool on) { p_->mbeFallback = on; }
+void FusionReceiver::setChannelHz(double hz) { p_->channel.set(hz); }
 void FusionReceiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void FusionReceiver::setAudioTap(std::function<void(const float*, size_t, int)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tap = std::move(cb); }
 

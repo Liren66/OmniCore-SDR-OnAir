@@ -1321,6 +1321,7 @@ private:
     void stopSecondaryLocked();
     void refreshSecondary(bool force);        // after a retune: placed again (force: the radio moved), suspended or resumed
     bool placeSecondary(std::string& why);   // checks the pair with the current tuning and shifts the receiver there; false = refused
+    void setVoiceChannel(int a, double hz);
     void placeReceiver(int a, double sigOffHz, double centreHz, double dialHz, double chanHz, bool setOffset = true);
     void placeReceiverAsPrimary(int a, bool setOffset = true);   // back to what start() gave it
     void followRetune(const TuneSettings& tune, bool moved);

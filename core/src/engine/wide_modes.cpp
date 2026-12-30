@@ -188,6 +188,7 @@ struct WideModes::Impl {
         o.setup = [this](Rx& r) { commonSetup(r, log); r.setVolume(volume); if constexpr (std::is_same_v<Rx, HdrReceiver>) r.setProgram(hdrProgram); };
         o.audio = [](Rx& r, bool play) { audioSwitch(r, play); };
         o.clear = [](Rx& r) { clearIf(r, 0); };
+        if constexpr (requires(Rx& r) { r.setChannelHz(0.0); }) o.channel = [](Rx& r, double absHz) { r.setChannelHz(absHz); };
         return o;
     }
     void giveFusionCodec(FusionReceiver& r) {

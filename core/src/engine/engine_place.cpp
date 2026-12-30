@@ -420,9 +420,25 @@ void Engine::setWideDecode(bool on, double spanHz) {
     rxHfdig_.setWide(on, spanHz);
 }
 
+// The channel's own frequency (the dial, not the radio's centre) for the calls of the digital voice receivers
+void Engine::setVoiceChannel(int a, double hz) {
+    switch (a) {
+    case 10: rxDmr_.setChannelHz(hz); break;
+    case 32: rxM17_.setChannelHz(hz); break;
+    case 34: rxDstar_.setChannelHz(hz); break;
+    case 39: rxNxdn_.setChannelHz(hz); break;
+    case 46: rxDpmr_.setChannelHz(hz); break;
+    case 51: rxP25_.setChannelHz(hz); break;
+    case 129: rxFusion_.setChannelHz(hz); break;
+    case 181: rxP25p2_.setChannelHz(hz); break;
+    default: break;
+    }
+}
+
 // Where the receiver of active standard a finds its channel: as start() does for the first mode, one receiver at a time
 void Engine::placeReceiver(int a, double o, double centreHz, double dialHz, double chanHz, bool setOffset) {
     const auto off = [&](auto& rx) { if (setOffset) rx.setSignalOffset(o); };   // a retune moves the frequencies, not the channel's offset
+    setVoiceChannel(a, chanHz);
     switch (a) {
     case 14: off(rxSonde_); if (dialHz > 0) rxSonde_.setCenterMhz(dialHz / 1e6); break;
     case 15: off(rxAis_); if (lastDev_.isRadio() && centreHz > 0) rxAis_.setCenterHz(centreHz); break;

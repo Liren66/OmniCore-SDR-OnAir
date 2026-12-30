@@ -39,6 +39,7 @@ constexpr size_t kMaxEvents = 200;
 } // namespace
 
 struct NxdnReceiver::Impl : voice::CallAudio {
+    voice::CallChannel channel;              // setChannelHz
     Impl() : voice::CallAudio("nxdn") {}
     std::mutex mu;
     double rateSet = 0, offsetSet = 0;
@@ -508,6 +509,7 @@ struct NxdnReceiver::Impl : voice::CallAudio {
         voice::Monitor* mon = activeMonitor();
         if (mon) {   // the voice monitor (voice_monitor.h) lists the call and says whether it is played
             voice::CallInfo ci;
+            ci.carrierHz = channel.at(mon);
             ci.src = tel.now.src > 0 ? (uint32_t)tel.now.src : 0; ci.dst = tel.now.dst > 0 ? (uint32_t)tel.now.dst : 0;
             ci.group = tel.now.callType <= 1; ci.encrypted = !clear; ci.codecMissing = !ambe || !ambe->ok();
             ci.errorRate = callBits > 200 ? (float)callBer / callBits : -1.f;
@@ -640,6 +642,7 @@ void NxdnReceiver::setLogCallback(std::function<void(const std::string&)> cb) { 
 void NxdnReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); }
 void NxdnReceiver::setMuted(bool m) { p_->muted = m; }
 void NxdnReceiver::setSilent(bool s) { p_->silent = s; }
+void NxdnReceiver::setChannelHz(double hz) { p_->channel.set(hz); }
 void NxdnReceiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void NxdnReceiver::setAudioTap(std::function<void(const float*, size_t)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->tapSet = std::move(cb); p_->tapReq = true; }
 void NxdnReceiver::setVoiceTap(std::function<void(const uint8_t bits[72])> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->vtapSet = std::move(cb); p_->tapReq = true; }

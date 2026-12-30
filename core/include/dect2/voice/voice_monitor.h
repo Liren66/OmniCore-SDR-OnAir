@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include "dect2/voice/voice_silence.h"
 #include <string>
@@ -153,6 +154,9 @@ public:
     // the sound played for a call that was given Play (interleaved stereo or mono): written to its recording when recording is on
     void audio(const CallInfo& c, const float* pcm, size_t frames, int channels, int rate);
     void endCall(const CallInfo& c);     // the receiver saw the end of the call (terminator)
+    // The receiver moved from one channel to another: the calls open on the old one end now, unless the move is only fine tuning (under 3 kHz) with
+    // a call open, which keeps the frequency it started with. Returns the frequency the next frames carry.
+    double moveCarrier(double fromHz, double toHz);
     float volume() const;                // the mode's volume
 
     // ---- what the sound path reports, for "No audio: why" (voice_silence.h)
@@ -231,6 +235,20 @@ private:
     sess::SessionStore* sessionStore() const;
     void sessionSyncLocked(Live& l, double t);   // begin or update (throttled) the call's session
     void sessionEndLocked(Live& l);              // end it, link its recording
+};
+
+// The absolute frequency of the channel a receiver sits on (its setChannelHz, any thread), put on each call it offers (the feed thread)
+class CallChannel {
+public:
+    void set(double hz) { hz_.store(hz); }
+    double at(Monitor* m) {
+        const double hz = hz_.load();
+        if (hz != asked_) { cur_ = m && cur_ > 0 ? m->moveCarrier(cur_, hz) : hz; if (cur_ == hz || !m) asked_ = hz; }
+        return cur_;
+    }
+private:
+    std::atomic<double> hz_{0};
+    double asked_ = 0, cur_ = 0;
 };
 
 // The monitor of a mode ("dmr", "p25", "nxdn", "dpmr", "dstar", "ysf", "tetra", "m17"): created on first use, lives for the program.
