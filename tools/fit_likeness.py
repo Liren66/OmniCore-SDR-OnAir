@@ -8,7 +8,7 @@
   recog_bench --field --seed 201 --trials 6 --snr 21,14,10,6 --features a.field.feat   (names with "field": the harsh conditions, levels of their own)
   fit_likeness.py OUT.cpp a.feat b.feat ... [--check c.feat ...]                 (--check: other seeds; prints how often it is right)
 
-For each mode and each of four signal levels, clean and under field conditions: how often each feature is there, its median and its spread (never narrower than kTol, what a
+For each mode and each of four signal levels, clean and under field conditions, up to five kinds of station (rows): how often each feature is there, its median and its spread (never narrower than kTol, what a
 real transmitter or another message may differ by), and how often each modulation class is reported.
 What each feature counts is learned: the table of one half of the regions names the other half, and the weights are those of the best answers
 (softmax over the modes, held near START). The final table then has all regions."""
@@ -41,28 +41,48 @@ def load(paths):
             rows.append((c[0] + '/' + c[1], float(c[2]), int(c[3]), rules, v, f))
     return rows
 
+def station(g):
+    """a row of the table: how often each feature is there, its median and spread, and the modulation classes, of these regions"""
+    F = len(TOL); w = np.array([1.0 / r[2] for r in g]); X = np.array([r[4][:F] for r in g]); have = ~np.isnan(X)
+    pres = (0.5 + (w[:, None] * have).sum(0)) / (1 + w.sum()); mu = np.zeros(F); sd = np.array(TOL) * 2.0
+    for j in range(F):
+        x = X[have[:, j], j]; ww = w[have[:, j]]
+        if len(x):
+            o = np.argsort(x); cw = np.cumsum(ww[o]); mu[j] = x[o][np.searchsorted(cw, cw[-1] / 2)]
+            d = np.abs(x - mu[j]); o = np.argsort(d); cw = np.cumsum(ww[o])
+            sd[j] = max(TOL[j], 1.3 * d[o][min(len(d) - 1, np.searchsorted(cw, 0.7 * cw[-1]))])
+    mc = np.full(MODS, 0.3 / MODS)
+    for r, q in zip(g, w): mc[int(r[4][F])] += q
+    return pres, mu, sd, mc / mc.sum()
+
+ROWS, CASES, GAIN = 5, 3, 0.4      # a mode has up to ROWS kinds of station per level, each of at least CASES cases; one more must bring GAIN of log-likelihood per region
 def fit(rows):
-    F = len(TOL)
+    F = len(TOL); tol = np.array(TOL)
     allv = np.array([r[4][:F] for r in rows]); rng = np.nanpercentile(allv, 97, axis=0) - np.nanpercentile(allv, 3, axis=0)
-    rng = np.maximum(rng, np.array(TOL) * 6)
+    rng = np.maximum(rng, tol * 6)
+    def score(p, V):
+        (_, a, d, c), = terms([('', 0) + p], rng, V); return a @ START[:F] + d @ START[F:2 * F] + START[2 * F] * c
     groups = collections.defaultdict(list)
     for r in rows:
         for b, (lo, hi, field) in enumerate(BINS):
             if lo <= r[1] < hi and r[5] == field: groups[(r[0], b)].append(r)
     protos = []
     for (m, b), g in sorted(groups.items()):
-        w = np.array([1.0 / r[2] for r in g]); X = np.array([r[4][:F] for r in g]); have = ~np.isnan(X)
-        pres = (0.5 + (w[:, None] * have).sum(0)) / (1 + w.sum())
-        mu = np.zeros(F); sd = np.array(TOL) * 2.0
-        for j in range(F):
-            x = X[have[:, j], j]; ww = w[have[:, j]]
-            if len(x):
-                o = np.argsort(x); cw = np.cumsum(ww[o]); mu[j] = x[o][np.searchsorted(cw, cw[-1] / 2)]
-                d = np.abs(x - mu[j]); o = np.argsort(d); cw = np.cumsum(ww[o])
-                sd[j] = max(TOL[j], 1.3 * d[o][min(len(d) - 1, np.searchsorted(cw, 0.7 * cw[-1]))])
-        mc = np.full(MODS, 0.3 / MODS * 1.0); 
-        for r, q in zip(g, w): mc[int(r[4][F])] += q
-        protos.append((m, b, pres, mu, sd, mc / mc.sum()))
+        V = np.array([r[4] for r in g]); q = np.array([1.0 / r[2] for r in g]); P = [station(g)]; best = score(P[0], V)
+        while len(P) < ROWS and q.sum() >= 2 * CASES:
+            seed = V[np.argsort(best)[int(.12 * len(best))]]                 # a region the rows so far fit badly, and the ones like it, start another row
+            far = [np.nansum(np.minimum(3, np.abs(seed[:F] - v[:F]) / tol / 2)) + 4 * np.sum(np.isnan(seed[:F]) != np.isnan(v[:F])) for v in V]
+            near = np.argsort(far); near = near[:np.searchsorted(np.cumsum(q[near]), CASES) + 1]
+            new = P + [station([g[i] for i in near])]
+            for _ in range(5):
+                a = np.array([score(p, V) for p in new]).argmax(0)
+                if min(q[a == k].sum() for k in range(len(new))) < CASES * .99: new = None; break
+                new = [station([g[i] for i in np.nonzero(a == k)[0]]) for k in range(len(new))]
+            if new is None: break
+            now = np.array([score(p, V) for p in new]).max(0)
+            if (q * (now - best)).sum() / q.sum() < GAIN: break
+            P, best = new, now
+        protos += [(m, b) + p for p in P]
     return protos, rng
 
 def quant(protos):   # what the C++ table keeps
@@ -129,12 +149,18 @@ def report(protos, rng, ref, rows, w, without=False):
         D.append((s[o[0]] / 100, (s[o[0]] - s[o[1]]) / 100, 1.0 * (ok[0] and not without), 1.0 * any(ok), 1 / r[2], r[1], good, r[5]))
     return np.array(D), miss
 
-def logistic(D, w):                   # confidence = 1 / (1 + exp(-(b0 + b1 score + b3 margin + b4 good)))
-    X = np.column_stack([np.ones(len(D)), D[:, 0], D[:, 1], D[:, 6]]); b = np.zeros(4)
-    for _ in range(50):
-        p = 1 / (1 + np.exp(-X @ b)); W = w * p * (1 - p) + 1e-9
-        b += np.linalg.solve((X * W[:, None]).T @ X + 1e-3 * np.eye(4), X.T @ (w * (D[:, 2] - p)))
-    return b, 1 / (1 + np.exp(-X @ b))
+def logistic(D, w):                   # confidence = 1 / (1 + exp(-(b0 + b1 score + b3 margin + b4 good))); a better answer never counts against itself
+    X = np.column_stack([np.ones(len(D)), D[:, 0], D[:, 1], D[:, 6]]); keep = [0, 1, 2, 3]
+    while True:
+        Y = X[:, keep]; b = np.zeros(len(keep))
+        for _ in range(50):
+            p = 1 / (1 + np.exp(-Y @ b)); W = w * p * (1 - p) + 1e-9
+            b += np.linalg.solve((Y * W[:, None]).T @ Y + 1e-3 * np.eye(len(keep)), Y.T @ (w * (D[:, 2] - p)))
+        below = [k for k, x in zip(keep, b) if k and x < 0]
+        if not below: break
+        keep = [k for k in keep if k not in below]
+    r = np.zeros(4); r[keep] = b
+    return r, 1 / (1 + np.exp(-X @ r))
 
 def write(path, protos, rng, ref, w):
     g = lambda x: ('%.4g' % x).replace('e+0', 'e')

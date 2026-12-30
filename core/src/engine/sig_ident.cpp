@@ -876,7 +876,7 @@ const char* shapeName(int s) {
 // s the candidate's score, s1 the best score, s2 the runner-up's. A high score with a close runner-up is not a confident answer, and a middling
 // score with nothing near it is not either. The reliability table of the test shows whether the numbers are honest (they are, to about 6 points).
 // + b4 g, g 0 .. 1: how well the signal fits any mode that was ever measured (likeness()); a stranger is not named with confidence
-constexpr double kB0 = -7.42, kB1 = -4.07, kB2 = 5.09, kB3 = 6.85, kB4 = 10.69;
+constexpr double kB0 = -10.72, kB1 = 0.0, kB2 = 5.09, kB3 = 4.88, kB4 = 10.80;
 static std::atomic<bool> likenessOn{true};
 void useLikeness(bool on) { likenessOn = on; }
 constexpr double kLikeShare = 0.91;       // the likeness against the rules in the score
