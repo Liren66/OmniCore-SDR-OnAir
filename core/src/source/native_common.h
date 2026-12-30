@@ -4,6 +4,7 @@
 // Shared parts of the native radio drivers (source_rtlsdr.cpp, source_airspy.cpp, source_sdrplay.cpp, ...): loading a radio's own library at run time and the
 // base class every native source builds on.
 #pragma once
+#include "dect2/common/win_library.h"
 #include "dect2/audio/bursty_input.h"
 #include "dect2/common/verbose_log.h"
 #include "dect2/common/thread_name.h"
@@ -137,8 +138,8 @@ private:
 #ifdef _WIN32
         // a full path: the libraries it needs in turn are looked for in its own folder first as well
         const bool full = n.find('\\') != std::string::npos || n.find('/') != std::string::npos;
-        h = full ? (void*)LoadLibraryExA(n.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) : (void*)LoadLibraryA(n.c_str());
-        if (!h && full && GetFileAttributesA(n.c_str()) != INVALID_FILE_ATTRIBUTES) {   // the file is there but does not load: a library it needs is missing, or it was blocked
+        h = (void*)loadLibraryU8(n);
+        if (!h && full && GetFileAttributesW(u8file(n).c_str()) != INVALID_FILE_ATTRIBUTES) {   // the file is there but does not load: a library it needs is missing, or it was blocked
             fprintf(stderr, "radio library %s is there but does not load (Windows error %lu)\n", n.c_str(), (unsigned long)GetLastError());
             fflush(stderr);
         }

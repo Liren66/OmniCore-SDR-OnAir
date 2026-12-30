@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // DAB / DAB+ audio: superframe assembly (Reed-Solomon, firecode, access units) and decoding with FFmpeg.
+#include "dect2/common/win_library.h"
 #include "dect2/common/file_done.h"
 #include "dect2/common/u8file.h"
 #include "dect2/codec/codec_paths.h"
@@ -64,8 +65,8 @@ struct Faad {
     Faad() {
 #ifdef _WIN32
         const std::vector<std::string> names = {"libfaad.dll", "libfaad2.dll", "libfaad-2.dll", "libfaad2-2.dll", "faad2.dll", "faad.dll"};
-        for (const std::string& n : codec::systemLibraryPaths(names)) { if ((h = (void*)LoadLibraryExA(n.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH))) break; }   // the OnAir codecs folders first (#279)
-        if (!h) for (const std::string& n : names) { if ((h = (void*)LoadLibraryA(n.c_str()))) break; }
+        for (const std::string& n : codec::systemLibraryPaths(names)) { if ((h = (void*)loadLibraryU8(n))) break; }   // the OnAir codecs folders first (#279)
+        if (!h) for (const std::string& n : names) { if ((h = (void*)loadLibraryU8(n))) break; }
         auto sym = [&](const char* s) { return h ? (void*)GetProcAddress((HMODULE)h, s) : nullptr; };
 #else
         for (const std::string& n : codec::systemLibraryPaths({"libfaad.so.2", "libfaad.so", "libfaad.2.dylib", "libfaad.dylib"})) { if ((h = dlopen(n.c_str(), RTLD_NOW | RTLD_LOCAL))) break; }   // the OnAir codecs folders first (#279)
