@@ -355,17 +355,44 @@ void mapFilter() {
     if (ImGui::Checkbox(tr("Affected stretch"), &gMap.stretches)) plat::prefs().setB("tmcMapLines", gMap.stretches);
     flowEnd();
 }
+
+// dev: DECT2_TMCDEMO=1 opens the window with a made-up road and five messages (tools/ui_shots.sh); no station and no table needed
+const FmTelemetry* demoMessages() {
+    static const bool on = getenv("DECT2_TMCDEMO") != nullptr;
+    if (!on) return nullptr;
+    static FmTelemetry t;
+    if (t.tmc.seen) return &t;
+    init();   // reads the user's own files first: it empties the tables
+    t.tmc.seen = true; t.tmc.ltn = 1;
+    std::string lcl = "LOCATION CODE;TYPE;SUBTYPE;ROAD_NUMBER;FIRST_NAME;NEGATIVE_OFFSET;POSITIVE_OFFSET;LATITUDE;LONGITUDE\n";
+    for (int i = 0; i < 12; i++) {
+        char b[160];
+        snprintf(b, sizeof b, "%d;P1;3;A 1;Junction %d;%s;%s;%.4f;%.4f\n", 100 + i, i + 1, i ? std::to_string(99 + i).c_str() : "", i < 11 ? std::to_string(101 + i).c_str() : "", 48.0 + 0.07 * i, 11.0 + 0.11 * i + 0.05 * std::sin(i * 1.3));
+        lcl += b;
+    }
+    gDb.importText(lcl, "demo.csv");
+    const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const int ev[5][3] = {{701, 103, 2}, {401, 106, 1}, {108, 110, 3}, {201, 100, 0}, {500, 107, 0}};
+    for (const auto& e : ev) {
+        TmcMessage m;
+        m.event = e[0]; m.text = TmcDecoder::eventText(e[0]); m.location = e[1]; m.extent = e[2]; m.received = now - 60.0 * e[2] - 90; m.lastSeen = now; m.expires = now + 1800;
+        t.tmcMessages.push_back(m);
+    }
+    gWin = true;
+    return &t;
+}
 }   // namespace
 
 // #838: the messages full size, one card each, in the order of the TMC log: time (UTC), events, road, from, to, direction, the route
 void fmTmcWindow(App& a) {
+    const FmTelemetry* demo = demoMessages();
     if (!gWin) return;
     init();
+    const FmTelemetry& fm = demo ? *demo : a.rx.fm;
     firstWindowSize((gDb.hasPositions() ? 980 : 640) * gUi, 560 * gUi);
     char title[96];
-    snprintf(title, sizeof title, "%s (%zu)###fmtmcwin", tr("Traffic messages (TMC)"), a.rx.fm.tmcMessages.size());
+    snprintf(title, sizeof title, "%s (%zu)###fmtmcwin", tr("Traffic messages (TMC)"), fm.tmcMessages.size());
     if (!ImGui::Begin(title, &gWin)) { ImGui::End(); return; }
-    const FmTelemetry& fm = a.rx.fm;
     const bool haveDb = gDb.hasEvents() || gDb.hasLocations();
     if (!fm.tmc.seen) ImGui::TextDisabled("%s", tr("No TMC on this station (or FM is not running)."));
     else if (fm.tmcMessages.empty()) ImGui::TextDisabled("%s", tr("No messages yet."));
