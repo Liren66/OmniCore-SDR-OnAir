@@ -45,7 +45,10 @@ public:
     // bit (the usual log likelihood ratio convention). Writes the hard bits (1 = one) into `out`.
     // Returns false when the decoder did not converge.
     bool decode(const float* llr, uint8_t* out, int maxIterations = 30);
-    // The scalar flooding decoder the fast decode() replaced: the same results bit for bit, kept as the test reference.
+    // The decisions of the last decode(), one byte (0 or 1) for every bit of the codeword.
+    const uint8_t* hardBits() const;
+    // The scalar flooding decoder in floating point that decode() replaced, kept as the test reference: decode() is layered and works in 8 bits,
+    // so it takes fewer rounds and must bring back at least as many codewords.
     bool decodeReference(const float* llr, uint8_t* out, int maxIterations = 30);
     int iterations() const;      // the iterations the last decode used
     bool converged() const;

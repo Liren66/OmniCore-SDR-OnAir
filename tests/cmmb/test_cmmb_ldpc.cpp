@@ -3,6 +3,7 @@
 #include "dect2/cmmb/cmmb_ldpc.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -185,25 +186,34 @@ int main() {
         }
         CHECK(badClean == 0, "%s: %d noise words were accepted", name, badClean);
 
-        // the fast decoder (NEON on arm64) against the scalar reference: the same bits, the same verdict, the same iteration count
-        {
+        // The decoder (layered, 8 bits) against the scalar flooding reference in floating point, at the noise where the code begins to work: over the
+        // plain channel and one that fades from bit to bit it brings back at least as many codewords, never a wrong one, in fewer rounds.
+        for (int fading = 0; fading < 2; fading++) {
             std::normal_distribution<float> nd(0.f, 1.f);
-            int diff = 0, tried = 0;
-            std::vector<uint8_t> ref(cwBytes);
-            for (int t = 0; t < 24; t++) {
+            const double snr = rate == LdpcRate::Half ? (fading ? 0.55 : -1.6) : (fading ? 5.15 : 1.2);   // Es/N0 of a real sample, dB
+            const float sigma = (float)(std::pow(10.0, -snr / 20) / std::sqrt(2.0));
+            const int n = 100;
+            int good[2] = {0, 0}, wrong = 0;
+            long rounds[2] = {0, 0};
+            for (int t = 0; t < n; t++) {
                 for (auto& x : info) x = (uint8_t)(rng() & 0xff);
                 code.encode(info.data(), cw.data());
-                const float sigma = 0.55f + 0.1f * (float)(t % 8);   // from easy to hopeless: both the converged and the failed paths
-                for (int i = 0; i < kLdpcLength; i++) llr[(size_t)i] = (bitAt(cw.data(), i) ? -2.f : 2.f) + sigma * 2.f * nd(rng);
-                std::fill(back.begin(), back.end(), 0); std::fill(ref.begin(), ref.end(), 0);
-                const bool a = dec.decode(llr.data(), back.data(), 30);
-                const int ia = dec.iterations();
-                const bool b = dec.decodeReference(llr.data(), ref.data(), 30);
-                const int ib = dec.iterations();
-                tried++;
-                if (a != b || ia != ib || back != ref) diff++;
+                for (int i = 0; i < kLdpcLength; i++) {
+                    const float re = nd(rng), im = nd(rng), h = fading ? std::sqrt(0.5f * (re * re + im * im)) : 1.f;
+                    llr[(size_t)i] = h * ((bitAt(cw.data(), i) ? -h : h) + sigma * nd(rng)) * 1e-3f;   // (the scale does not matter)
+                }
+                for (int d = 0; d < 2; d++) {
+                    const bool ok = d ? dec.decode(llr.data(), back.data(), 30) : dec.decodeReference(llr.data(), back.data(), 30);
+                    rounds[d] += dec.iterations();
+                    if (ok && back == cw) good[d]++;
+                    else if (ok) wrong++;
+                }
             }
-            CHECK(diff == 0, "%s: decode differs from decodeReference in %d of %d noisy codewords", name, diff, tried);
+            printf("  LDPC %s, %s: the reference %d of %d in %.1f rounds, the decoder %d in %.1f\n", name, fading ? "fading" : "plain", good[0], n,
+                   (double)rounds[0] / n, good[1], (double)rounds[1] / n);
+            CHECK(good[0] > n / 10 && good[0] < n * 95 / 100, "%s: the noise is not at the threshold: %d of %d", name, good[0], n);
+            CHECK(good[1] >= good[0] && wrong == 0, "%s: the decoder brings back %d codewords, the reference %d; %d wrong", name, good[1], good[0], wrong);
+            CHECK(rounds[1] < rounds[0], "%s: %ld rounds, the reference %ld", name, rounds[1], rounds[0]);
         }
     }
 
