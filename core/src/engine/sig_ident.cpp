@@ -874,19 +874,20 @@ const char* shapeName(int s) {
 //   z = b0 + b1 s/100 - b2 (s1 - s)/100 + b3 (s1 - s2)/100 [best candidate only]      p = 1 / (1 + e^-z)
 // s the candidate's score, s1 the best score, s2 the runner-up's. A high score with a close runner-up is not a confident answer, and a middling
 // score with nothing near it is not either. The reliability table of the test shows whether the numbers are honest (they are, to about 6 points).
-constexpr double kB0 = -2.89, kB1 = 1.49, kB2 = 5.09, kB3 = 7.33;
+// + b4 g, g 0 .. 1: how well the signal fits any mode that was ever measured (likeness()); a stranger is not named with confidence
+constexpr double kB0 = -4.39, kB1 = 0.87, kB2 = 5.09, kB3 = 5.94, kB4 = 2.76;
 constexpr double kLikeShare = 0.7;       // the likeness against the rules in the score
 constexpr double kUnknownBelow = 0.30;   // the best candidate is not credible enough: "I do not know" (of the answers given at that level and above, two thirds were right on the test signals)
 constexpr double kLikelyFrom = 0.60;     // and a runner-up under half as likely
 
-static void calibrate(Result& R) {
+static void calibrate(Result& R, double good) {
     R.verdict = VerdictUnknown;
     if (R.cands.empty()) return;
     const double s1 = R.cands[0].score, s2 = R.cands.size() > 1 ? R.cands[1].score : 0.0;
     double sum = 0;
     for (size_t i = 0; i < R.cands.size(); i++) {
         Candidate& c = R.cands[i];
-        const double z = kB0 + kB1 * c.score / 100 - kB2 * (s1 - c.score) / 100 + (i == 0 ? kB3 * (s1 - s2) / 100 : 0.0);
+        const double z = kB0 + kB1 * c.score / 100 - kB2 * (s1 - c.score) / 100 + (i == 0 ? kB3 * (s1 - s2) / 100 : 0.0) + kB4 * good;
         c.confidence = 1.0 / (1.0 + std::exp(-z));
         if (c.source == 2) c.confidence = std::min(c.confidence, 0.2);   // known by its frequency only: never more than a hint
         sum += c.confidence;
@@ -1647,7 +1648,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
             std::stable_sort(R.cands.begin(), R.cands.end(), byScore);
         }
         if (R.cands.size() > 6) R.cands.resize(6);
-        calibrate(R);
+        calibrate(R, likeGood);
         // ---- the summary line
         std::string s = modName(f.mod);
         if (f.mod == ModOfdm && f.ofdmTuSec > 0) {

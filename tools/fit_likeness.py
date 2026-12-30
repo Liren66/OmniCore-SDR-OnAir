@@ -4,9 +4,10 @@
 """What every mode looks like, from its own test signals: writes core/src/engine/sig_likeness_gen.cpp.
 
   recog_bench --seed 101 --skip 0.4 --snr 25,20,14,10,7,5 --features a.feat      (several seeds and skips)
+  recog_bench --field --seed 201 --trials 6 --snr 25,17,10,6 --features a.field.feat   (names with "field": the harsh conditions, levels of their own)
   fit_likeness.py OUT.cpp a.feat b.feat ... [--check c.feat ...]                 (--check: other seeds; prints how often it is right)
 
-For each mode and each of three signal levels: how often each feature is there, its median and its spread (never narrower than kTol, what a
+For each mode and each of three signal levels, and for two levels under field conditions: how often each feature is there, its median and its spread (never narrower than kTol, what a
 real transmitter or another message may differ by), and how often each modulation class is reported."""
 import sys, collections
 import numpy as np
@@ -16,12 +17,13 @@ PROFILE = 33
 TOL = [.06,.12,.12,.10,.15,.20,.05,3, 4,4,4,4, .01,4,.10,.3,.30, .01,.02,5,.05,.3,.3, .3,.04,.10,.12, .1,.1,.1,.5] 
 TOL = TOL[:30] + [.5] + [1.5] * 12 + [.12,.15,.02,4,.02,4,.05,4,.05,.12,1.5,1,.3]
 WEIGHT = np.array([1.0] * 31 + [0.35] * 12 + [1.0] * 13)
-BINS = ((13, 99), (8, 13), (0, 8))      # signal levels, dB
+BINS = ((13, 99, 0), (8, 13, 0), (0, 8, 0), (13, 99, 1), (0, 13, 1))      # signal levels, dB, and whether under field conditions
 MODS = 16
 
 def load(paths):
     rows = []
     for p in paths:
+        field = int('field' in p.rsplit('/', 1)[-1])
         for l in open(p):
             c = l.rstrip('\n').split(',')
             v = np.array([float(x) for x in c[5:]], dtype=np.float32)
@@ -30,7 +32,7 @@ def load(paths):
                 if r:
                     k, s = r.rsplit(':', 1); rules[k] = max(rules.get(k, 0), float(s))
             if np.isnan(v[0]): continue          # nothing was measured there
-            rows.append((c[0] + '/' + c[1], float(c[2]), int(c[3]), rules, v))
+            rows.append((c[0] + '/' + c[1], float(c[2]), int(c[3]), rules, v, field))
     return rows
 
 def fit(rows):
@@ -39,8 +41,8 @@ def fit(rows):
     rng = np.maximum(rng, np.array(TOL) * 6)
     groups = collections.defaultdict(list)
     for r in rows:
-        for b, (lo, hi) in enumerate(BINS):
-            if lo <= r[1] < hi: groups[(r[0], b)].append(r)
+        for b, (lo, hi, field) in enumerate(BINS):
+            if lo <= r[1] < hi and r[5] == field: groups[(r[0], b)].append(r)
     protos = []
     for (m, b), g in sorted(groups.items()):
         w = np.array([1.0 / r[2] for r in g]); X = np.array([r[4][:F] for r in g]); have = ~np.isnan(X)
@@ -92,14 +94,14 @@ def report(protos, rng, ref, rows, without=False):
         s = {n: (1 - LAM * good) * r[3].get(n, 0) + LAM * 100 * good * max(0.0, 1 - (top - l[j]) / T) for j, n in enumerate(names) if l[j] > -1e8}
         o = sorted(s, key=lambda n: -s[n]); ok = [n == r[0] or (r[0].endswith('/') and n.split('/')[0] == r[0][:-1]) for n in o[:3]]
         if not ok[0]: miss[(r[0], o[0])] += 1 / r[2]
-        D.append((s[o[0]] / 100, (s[o[0]] - s[o[1]]) / 100, 1.0 * (ok[0] and not without), 1.0 * any(ok), 1 / r[2], r[1]))
+        D.append((s[o[0]] / 100, (s[o[0]] - s[o[1]]) / 100, 1.0 * (ok[0] and not without), 1.0 * any(ok), 1 / r[2], r[1], good, r[5]))
     return np.array(D), miss
 
-def logistic(D, w):                   # confidence = 1 / (1 + exp(-(b0 + b1 score + b3 margin)))
-    X = np.column_stack([np.ones(len(D)), D[:, 0], D[:, 1]]); b = np.zeros(3)
+def logistic(D, w):                   # confidence = 1 / (1 + exp(-(b0 + b1 score + b3 margin + b4 good)))
+    X = np.column_stack([np.ones(len(D)), D[:, 0], D[:, 1], D[:, 6]]); b = np.zeros(4)
     for _ in range(50):
         p = 1 / (1 + np.exp(-X @ b)); W = w * p * (1 - p) + 1e-9
-        b += np.linalg.solve((X * W[:, None]).T @ X + 1e-3 * np.eye(3), X.T @ (w * (D[:, 2] - p)))
+        b += np.linalg.solve((X * W[:, None]).T @ X + 1e-3 * np.eye(4), X.T @ (w * (D[:, 2] - p)))
     return b, 1 / (1 + np.exp(-X @ b))
 
 def write(path, protos, rng, ref):
@@ -121,10 +123,10 @@ if __name__ == '__main__':
     if k < len(a):
         chk = load(a[k + 1:]); D, miss = report(protos, rng, ref, chk); U, _ = report(protos, rng, ref, chk, True)
         A = np.vstack([D, U]); b, p = logistic(A, np.concatenate([D[:, 4], 0.3 * U[:, 4]]))
-        print('confidence: %.2f %+.2f score %+.2f margin' % tuple(b))
-        for x in sorted(set(D[:, 5]), reverse=True):
-            q = D[:, 5] == x; w = D[q, 4]; c = p[:len(D)][q]; r = D[q, 2]
-            print('%g dB: first %.0f three %.0f of %.0f; under 0.3 %.0f; from 0.8 %.0f of them wrong %.1f; from 0.9 %.0f wrong %.1f' % (x, (w * r).sum(), (w * D[q, 3]).sum(), w.sum(),
+        print('confidence: %.2f %+.2f score %+.2f margin %+.2f good' % tuple(b))
+        for field, x in sorted(set(zip(D[:, 7], D[:, 5])), key=lambda k: (k[0], -k[1])):
+            q = (D[:, 5] == x) & (D[:, 7] == field); w = D[q, 4]; c = p[:len(D)][q]; r = D[q, 2]
+            print(('field ' if field else 'clean ') + '%g dB: first %.0f three %.0f of %.0f; under 0.3 %.0f; from 0.8 %.0f of them wrong %.1f; from 0.9 %.0f wrong %.1f' % (x, (w * r).sum(), (w * D[q, 3]).sum(), w.sum(),
                   w[c < .3].sum(), w[c >= .8].sum(), (w * (1 - r))[c >= .8].sum(), w[c >= .9].sum(), (w * (1 - r))[c >= .9].sum()))
         u = p[len(D):]; print('mode not in the table: named %.0f %%, from 0.8 %.1f %%, from 0.9 %.1f %%' % tuple(100 * (u >= t).mean() for t in (.3, .8, .9)))
         print(', '.join('%s>%s %.1f' % (*m, n) for m, n in miss.most_common(22)))
