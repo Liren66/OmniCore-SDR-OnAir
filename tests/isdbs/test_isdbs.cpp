@@ -428,10 +428,10 @@ static void testWeakSearch() {
     CHECK(found >= 12 && wrong == 0, "QPSK 1/2 at 3 dB, nine carrier steps off: found %d of 24 times, %d on a wrong carrier", found, wrong);
 }
 
-// the rate changes while the signal runs; 96 Msample/s goes through the half-band filter
+// the rate changes while the signal runs; 200 Msample/s goes through a half-band filter (from 173.16 up)
 static void testRateChange() {
     Rx m(48e6);
-    for (double fs : {48e6, 57.72e6, 96e6, 40e6}) {
+    for (double fs : {48e6, 57.72e6, 96e6, 200e6, 40e6}) {
         const std::vector<cf32> x = record(fs, 32);
         if (fs != 48e6) { m.rx.feed(x.data(), x.size() / 8); m.rx.configure(fs); }   // the new rate comes first, the receiver hears of it later
         m.ts.clear();
@@ -439,6 +439,48 @@ static void testRateChange() {
         size_t bad = 0, gaps = 0;
         const size_t good = countGood(m.ts, 0x40, "rate change", &bad, &gaps);
         CHECK(good >= 192 && bad == 0 && gaps == 0 && m.tel().rsFailed == 0, "%.2f Msample/s: %zu good, %zu bad, %zu gaps", fs / 1e6, good, bad, gaps);
+    }
+}
+
+// after another signal, stopped inside a block, and a reset: exactly what a new receiver gives, also when it was retuned
+static void testReset() {
+    GenConfig a = single(kQpsk34, 7, 200e3, 10), b = single(kTc8psk23, 12, -700e3, 20);
+    Generator ga(a), gb(b);
+    std::vector<cf32> x((size_t)(40 * kFrameSeconds * a.sampleRate)), other((size_t)(20 * kFrameSeconds * b.sampleRate) + 1234);
+    ga.generate(x.data(), x.size());
+    gb.generate(other.data(), other.size());
+    Rx fresh(a.sampleRate);
+    fresh.rx.feed(x.data(), x.size());
+    CHECK(fresh.ts.size() >= 188 * 192, "a new receiver gives %zu packets", fresh.ts.size() / 188);
+    for (double off : {0., 3e6}) for (size_t n : {other.size(), other.size() / 9}) {   // locked, and still searching
+        Rx m(a.sampleRate);
+        m.rx.setSignalOffset(off);
+        m.rx.feed(other.data(), n);
+        m.rx.setSignalOffset(0);
+        m.rx.reset();
+        m.ts.clear();
+        m.rx.feed(x.data(), x.size());
+        CHECK(m.ts == fresh.ts, "after a reset (offset before %.0f MHz, %zu samples): %zu packets, a new receiver gives %zu, or other bytes", off / 1e6, n, m.ts.size() / 188, fresh.ts.size() / 188);
+    }
+}
+
+// a steady carrier as strong as the signal in the gap beside it, and DC: the signal is still found; a carrier alone is not one
+static void testCarrier() {
+    for (int k = 0; k < 3; k++) {
+        GenConfig g = single(kQpsk34, 9, 200e3, 10);
+        Generator gen(g);
+        std::vector<cf32> x((size_t)(40 * kFrameSeconds * g.sampleRate));
+        if (k < 2) gen.generate(x.data(), x.size());
+        double p = 0; for (const cf32& v : x) p += std::norm(v);
+        const float amp = k < 2 ? (float)std::sqrt(p / (double)x.size()) : 0.2f;
+        const double hz = k == 0 ? 20e6 : k == 1 ? 0 : 3e6, amount = k == 1 ? 0.5 : 1;
+        for (size_t i = 0; i < x.size(); i++) x[i] += std::polar((float)(amp * amount), (float)std::remainder(2 * 3.14159265358979 * hz / g.sampleRate * (double)i, 2 * 3.14159265358979));
+        Rx m(g.sampleRate);
+        m.rx.feed(x.data(), x.size());
+        const IsdbsTelemetry t = m.tel();
+        printf("  steady carrier %d: %llu frames, %llu clean, %llu failed\n", k, (unsigned long long)t.frames, (unsigned long long)t.rsClean, (unsigned long long)t.rsFailed);
+        if (k < 2) CHECK(t.rsClean >= 1000 && t.rsFailed == 0, "carrier %d: %llu clean, %llu failed", k, (unsigned long long)t.rsClean, (unsigned long long)t.rsFailed);
+        else CHECK(t.frames == 0 && m.ts.empty(), "a carrier alone gave %llu frames", (unsigned long long)t.frames);
     }
 }
 
@@ -612,6 +654,8 @@ int main(int argc, char** argv) {
     testCuts();
     testLostAndBack();
     testRateChange();
+    testReset();
+    testCarrier();
 
     printf("%s\n", g_fail ? "FAILED" : "all ok");
     return g_fail ? 1 : 0;
