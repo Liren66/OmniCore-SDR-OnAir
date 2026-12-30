@@ -7,6 +7,7 @@
 #include "dect2/hfdig/hfdig_gen.h"
 #include "dect2/hfdig/hfdig_sstv.h"
 #include "dect2/common/png.h"
+#include "dect2/common/u8file.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -137,7 +138,7 @@ bool sstvDecodePicture(const std::vector<uint8_t>& d, SstvPicture& o, std::strin
 }
 
 bool sstvLoadPicture(const std::string& path, SstvPicture& o, std::string& err) {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(u8file(path), std::ios::binary);
     if (!f) { DIAG(677605, "The SSTV image file %s could not be opened, so nothing was prepared for sending.", path.c_str()); err = "cannot open " + path; return false; }
     std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (d.size() > 64u << 20) { err = "the picture file is too large"; return false; }

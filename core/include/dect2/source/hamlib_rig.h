@@ -4,6 +4,7 @@
 // Hamlib CAT rig entries the user adds (serial port + model). IQ/audio uses a separate sound-card path when configured.
 #pragma once
 #include "source.h"
+#include "dect2/audio/audioin.h"
 #include <string>
 #include <vector>
 
@@ -67,6 +68,12 @@ HamlibRigState hamlibRigState();
 // #709: the rig sideband a mode needs, "USB", "PKTUSB", "LSB", or "" = leave the rig's mode alone. stdMode is the engine standard code:
 // 27 HF digital, 37 HFDL, 38 PSK31, 39 JS8Call (packet USB, as the transmit side uses); 57 the general receiver (its USB or LSB demodulator).
 std::string hamlibSidebandFor(int stdMode, int generalDemod);
+
+// The sound card output that feeds the rig's audio input: the one paired with the rig (HamlibRig::audioOutId), else the output with exactly
+// the name of the rig's receive sound card (rxId, an id of `inputs`; a rig's USB codec has both under one name). It has to be one of
+// `outputs` now: false and a reason in err otherwise, never a part of a name and never the system's default output.
+bool hamlibTxSoundCard(const std::string& paired, const std::string& rxId, const std::vector<AudioInputDevice>& inputs,
+                       const std::vector<std::string>& outputs, std::string& out, std::string& err);
 
 std::unique_ptr<IqSource> makeHamlibSource(const DeviceInfo& d);
 std::unique_ptr<TxSink> makeHamlibTxSink(const DeviceInfo& d);
