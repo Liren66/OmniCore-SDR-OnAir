@@ -47,7 +47,7 @@ DECT2_SIMD_BODY void pairsBody(const float* d, float* q, int n) {
         q[k] = up > down ? up : down;
     }
 }
-DECT2_AVX2_DISPATCH(static void, pairs, (const float* d, float* q, int n), (d, q, n))
+DECT2_AVX2_DISPATCH(void, pairs, (const float* d, float* q, int n), (d, q, n))
 } // namespace
 
 uint32_t syncWord(int net) { return 0x45u << 16 | 0xD2u << 8 | kHash[net & 15]; }

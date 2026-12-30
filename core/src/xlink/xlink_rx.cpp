@@ -64,7 +64,7 @@ DECT2_SIMD_BODY void turnBody(const float* __restrict x, const float* __restrict
         o[2 * i] = re * wr - im * wi; o[2 * i + 1] = re * wi + im * wr;
     }
 }
-DECT2_AVX2_DISPATCH(static void, turn, (const float* x, const float* c, const float* d, float ar, float ai, float* o, size_t n), (x, c, d, ar, ai, o, n))
+DECT2_AVX2_DISPATCH(void, turn, (const float* x, const float* c, const float* d, float ar, float ai, float* o, size_t n), (x, c, d, ar, ai, o, n))
 } // namespace
 
 struct XlinkReceiver::Impl {
