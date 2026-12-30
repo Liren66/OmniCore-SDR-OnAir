@@ -123,6 +123,7 @@ struct GoesReceiver::Impl {
     bool qpsk = false;                    // GK-2A HRIT: QPSK, G1 on I and G2 on Q; the receiver turns the serial order and polarity up in the sync search
     bool swapIQ = false;
     std::vector<float> syncBuf2;          // the same symbols with I and Q swapped (QPSK: a quarter turn swaps them)
+    float lastIm = 0;                     // offset QPSK: the Q of the last symbol
     float meanErr2 = 0.1f;
     std::string tag = "GOES HRIT";
     int dialect = 0;
@@ -400,7 +401,11 @@ struct GoesReceiver::Impl {
         }
         // soft code bits: BPSK +1 is code bit 0; QPSK sends G1 on I and G2 on Q
         if (!qpsk) codeSym(-re, 0);
-        else { codeSym(-re, -im); codeSym(-im, -re); }
+        else {
+            // locked a quarter turn off, offset QPSK has its rails a symbol apart too: the first of the pair is then the Q of the symbol before
+            codeSym(-re, oqpsk ? -lastIm : -im); codeSym(-im, -re);
+            lastIm = im;
+        }
         if (symIdx >= nextSearch) syncSearch();
     }
 
