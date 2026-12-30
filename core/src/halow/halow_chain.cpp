@@ -157,7 +157,7 @@ struct HalowChain::Impl {
     void detect() {
         while (!todo.empty()) {
             const int64_t to = chainPos(todo.front().to);
-            const int64_t from = chainPos(todo.front().from), a = std::max({dPos, from, quietUntil - 4LL * kRunMin}), b = std::min(g, to);
+            const int64_t from = chainPos(todo.front().from), a = std::max<int64_t>({dPos, from, quietUntil - (int64_t)4 * kRunMin}), b = std::min(g, to);
             if (a > dPos) { dPos = std::min(a, g); resetSums(); armed = a > from; }
             if (dPos < b) detect(dPos, b);
             if (dPos < to && quietUntil - 4LL * kRunMin < to) break;
@@ -428,7 +428,7 @@ struct HalowChain::Impl {
             cands.pop_front();
         }
         // keep the buffer short
-        int64_t keep = std::min(g - 16384LL * S, dPos - kW - lag);
+        int64_t keep = std::min<int64_t>(g - (int64_t)16384 * S, dPos - kW - lag);
         if (!cands.empty()) keep = std::min(keep, cands.front().stage < 2 ? cands.front().fire - back - 8 : cands.front().s0);
         if (keep > base && keep - base > 262144LL * S) {
             size_t drop = (size_t)(keep - base - 16384LL * S);
