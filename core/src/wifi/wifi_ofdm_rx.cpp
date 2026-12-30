@@ -3,11 +3,14 @@
 
 // Wi-Fi OFDM receiver for non-HT 6 Mbit/s frames at 20 Msps (see wifi_ofdm.h; IEEE 802.11-2020 clause 17).
 //
-// Stage 1 (every sample): sliding lag-16 autocorrelation of the short training; a plateau of |C|^2 / P^2 above 0.5 triggers.
+// Stage 1: lag-16 autocorrelation of the short training; a plateau of |C|^2 / P^2 above 0.5 for 24 samples triggers. The metric is worked out in blocks
+//   at every 8th sample only (gridBlock); 24 samples in a row above the threshold hold three of those, so only where three in a row are above it
+//   is it followed sample by sample (follow). Nothing runs on from block to block, so a broken sample is forgotten after its window.
 // Stage 2 (a few hundred samples later): coarse carrier offset from the plateau, cross-correlation with the long training symbol to find its
 //   start, fine offset from the two long symbols (64 apart), channel estimate, SIGNAL decode.
 // Stage 3 (when the whole frame is in the buffer): DATA symbols, soft Viterbi, descramble, FCS.
 #include "dect2/wifi/wifi_ofdm.h"
+#include "wifi_simd.h"
 #include "dect2/common/mathconst.h"
 #include "dect2/dsp/fftutil.h"
 #include "dect2/wifi/wifi_proto.h"
@@ -25,6 +28,10 @@ constexpr float kThresh = 0.5f;
 constexpr int kMinRun = 24;             // samples the metric must stay above the threshold
 constexpr int kSyncWait = 400;          // samples after the trigger before the long training is searched
 constexpr int kSearch = 560;            // samples searched for the long training
+constexpr int kGrid = 8;                // samples between two values of the block search
+constexpr int kWinB = kW / kGrid;
+constexpr int kSpan = 512;              // samples searched in one go
+constexpr float kGridThresh = 0.49f;    // a little below kThresh: float sums here, double there
 constexpr int kKeep = 1200;             // history kept behind the newest sample
 const int kPilotK[4] = {-21, -7, 7, 21};
 const int kPilotBase[4] = {1, 1, 1, -1};
@@ -35,6 +42,52 @@ const std::vector<int>& dataK() {
     static const std::vector<int> v = [] { std::vector<int> r; for (int k = -26; k <= 26; k++) if (k && !isPilot(k)) r.push_back(k); return r; }();
     return v;
 }
+
+// Which of the grid points of nb blocks of 8 samples have the metric above the threshold: point i is the window of kW samples that ends with sample
+// 8 i + 7 of x. x has kW - 8 + kLag samples before it. Returns whether three in a row are; f[-2], f[-1] are read.
+DECT2_SIMD_BODY bool gridBlockBody(const cf32* x, int nb, uint8_t* f) {
+    constexpr int kE = kWinB - 1, kB = kSpan / kGrid + kE + 1;
+    const float* xs = reinterpret_cast<const float*>(x - kE * kGrid);
+    const float* as = xs - 2 * kLag;
+    float s[3][kB * kGrid];
+    const int n = (nb + kE) * kGrid;
+    for (int j = 0; j < n; j++) {
+        const float xr = xs[2 * j], xi = xs[2 * j + 1], ar = as[2 * j], ai = as[2 * j + 1];
+        s[0][j] = ar * xr + ai * xi;          // a conj(x)
+        s[1][j] = ai * xr - ar * xi;
+        s[2][j] = xr * xr + xi * xi;
+    }
+    for (auto& v : s) {
+        float t[kB * kGrid / 2], u[kB * kGrid / 4], w[kB], p[kB];
+        for (int j = 0; j < n / 2; j++) t[j] = v[2 * j] + v[2 * j + 1];
+        for (int j = 0; j < n / 4; j++) u[j] = t[2 * j] + t[2 * j + 1];
+        for (int j = 0; j < n / 8; j++) w[j] = u[2 * j] + u[2 * j + 1];
+        for (int j = 0; j < nb + 8; j++) p[j] = w[j] + w[j + 1];                       // pairs
+        for (int j = 0; j < nb; j++) v[j] = (p[j] + p[j + 2]) + (p[j + 4] + p[j + 6]) + p[j + 8];   // the window's ten blocks
+    }
+    for (int i = 0; i < nb; i++) f[i] = (uint8_t)((s[0][i] * s[0][i] + s[1][i] * s[1][i] > kGridThresh * s[2][i] * s[2][i]) & (s[2][i] > 0.9e-12f));
+    uint8_t any = 0;
+    for (int i = 0; i < nb; i++) any |= (uint8_t)(f[i] & f[i - 1] & f[i - 2]);
+    return any != 0;
+}
+DECT2_AVX2_DISPATCH(bool, gridBlock, (const cf32* x, int nb, uint8_t* f), (x, nb, f))
+
+// |sum over i of y[d + i] conj(L[i])| for d < n (n rounded up to 8 values written)
+DECT2_SIMD_BODY void ltfCorrBody(const float* yr, const float* yi, const float* lr, const float* li, int n, float* mm) {
+    for (int d = 0; d < n; d += 8) {
+        Vec8f r = {}, q = {};
+        for (int i = 0; i < kFft; i++) {
+            Vec8f a, b;
+            DECT2_VEC_LOAD(a, yr + d + i); DECT2_VEC_LOAD(b, yi + d + i);
+            r += a * lr[i] + b * li[i];
+            q += b * lr[i] - a * li[i];
+        }
+        const Vec8f e = r * r + q * q;
+        DECT2_VEC_STORE(mm + d, e);
+        for (int k = 0; k < 8; k++) mm[d + k] = std::sqrt(mm[d + k]);
+    }
+}
+DECT2_AVX2_DISPATCH(void, ltfCorr, (const float* yr, const float* yi, const float* lr, const float* li, int n, float* mm), (yr, yi, lr, li, n, mm))
 } // namespace
 
 struct OfdmRx::Impl {
@@ -42,132 +95,144 @@ struct OfdmRx::Impl {
     Stats st;
     std::vector<cf32> b;                // samples base ... base + b.size() - 1
     int64_t base = 0, n = 0;            // n: samples received in all
-    std::complex<double> C{0, 0};
-    double P = 0;
-    int run = 0;                        // consecutive samples above the threshold
-    double bestM = 0;
-    std::complex<double> bestC{0, 0};
+    static constexpr int64_t kFirst = kW + kLag + 2;
+    int64_t pos = kFirst;               // the next sample the search looks at
     int64_t trig = -1;                  // index where the plateau was recognised
-    int64_t skipUntil = 0;              // no trigger before this sample
     double cfoCoarse = 0;
     Fft fft{kFft};
 
     // a decoded packet waiting for its last sample
     bool pending = false;
     int64_t pd = 0, pend = 0;
+    int64_t lastEnd = 0;                // where the last decoded packet ended
     double pcfo = 0;
     int plen = 0, pnsym = 0;
     std::vector<cf32> H;                // channel estimate per carrier index k + 26 (0 for DC)
     float havg = 1;
+    cf32 G[53];                         // 1 / H
+    float W[53] = {};
 
     const cf32& at(int64_t i) const { return b[(size_t)(i - base)]; }
 
-    void reset() { b.clear(); base = n = 0; C = 0; P = 0; run = 0; bestM = 0; trig = -1; skipUntil = 0; pending = false; }
+    void reset() { b.clear(); base = n = 0; pos = kFirst; trig = -1; pending = false; lastEnd = 0; }
 
-    // derotated sample i (carrier offset f, phase 0 at sample ref)
-    cf32 rot(int64_t i, double f, int64_t ref) const {
-        const double a = -2 * kPi * f * (double)(i - ref) / kRate;
-        const std::complex<double> v = std::complex<double>(at(i).real(), at(i).imag()) * std::polar(1.0, a);
-        return cf32((float)v.real(), (float)v.imag());
+    // Samples s .. s + cnt - 1 turned by -f (phase 0 at sample ref), into the real and imaginary rows: a table of 64 steps times the phase at the
+    // start of every 64
+    double tabF = 1e300;
+    float tabR[kFft], tabI[kFft];
+    void derotate(int64_t s, int cnt, double f, int64_t ref, float* outR, float* outI) {
+        const double w = -2 * kPi * f / kRate;
+        if (f != tabF) { tabF = f; for (int i = 0; i < kFft; i++) { tabR[i] = (float)std::cos(w * i); tabI[i] = (float)std::sin(w * i); } }
+        for (int o = 0; o < cnt; o += kFft) {
+            const double ph = w * (double)(s + o - ref);
+            const float pr = (float)std::cos(ph), pi = (float)std::sin(ph);
+            const float* x = reinterpret_cast<const float*>(b.data() + (s + o - base));
+            const int k = std::min(kFft, cnt - o);
+            for (int i = 0; i < k; i++) {
+                const float cr = pr * tabR[i] - pi * tabI[i], ci = pr * tabI[i] + pi * tabR[i];
+                outR[o + i] = x[2 * i] * cr - x[2 * i + 1] * ci;
+                outI[o + i] = x[2 * i] * ci + x[2 * i + 1] * cr;
+            }
+        }
     }
 
     // FFT of 64 derotated samples starting at s: carriers k = -26 .. 26 into out[k + 26]
     void carriers(int64_t s, double f, int64_t ref, cf32* out) {
+        float r[kFft], q[kFft];
+        derotate(s, kFft, f, ref, r, q);
         cf32 t[kFft];
-        for (int i = 0; i < kFft; i++) t[i] = rot(s + i, f, ref);
+        for (int i = 0; i < kFft; i++) t[i] = cf32(r[i], q[i]);
         fft.forward(t);
         for (int k = -26; k <= 26; k++) out[k + 26] = t[bin(k)];
     }
 
-    // Samples n .. n + k - 1, already in b. The products the running sums take in and give back are worked out for the whole block first (no
-    // dependency between samples, so it vectorises); the sums themselves, the trigger and the later stages then go sample by sample.
-    void feedBlock(int k) {
-        const cf32* bp = b.data() - base;   // bp[i] = sample i
-        dC.resize((size_t)k); dP.resize((size_t)k);
-        const int64_t m0 = n;
-        int j0 = 0;
-        for (; j0 < k && m0 + j0 < kW + kLag; j0++) {   // the start of the stream
-            const int64_t m = m0 + j0;
-            const cf32 x = bp[m];
-            float p = std::norm(x);
-            cf32 c(0, 0);
-            if (m >= kLag) c = bp[m - kLag] * std::conj(x);
-            if (m >= kW) p -= std::norm(bp[m - kW]);
-            dC[(size_t)j0] = c; dP[(size_t)j0] = p;
+    // The metric sample by sample over from .. to; true: a trigger (trig, cfoCoarse). Otherwise pos is where the search goes on: after `to`, or at the
+    // start of a run that is not finished there.
+    bool follow(int64_t from, int64_t to) {
+        const cf32* bp = b.data() - base;
+        auto lagC = [&](int64_t i, int lag) { return std::complex<double>(at(i - lag)) * std::conj(std::complex<double>(at(i))); };
+        std::complex<double> C(0, 0), bestC(0, 0);
+        double P = 0, bestM = 0;
+        int run = 0;
+        for (int64_t i = from - kW; i < from; i++) { C += lagC(i, kLag); P += (double)std::norm(bp[i]); }
+        for (int64_t m = from; m <= to; m++) {
+            C += lagC(m, kLag) - lagC(m - kW, kLag);
+            P += (double)std::norm(bp[m]) - (double)std::norm(bp[m - kW]);
+            const double nc = std::norm(C);
+            if (!(P > 1e-12 && nc > kThresh * P * P)) { run = 0; bestM = 0; continue; }
+            const double met = nc / (P * P);
+            if (met > bestM) { bestM = met; bestC = C; }
+            if (++run < kMinRun) continue;
+            // A narrowband signal (a Bluetooth packet, a carrier) repeats after 16 samples as well, but it also does after 8: the short
+            // training does not (its tones lie 1.25 MHz apart, so half of them turn by half a cycle in 8 samples and the sum cancels). Such a
+            // trigger would only cost a long-training search that fails.
+            std::complex<double> c8(0, 0);
+            for (int64_t i = m - kW + 9; i <= m; i++) c8 += lagC(i, 8);
+            if (std::abs(c8) > 0.5 * std::sqrt(nc)) { run = 0; bestM = 0; st.narrow++; continue; }
+            trig = m; st.triggers++; cfoCoarse = -std::arg(bestC) * kRate / (2 * kPi * kLag);
+            return true;
         }
-        {   // everywhere else: plain arithmetic on the real and imaginary parts
-            const float* xs = reinterpret_cast<const float*>(bp + m0);
-            const float* as = reinterpret_cast<const float*>(bp + m0 - kLag);
-            const float* us = reinterpret_cast<const float*>(bp + m0 - kW - kLag);
-            const float* vs = reinterpret_cast<const float*>(bp + m0 - kW);
-            float* dc = reinterpret_cast<float*>(dC.data());
-            float* dp = dP.data();
-            for (int j = j0; j < k; j++) {
-                const float xr = xs[2 * j], xi = xs[2 * j + 1], ar = as[2 * j], ai = as[2 * j + 1];
-                const float ur = us[2 * j], ui = us[2 * j + 1], vr = vs[2 * j], vi = vs[2 * j + 1];
-                dc[2 * j] = (ar * xr + ai * xi) - (ur * vr + ui * vi);        // a conj(x) - u conj(v)
-                dc[2 * j + 1] = (ai * xr - ar * xi) - (ui * vr - ur * vi);
-                dp[j] = (xr * xr + xi * xi) - (vr * vr + vi * vi);
-            }
-        }
-        // the state in locals (written back around the rare calls that read or change it, so the loop is not held up by stores to memory)
-        double cr = C.real(), ci = C.imag(), pp = P;
-        int64_t nn = n;
-        for (int j = 0; j < k; j++) {
-            const int64_t m = nn++;
-            cr += (double)dC[(size_t)j].real(); ci += (double)dC[(size_t)j].imag();
-            pp += (double)dP[(size_t)j];
-            const double nc = cr * cr + ci * ci;
-            if (m < kW + kLag + 2 || m < skipUntil || pending || trig >= 0) { if (trig < 0) run = 0; }
-            else if (pp > 1e-12 && nc > kThresh * pp * pp) {
-                const double met = nc / (pp * pp);
-                if (met > bestM) { bestM = met; bestC = std::complex<double>(cr, ci); }
-                if (++run >= kMinRun) {
-                    // A narrowband signal (a Bluetooth packet, a carrier) repeats after 16 samples as well, but it also does after 8: the short
-                    // training does not (its tones lie 1.25 MHz apart, so half of them turn by half a cycle in 8 samples and the sum cancels). Such a
-                    // trigger would only cost a long-training search that fails.
-                    std::complex<double> c8(0, 0);
-                    for (int64_t i = m - kW + 9; i <= m; i++) c8 += std::complex<double>(at(i - 8)) * std::conj(std::complex<double>(at(i)));
-                    if (std::abs(c8) > 0.5 * std::sqrt(nc)) { run = 0; bestM = 0; st.narrow++; }
-                    else { trig = m; st.triggers++; cfoCoarse = -std::arg(bestC) * kRate / (2 * kPi * kLag); }
-                }
-            } else if (run) { run = 0; bestM = 0; }
-            // act as soon as the trigger's wait or the packet's end is reached (a block may span several packets)
-            if ((trig >= 0 && nn >= trig + kSyncWait) || (pending && nn >= pend + 4)) {
-                C = std::complex<double>(cr, ci); P = pp; n = nn;
-                run_();
-            }
-        }
-        C = std::complex<double>(cr, ci); P = pp; n = nn;
+        pos = to + 1 - run;
+        return false;
     }
-    std::vector<cf32> dC;
-    std::vector<float> dP;
+
+    // The search from pos to sample `end` (not included; a multiple of 8). True: a trigger.
+    bool search(int64_t end) {
+        while (pos < end) {
+            const int64_t start = pos, g0 = pos / kGrid;         // the first grid point at or after pos: sample 8 g0 + 7
+            const int nb = (int)std::min<int64_t>(end / kGrid - g0, kSpan / kGrid);
+            uint8_t fl[kSpan / kGrid + 3] = {};
+            uint8_t* f = fl + 2;                                 // two points before the first, not above; one after the last
+            const bool any = gridBlock(b.data() + (g0 * kGrid - base), nb, f);
+            const int64_t last = (g0 + nb) * kGrid - 1;
+            if (any) {
+                for (int i = 0; i < nb;) {
+                    if (!f[i]) { i++; continue; }
+                    int e = i;
+                    while (e < nb && f[e]) e++;
+                    if (e - i >= 3 && follow(std::max(pos, (g0 + i) * kGrid), std::min(last, (g0 + e) * kGrid + kGrid - 1))) return true;
+                    i = e;
+                }
+            }
+            // a run may be starting at the last points: go on from before them (never back to where this round began)
+            int t = nb;
+            while (t > 0 && nb - t < 3 && f[t - 1]) t--;
+            const int64_t next = nb - t < 3 ? (g0 + t) * kGrid : last - kMinRun;
+            if (t == nb) pos = last + 1;
+            else if (next > pos) pos = next;
+            else if (pos <= start) return false;                 // too little to decide: wait for more samples (follow() may have moved pos past `next`: a steady carrier)
+        }
+        return false;
+    }
 
     // long-training search and SIGNAL decode; true: a frame is pending
     bool sync() {
+        const int64_t n = trig + kSyncWait;   // what is looked at does not depend on how much more is in the buffer
         const std::vector<cf32>& L = ltfSymbol();
-        const int64_t r0 = std::max(base, trig - 260);
+        const int64_t r0 = std::max({base, trig - 260, lastEnd});   // not back into the packet before: a stronger one would hide this one
         const int64_t rEnd = std::min(n - (kFft * 2 + 4), r0 + kSearch);
         if (rEnd <= r0) { st.noSync++; return false; }
         // derotate the search region once
         const size_t cnt = (size_t)(rEnd - r0) + 2 * kFft + 4;
-        std::vector<cf32> y(cnt);
-        for (size_t i = 0; i < cnt && r0 + (int64_t)i < n; i++) y[i] = rot(r0 + (int64_t)i, cfoCoarse, r0);
-        std::vector<float> mm((size_t)(rEnd - r0));
+        std::vector<float> yr(cnt + 8, 0.f), yi(cnt + 8, 0.f);
+        derotate(r0, (int)std::min<int64_t>((int64_t)cnt, n - r0), cfoCoarse, r0, yr.data(), yi.data());
+        float lr[kFft], li[kFft];
+        for (int i = 0; i < kFft; i++) { lr[i] = L[(size_t)i].real(); li[i] = L[(size_t)i].imag(); }
+        std::vector<float> mm((size_t)(rEnd - r0) + 8);
+        ltfCorr(yr.data(), yi.data(), lr, li, (int)(rEnd - r0), mm.data());
+        mm.resize((size_t)(rEnd - r0));
         double mean = 0;
-        for (size_t d = 0; d < mm.size(); d++) {
-            std::complex<float> a(0, 0);
-            for (int i = 0; i < kFft; i++) a += y[d + (size_t)i] * std::conj(L[(size_t)i]);
-            mm[d] = std::abs(a);
-            mean += mm[d];
-        }
+        for (float v : mm) mean += v;
         mean /= (double)mm.size();
         size_t bd = 0; float bv = 0;
         for (size_t d = 0; d + kFft < mm.size(); d++) { const float v = mm[d] + mm[d + kFft]; if (v > bv) { bv = v; bd = d; } }
         if (bv < 6 * mean) { st.noSync++; return false; }   // no sharp long-training pair
         // fine offset from the two long symbols
         std::complex<double> cc(0, 0);
-        for (int i = 0; i < kFft; i++) cc += std::complex<double>(y[bd + (size_t)i]) * std::conj(std::complex<double>(y[bd + (size_t)kFft + (size_t)i]));
+        for (int i = 0; i < kFft; i++) {
+            const size_t p = bd + (size_t)i, q = p + kFft;
+            cc += std::complex<double>((double)yr[p] * yr[q] + (double)yi[p] * yi[q], (double)yi[p] * yr[q] - (double)yr[p] * yi[q]);
+        }
         const double f = cfoCoarse - std::arg(cc) * kRate / (2 * kPi * kFft);
         const int64_t d0 = r0 + (int64_t)bd;
         if (d0 < base || d0 + 128 + kSym + 4 > n) { st.noSync++; return false; }
@@ -186,6 +251,12 @@ struct OfdmRx::Impl {
         }
         havg = (float)(hp / 52);
         if (havg < 1e-12f) { st.noSync++; return false; }
+        // its inverse, and how much a carrier's soft values count
+        for (int k = 0; k < 53; k++) {
+            const float p = std::norm(H[(size_t)k]);
+            G[k] = p > 1e-30f ? std::conj(H[(size_t)k]) / p : cf32(0, 0);   // no channel: an erasure
+            W[k] = p / havg;
+        }
         // SIGNAL
         std::vector<float> soft(48);
         float sigErr = 0;
@@ -205,7 +276,7 @@ struct OfdmRx::Impl {
         if (par || bits[4] || tail) { st.signalBad++; return false; }
         const int rate = bits[0] | bits[1] << 1 | bits[2] << 2 | bits[3] << 3;
         pqpsk = allowQpsk && rate == kRate12;
-        if (rate != kRate6 && !pqpsk) { st.otherRate++; st.signalOk++; skipUntil = d0 + 208 + 80; return false; }
+        if (rate != kRate6 && !pqpsk) { st.otherRate++; st.signalOk++; pos = std::max(pos, d0 + 208 + 80); return false; }
         if (len < 14 || len > 4095) { st.signalBad++; return false; }
         st.signalOk++;
         plen = len;
@@ -231,7 +302,7 @@ struct OfdmRx::Impl {
         const int pol = pilotPolarity(index);
         std::complex<double> acc(0, 0);
         cf32 E[53];
-        for (int k = -26; k <= 26; k++) { if (k) E[k + 26] = Y[k + 26] / H[(size_t)(k + 26)]; else E[26] = 0; }
+        for (int k = 0; k < 53; k++) E[k] = cf32(Y[k].real() * G[k].real() - Y[k].imag() * G[k].imag(), Y[k].real() * G[k].imag() + Y[k].imag() * G[k].real());
         for (int i = 0; i < 4; i++) acc += std::complex<double>(E[kPilotK[i] + 26]) * (double)(kPilotBase[i] * pol);
         const double a = std::arg(acc);
         double num = 0, den = 0;
@@ -240,11 +311,17 @@ struct OfdmRx::Impl {
             num += kPilotK[i] * std::arg(v); den += (double)kPilotK[i] * kPilotK[i];
         }
         const double slope = den > 0 ? num / den : 0;
+        // e^(-j (a + slope k)) from carrier to carrier
+        std::complex<double> tw[53];
+        const std::complex<double> tstep = std::polar(1.0, -slope);
+        tw[0] = std::polar(1.0, -(a - 26 * slope));
+        for (int k = 1; k < 53; k++) tw[k] = {tw[k - 1].real() * tstep.real() - tw[k - 1].imag() * tstep.imag(), tw[k - 1].real() * tstep.imag() + tw[k - 1].imag() * tstep.real()};
         const auto& dk = dataK();
         for (int j = 0; j < 48; j++) {
             const int k = dk[(size_t)j];
-            const std::complex<double> e = std::complex<double>(E[k + 26]) * std::polar(1.0, -(a + slope * k));
-            const float w = std::norm(H[(size_t)(k + 26)]) / havg;
+            const double er = E[k + 26].real(), ei = E[k + 26].imag();
+            const std::complex<double> e(er * tw[k + 26].real() - ei * tw[k + 26].imag(), er * tw[k + 26].imag() + ei * tw[k + 26].real());
+            const float w = W[k + 26];
             if (pqpsk && index > 0) {        // SIGNAL is always BPSK
                 soft[2 * j] = (float)e.real() * w; soft[2 * j + 1] = (float)e.imag() * w;
                 const double dr = std::fabs(e.real()) * std::sqrt(2.0) - 1.0, di = std::fabs(e.imag()) * std::sqrt(2.0) - 1.0;
@@ -292,30 +369,28 @@ struct OfdmRx::Impl {
         if (cb) cb(f.data(), nn, in);
     }
 
-    void run_() {
+    void work() {
         for (;;) {
             if (pending) {
                 if (n < pend + 4) return;
                 decodeData();
-                pending = false; skipUntil = pend; trig = -1; run = 0; bestM = 0;
-                continue;
+                pending = false; pos = lastEnd = pend;
+            } else if (trig >= 0) {
+                if (n < trig + kSyncWait) return;
+                pos = trig + kSyncWait;
+                pending = sync();
+                trig = -1;
+            } else {
+                if (n - pos < kSpan || !search(n & ~(int64_t)(kGrid - 1))) return;
             }
-            if (trig >= 0 && n >= trig + kSyncWait) {
-                const int64_t t = trig;
-                if (sync()) pending = true;
-                else (void)t;
-                trig = -1; run = 0; bestM = 0;
-                if (pending) continue;
-            }
-            return;
         }
     }
 
     void trim() {
-        int64_t keep = n - kKeep;
+        int64_t keep = std::min(n, pos) - kKeep;
         if (trig >= 0) keep = std::min(keep, trig - 300);
         if (pending) keep = std::min(keep, pd - 400);
-        if (keep - base > (1 << 17)) { b.erase(b.begin(), b.begin() + (ptrdiff_t)(keep - base)); base = keep; }
+        if (keep - base > (1 << 14)) { b.erase(b.begin(), b.begin() + (ptrdiff_t)(keep - base)); base = keep; }
     }
 };
 
@@ -328,18 +403,15 @@ const OfdmRx::Stats& OfdmRx::stats() const { return p_->st; }
 void OfdmRx::feed(const cf32* x, size_t cnt) {
     Impl& m = *p_;
     for (size_t i = 0; i < cnt;) {
-        const int k = (int)std::min<size_t>(cnt - i, 512);
+        const size_t k = std::min<size_t>(cnt - i, 4096);
         const size_t o = m.b.size();
-        m.b.resize(o + (size_t)k);
-        cf32* d = m.b.data() + o;
-        for (int j = 0; j < k; j++) {
-            const float re = x[i + (size_t)j].real(), im = x[i + (size_t)j].imag();
-            d[j] = std::fabs(re) <= 3.0e38f && std::fabs(im) <= 3.0e38f ? x[i + (size_t)j] : cf32(0, 0);   // finite
-        }
-        m.feedBlock(k);
-        i += (size_t)k;
+        m.b.resize(o + k);
+        copyClean(x + i, k, m.b.data() + o);
+        m.n += (int64_t)k;
+        m.work();
+        m.trim();
+        i += k;
     }
-    m.trim();
 }
 
 } // namespace dect2::wifi::ofdm
