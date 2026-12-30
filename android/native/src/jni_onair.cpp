@@ -752,6 +752,9 @@ FN(jbyteArray, nativeDabEpg)(JNIEnv* e, jobject, jint serviceId, jlong lastLogoH
     const auto ens = gB->eng.dabEnsemble();
     if (!playingDab(ens, serviceId)) return e->NewByteArray(0);
     auto& spi = gB->eng.dabSpi();
+    const int64_t nowUtc = ens.utc ? ens.utc : std::time(nullptr);
+    static int64_t pruned = 0;   // programmes that are over go every ten minutes: the store has a limit, and full it takes no new ones
+    if (std::llabs(nowUtc - pruned) > 600) { pruned = nowUtc; spi.store().prune(nowUtc); }
     const auto snap = spi.store().serviceGuide(serviceId, ens.utc ? ens.utc : std::time(nullptr), 32);
     DrmEpgView guide;
     const auto progress = spi.progress();

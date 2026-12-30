@@ -168,6 +168,9 @@ private fun AlertLine(vm: ReceiverViewModel) {
     Text(line, Modifier.fillMaxWidth().padding(bottom = 10.dp), color = LocalPalette.current.bad, fontFamily = Mono, fontSize = 15.sp)
 }
 
+/** A chosen service that is missing for a moment (a weak signal, a list being built) is not given up. */
+private const val CHOSEN_GONE_MS = 10_000L
+
 internal fun reconcileChosenService(chosenService: Int, availableAudioIds: List<Int>?): Int =
     if (chosenService >= 0 && availableAudioIds != null && chosenService !in availableAudioIds) -1 else chosenService
 
@@ -272,6 +275,7 @@ private fun ServiceList(vm: ReceiverViewModel, chosen: Int, onChoose: (Int) -> U
     LaunchedEffect(vm, chosen, audioIds) {
         val next = reconcileChosenService(chosen, audioIds)
         if (next != chosen) {
+            delay(CHOSEN_GONE_MS)   // back in the list by then: this effect was started anew and the choice stays
             onChoose(next)
             try {
                 vm.drmSelect(next)

@@ -10,6 +10,9 @@
 #include "dect2/dab/dab_announce.h"
 #include "dect2/ssdv/ssdv_proto.h"
 extern "C" {
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 #include <libavformat/avformat.h>
 }
 #include <cmath>
@@ -35,6 +38,27 @@ static dabgen::TxConfig config() {
     tc.services[2].slide = true;     // "OnAir Melody", 64 kbit/s
     tc.utcSeconds = 1700000000;
     return tc;
+}
+
+// Thirty bytes off the air that claim 16000 x 16000 pixels are refused before memory is taken for the picture
+static void testHugeClaim() {
+    const uint8_t gif[] = {'G', 'I', 'F', '8', '9', 'a', 0x80, 0x3e, 0x80, 0x3e, 0x80, 0, 0, 0, 0, 0, 255, 255, 255, 0x2c, 0, 0, 0, 0, 0x80, 0x3e, 0x80, 0x3e, 0, 2, 2, 0x44, 1, 0, 0x3b};
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+#ifndef _WIN32
+    rusage before{}, after{};
+    getrusage(RUSAGE_SELF, &before);
+#endif
+    CHECK(!decodeSlideImage(gif, sizeof gif, 0, w, h, rgba) && rgba.empty(), "a 16000 x 16000 GIF was decoded");
+#ifndef _WIN32
+    getrusage(RUSAGE_SELF, &after);
+#ifdef __APPLE__
+    const long mb = (after.ru_maxrss - before.ru_maxrss) >> 20;
+#else
+    const long mb = (after.ru_maxrss - before.ru_maxrss) >> 10;
+#endif
+    CHECK(mb < 200, "refusing it took %ld MB", mb);
+#endif
 }
 
 // A DRM carousel used 200 x 300 JPEGs. The shared decoder must drop any padding between RGBA rows.
@@ -544,6 +568,7 @@ static void testSpiLogos() {
 }
 
 int main() {
+    testHugeClaim();
     testJpegRows();
     testDirect();
     testForms();

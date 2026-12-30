@@ -24,7 +24,7 @@ void DrmBackend::reset() {
     wRefFac_ = wRefSdc_ = wRefMux_ = 0; pendFacValid_ = false; pendPos_ = -1; announced_ = 0;
     facValid_ = false; sdcSeen_ = false; hierarchical_ = false;
     fac_ = FacInfo(); sdc_ = SdcInfo(); afs_.clear(); sdcPrevZ_.clear(); sdcPrevW_.clear(); sdcPrevN_ = 0;
-    for (int i = 0; i < 4; i++) facSeen_[i] = false;
+    for (int i = 0; i < 4; i++) facSeen_[i] = pendIdValid_[i] = false;
     pos_ = -1;
     facCode_.reset(); sdcCode_.reset(); mscCode_.reset();
     sdcCodeMode_ = -1; mscKey_ = -1;
@@ -98,6 +98,15 @@ void DrmBackend::decodeFac(const CellGrid& g) {
     if (f.reconfig != 0) announced_ = 12;   // the FAC announces a reconfiguration (its reconfiguration index): the changed FAC that follows is taken at once
     // what the change touches: the multiplex (occupancy, interleaver, constellation) or only the SDC and the service list
     const bool mscChanged = changed && (f.occupancy != fac_.occupancy || f.interleaver != fac_.interleaver || f.mscMode != fac_.mscMode);
+    // Another service under a known short id counts when its next block says so too: the FAC's CRC has 8 bits, and one wrong block that passed it
+    // would drop the audio description, the label and the message history until the next SDC. Until then the known service stays.
+    for (int i = 0; i < f.nSvc && i < 2; i++) {
+        const int shortId = f.svc[i].shortId & 3;
+        const bool other = facSeen_[shortId] && facSvc_[shortId].id != f.svc[i].id;
+        const bool again = pendIdValid_[shortId] && pendId_[shortId] == f.svc[i].id;
+        pendIdValid_[shortId] = other && !again;
+        if (other && !again) { pendId_[shortId] = f.svc[i].id; f.svc[i] = facSvc_[shortId]; }
+    }
     fac_ = f;
     facValid_ = true;
     for (int i = 0; i < f.nSvc && i < 2; i++) {     // mode E carries two sets of service parameters

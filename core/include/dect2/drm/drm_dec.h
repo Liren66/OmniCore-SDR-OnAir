@@ -96,6 +96,8 @@ private:
     FacInfo fac_;
     FacService facSvc_[4];
     bool facSeen_[4] = {};
+    uint32_t pendId_[4] = {};      // another service identifier seen once under this short id
+    bool pendIdValid_[4] = {};
     SdcInfo sdc_;
     DrmAfs afs_;
     std::vector<cf32> sdcPrevZ_; std::vector<float> sdcPrevW_; int sdcPrevN_ = 0;   // the earlier blocks, for adding a repeated SDC

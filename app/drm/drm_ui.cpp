@@ -294,7 +294,7 @@ const dect2::DrmWebFile* findWebFile(const dect2::DrmWebsite& site, const std::s
 
 const WebTex* getWebTexture(const dect2::DrmWebFile& f) {
     constexpr size_t kMaxTexCount = 16;
-    constexpr size_t kMaxTexBytes = 16u << 20;
+    constexpr size_t kMaxTexBytes = 64u << 20;   // a page of seven full HD pictures
     if (!gGfx || !f.bytes || f.bytes->empty()) return nullptr;
     auto it = S.webTex.find(f.name);
     if (it != S.webTex.end() && it->second.bytes == f.bytes) {
@@ -349,7 +349,7 @@ const WebTex* getWebTexture(const dect2::DrmWebFile& f) {
             if (j->second.lastUsedFrame == S.webFrameId) continue;
             if (victim == S.webTex.end() || j->second.lastUsed < victim->second.lastUsed) victim = j;
         }
-        if (victim == S.webTex.end()) return nullptr;
+        if (victim == S.webTex.end()) return cacheFail();   // too much for one page: not decoded again on every frame
         delete victim->second.img;
         S.webTexBytes -= victim->second.rgbaBytes;
         S.webTex.erase(victim);
