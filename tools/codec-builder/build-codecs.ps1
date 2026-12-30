@@ -7,8 +7,8 @@
 $ErrorActionPreference = 'Stop'
 
 $RepoUrl = 'https://github.com/arancormonk/mbelib-neo'
-# Pinned upstream commit (mbelib-neo 2.6.2, GPL-2.0-or-later). The script refuses to build any other commit.
-$PinCommit = 'a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f'
+# Pinned upstream commit (mbelib-neo 2.6.16, GPL-2.0-or-later). The script refuses to build any other commit.
+$PinCommit = '4fd42bd0fe379c4cbef8ab7b5a8b6a06c5e11385'
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Wrapper = Join-Path $Here 'onair_codec_wrapper.c'

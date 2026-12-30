@@ -9,8 +9,8 @@
 set -u
 
 REPO_URL="https://github.com/arancormonk/mbelib-neo"
-# Pinned upstream commit (mbelib-neo 2.6.2, GPL-2.0-or-later). The script refuses to build any other commit.
-PIN_COMMIT="a3c7bbdae9eb21cbfab57006c1a5daca7bdcba7f"
+# Pinned upstream commit (mbelib-neo 2.6.16, GPL-2.0-or-later). The script refuses to build any other commit.
+PIN_COMMIT="4fd42bd0fe379c4cbef8ab7b5a8b6a06c5e11385"
 
 # Non-interactive use (you have read the notice below and accept it):
 #   bash build-codecs.sh --ids all --yes [--src <mbelib-neo source dir you already downloaded>] [--out <codecs folder>]
