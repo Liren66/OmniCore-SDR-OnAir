@@ -4,7 +4,8 @@
 // Analogue TV second sound: NICAM-728 (ETSI EN 300 163) and A2 / Zweikanalton. See atv_sound2.h.
 #include "dect2/atv/atv_sound2.h"
 #include "atv_dsp.h"
-#include "dect2/dsp/dsp_compat.h"
+#include "atv_fm_kernels.h"
+#include "atv_sound_kernels.h"
 #include "dect2/dsp/exact_resampler.h"
 #include <algorithm>
 #include <cmath>
@@ -18,56 +19,42 @@ using dect2::math::kPi;
 
 namespace {
 
-// complex FIR decimator (I and Q kept apart), streaming
+// complex FIR decimator (I and Q kept apart), streaming; without qq the signal is real and oq is not written
 struct CDecim {
     std::vector<float> h, hi, hq, xi, xq;
     int d = 1, cnt = 0;
-    void design(std::vector<float> t, int dd) { h = std::move(t); d = dd; hi.assign(h.size() - 1, 0.f); hq = hi; cnt = 0; }
+    void design(std::vector<float> t, int dd) {
+        while (t.size() % 8) t.insert(t.begin(), 0.f);   // whole vectors: zeros before the oldest sample change nothing
+        h = std::move(t); d = dd; hi.assign(h.size() - 1, 0.f); hq = hi; cnt = 0;
+    }
     void reset() { std::fill(hi.begin(), hi.end(), 0.f); std::fill(hq.begin(), hq.end(), 0.f); cnt = 0; }
     size_t run(const float* ii, const float* qq, size_t n, float* oi, float* oq) {
         const size_t nt = h.size(), base = nt - 1;
-        xi.resize(base + n); xq.resize(base + n);
+        xi.resize(base + n);
         memcpy(xi.data(), hi.data(), base * sizeof(float)); memcpy(xi.data() + base, ii, n * sizeof(float));
-        memcpy(xq.data(), hq.data(), base * sizeof(float)); memcpy(xq.data() + base, qq, n * sizeof(float));
+        if (qq) { xq.resize(base + n); memcpy(xq.data(), hq.data(), base * sizeof(float)); memcpy(xq.data() + base, qq, n * sizeof(float)); }
         size_t o = 0;
         const size_t j0 = (size_t)(d - 1 - cnt);
         if (j0 < n) {
             o = (n - 1 - j0) / (size_t)d + 1;
-            desamp(xi.data() + j0, d, h.data(), oi, (int)o, (int)nt);
-            desamp(xq.data() + j0, d, h.data(), oq, (int)o, (int)nt);
+            sndvec::farFir(xi.data() + j0, (size_t)d, h.data(), nt, oi, o);
+            if (qq) sndvec::farFir(xq.data() + j0, (size_t)d, h.data(), nt, oq, o);
         }
         cnt = (int)(((size_t)cnt + n) % (size_t)d);
-        memcpy(hi.data(), xi.data() + n, base * sizeof(float)); memcpy(hq.data(), xq.data() + n, base * sizeof(float));
+        memcpy(hi.data(), xi.data() + n, base * sizeof(float));
+        if (qq) memcpy(hq.data(), xq.data() + n, base * sizeof(float));
         return o;
     }
 };
 
 // the carrier moved to zero: x * exp(-j 2 pi f t), the phase continues from block to block
 struct Mixer {
-    double ph = 0;
+    std::complex<double> p{1, 0};
     std::vector<float> mi, mq;
+    void reset() { p = 1.0; }
     void run(const cf32* x, size_t n, double fHz, double fs) {
         mi.resize(n); mq.resize(n);
-        const double w = -2 * kPi * fHz / fs;
-        std::complex<double> p = std::polar(1.0, ph);
-        const std::complex<double> r = std::polar(1.0, w);
-        // blocks of 256: a double phasor per block, float recurrence inside
-        size_t i = 0;
-        while (i < n) {
-            const size_t m = std::min<size_t>(256, n - i);
-            std::complex<float> pf((float)p.real(), (float)p.imag());
-            const std::complex<float> rf((float)r.real(), (float)r.imag());
-            for (size_t k = 0; k < m; k++) {
-                const float xr = x[i + k].real(), xi = x[i + k].imag();
-                mi[i + k] = xr * pf.real() - xi * pf.imag();
-                mq[i + k] = xr * pf.imag() + xi * pf.real();
-                pf *= rf;
-            }
-            p *= std::pow(r, (double)m);
-            p /= std::abs(p);
-            i += m;
-        }
-        ph = std::arg(p);
+        sndvec::turn(x, n, p, std::polar(1.0, -2 * kPi * fHz / fs), mi.data(), mq.data());
     }
 };
 
@@ -108,6 +95,7 @@ std::vector<float> rootRaisedCosine(double beta, int sps, int span) {
 }
 
 const uint8_t kFaw[8] = {0, 1, 0, 0, 1, 1, 1, 0};
+constexpr uint8_t kFawByte = 0x4E;           // the same as a number
 
 } // namespace
 
@@ -188,7 +176,8 @@ struct NicamRx::Impl {
     // matched filter
     bool wide = false, haveMf = false;
     std::vector<float> rrc;
-    std::vector<cf32> rbuf, m;               // resampled input with history, matched filter output
+    std::vector<float> bufI, bufQ, mfI, mfQ; // resampled input with history, matched filter output
+    std::vector<cf32> m;                     // the same, what the symbols are read from
     // symbol timing and carrier
     double pos = 0;
     cf32 sPrev = cf32(1, 0);
@@ -200,6 +189,7 @@ struct NicamRx::Impl {
     // frame alignment
     std::vector<uint8_t> bits;
     size_t head = 0;
+    uint8_t last8 = 0;                       // the newest eight bits
     bool locked = false;
     int misses = 0;
     uint8_t prbs[720];
@@ -232,10 +222,10 @@ struct NicamRx::Impl {
     }
 
     void reset() {
-        s1.reset(); mix.ph = 0;
+        s1.reset(); mix.reset();
         if (rsOk) rs.reset();
         if (rs48Ok) rs48.reset();
-        rbuf.clear(); m.clear(); pos = 3; havePrev = false; sPrev = cf32(1, 0); theta = 0; ampEma = 0; levelEma = 0;
+        bufI.clear(); bufQ.clear(); m.clear(); pos = 3; havePrev = false; sPrev = cf32(1, 0); theta = 0; ampEma = 0; levelEma = 0;
         bits.clear(); head = 0; locked = false; misses = 0; frameNo = 0; lastC0 = -1;
         em[0] = em[1] = nicam::Emphasis();
         lastL = lastR = 0;
@@ -247,7 +237,7 @@ struct NicamRx::Impl {
     void design(bool w) {
         wide = w; haveMf = true;
         rrc = rootRaisedCosine(w ? 1.0 : 0.4, 4, 4);
-        rbuf.assign(rrc.size() - 1, cf32(0, 0));
+        bufI.assign(rrc.size() - 1, 0.f); bufQ = bufI;
         m.clear(); pos = 3; havePrev = false;
     }
 
@@ -348,6 +338,7 @@ struct NicamRx::Impl {
     void pushBit(uint8_t b, std::vector<float>& l, std::vector<float>& r, int dualChannel) {
         bits.push_back(b);
         absBits++;
+        last8 = (uint8_t)(last8 << 1 | b);
         const size_t have = bits.size() - head;
         if (locked) {
             if (have >= (size_t)nicam::kFrameBits) {
@@ -364,6 +355,10 @@ struct NicamRx::Impl {
                 }
             }
         } else if (have >= 2 * (size_t)nicam::kFrameBits + 8) {
+            if (last8 != kFawByte) {                 // the newest of the three alignment words is not there: nearly always
+                if (have > 4000) head = bits.size() - 2 * (size_t)nicam::kFrameBits - 8;
+                return;
+            }
             const uint8_t* f = bits.data() + bits.size() - (2 * nicam::kFrameBits + 8);
             const int phase = (int)((absBits - (uint64_t)(2 * nicam::kFrameBits + 8)) % (uint64_t)nicam::kFrameBits);
             bool skip = false;
@@ -398,7 +393,8 @@ struct NicamRx::Impl {
         const double kp = 0.01, ki = 0.00003;
         while (pos + 3 < (double)m.size() && pos >= 3) {
             const cf32 s0 = lerp(m, pos), mid = lerp(m, pos - 2);
-            ampEma = ampEma > 0 ? ampEma + (std::abs(s0) - ampEma) * 0.002 : std::abs(s0);
+            const double mag = std::sqrt((double)std::norm(s0));
+            ampEma = ampEma > 0 ? ampEma + (mag - ampEma) * 0.002 : mag;
             const float a = (float)std::max(ampEma, 1e-9);
             const cf32 s = s0 / a;
             if (havePrev) {
@@ -442,20 +438,14 @@ struct NicamRx::Impl {
         rs.process(rin.data(), n1, r4);
         if (r4.empty()) return;
         // matched filter on the resampled stream
-        const size_t nt = rrc.size();
-        const size_t old = rbuf.size();
-        rbuf.insert(rbuf.end(), r4.begin(), r4.end());
-        const size_t outN = rbuf.size() - (nt - 1);
-        (void)old;
-        const size_t base = m.size();
+        const size_t hist = rrc.size() - 1, outN = r4.size(), base = m.size();
+        bufI.resize(hist + outN); bufQ.resize(hist + outN); mfI.resize(outN); mfQ.resize(outN);
+        for (size_t k = 0; k < outN; k++) { bufI[hist + k] = r4[k].real(); bufQ[hist + k] = r4[k].imag(); }
+        fmvec::decimFir(bufI.data(), rrc.data(), (int)rrc.size(), 1, mfI.data(), outN);
+        fmvec::decimFir(bufQ.data(), rrc.data(), (int)rrc.size(), 1, mfQ.data(), outN);
         m.resize(base + outN);
-        for (size_t k = 0; k < outN; k++) {
-            float ar = 0, ai = 0;
-            const cf32* p = rbuf.data() + k;
-            for (size_t i = 0; i < nt; i++) { ar += rrc[i] * p[i].real(); ai += rrc[i] * p[i].imag(); }
-            m[base + k] = cf32(ar, ai);
-        }
-        rbuf.erase(rbuf.begin(), rbuf.begin() + (long)outN);
+        for (size_t k = 0; k < outN; k++) m[base + k] = cf32(mfI[k], mfQ[k]);
+        std::copy(bufI.end() - (std::ptrdiff_t)hist, bufI.end(), bufI.begin()); std::copy(bufQ.end() - (std::ptrdiff_t)hist, bufQ.end(), bufQ.begin());
         // apply the carrier-offset correction slowly through theta: it is done in the symbol decision
         symbols(l, r, dualChannel);
         st.levelDb = levelEma > 1e-12 ? (float)(10 * std::log10(levelEma)) : -120.f;
@@ -650,9 +640,9 @@ struct FmChain {
     CDecim s1, s2, s3;
     ExactResampler rs;
     bool ok = false;
-    std::vector<float> t1i, t1q, t2i, t2q, t3i, t3q, disc, aud, zero;
+    std::vector<float> t1i, t1q, t2i, t2q, t3i, disc, aud;
     std::vector<cf32> rin, rout;
-    cf32 prev = cf32(1, 0);
+    float prevI = 1, prevQ = 0;
     double deemY = 0, deemX1 = 0;
     double carrierEnv = 0, envSq = 0; size_t envN = 0;
 
@@ -670,7 +660,7 @@ struct FmChain {
         reset();
     }
     void reset() {
-        s1.reset(); s2.reset(); s3.reset(); mix.ph = 0; if (ok) rs.reset(); prev = cf32(1, 0); deemY = deemX1 = 0; envSq = 0; envN = 0;
+        s1.reset(); s2.reset(); s3.reset(); mix.reset(); if (ok) rs.reset(); prevI = 1; prevQ = 0; deemY = deemX1 = 0; envSq = 0; envN = 0;
     }
     // appends 48 kHz audio (full deviation = 1) to `out`; `discOut` (if not null) gets the raw discriminator at fs2 (full deviation = 1)
     size_t run(const cf32* x, size_t n, double fc, double devHz, double tauUs, std::vector<float>& out, std::vector<float>* discOut) {
@@ -681,14 +671,13 @@ struct FmChain {
         t2i.resize(n1 / (size_t)d2 + 4); t2q.resize(t2i.size());
         const size_t n2 = s2.run(t1i.data(), t1q.data(), n1, t2i.data(), t2q.data());
         if (!n2) return 0;
-        disc.resize(n2); aud.resize(n2);
-        for (size_t j = 0; j < n2; j++) {
-            const cf32 z(t2i[j], t2q[j]);
-            const cf32 pr = z * std::conj(prev);
-            prev = z;
-            disc[j] = (float)(std::atan2((double)pr.imag(), (double)pr.real()) * fs2 / (2 * kPi) / devHz);
-            envSq += std::norm(z); envN++;
-        }
+        disc.resize(n2 + 8); aud.resize(n2); rin.resize(n2);    // (the discriminator writes in eights)
+        for (size_t j = 0; j < n2; j++) { rin[j] = cf32(t2i[j], t2q[j]); envSq += std::norm(rin[j]); }
+        envN += n2;
+        fmvec::discriminate(rin.data(), n2, prevI, prevQ, disc.data());
+        disc.resize(n2);
+        const float unit = (float)(fs2 / (2 * kPi) / devHz);
+        for (float& v : disc) v *= unit;
         if (discOut) discOut->insert(discOut->end(), disc.begin(), disc.end());
         // de-emphasis of 1 / (1 + s tau), bilinear
         const double k = 2 * fs2 * tauUs * 1e-6, a = (1 - k) / (1 + k), kk = (1 + a) / 2;
@@ -699,9 +688,8 @@ struct FmChain {
             deemX1 = xin;
             aud[j] = (float)deemY;
         }
-        zero.assign(n2, 0.f);
-        t3i.resize(n2 / (size_t)d3 + 4); t3q.resize(t3i.size());
-        const size_t n3 = s3.run(aud.data(), zero.data(), n2, t3i.data(), t3q.data());
+        t3i.resize(n2 / (size_t)d3 + 4);
+        const size_t n3 = s3.run(aud.data(), nullptr, n2, t3i.data(), nullptr);
         rin.resize(n3);
         for (size_t j = 0; j < n3; j++) rin[j] = cf32(t3i[j], 0.f);
         rout.clear();
@@ -729,8 +717,7 @@ struct A2Rx::Impl {
     std::vector<float> a1, a2, disc2;
     // pilot analysis: the discriminator of carrier 2 mixed to baseband at the pilot (and at a noise reference), boxcar, envelope
     struct Branch {
-        double ph = 0, w = 0; int dec = 1, cnt = 0;
-        std::complex<float> acc1 = 0, acc2 = 0;       // two cascaded boxcars (running sums by decimation block)
+        std::complex<double> osc{1, 0}; double w = 0; int dec = 1, cnt = 0;
         double sum1r = 0, sum1i = 0, sum2r = 0, sum2i = 0;
         std::vector<float> env;
         double envSum = 0; size_t envCnt = 0;
@@ -753,7 +740,7 @@ struct A2Rx::Impl {
     }
     void reset() {
         c1.reset(); c2.reset();
-        for (Branch* b : {&pil, &noi}) { b->ph = 0; b->cnt = 0; b->sum1r = b->sum1i = b->sum2r = b->sum2i = 0; b->env.clear(); }
+        for (Branch* b : {&pil, &noi}) { b->osc = 1.0; b->cnt = 0; b->sum1r = b->sum1i = b->sum2r = b->sum2i = 0; b->env.clear(); }
         win.clear(); winDc = noiDc = 0; winN = 0; st = A2Status(); cand = -1; candRun = 0;
         pilEnvPrevR = pilEnvPrevI = 0;
     }
@@ -762,11 +749,10 @@ struct A2Rx::Impl {
     // block mean over `dec` samples, twice (a triangle of 2 dec taps): done as running block means
     void branch(Branch& b, const std::vector<float>& d, std::vector<float>& envOut) {
         envOut.clear();
-        for (float v : d) {
-            const std::complex<double> z((double)v * std::cos(b.ph), (double)v * std::sin(b.ph));
-            b.ph += b.w;
-            if (b.ph < -2 * kPi) b.ph += 2 * kPi;
-            b.sum1r += z.real(); b.sum1i += z.imag();
+        brX.assign(d.begin(), d.end()); brI.resize(d.size()); brQ.resize(d.size());
+        sndvec::turn(brX.data(), d.size(), b.osc, std::polar(1.0, b.w), brI.data(), brQ.data());
+        for (size_t i = 0; i < d.size(); i++) {
+            b.sum1r += brI[i]; b.sum1i += brQ[i];
             if (++b.cnt >= b.dec) {
                 const double r1 = b.sum1r / b.dec, i1 = b.sum1i / b.dec;
                 b.sum1r = b.sum1i = 0; b.cnt = 0;
@@ -778,6 +764,7 @@ struct A2Rx::Impl {
         }
     }
 
+    std::vector<cf32> brX; std::vector<float> brI, brQ;
     std::vector<float> envP, envN;
     void pilot() {
         branch(pil, disc2, envP);

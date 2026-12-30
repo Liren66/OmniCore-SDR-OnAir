@@ -5,6 +5,7 @@
 #include "../../core/src/atv/atv_chroma_avg.h"
 #include "../../core/src/atv/atv_fm.h"
 #include "../../core/src/atv/atv_fm_kernels.h"
+#include "../../core/src/atv/atv_sound_kernels.h"
 #include <cstdio>
 #include <random>
 using namespace dect2;
@@ -153,11 +154,43 @@ static void fmBlocks() {
     }
 }
 
+// ---- the loops of the second sound against double precision
+static void soundLoops() {
+    double wT = 0, wF = 0;
+    std::complex<double> p = std::polar(1.0, 0.7), want = p;       // the phase goes on from call to call
+    for (size_t n : {1, 7, 8, 9, 255, 256, 257, 777, 70000}) {
+        const std::complex<double> r = std::polar(1.0, (double)uni(-3.f, 3.f));
+        std::vector<cf32> x(n);
+        for (cf32& v : x) v = cf32(uni(-1.f, 1.f), uni(-1.f, 1.f));
+        std::vector<float> a(n + 1, 77.f), b(n + 1, 77.f);
+        sndvec::turn(x.data(), n, p, r, a.data(), b.data());
+        for (size_t k = 0; k < n; k++) {
+            const std::complex<double> w = std::complex<double>(x[k].real(), x[k].imag()) * want * std::polar(1.0, std::remainder(std::arg(r) * (double)k, 2 * 3.14159265358979323846));
+            wT = std::max({wT, std::fabs(w.real() - a[k]), std::fabs(w.imag() - b[k])});
+        }
+        want *= std::polar(1.0, std::remainder(std::arg(r) * (double)n, 2 * 3.14159265358979323846));
+        CHECK(std::abs(p - want) < 1e-9 && a[n] == 77.f && b[n] == 77.f, "the mixer keeps its phase and writes no more than asked");
+        want = p;
+        for (size_t D : {1, 3, 8, 26}) for (size_t nT : {1, 8, 31, 32, 45, 48, 417}) {
+            const size_t m = std::min<size_t>(n, 300);
+            std::vector<float> in(m * D + nT), h(nT), o(m + 1, 77.f);
+            for (float& v : in) v = uni(-1.f, 1.f);
+            for (float& v : h) v = uni(-1.f, 1.f) / (float)nT;
+            sndvec::farFir(in.data(), D, h.data(), nT, o.data(), m);
+            for (size_t k = 0; k < m; k++) { double s = 0; for (size_t t = 0; t < nT; t++) s += (double)in[k * D + t] * h[t]; wF = std::max(wF, std::fabs(s - o[k])); }
+            CHECK(o[m] == 77.f, "the long filter writes no more than asked");
+        }
+    }
+    std::printf("off by at most: mixer %.1e, long filter %.1e\n", wT, wF);
+    CHECK(wT < 5e-6 && wF < 1e-6, "the loops of the second sound follow the formulas");
+}
+
 int main() {
     median();
     average();
     fmLoops();
     fmBlocks();
+    soundLoops();
     std::printf(fails ? "atv_kernels FAILED\n" : "atv_kernels ok\n");
     return fails ? 1 : 0;
 }
