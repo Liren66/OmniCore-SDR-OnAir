@@ -269,6 +269,7 @@ const PaintImage* paintShown(double& lowHz, double& highHz, double& rowSec, doub
 // RF painting's picture editor (tx_paint_editor_ui.cpp): tools, canvas, the chosen item's settings and the stack of items, for a canvas of
 // w x h points; it writes the picture file that is sent
 void paintEditor(TxUi& s, bool running, int w, int h);
+void paintUseSaved(TxUi& s);   // started before the editor was on screen: the picture it wrote last time is sent, not the test card
 bool paintWriteFailed(const std::string& file);       // `file` is the editor's and its last drawing could not be written: it is not what the screen shows
 const PaintImage* paintEditorImage(int& rev);         // that picture as last drawn and a count of its drawings; nullptr before the first
 void paintEditorPictures();                           // inside a popup: a new picture, the picture as PNG, the pictures kept by name

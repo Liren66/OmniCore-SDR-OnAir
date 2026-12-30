@@ -47,7 +47,7 @@ struct PaintEd {
     int rev = 0;                          // counts the drawings
     std::string outPath, docPath;
     bool outBad = false;                  // the last drawing could not be written to outPath: what lies there is not this picture
-    double outTriedAt = 0;
+    double outTriedAt = 0, outWait = 1;   // the next try after a failure: 1 s, then twice as long each time, up to 30 s
     std::vector<sv::SystemFont> fonts;    // read once, the first time a font is needed
     bool fontsRead = false;
     std::string boldFont;
@@ -71,6 +71,8 @@ struct PaintEd {
     std::string thumbKey;                 // what they were drawn for
 };
 PaintEd& PE() { static PaintEd e; return e; }
+
+std::string sentPicturePath() { return plat::dataDir() + "/paint_editor_out.ppm"; }
 
 // The interface's own TrueType font for the default text.
 std::shared_ptr<const std::vector<uint8_t>> uiFont() {
@@ -100,6 +102,7 @@ void writePicture(PaintEd& e) {
     for (size_t i = 0; i < e.img.px.size(); i++) rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = (uint8_t)std::lround(255 * e.img.px[i]);
     e.outBad = !writeAll(e.outPath, sv::ppmBytes(e.img.w, e.img.h, rgb));
     e.outTriedAt = ImGui::GetTime();
+    e.outWait = e.outBad ? std::min(30.0, e.outWait * 2) : 1;
 }
 
 void readFonts(PaintEd& e) {
@@ -706,7 +709,7 @@ void start(PaintEd& e, int W, int H) {
     e.inited = true;
     e.painter.setDefaultFont(uiFont());
     e.docPath = plat::dataDir() + "/paint_picture.json";
-    e.outPath = plat::dataDir() + "/paint_editor_out.ppm";
+    e.outPath = sentPicturePath();
     e.rst = plat::prefs().getS("paintRsv", plat::prefs().getS("sstvRsv", "595"));
     e.opName = plat::prefs().getS("paintOpName", plat::prefs().getS("sstvOpName", ""));
     std::string err;
@@ -837,10 +840,17 @@ void paintEditor(TxUi& s, bool running, int W, int H) {
         writeAll(e.docPath, pe::toJson(e.doc));
         e.rev++;
         e.dirty = false;
-    } else if (e.outBad && ImGui::GetTime() - e.outTriedAt > 1) {   // the folder may be writable again
+    } else if (e.outBad && ImGui::GetTime() - e.outTriedAt > e.outWait) {   // the folder may be writable again
         writePicture(e);
     }
     if (!s.paintFile[0]) snprintf(s.paintFile, sizeof s.paintFile, "%s", e.outPath.c_str());   // (the signal studio keeps a transmit state of its own)
+}
+
+void paintUseSaved(TxUi& s) {
+    if (s.paintFile[0]) return;
+    const std::string p = sentPicturePath();
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(dect2::u8file(p), ec)) snprintf(s.paintFile, sizeof s.paintFile, "%s", p.c_str());
 }
 
 bool paintWriteFailed(const std::string& file) { return PE().outBad && file == PE().outPath; }
