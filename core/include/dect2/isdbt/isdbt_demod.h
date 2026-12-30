@@ -35,6 +35,7 @@ public:
     // Packets of all layers of the frames decoded since the last call, merged in the order of the model receiver (a packet is ready when its
     // layer has received the corresponding share of the frame). Returns the number of packets.
     size_t takeMerged(std::vector<uint8_t>& out);
+    void drain();   // waits until everything pushed so far is decoded, for takePackets() and takeMerged()
     const LayerStats& layerStats(int layer) const;
     double noiseVariance() const;                 // of the carriers, in the units of the received values
     double snrDb() const;                         // of the data carriers after equalisation (from the pilots)
