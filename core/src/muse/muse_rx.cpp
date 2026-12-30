@@ -95,7 +95,9 @@ struct MuseReceiver::Impl {
     Player player;
     std::unique_ptr<AudioOut> audio;
     std::vector<float> levels, frameCopy, stereo;
-    std::vector<cf32> partial;         // the start of a block
+    std::vector<cf32> partial;         // less than kFrontStep samples
+    int done = 0;                      // samples of the present block
+    bool wasLocked = false;            // at its start
     int64_t rest = 0;                  // samples to let pass before the next look for a signal
     double tuned = 0;                  // the offset in use
     std::array<std::vector<int16_t>, 4> pcm;
@@ -117,6 +119,8 @@ struct MuseReceiver::Impl {
         sync.configure(fs);
         levels.resize(muse::kFrontBlock);
         partial.clear();
+        done = 0;
+        wasLocked = false;
         rest = 0;
         looked = 0;
         sync.onFrame = [this](const float* f) { onFrame(f); };
@@ -139,11 +143,14 @@ struct MuseReceiver::Impl {
         publish();
     }
 
-    // One block of the front end, and what to do after it
-    void work(const cf32* x) {
-        demod.block(x, levels.data());
-        const bool was = sync.locked();
-        sync.feed(levels.data(), levels.size());
+    // A part of a block, and what to do at the end of it
+    void work(const cf32* x, int n) {
+        demod.run(x, done, n, levels.data());
+        sync.feed(levels.data(), (size_t)n);
+        done += n;
+        if (done < muse::kFrontBlock) return;
+        done = 0;
+        sync.endBlock();
         looked = sync.locked() ? 0 : looked + muse::kFrontBlock;
         if (sync.searchedInVain()) {
             // No signal here. The next look comes after five times as long as this one took: at most 4 ms, a tenth of a picture.
@@ -152,7 +159,8 @@ struct MuseReceiver::Impl {
             demod.restart();
             sync.restart(rest);
         }
-        count(muse::kFrontBlock, was != sync.locked());
+        count(muse::kFrontBlock, wasLocked != sync.locked());
+        wasLocked = sync.locked();
     }
 
     void count(int64_t samples, bool changed) {
@@ -265,7 +273,7 @@ void MuseReceiver::feed(const cf32* x, size_t n) {
         if (std::fabs(hz - I.tuned) <= kFineTuneHz) { I.tuned = hz; I.demod.setOffset(hz); }
         else I.start();
     }
-    constexpr size_t kBlock = (size_t)muse::kFrontBlock;
+    constexpr size_t kStep = (size_t)muse::kFrontStep;
     while (n) {
         if (I.rest > 0) {
             const size_t m = (size_t)std::min<int64_t>(I.rest, (int64_t)std::min<size_t>(n, 1 << 20));
@@ -275,18 +283,19 @@ void MuseReceiver::feed(const cf32* x, size_t n) {
             n -= m;
             continue;
         }
-        if (I.partial.empty() && n >= kBlock) {
-            I.work(x);
-            x += kBlock;
-            n -= kBlock;
+        if (I.partial.empty() && n >= kStep) {
+            const size_t m = std::min(n / kStep * kStep, (size_t)(muse::kFrontBlock - I.done));
+            I.work(x, (int)m);
+            x += m;
+            n -= m;
             continue;
         }
-        const size_t m = std::min(n, kBlock - I.partial.size());
+        const size_t m = std::min(n, kStep - I.partial.size());
         I.partial.insert(I.partial.end(), x, x + m);
         x += m;
         n -= m;
-        if (I.partial.size() == kBlock) {
-            I.work(I.partial.data());
+        if (I.partial.size() == kStep) {
+            I.work(I.partial.data(), (int)kStep);
             I.partial.clear();
         }
     }

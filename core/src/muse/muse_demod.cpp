@@ -17,8 +17,8 @@ constexpr double kRoll = 0.1;
 constexpr float kMaxIn = 1e6f;   // a component beyond this (or not a number) is not a signal: the sample counts as zero
 
 // Interleaved samples to two planes, turned by the mixer table when there is one
-DECT2_SIMD_BODY void splitBody(const float* x, const float* wr, const float* wi, float* re, float* im) {
-    for (int k = 0; k < kFrontBlock; k += 8) {
+DECT2_SIMD_BODY void splitBody(const float* x, const float* wr, const float* wi, int n, float* re, float* im) {
+    for (int k = 0; k < n; k += 8) {
         float a[8], b[8];
         for (int j = 0; j < 8; j++) { a[j] = x[2 * (k + j)]; b[j] = x[2 * (k + j) + 1]; }
         Vec8f u, v, au, av;
@@ -36,12 +36,12 @@ DECT2_SIMD_BODY void splitBody(const float* x, const float* wr, const float* wi,
         store8(re + k, u); store8(im + k, v);
     }
 }
-DECT2_AVX2_DISPATCH(void, split, (const float* x, const float* wr, const float* wi, float* re, float* im), (x, wr, wi, re, im))
+DECT2_AVX2_DISPATCH(void, split, (const float* x, const float* wr, const float* wi, int n, float* re, float* im), (x, wr, wi, n, re, im))
 
 // Symmetric filter: out[i] = h[0] x[i + kSide] + sum of h[k] (x[i + kSide - k] + x[i + kSide + k])
-DECT2_SIMD_BODY void bandFilterBody(const float* h, const float* x, float* out) {
+DECT2_SIMD_BODY void bandFilterBody(const float* h, const float* x, int n, float* out) {
     x += FmDemod::kSide;
-    for (int i = 0; i < kFrontBlock; i += 16) {
+    for (int i = 0; i < n; i += 16) {
         Vec8f a, b, u, v, p, q;
         load8(u, x + i); load8(v, x + i + 8);
         a = h[0] * u; b = h[0] * v;
@@ -53,11 +53,11 @@ DECT2_SIMD_BODY void bandFilterBody(const float* h, const float* x, float* out) 
         store8(out + i, a); store8(out + i + 8, b);
     }
 }
-DECT2_AVX2_DISPATCH(void, bandFilter, (const float* h, const float* x, float* out), (h, x, out))
+DECT2_AVX2_DISPATCH(void, bandFilter, (const float* h, const float* x, int n, float* out), (h, x, n, out))
 
 // The turn from sample i - 1 to sample i, times scale, plus base. Arctangent from an odd polynomial, good to about 1e-5 rad.
-DECT2_SIMD_BODY void turnsBody(const float* re, const float* im, float scale, float base, float* out) {
-    for (int i = 0; i < kFrontBlock; i += 8) {
+DECT2_SIMD_BODY void turnsBody(const float* re, const float* im, float scale, float base, int n, float* out) {
+    for (int i = 0; i < n; i += 8) {
         Vec8f a, b, c, d, ax, ay, lo, hi, t;
         load8(a, re + i); load8(b, im + i); load8(c, re + i - 1); load8(d, im + i - 1);
         const Vec8f x = a * c + b * d, y = b * c - a * d;
@@ -72,7 +72,7 @@ DECT2_SIMD_BODY void turnsBody(const float* re, const float* im, float scale, fl
         store8(out + i, t * scale + base);
     }
 }
-DECT2_AVX2_DISPATCH(void, turns, (const float* re, const float* im, float scale, float base, float* out), (re, im, scale, base, out))
+DECT2_AVX2_DISPATCH(void, turns, (const float* re, const float* im, float scale, float base, int n, float* out), (re, im, scale, base, n, out))
 
 // Dot products of n rows of the bank with the samples; four at a time, their sums are added side by side
 DECT2_SIMD_BODY void strobesBody(const float* bank, int taps, const float* x, int64_t at, int64_t step, int n, float* out) {
@@ -169,11 +169,13 @@ void FmDemod::restart() {
     fq_ = fi_;
 }
 
-void FmDemod::block(const cf32* x, float* out) {
-    split(reinterpret_cast<const float*>(x), mix_ ? wr_.data() : nullptr, wi_.data(), i_.data() + 2 * kSide, q_.data() + 2 * kSide);
-    bandFilter(taps_, i_.data(), fi_.data() + 1);
-    bandFilter(taps_, q_.data(), fq_.data() + 1);
-    turns(fi_.data() + 1, fq_.data() + 1, scale_, base_, out);
+void FmDemod::run(const cf32* x, int from, int n, float* out) {
+    split(reinterpret_cast<const float*>(x), mix_ ? wr_.data() + from : nullptr, mix_ ? wi_.data() + from : nullptr, n, i_.data() + 2 * kSide + from,
+          q_.data() + 2 * kSide + from);
+    bandFilter(taps_, i_.data() + from, n, fi_.data() + 1 + from);
+    bandFilter(taps_, q_.data() + from, n, fq_.data() + 1 + from);
+    turns(fi_.data() + 1 + from, fq_.data() + 1 + from, scale_, base_, n, out);
+    if (from + n < kFrontBlock) return;
     fi_[0] = fi_[kFrontBlock];
     fq_[0] = fq_[kFrontBlock];
     std::memcpy(i_.data(), i_.data() + kFrontBlock, 2 * kSide * sizeof(float));
@@ -209,10 +211,20 @@ void RxBank::design(double sampleRate) {
         }
         return acc * std::sqrt(0.5 + 0.5 * std::cos(kPi * u / (half + 1)));
     };
+    // It is smooth: worked out 32 times a symbol, a cubic between those points is good to 1e-6 of the peak
+    const double each = fs_ / kSymRate / 32;
+    std::vector<double> coarse((size_t)((taps_ / 2 + 1) / each) + 4);
+    for (size_t i = 0; i < coarse.size(); i++) coarse[i] = pulse(((double)i - 1) * each);
+    auto between = [&](double u) {
+        const double at = std::fabs(u) / each;
+        const size_t i = (size_t)at;
+        const double t = at - (double)i, *c = &coarse[i];   // c[1] lies at i
+        return c[1] + t * (c[2] - c[0] / 3 - c[1] / 2 - c[3] / 6 + t * ((c[0] + c[2]) / 2 - c[1] + t * ((c[3] - c[0]) / 6 + (c[1] - c[2]) / 2)));
+    };
     std::vector<double> row((size_t)taps_);
     for (int p = 0; p < kPhases; p++) {
         double sum = 0;
-        for (int k = 0; k < taps_; k++) sum += row[(size_t)k] = pulse(k - taps_ / 2 + 1 - (double)p / kPhases);
+        for (int k = 0; k < taps_; k++) sum += row[(size_t)k] = between(k - taps_ / 2 + 1 - (double)p / kPhases);
         for (int k = 0; k < taps_; k++) h_[(size_t)p * (size_t)taps_ + (size_t)k] = (float)(row[(size_t)k] / sum);
     }
 }

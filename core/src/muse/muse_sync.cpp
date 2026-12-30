@@ -304,6 +304,9 @@ bool LineSync::track() {
 void LineSync::feed(const float* x, size_t n) {
     buf_.insert(buf_.end(), x, x + n);
     while (locked_ ? track() : !vain_ && acquire()) {}
+}
+
+void LineSync::endBlock() {
     const int64_t drop = (int64_t)pos_ - (int64_t)(16 * sps_) - 16 - bank_.half();
     if (drop > 0) {
         buf_.erase(buf_.begin(), buf_.begin() + (std::ptrdiff_t)std::min<int64_t>(drop, (int64_t)buf_.size()));

@@ -16,15 +16,18 @@ namespace dect2::muse {
 // Root raised cosine of the channel (roll-off 0.1): impulse response, t in symbols, unit area
 double rrcPulse(double t);
 
-constexpr int kFrontBlock = 4096;   // samples; the front end works on whole blocks only, so that nothing depends on the caller's sizes
+// The front end counts in blocks and takes any part of one that is a multiple of kFrontStep. What it decides, it decides at the end of a
+// block, so that nothing depends on the caller's sizes.
+constexpr int kFrontBlock = 4096, kFrontStep = 16;
 
 class FmDemod {
 public:
     void configure(double sampleRate, double deviationHz, double offsetHz);   // restarts
     void setOffset(double hz);
     void restart();                                       // after a gap in the samples
-    // One block to kFrontBlock levels less 128, not yet filtered. A sample that is not a number or beyond 1e6 counts as zero.
-    void block(const cf32* x, float* out);
+    // The samples [from, from + n) of a block, in order, to n levels less 128, not yet filtered. A sample that is not a number or beyond 1e6
+    // counts as zero.
+    void run(const cf32* x, int from, int n, float* out);
 
     static constexpr int kSide = 20;   // the band filter has 2 * kSide + 1 taps
 
@@ -57,6 +60,7 @@ public:
     void reset();                        // forgets the signal, keeps the counters at zero
     void restart(int64_t gap);           // after so many missing samples, while not locked
     void feed(const float* x, size_t n);
+    void endBlock();                     // drops what is not needed any more; its place decides the rounding of the positions
 
     std::function<void(const float* frame)> onFrame;   // kFrameSamples levels, from row 0
     std::function<void()> onLoss;

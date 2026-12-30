@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The MUSE receiver under real use: any block size, a late start, carriers, changes while it runs, broken samples.
+#include "dect2/muse/muse_dsp.h"
 #include "dect2/muse/muse_gen.h"
 #include "dect2/muse/muse_rx.h"
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <limits>
 #include <random>
 #include <vector>
@@ -69,7 +71,102 @@ static void same(const char* what, const Rx& a, const Rx& b) {
     CHECK(a.t.frames == b.t.frames && a.t.lines == b.t.lines && a.t.missed == b.t.missed && a.t.locks == b.t.locks, "%s: other counters", what);
 }
 
+// `count` samples of a loop from sample `from` on, 25 dB above the noise in 20 MHz
+static std::vector<cf32> cut(const std::vector<cf32>& loop, size_t from, size_t count) {
+    std::mt19937 rng(5);
+    std::normal_distribution<float> g(0, (float)(0.5 * std::sqrt(std::pow(10.0, -2.5) * 1.6 / 2)));
+    std::vector<cf32> v(count);
+    for (size_t i = 0; i < count; i++) v[i] = 0.5f * loop[(from + i) % loop.size()] + cf32(g(rng), g(rng));
+    return v;
+}
+
+// Upright red and blue bars with hard edges
+static void redBlue(double x, double, float* rgb) {
+    const bool blue = (int)std::floor(x / 187) & 1;
+    rgb[0] = blue ? 0.0f : 1.0f; rgb[1] = 0; rgb[2] = blue ? 1.0f : 0.0f;
+}
+
+static void colourEdges() {
+    std::vector<float> levels = museTestFrame(0, redBlue);
+    const std::vector<float> second = museTestFrame(1, redBlue);
+    levels.insert(levels.end(), second.begin(), second.end());
+    const std::vector<cf32> bars = museModulate(levels, 32e6);
+    for (size_t k = 0; k < 8; k++) {
+        Rx r(32e6);
+        const double lock = r.feed(cut(bars, 100000 + k * 260417, 3200000), 4096);
+        CHECK(lock >= 0 && lock < 5 && r.t.locks == 1 && r.t.blocksOk >= 1, "red and blue bars, start %zu: line sync after %.1f ms, %llu locks, %llu pictures",
+              k, lock, (unsigned long long)r.t.locks, (unsigned long long)r.t.blocksOk);
+    }
+}
+
+// A picture that holds the very shape of the sync, stronger than the sync itself: only the missing frame pulse gives it away
+static void falseSync() {
+    std::vector<float> levels = museTestFrame(0);
+    for (int row = 0; row < muse::kLines; row++) {
+        float* line = &levels[(size_t)row * muse::kCols];
+        for (int c = 0; c < muse::kSyncCols; c++) {
+            const float v = (float)muse::syncPolarity(row) * muse::syncShape(c);
+            line[c] = 128 + 0.8f * v;
+            if (row >= muse::kChromaRow[0]) line[40 + c] = 128 + v;
+        }
+    }
+    const std::vector<cf32> loop = museModulate(levels, 32e6);
+    Rx r(32e6);
+    r.feed(cut(loop, 300000, 6400000), 4096);
+    CHECK(r.t.locks == 2 && r.t.blocksOk >= 2, "a false sync in the picture: %llu locks, %llu pictures", (unsigned long long)r.t.locks,
+          (unsigned long long)r.t.blocksOk);
+}
+
+// Line syncs in only so many of every eight lines, and a weaker one in every line if wanted; nothing else
+static uint64_t locksWith(int present, float gain, float other = 0) {
+    std::vector<float> levels((size_t)800 * muse::kCols, 128.0f);
+    for (int row = 0; row < 800; row++)
+        for (int c = 0; c < muse::kSyncCols; c++) {
+            float* line = &levels[(size_t)row * muse::kCols];
+            const float v = ((row & 1) ? 1.0f : -1.0f) * muse::syncShape(c);
+            if (row * present % 8 < present) line[c] += gain * v;
+            line[200 + c] += other * v;
+        }
+    Rx r(32e6);
+    r.feed(cut(museModulate(levels, 32e6), 5000, 700000), 4096);
+    return r.t.locks;
+}
+
+// The processor time of `work`, the best of three
+template <class F> static double cpu(F work) {
+    double best = 1e9;
+    for (int k = 0; k < 3; k++) {
+        const std::clock_t from = std::clock();
+        work(k);
+        best = std::min(best, (double)(std::clock() - from) / CLOCKS_PER_SEC);
+    }
+    return best;
+}
+
 int main() {
+    colourEdges();
+    falseSync();
+    CHECK(locksWith(5, 1.0f) == 1, "syncs in five of eight lines are not enough");
+    CHECK(locksWith(4, 1.4f) == 0, "syncs in four of eight lines are enough");
+    CHECK(locksWith(4, 1.7f, 0.7f) == 1, "the second best place is not tried");
+
+    // a tone that is no multiple of half the line rate
+    std::vector<cf32> tone(6400000);
+    for (size_t i = 0; i < tone.size(); i++) {
+        const double a = 1.5e6 / 400e3 * std::cos(2 * 3.14159265358979 * (double)(i % 80) / 80);
+        tone[i] = cf32((float)std::cos(a), (float)std::sin(a));
+    }
+    Rx toned(32e6);
+    toned.feed(cut(tone, 40, tone.size()), 4096);   // half a period on: the place where it once was taken for one
+    CHECK(toned.t.locks == 0, "an FM tone of 400 kHz looks like a signal");
+
+    // the start at a high rate, against a fixed amount of arithmetic
+    volatile double sink = 0;
+    const double unit = cpu([&](int) { double x = 0; for (int i = 0; i < 1000000; i++) x += std::cos(x + i); sink = x; });
+    const double start = cpu([&](int k) { muse::RxBank bank; bank.design(245.76e6 + k); });
+    printf("  start at 245.76 MHz: %.2f ms, a million cosines %.2f ms\n", 1000 * start, 1000 * unit);
+    CHECK(start < 3 * unit, "the start takes %.1f ms", 1000 * start);
+
     const std::vector<cf32> sig = signal(32e6, 0, 0.16);
     const std::vector<cf32> noise = carrier(0, 0, 0.2f, 0.0503);
 
@@ -80,6 +177,16 @@ int main() {
     large.feed(noise, 65521); large.feed(sig, 65521);
     same("blocks of 1777", whole, odd);
     same("blocks of 65521", whole, large);
+
+    // a recording that ends right behind its third frame has all the pictures of a longer one
+    Rx longer(32e6);
+    longer.feed(std::vector<cf32>(sig.begin(), sig.begin() + 3200000 + 8192), 4096);
+    for (const size_t block : {(size_t)4096, (size_t)1777, (size_t)1 << 22}) {
+        Rx r(32e6);
+        r.feed(std::vector<cf32>(sig.begin(), sig.begin() + 3200000 + 128), block);
+        CHECK(r.t.frames == longer.t.frames && r.t.frames >= 2, "end of a recording, blocks of %zu: %llu of %llu pictures", block, (unsigned long long)r.t.frames,
+              (unsigned long long)longer.t.frames);
+    }
 
     // a signal behind noise, nothing at all, a carrier and a constant
     const struct { const char* what; double hz; float amplitude, noise; } before[] = {
