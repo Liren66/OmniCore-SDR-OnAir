@@ -150,14 +150,18 @@ int main() {
         }
         // the signal ends (a long fade), comes back; then another channel: nothing of the one before is reported
         Feeder f; f.feed(&sig, 0, 16384); const size_t one = f.good; f.feed(nullptr, 7.5, 16384); f.good = f.bad = 0;
+        const double back = (double)f.pos / kRate; f.firstAt = -1;
         f.feed(&sig, 0, 16384);
-        CHECK(one > 500 && f.good > 0 && f.good + 400 >= ref.good, "after a fade of 7.5 s: %zu good (%zu before it)", f.good, one);
+        printf("%s after a fade of 7.5 s: %zu good, the first %.3f s after its end\n", m ? "8K 1/4 " : "2K 1/32", f.good, f.firstAt - back);
+        CHECK(one > 500 && f.good + 40 >= ref.good, "after a fade of 7.5 s: %zu good (%zu before it)", f.good, one);
         f.rx.configure(kRate, 8);
         RxTelemetry t; CHECK(!f.rx.telemetry(t, 0) || !t.dvbt.tpsOk, "the old channel is reported after configure()");
         f.good = 0; f.feed(nullptr, 0.7, 16384); f.rx.flush();
         CHECK(f.good == 0 && f.rx.detectLevel() == 0, "%zu packets, level %d of the channel before", f.good, f.rx.detectLevel());
+        const double next = (double)f.pos / kRate; f.firstAt = -1;
         f.feed(&sig, 0, 16384); f.rx.flush();
-        CHECK(f.good + 400 >= ref.good, "on the next channel: %zu good", f.good);
+        printf("%s on the next channel: %zu good, the first %.3f s after its start (without a rest %zu, %.3f s)\n", m ? "8K 1/4 " : "2K 1/32", f.good, f.firstAt - next, ref.good, refAt);
+        CHECK(f.good + 40 >= ref.good, "on the next channel: %zu good", f.good);
     }
     // ---- a pulsed interferer (4 ms in every 46.5 ms, narrow, +10 dB): it damages most TPS frames, so some starts wait long for theirs; but none
     // may put its window by a look at the channel that a burst has spoilt, which then never received a packet
