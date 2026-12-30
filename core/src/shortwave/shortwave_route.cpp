@@ -4,6 +4,7 @@
 // Shortwave mode routing (see shortwave_route.h).
 #include "dect2/shortwave/shortwave_route.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace dect2 {
@@ -123,6 +124,43 @@ double Router::audioShiftHz(bool demodIsUsb, bool demodIsLsb) const {
 int Router::wantedSideband() const { return last_ == Dec::Count ? 0 : effectiveSideband(last_); }
 
 void Router::setDetected(Dec d, float confidence) { detected_ = d; conf_ = d == Dec::Count ? 0 : confidence; }
+
+double signalFromMarkerHz(Dec d, bool lower, const float* power, size_t n, double binHz, double chHz) {
+    if (!power || n < 64 || !(binHz > 0) || d >= Dec::Count) return 0;
+    constexpr double kLoHz = 200, kHiHz = 3000;   // what a sideband receiver lets the user hear
+    const double side = lower ? -1 : 1, centre = (double)(n / 2);
+    const auto bin = [&](double hz) { return (long)std::lround((chHz + side * hz) / binHz + centre); };   // hz: towards the side that is heard
+    const auto inside = [&](long k) { return k >= 0 && k < (long)n; };
+    if (!inside(bin(-kHiHz)) || !inside(bin(kHiHz))) return 0;
+    if (d == Dec::Cw || d == Dec::Psk || d == Dec::Rtty) {   // narrow: the strongest signal around the marker and in the audible band
+        const long a = std::min(bin(-kLoHz), bin(kHiHz)), b = std::max(bin(-kLoHz), bin(kHiHz));
+        if (b - a < 8) return 0;
+        std::vector<float> v(power + a, power + b + 1);
+        const long best = (long)(std::max_element(v.begin(), v.end()) - v.begin());
+        const float top = v[(size_t)best];
+        std::vector<float> sorted = v;
+        std::nth_element(sorted.begin(), sorted.begin() + (long)sorted.size() / 2, sorted.end());
+        const float floor = sorted[sorted.size() / 2];
+        if (!(top > 10.f * floor)) return 0;                 // 10 dB over the noise beside it
+        // the middle of what stands out there (RTTY: both tones, not one of them)
+        const long reach = std::max<long>(1, std::lround((d == Dec::Rtty ? 500 : 60) / binHz));
+        double sum = 0, at = 0;
+        for (long k = std::max<long>(0, best - reach); k <= std::min<long>((long)v.size() - 1, best + reach); k++)
+            if (v[(size_t)k] > 4 * floor && v[(size_t)k] > 0.1f * top) { sum += v[(size_t)k]; at += v[(size_t)k] * (double)(a + k); }
+        const double off = (at / sum - centre) * binHz - chHz;
+        return std::fabs(off) <= kLoHz ? 0 : off;            // it is at the marker
+    }
+    if (d == Dec::TimeSig || d == Dec::HfId || d == Dec::Navtex) return 0;   // tuned by their published frequency
+    // wide ones (pictures, many weak signals): around a marker in their middle both sides are filled, beside a dial only the side that is heard
+    const auto mean = [&](double from, double to) {
+        const long a = std::min(bin(from), bin(to)), b = std::max(bin(from), bin(to));
+        double s = 0;
+        for (long k = a; k <= b; k++) s += power[k];
+        return b - a >= 6 ? s / (double)(b - a + 1) : 0.0;
+    };
+    const double heard = mean(kLoHz, kHiHz), other = mean(-kHiHz, -kLoHz);
+    return heard > 0 && other > 0 && heard > 1.6 * other ? side * decoderInfo(d).pitchHz : 0;
+}
 
 std::string textDelta(const std::string& prev, const std::string& cur) {
     if (cur.size() >= prev.size() && cur.compare(0, prev.size(), prev) == 0) return cur.substr(prev.size());   // it only grew
