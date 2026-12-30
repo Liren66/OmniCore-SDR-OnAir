@@ -416,6 +416,7 @@ public:
     // decimated and transformed on its own (zoomfft::update decides; an unchanged plan costs nothing). latestZoomSpectrum: its newest frame.
     void setSpectrumWindow(int type) { analyzer_.setWindow(type); zoom_.setWindow(type); }
     int spectrumWindow() const { return analyzer_.window(); }
+    void setSpectrumSharp(bool on) { analyzer_.setSharp(on); zoom_.setSharp(on); }   // SpectrumFrame::sharp and ZoomFrame::sharp, for the waterfall's rows
     void setSpectrumOverlap(double maxOverlap) { analyzer_.setMaxOverlap(maxOverlap); }
     void setSpectrumZoom(double offsetHz, double spanHz, int px, size_t maxBins = zoomfft::kMaxBins);
     zoomfft::Plan spectrumZoomPlan() const;

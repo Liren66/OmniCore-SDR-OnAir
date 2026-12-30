@@ -4029,6 +4029,8 @@ km/h or m/s, when the aircraft units are metric.	飞机单位为公制时使用 
 FFT size	FFT 大小
 Bins of the spectrum. Automatic picks 8192 to 32768 from the sample rate; more bins show finer detail and cost more CPU.	频谱的频点数。自动按采样率选 8192 到 32768；频点越多细节越细，CPU 开销越大。
 Waterfall speed	瀑布图速度
+Sharp waterfall	锐利瀑布图
+Each row joins a long and a short transform: thin carriers stay thin and short bursts stay short. Works where the transform is longer than a row (zoomed in, large FFT sizes, low sample rates).	每一行由长变换和短变换合成：细载波保持细，短突发保持短。在变换时间长于一行时起作用（放大显示、较大的 FFT 点数、低采样率）。
 Rows per second. Every frame (default) is about 30; slower rows each keep the highest level of the frames in between.	每秒行数。逐帧（默认）约 30；较慢时每行保留其间各帧的最高电平。
 Max-hold line	最大保持线
 A second line that keeps the highest level, falling at the rate above.	保留最高电平的第二条线，按上述速率回落。

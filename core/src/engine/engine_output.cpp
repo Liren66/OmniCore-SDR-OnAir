@@ -147,6 +147,7 @@ bool Engine::latestSpectrum(SpectrumFrame& out, uint64_t lastSeq) {
     if (const std::shared_ptr<OnAirClient> rc = remote()) {   // the server's spectrum: its own centre and rate become the axis
         double c = 0, r = 0;
         if (!rc->latestSpectrum(out, lastSeq, c, r)) return false;
+        out.sharp.clear();   // the server sends its levels only
         remoteCentreHz_ = c;
         if (r > 0) rate_ = r;
         return true;

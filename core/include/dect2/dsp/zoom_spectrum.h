@@ -9,6 +9,7 @@
 // Also here: the window functions every display FFT can use (specwin), and the pure plan maths (zoomfft) that the tests check.
 #pragma once
 #include "dect2/common/ring.h"
+#include "dect2/dsp/sharp_row.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -90,6 +91,7 @@ struct ZoomFrame {
     std::vector<float> dbfs;   // plan.bins values, DC-centred: bin i is at offsetHz + (i - bins / 2) * binHz from the capture's centre
     zoomfft::Plan plan;
     uint64_t seq = 0;
+    sharp::Row sharp;          // as SpectrumFrame::sharp
 };
 
 // One feeding thread (the engine's spectrum thread) and one taking thread, like SpectrumAnalyzer: the transforms run without the lock.
@@ -103,6 +105,7 @@ public:
     zoomfft::Plan plan() const;
     void setWindow(int type);
     void setBlocksPerFrame(size_t n);                     // as SpectrumAnalyzer: short transforms average up to n blocks a frame
+    void setSharp(bool on);                               // as SpectrumAnalyzer
     void feed(const cf32* x, size_t n);
     bool takeFrame(ZoomFrame& out);                       // false when nothing new (or off)
     void reset();                                         // forget the samples (after a retune); the plan stays

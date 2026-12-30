@@ -258,7 +258,11 @@ struct ZoomSpectrum::Impl {
         double nextAt = 0, hop = 0;
         int log2n = 0;
         std::vector<float> win, re, im;
+        sharp::ShortSide shorts;
+        bool sharpOn = false;
     } w;
+    bool sharpOn = false;
+    std::vector<float> shortSum; size_t shortCount = 0; bool shortRaise = true;
 };
 
 ZoomSpectrum::ZoomSpectrum() : p_(new Impl) {}
@@ -270,7 +274,7 @@ void ZoomSpectrum::configure(const zoomfft::Plan& p, double fs) {
     if (p.on == s.plan.on && (!p.on || (p.id == s.plan.id && fs == s.fs && p.sameShape(s.plan) && p.offsetHz == s.plan.offsetHz))) return;
     s.plan = p; s.fs = fs; s.accPlan = p;
     s.accum.assign(p.on ? p.bins : 0, 0.f);
-    s.blocks = 0; s.gen++;
+    s.blocks = 0; s.shortSum.clear(); s.shortCount = 0; s.gen++;
 }
 
 zoomfft::Plan ZoomSpectrum::plan() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->plan; }
@@ -279,24 +283,26 @@ void ZoomSpectrum::setWindow(int type) {
     std::lock_guard<std::mutex> lk(p_->mu);
     if (p_->window == type) return;
     p_->window = type; p_->gen++;
-    std::fill(p_->accum.begin(), p_->accum.end(), 0.f); p_->blocks = 0;
+    std::fill(p_->accum.begin(), p_->accum.end(), 0.f); p_->blocks = 0; p_->shortSum.clear(); p_->shortCount = 0;
 }
 
 void ZoomSpectrum::setBlocksPerFrame(size_t n) { std::lock_guard<std::mutex> lk(p_->mu); p_->maxBlocks = std::max<size_t>(1, std::min<size_t>(64, n)); }
 
+void ZoomSpectrum::setSharp(bool on) { std::lock_guard<std::mutex> lk(p_->mu); p_->sharpOn = on; }
+
 void ZoomSpectrum::reset() {
     std::lock_guard<std::mutex> lk(p_->mu);
     std::fill(p_->accum.begin(), p_->accum.end(), 0.f);
-    p_->blocks = 0; p_->gen++;
+    p_->blocks = 0; p_->shortSum.clear(); p_->shortCount = 0; p_->gen++;
 }
 
 void ZoomSpectrum::feed(const cf32* x, size_t n) {
     Impl& s = *p_;
     Impl::Worker& w = s.w;
-    uint64_t gen; zoomfft::Plan p; double fs; int window; size_t maxBlocks;
+    uint64_t gen; zoomfft::Plan p; double fs; int window; size_t maxBlocks; bool sharpOn;
     {
         std::lock_guard<std::mutex> lk(s.mu);
-        gen = s.gen; p = s.plan; fs = s.fs; window = s.window; maxBlocks = s.maxBlocks;
+        gen = s.gen; p = s.plan; fs = s.fs; window = s.window; maxBlocks = s.maxBlocks; sharpOn = s.sharpOn;
     }
     if (!p.on || !(fs > 0) || p.bins < 2) {
         if (w.on) { w.on = false; w.ring = std::vector<cf32>(); w.dout = std::vector<cf32>(); w.win = w.re = w.im = std::vector<float>(); }
@@ -313,6 +319,11 @@ void ZoomSpectrum::feed(const cf32* x, size_t n) {
         w.log2n = 0; while ((size_t(1) << w.log2n) < N) w.log2n++;
         w.win.resize(N); specwin::make(window, w.win.data(), (int)N);
         w.re.assign(N, 0.f); w.im.assign(N, 0.f);
+        w.sharpOn = false; w.shorts.stop();
+    }
+    if (w.sharpOn != sharpOn) {
+        w.sharpOn = sharpOn;
+        if (sharpOn) w.shorts.setup(N, w.hop, p.rateHz, w.pos); else w.shorts.stop();
     }
     w.dout.clear();
     w.dec.run(x, n, w.dout);
@@ -323,9 +334,10 @@ void ZoomSpectrum::feed(const cf32* x, size_t n) {
         size_t take = m - used;
         if (endAt > w.pos) take = (size_t)std::min<uint64_t>(take, endAt - w.pos);
         for (size_t k = 0; k < take;) {
-            const size_t at = (size_t)((w.pos + k) % N), run = std::min(take - k, N - at);
+            const size_t at = (size_t)((w.pos + k) % N), run = std::min({take - k, N - at, w.shorts.on() ? w.shorts.maxRun() : N});
             std::copy(w.dout.begin() + (long)(used + k), w.dout.begin() + (long)(used + k + run), w.ring.begin() + (long)at);
             k += run;
+            if (w.shorts.on()) w.shorts.run(w.ring.data(), w.pos + k);
         }
         w.pos += take; used += take;
         if (w.pos < endAt) continue;
@@ -334,6 +346,7 @@ void ZoomSpectrum::feed(const cf32* x, size_t n) {
         if (w.pos < N) continue;
         {
             std::lock_guard<std::mutex> lk(s.mu);
+            if (w.gen == s.gen && w.shorts.on()) w.shorts.flush(s.shortSum, s.shortCount, s.shortRaise);   // also when the frame is full
             if (w.gen != s.gen || s.blocks >= maxBlocks) continue;   // the frame has its blocks (or the plan changed)
         }
         const size_t at = (size_t)(w.pos % N);   // the oldest sample sits where the next one will be written
@@ -358,6 +371,11 @@ bool ZoomSpectrum::takeFrame(ZoomFrame& out) {
     float* o = out.dbfs.data(); const float* ac = s.accum.data();
     for (size_t i = 0; i < h; i++) o[i] = spectrumDb(std::max(ac[i + h] * inv, 1e-14f));
     for (size_t i = h; i < N; i++) o[i] = spectrumDb(std::max(ac[i - h] * inv, 1e-14f));
+    if (s.sharpOn && s.shortCount > 0) {
+        const size_t k = s.shortSum.size();
+        sharp::merge(ac, N, inv, s.shortSum.data(), k, 1.0f / ((float)s.shortCount * (float)k * (float)k), out.sharp, s.shortRaise);
+    } else out.sharp.clear();
+    s.shortSum.clear(); s.shortCount = 0;
     out.plan = s.accPlan;
     out.seq = ++s.seq;
     std::fill(s.accum.begin(), s.accum.end(), 0.f);

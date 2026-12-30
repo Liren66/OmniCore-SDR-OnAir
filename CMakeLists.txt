@@ -315,6 +315,7 @@ target_sources(dect2core PRIVATE core/src/source/synth_media.cpp)   # the pictur
 target_sources(dect2core PRIVATE core/src/t2/t2ldpc.cpp core/src/t2/t2mi_out.cpp core/src/t2/t2mi_in.cpp core/src/t2/t2profile.cpp)   # t2profile: the configurations EN 302 755 allows (Base, Lite)
 target_sources(dect2core PRIVATE core/src/dsp/synth_wide.cpp)
 target_sources(dect2core PRIVATE core/src/source/synth_group.cpp core/src/source/diversity_source.cpp core/src/dsp/diversity.cpp)   # radio groups: stitched wide (synth_group.h) and diversity pairs (diversity_source.h, dsp/diversity.h)
+target_sources(dect2core PRIVATE core/src/dsp/sharp_row.cpp)   # the sharp waterfall row: long and short transforms merged
 target_sources(dect2core PRIVATE core/src/dsp/zoom_spectrum.cpp)   # 4.0: the zoom spectrum and the display windows (docs/WATERFALL-4.0.md)
 target_sources(dect2core PRIVATE core/src/t2/t2ldpc.cpp)
 target_sources(dect2core PRIVATE core/src/tv/avsplus_dec.cpp)
@@ -1840,6 +1841,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_spectrum_fastrows tests/dsp/test_spectrum_fastrows.cpp)   # fast waterfall rows: count, spacing, keyed tone timing, level, bounded queue
   target_link_libraries(test_spectrum_fastrows PRIVATE dect2core)
   add_test(NAME spectrum_fastrows COMMAND test_spectrum_fastrows)
+  add_executable(test_sharp_row tests/dsp/test_sharp_row.cpp)   # the sharp waterfall row: tone width, burst length, weak tone, noise level, frames unchanged
+  target_link_libraries(test_sharp_row PRIVATE dect2core)
+  add_test(NAME sharp_row COMMAND test_sharp_row)
   add_executable(test_spectrum_threads tests/dsp/test_spectrum_threads.cpp)   # the spectrum thread feeds while settings change from another: sizes, no stall (run under TSAN too)
   target_link_libraries(test_spectrum_threads PRIVATE dect2core)
   add_test(NAME spectrum_threads COMMAND test_spectrum_threads)

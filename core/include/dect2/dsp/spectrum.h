@@ -3,6 +3,7 @@
 
 #pragma once
 #include "dect2/common/ring.h"
+#include "dect2/dsp/sharp_row.h"
 #include <cstdint>
 #include <vector>
 
@@ -23,6 +24,7 @@ struct SpectrumFrame {
     std::vector<float> dbfs; // fftSize bins, DC-centred (-fs/2 .. +fs/2)
     SignalStats stats;
     uint64_t seq = 0;
+    sharp::Row sharp;        // for the waterfall's row only (setSharp): dbfs is the same with and without it
 };
 
 class SpectrumAnalyzer {
@@ -52,6 +54,8 @@ public:
     // Moves the queued rows out: rows holds count * bins dB values (DC-centred like a frame); dt: seconds between rows (exact: the hop);
     // dropped: rows lost since the last call. Returns the number of rows (0: none, nothing changed in the outputs but dropped).
     size_t takeFastRows(std::vector<float>& rows, size_t& bins, double& dt, uint64_t& dropped);
+    // Short transforms beside those longer than a waterfall row, for SpectrumFrame::sharp (sharp_row.h). Off by default. dbfs does not change.
+    void setSharp(bool on);
     // The sample rate of what feed() gets (0 = unknown). With it, a transform too long for two blocks in a frame period (2 n / fs > 1/30 s) is
     // made from overlapping windows, one every fs / 30 samples, so the frame rate stays 30 a second (it was fs / 2n: 7 a second at 2.4 Msps
     // with 131072 bins). Without it, blocks follow each other as before.
