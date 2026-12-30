@@ -259,7 +259,10 @@ struct WisunReceiver::Impl {
         tel.bandName = bp->name;
         tel.bandLoMhz = bp->loMhz; tel.bandHiMhz = bp->hiMhz;
         tel.loMhz = chans.empty() ? 0 : lo; tel.hiMhz = chans.empty() ? 0 : hi;
-        tel.bins = nFft; tel.binKhz = rate / nFft / 1e3;
+        // told as before: the input in parts about as wide as what a channel is taken out with (250 - 500 kHz). The detector's own spectrum is finer
+        int parts = 4;
+        while (rate / (parts * 2) >= 250e3 && parts < 1024) parts *= 2;
+        tel.bins = parts; tel.binKhz = rate / parts / 1e3;
         tel.channelsCovered = (int)chans.size();
         if (tel.chanMhz != allMhz) { tel.chanMhz = allMhz; tel.perChannel.assign(allMhz.size(), 0); }
     }
@@ -538,8 +541,9 @@ struct WisunReceiver::Impl {
             uint64_t& reg = d.reg[d.q % kPhases];
             reg = reg << 1 | (g[e] > m ? 1u : 0u);
             if (d.q < 40 * kPhases) continue;
-            // 24 bits of the 0101 preamble before the delimiter: random bits (other systems' bursts) rarely pass both
-            if (bits::popcount32((uint32_t)((reg >> 16) & 0xFFFFFF) ^ 0x555555u) > 1) continue;
+            // 24 bits of the 0101 preamble before the delimiter, 3 of them wrong at most (a weak frame off the channel's centre): random bits
+            // (other systems' bursts) pass both once in 14 million
+            if (bits::popcount32((uint32_t)((reg >> 16) & 0xFFFFFF) ^ 0x555555u) > 3) continue;
             const bool u = bits::popcount32((uint32_t)(reg & 0xFFFF) ^ wisun::kSfdUncoded) <= 1;
             const bool c = bits::popcount32((uint32_t)(reg & 0xFFFF) ^ wisun::kSfdCoded) <= 1;
             if (!u && !c) continue;
@@ -955,7 +959,6 @@ void WisunReceiver::feed(const cf32* x, size_t n) {
     m.busySec += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
-void WisunReceiver::setOffline(bool) {}   // nothing is dropped for want of time: the frames are read on the feed path
 void WisunReceiver::flush() {
     Impl& m = *p_;
     if (m.rate <= 0) return;
