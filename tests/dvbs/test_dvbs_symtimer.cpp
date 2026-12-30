@@ -1,7 +1,9 @@
 // The timing loop of fast DVB-S/S2 carriers takes the instants of eight symbols from one correction (SymbolTimer::setBlockLoop) and the equalizer filters in
 // blocks. Checked here: how the input is cut into calls changes no symbol, the block loop recovers the same symbols as the loop that goes one symbol at a
-// time (with a symbol rate offset to follow), and the equalizer's block filter equals the plain sum.
+// time (with a symbol rate offset to follow), the equalizer's block filter equals the plain sum, the matched filter merged into the resampler gives the
+// same symbols as the resampler and the filter one after the other, and the vector kernels of that path give the bits of the plain ones.
 #include "../../core/src/dvbs/dvbs_dsp.h"
+#include "../../core/src/dvbs/dvbs_simd.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -39,10 +41,10 @@ static SplitBuf makeSignal(size_t symbols, double ppm, float noise) {
     return s;
 }
 
-static std::vector<cf32> runTimer(const SplitBuf& in, bool block, const std::vector<size_t>& cuts, double* offset = nullptr) {
+static std::vector<cf32> runTimer(const SplitBuf& in, bool block, const std::vector<size_t>& cuts, double* offset = nullptr, bool matched = false, double bnT = 0.004) {
     SymbolTimer t;
-    t.configure(0.35, 6, 128);
-    t.setLoop(0.004, 0.707);
+    if (matched) t.configureMatched(0.35, 128); else t.configure(0.35, 6, 128);
+    t.setLoop(bnT, 0.707);
     t.setBlockLoop(block);
     std::vector<cf32> out;
     for (size_t i = 0, c = 0; i < in.size();) {
@@ -57,7 +59,40 @@ static std::vector<cf32> runTimer(const SplitBuf& in, bool block, const std::vec
     return out;
 }
 
+// The kernels of the matched filtered path: every variant this processor has against the plain code, bit by bit
+static void checkKernels() {
+    std::mt19937 rng(3);
+    std::normal_distribution<float> nd;
+    std::vector<float> bank(128 * 8), xr(200), xi(200);
+    for (auto* v : {&bank, &xr, &xi}) for (float& f : *v) f = nd(rng);
+    int differ = 0, avx2 = 0;
+    for (int n = 0; n < 2000; n++) {
+        const double t = 8 + (rng() % 100000) * 1e-3, step = 2.0 + ((int)(rng() % 2001) - 1000) * 1e-4;
+        InterpBlock a, b;
+        interp8Scalar(bank.data(), 128, xr.data(), xi.data(), t, step, a);
+        interp8(bank.data(), 128, xr.data(), xi.data(), t, step, b);
+        differ += memcmp(&a, &b, sizeof a) != 0;
+#if defined(DVBS_AVX2_DOT)
+        if (cpuHasAvx2()) { interp8Avx2(bank.data(), 128, xr.data(), xi.data(), t, step, b); differ += memcmp(&a, &b, sizeof a) != 0; avx2 = 1; }
+#endif
+        const float p = nd(rng), q = nd(rng);
+        float sy[16];
+        double err = 0, pw = 0;
+        const GardnerSum g = gardner8(a, p, q, 0.7f, 1.3f, sy);
+        for (int k = 0; k < 8; k++) {
+            const double dr = a.v[0][k] - (k ? a.v[0][k - 1] : p), di = a.v[1][k] - (k ? a.v[1][k - 1] : q);
+            err += std::max(-2.0, std::min(2.0, (a.v[2][k] * dr + a.v[3][k] * di) * 0.7));
+            pw += (double)a.v[0][k] * a.v[0][k] + (double)a.v[1][k] * a.v[1][k];
+            if (sy[2 * k] != a.v[0][k] * 1.3f || sy[2 * k + 1] != a.v[1][k] * 1.3f) differ++;
+        }
+        if (std::fabs(g.err - err) > 1e-4 || std::fabs(g.power - pw) > 1e-4 * (1 + pw)) differ++;
+    }
+    CHECK(differ == 0, "%d blocks differ between the kernels", differ);
+    printf("kernels: %d differ, AVX2 %s\n", differ, avx2 ? "checked" : "not on this processor");
+}
+
 int main() {
+    checkKernels();
     const SplitBuf in = makeSignal(60000, 80, 0.05f);
     double offBlock = 0, offOne = 0;
     const auto whole = runTimer(in, true, {in.size()}, &offBlock);
@@ -77,6 +112,32 @@ int main() {
     printf("block loop: %.1f dB from the single loop, error of the symbols %.2f dB against %.2f dB, rate offset %.1f against %.1f ppm\n", dDb, e0, e1, offBlock * 1e6, offOne * 1e6);
     CHECK(dDb < -35, "the block loop's symbols are %.1f dB away", dDb);
     CHECK(e0 < e1 + 0.05, "symbol error %.2f dB, one at a time %.2f dB", e0, e1);
+
+    // the matched filter inside the resampler against resampler and filter one after the other
+    for (const double bnT : {0.004, 0.001}) {
+        const auto ref = runTimer(in, false, {in.size()}, nullptr, false, bnT);
+        PolyResampler rs;
+        rs.configureMatched(1.0, 0.35, 6, 256);
+        SplitBuf two;
+        rs.process(in, in.size(), two);
+        const auto all = runTimer(two, true, {two.size()}, nullptr, true, bnT);
+        const auto parts = runTimer(two, true, {4096, 1, 777, 13, 9000, 2, 31}, nullptr, true, bnT);
+        CHECK(all.size() > 59000 && all.size() == parts.size() && memcmp(all.data(), parts.data(), all.size() * sizeof(cf32)) == 0, "merged filter: the symbols depend on how the input is cut");
+        // the two paths start at different samples: the lag that fits best
+        double best = 1e9, ea = 0, eb = 0;
+        for (long lag = -8; lag <= 8; lag++) {
+            double d = 0;
+            for (size_t i = 30000; i < 55000; i++) d += std::norm(all[i] - ref[(size_t)((long)i + lag)]);
+            best = std::min(best, d / 25000);
+        }
+        for (size_t i = 30000; i < 55000; i++) {
+            ea += std::pow(std::fabs(all[i].real()) - 0.7071, 2) + std::pow(std::fabs(all[i].imag()) - 0.7071, 2);
+            eb += std::pow(std::fabs(ref[i].real()) - 0.7071, 2) + std::pow(std::fabs(ref[i].imag()) - 0.7071, 2);
+        }
+        printf("merged filter, loop %.3f: %.1f dB from the two passes, error of the symbols %.2f dB against %.2f dB\n", bnT, 10 * std::log10(best), 10 * std::log10(ea / 25000), 10 * std::log10(eb / 25000));
+        CHECK(10 * std::log10(best) < -35, "merged filter: %.1f dB away", 10 * std::log10(best));
+        CHECK(ea < eb * 1.02, "merged filter: symbol error %.4g against %.4g", ea / 25000, eb / 25000);
+    }
 
     // the equalizer with fixed taps against the plain sum
     float wr[CmaEqualizer::kTaps], wi[CmaEqualizer::kTaps];

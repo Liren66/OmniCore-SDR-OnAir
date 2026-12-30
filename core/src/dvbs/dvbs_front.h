@@ -29,7 +29,7 @@ public:
     SymbolTimer& timer() { flush(); return timer_; }
     const SymbolTimer& timer() const { return timer_; }
     void setTimingLoop(double bnT, double zeta, bool decimate = false) { flush(); timer_.setLoop(bnT, zeta, decimate); }
-    void setRollOff(double rollOff) { if (std::fabs(rollOff - c_.rollOff) < 1e-3) return; flush(); c_.rollOff = rollOff; timer_.setRollOff(rollOff); eq_.restartAcquisition(); }
+    void setRollOff(double rollOff) { if (std::fabs(rollOff - c_.rollOff) < 1e-3) return; flush(); c_.rollOff = rollOff; rs_.setRollOff(rollOff); timer_.setRollOff(rollOff); eq_.restartAcquisition(); }
     void setEqualizerEnabled(bool on) { flush(); eq_.setEnabled(on); }
     void unfreezeEqualizer() { flush(); eq_.setFrozen(false); }
     void getEqualizerTaps(float wr[CmaEqualizer::kTaps], float wi[CmaEqualizer::kTaps]) { flush(); eq_.getTaps(wr, wi); }
