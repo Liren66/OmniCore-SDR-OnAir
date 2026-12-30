@@ -128,8 +128,8 @@ public:
         spsNom_ = decRate / sym;
         bank_.design((std::max(4, (int)std::ceil(4 * spsNom_)) + 1) & ~1, [&](double t) { return dsp::rrc(t / spsNom_, alpha); });
         // loop bandwidths per symbol
-        loopGains(m == Pm ? 0.004 * (spsNom_ / 4.0) : m == Bpsk ? 0.008 : 0.005, 0.707, cA_, cB_);
-        loopGains(0.006, 0.9, tA_, tB_);
+        loopGains(m == Pm ? 0.004 * (spsNom_ / 4.0) : 0.005, 0.707, cA_, cB_);
+        loopGains(m == Bpsk ? 0.003 : 0.006, 0.9, tA_, tB_);   // BPSK has no error correction: every bit of jitter shows in its frames
         resetAll();
     }
     void setOffset(double hz) { offsetHz = hz; updateStep(); }
