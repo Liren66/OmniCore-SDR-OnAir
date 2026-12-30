@@ -3,9 +3,9 @@
 
 // ISDB-S receiver, see isdbs_rx.h.
 #include "dect2/isdbs/isdbs_rx.h"
-#include "../dvbs/dvbs_front.h"
 #include "dect2/dsp/dsp_compat.h"
 #include "isdbs_fec.h"
+#include "isdbs_front.h"
 #include "dect2/fec/fec_proto.h"
 #include "dect2/common/mathconst.h"
 #include <algorithm>
@@ -36,18 +36,8 @@ constexpr double kGridSkipSyms = 24.0 * kFrameSyms;
 
 struct SyncHit { int pos = -1; double score = 0; };
 
-// out[i] = in[i] * exp(-j 2 pi (f i + ph0)): cos and sin at every 512th symbol, a double-precision recurrence in between (it drifts by
-// about 1e-13, far below the float result; the same values as cos and sin at every symbol)
-void derotate(const cf32* in, size_t n, double f, cf32* out, double ph0 = 0) {
-    if (f == 0 && ph0 == 0) { std::copy(in, in + n, out); return; }
-    const std::complex<double> st(std::cos(-kTwoPi * f), std::sin(-kTwoPi * f));
-    for (size_t i0 = 0; i0 < n; i0 += 512) {
-        const double a = -kTwoPi * (f * (double)i0 + ph0);
-        std::complex<double> r(std::cos(a), std::sin(a));
-        const size_t e = std::min(n, i0 + 512);
-        for (size_t i = i0; i < e; i++) { out[i] = in[i] * cf32((float)r.real(), (float)r.imag()); r *= st; }
-    }
-}
+// out[i] = in[i] * exp(-j 2 pi f i)
+inline void derotate(const cf32* in, size_t n, double f, cf32* out) { rotate(in, n, 0, kTwoPi * f, out); }
 
 // metric of the header's fixed parts for a frame starting at y[0]: the 20 known symbols of W1 (header 12..31) and the 20 of W2 / W3
 // (172..191, either sign): |correlation|^2 / (20 * energy), 1 for a clean frame
@@ -183,7 +173,8 @@ double headerQuality(const cf32* F) {
 struct IsdbsReceiver::Impl {
     double rate = 0, offsetHz = 0, centerHz = 0;
     bool configured = false;
-    dvbs::DvbsFront front;
+    Front front;
+    std::vector<cf32> carry;                    // input waiting for a whole block: how it is cut into calls changes nothing
     std::vector<cf32> sy;                       // symbols from the front end
     size_t head = 0;                            // start of the frame being waited for (locked) or of the unsearched symbols
     bool locked = false;
@@ -220,7 +211,7 @@ struct IsdbsReceiver::Impl {
 
     void resetAll() {
         front.reset();
-        front.timer().setLoop(0.01, 0.707);    // wide while searching
+        carry.clear();
         sy.clear(); head = 0; idleSkip = 0; failures = 0; sinceTel = 0; locked = false; cfo = 0; misses = 0; snrLin = 0;
         collecting = false; nextFrame = 0;
         for (auto& h : hist) h = Tmcc();
@@ -331,7 +322,7 @@ struct IsdbsReceiver::Impl {
         }
         failures = 0;
         locked = true; cfo = bestF; misses = 0;
-        front.timer().setLoop(0.002, 0.707);   // the frames carry the timing now: a narrow loop slips less at low Es/N0 (a slip costs a super-frame)
+        front.setTracking(true);   // the frames carry the timing now: a narrow loop slips less at low Es/N0 (a slip costs a super-frame)
         head += (size_t)best.pos;
         collecting = false; nextFrame = 0;
         say("ISDB-S frame sync found, carrier " + std::to_string((long)(cfo * kSymbolRate + offsetHz)) + " Hz from the centre");
@@ -342,20 +333,15 @@ struct IsdbsReceiver::Impl {
     bool frame() {
         const size_t need = (size_t)kFrameSyms + kExtra + 8;
         if (sy.size() - head < need) return false;
-        std::vector<cf32> F;
-        auto derot = [&](size_t from, size_t n, std::vector<cf32>& out) {
-            out.resize(n);
-            derotate(&sy[from], n, cfo, out.data());
-        };
         // local alignment: the header may have moved a few symbols (a slip of the symbol clock)
         int shift = 0;
+        cf32 hd[kHeaderSyms + 6];
         {
-            std::vector<cf32> t;
+            const int before = (int)std::min<size_t>(3, head);
+            derotate(&sy[head - (size_t)before], kHeaderSyms + 6, cfo, hd);
             double m0 = 0, bestM = 0;
-            for (int d = -3; d <= 3; d++) {
-                if ((long)head + d < 0) continue;
-                derot(head + (size_t)d, kHeaderSyms, t);
-                const double m = syncMetric(t.data());
+            for (int d = -before; d <= 3; d++) {
+                const double m = syncMetric(hd + before + d);
                 if (d == 0) m0 = m;
                 if (m > bestM) { bestM = m; shift = d; }
             }
@@ -365,7 +351,7 @@ struct IsdbsReceiver::Impl {
                 collecting = false;
                 if (++misses >= 3) {
                     locked = false; cfg.valid = false;
-                    front.timer().setLoop(0.01, 0.707);
+                    front.setTracking(false);
                     { std::lock_guard<std::mutex> l(mu); tel.syncLosses++; }
                     say("ISDB-S frame sync lost");
                     publish(1);
@@ -374,18 +360,34 @@ struct IsdbsReceiver::Impl {
             }
             misses = 0;
         }
-        head = (size_t)((long)head + shift);
-        derot(head, (size_t)kFrameSyms + kExtra, F);
+        head = (size_t)((int64_t)head + shift);
+        const cf32* const y = &sy[head];
+        const double w0 = kTwoPi * cfo;          // radians per symbol; the phases below are what is left after it
         // ---- carrier phase: W1 (known), then W2 / W3 and the 192 bursts squared (their sign is not known), each one moved by whole half
         // turns next to the phase before it
         const int nP = kBlocks + 2;
         std::vector<double> pos((size_t)nP), ph((size_t)nP);
+        std::complex<double> sqTurn[kBurstSyms];
+        for (int i = 0; i < kBurstSyms; i++) sqTurn[i] = std::polar(1.0, -2.0 * w0 * i);
         std::vector<std::complex<double>> z((size_t)nP);
         cf32 c1, c2;
-        syncMetric(F.data(), &c1, &c2);
+        derotate(y, kHeaderSyms, cfo, hd);
+        syncMetric(hd, &c1, &c2);
         pos[0] = kW1TailPos + 9.5; ph[0] = std::arg(std::complex<double>(c1));
         pos[1] = kW2TailPos + 9.5; z[1] = std::complex<double>(c2) * std::complex<double>(c2) / 20.0;
-        for (int j = 0; j < kBlocks; j++) { pos[(size_t)j + 2] = kHeaderSyms + j * kBlockSyms + kBlockData + 1.5; z[(size_t)j + 2] = burstSq(F.data(), j); }
+        double m2 = 0, m4 = 0;                   // second and fourth moments of the burst symbols
+        for (int j = 0; j < kBlocks; j++) {
+            const int at = kHeaderSyms + j * kBlockSyms + kBlockData;
+            pos[(size_t)j + 2] = at + 1.5;
+            std::complex<double> a(0, 0);
+            for (int i = 0; i < kBurstSyms; i++) {
+                const std::complex<double> v(y[at + i]);
+                a += v * v * sqTurn[(size_t)i];
+                const double e = std::norm(v);
+                m2 += e; m4 += e * e;
+            }
+            z[(size_t)j + 2] = a * std::polar(1.0, -2.0 * w0 * at);
+        }
         for (int k = 1; k < nP; k++) {
             std::complex<double> a(0, 0);
             for (int q = std::max(1, k - 3); q <= std::min(nP - 1, k + 3); q++) a += z[(size_t)q];
@@ -403,32 +405,21 @@ struct IsdbsReceiver::Impl {
             const double den = n * sxx - sx * sx;
             sm[(size_t)k] = den > 1e-9 ? (sy2 - sx * (n * sxy - sx * sy2) / den) / n : ph[(size_t)k];
         }
-        {
+        // the symbols from..to with the carrier removed: its phase is a straight line between the points
+        auto turned = [&](int from, int to, cf32* out) {
             int k = 0;
-            double slp = (sm[1] - sm[0]) / (pos[1] - pos[0]);
-            // the phase is a straight line between the points: cos and sin where a piece starts, a recurrence along it
-            int i = 0;
-            while (i < kFrameSyms + kExtra) {
-                while (k + 2 < nP && i > pos[(size_t)k + 1]) { k++; slp = (sm[(size_t)k + 1] - sm[(size_t)k]) / (pos[(size_t)k + 1] - pos[(size_t)k]); }
-                int e = kFrameSyms + kExtra;   // the piece: up to the next point (then k moves on), at most 512 symbols
-                if (k + 2 < nP) e = std::min(e, (int)std::floor(pos[(size_t)k + 1]) + 1);
-                e = std::min(e, i + 512);
-                if (e <= i) e = i + 1;
-                const double a0 = sm[(size_t)k] + slp * (i - pos[(size_t)k]);
-                std::complex<double> r(std::cos(-a0), std::sin(-a0));
-                const std::complex<double> st(std::cos(-slp), std::sin(-slp));
-                for (; i < e; i++) { F[(size_t)i] *= cf32((float)r.real(), (float)r.imag()); r *= st; }
+            for (int i = from; i < to;) {
+                while (k + 2 < nP && i > pos[(size_t)k + 1]) k++;
+                const double slp = (sm[(size_t)k + 1] - sm[(size_t)k]) / (pos[(size_t)k + 1] - pos[(size_t)k]);
+                const int e = k + 2 < nP ? std::min(to, (int)pos[(size_t)k + 1] + 1) : to;
+                rotate(y + i, (size_t)(e - i), w0 * i + sm[(size_t)k] + slp * (i - pos[(size_t)k]), w0 + slp, out + (i - from));
+                i = e;
             }
-        }
+        };
         const double slope = (sm[(size_t)nP - 1] - sm[0]) / (pos[(size_t)nP - 1] - pos[0]) / kTwoPi;   // cycles per symbol
         cfo += 0.7 * slope;
         // Es/N0 from the burst symbols (constant amplitude, whatever they carry): second and fourth moments
         {
-            double m2 = 0, m4 = 0;
-            for (int j = 0; j < kBlocks; j++) for (int i = 0; i < kBurstSyms; i++) {
-                const double e = std::norm(F[(size_t)(kHeaderSyms + j * kBlockSyms + kBlockData + i)]);
-                m2 += e; m4 += e * e;
-            }
             m2 /= kBlocks * kBurstSyms; m4 /= kBlocks * kBurstSyms;
             const double sq = 2 * m2 * m2 - m4;
             if (sq > 0) {
@@ -440,12 +431,14 @@ struct IsdbsReceiver::Impl {
         // the header: TMCC bits and whether this is the first frame of a super-frame
         uint8_t t64[64];
         bool first = false;
-        decodeHeader(F.data(), t64, first);
+        turned(0, kHeaderSyms, hd);
+        decodeHeader(hd, t64, first);
         { std::lock_guard<std::mutex> l(mu); tel.frames++; }
         if (first) { collecting = true; nextFrame = 0; }
         if (collecting) {
             const int fi = nextFrame;
-            sfData[fi] = F;
+            sfData[fi].resize((size_t)kFrameSyms + kExtra);
+            turned(0, kFrameSyms + kExtra, sfData[fi].data());
             memcpy(tmccBits + fi * 64, t64, 64);
             firstOf[fi] = first;
             nextFrame = fi + 1;
@@ -482,68 +475,47 @@ struct IsdbsReceiver::Impl {
 
     bool wanted(int s) const { return cfg.slotTs[(size_t)s] == active && layout.ordinal[(size_t)s] >= 0; }
 
+    std::vector<Cost> costs;                    // scratch of decodeFrame()
+    std::vector<uint8_t> signs, dibits;
+    std::vector<uint8_t> inter;                 // the slots of the super-frame's frames, still interleaved: kFramesPerSuper * kSlots * kSlotBytes
+
     // the bytes (interleaved order) of the packet-carrying slots of stream `active` in frame f
-    void decodeFrame(int f, std::vector<uint8_t>* slotBytes) {
-        const std::vector<cf32>& F = sfData[f];
+    void decodeFrame(int f) {
+        const cf32* F = sfData[f].data();
         const Layout& L = layout;
-        const int total = L.totalSteps + 6;   // and the next frame's first 6 header bits
-        std::vector<Branch> br((size_t)total);
-        headerBranches(F.data(), br.data());
-        std::vector<std::pair<int, int>> want;
+        const int total = L.totalSteps + 6;   // and the next frame's first 6 header bits: the state they end in is known
+        auto firstStep = [&](int s) { const auto& G = L.groups[(size_t)L.group[(size_t)s]]; return G.step0 + L.ordinal[(size_t)s] * (G.mod == kTc8psk23 ? kSlotSyms : kSlotBytes * 8); };
+        // the stretches to decode: the wanted slots and a margin on each side, joined where they touch (the slots come in the order of their steps)
+        int win[kSlots][2], nWin = 0;
         for (int s = 0; s < kSlots; s++) {
             if (!wanted(s)) continue;
-            const auto& G = L.groups[(size_t)L.group[(size_t)s]];
-            const int per = G.mod == kTc8psk23 ? kSlotSyms : kSlotBytes * 8;
-            const int a = G.step0 + L.ordinal[(size_t)s] * per;
-            want.push_back({a, a + per});
+            const int st = firstStep(s), len = L.groups[(size_t)L.group[(size_t)s]].mod == kTc8psk23 ? kSlotSyms : kSlotBytes * 8;
+            const int a = std::max(kHeaderBits, st - kMargin), e = st + len + kMargin, b = e > L.totalSteps ? total : e;
+            if (nWin && a <= win[nWin - 1][1]) win[nWin - 1][1] = std::max(win[nWin - 1][1], b);
+            else { win[nWin][0] = a; win[nWin][1] = b; nWin++; }
         }
-        if (want.empty()) return;
-        for (size_t g = 0; g < L.groups.size(); g++) {
-            const auto& G = L.groups[g];
-            bool need = false;
-            for (const auto& w : want) if (w.first < G.step0 + G.steps + kMargin && w.second > G.step0 - kMargin) need = true;
-            if (need) groupBranches(L, (int)g, F.data(), &br[(size_t)G.step0]);
-        }
-        {   // the next frame's W1: its first 6 bits, BPSK at F[39936 ...]
-            Branch nb[kHeaderBits];
-            headerBranches(F.data() + kFrameSyms, nb, 6);
-            for (int i = 0; i < 6; i++) br[(size_t)L.totalSteps + (size_t)i] = nb[i];
-        }
-        std::vector<int8_t> forced((size_t)total, -1);
-        for (int i = 0; i < 6; i++) forced[(size_t)L.totalSteps + (size_t)i] = (int8_t)((kW1 >> (15 - i)) & 1);
+        if (!nWin) return;
+        costs.resize((size_t)total); signs.resize((size_t)total); dibits.resize((size_t)total);
         unsigned hs = 0;   // the state after the header: the last 6 bits of W2 / W3
         { const uint16_t end = firstOf[f] ? kW2 : kW3; for (int i = 0; i < 16; i++) hs = convNext(hs, (end >> (15 - i)) & 1); }
-        std::sort(want.begin(), want.end());
-        std::vector<std::pair<int, int>> win;
-        for (const auto& w : want) {
-            const int a = std::max(kHeaderBits, w.first - kMargin), b = std::min(total, w.second + kMargin);
-            if (!win.empty() && a <= win.back().second) win.back().second = std::max(win.back().second, b);
-            else win.push_back({a, b});
+        for (int w = 0; w < nWin; w++) {
+            const int a = win[w][0], b = win[w][1];
+            for (size_t g = 0; g < L.groups.size(); g++) {
+                const auto& G = L.groups[g];
+                const int x = std::max(a, G.step0), e = std::min(b, G.step0 + G.steps);
+                if (x < e) groupCosts(L, (int)g, F, x - G.step0, e - G.step0, &costs[(size_t)x], &signs[(size_t)x]);
+            }
+            if (b == total) headerCosts(F + kFrameSyms, 6, &costs[(size_t)L.totalSteps], &signs[(size_t)L.totalSteps]);
+            viterbi16(&costs[(size_t)a], &signs[(size_t)a], b - a, a == kHeaderBits ? (int)hs : -1, b == total ? (int)w1State() : -1, &dibits[(size_t)a]);
         }
-        std::vector<uint8_t> bits((size_t)total), states((size_t)total + 1);
-        for (const auto& w : win) {
-            const int n = w.second - w.first;
-            viterbi(&br[(size_t)w.first], n, w.first == kHeaderBits ? (int)hs : -1, w.second == total ? (int)w1State() : -1, &forced[(size_t)w.first], &bits[(size_t)w.first], &states[(size_t)w.first]);
-        }
-        std::vector<uint8_t> wb(kSlotSyms);
         for (int s = 0; s < kSlots; s++) {
             if (!wanted(s)) continue;
-            const int g = L.group[(size_t)s];
-            const auto& G = L.groups[(size_t)g];
-            uint8_t* out = &slotBytes[f][(size_t)s * kSlotBytes];
-            if (G.mod == kTc8psk23) {
-                const int a = L.ordinal[(size_t)s] * kSlotSyms;   // group-relative step = symbol
-                const int st = G.step0 + a;
-                tc8Uncoded(L, g, F.data(), &states[(size_t)st], &bits[(size_t)st], a, a + kSlotSyms, wb.data());
-                for (int k = 0; k < kSlotBytes; k++) {
-                    unsigned v = 0;
-                    for (int q = 0; q < 4; q++) v = (v << 2) | ((unsigned)wb[(size_t)(4 * k + q)] << 1) | bits[(size_t)(st + 4 * k + q)];
-                    out[k] = (uint8_t)v;
-                }
-            } else {
-                const int a = G.step0 + L.ordinal[(size_t)s] * kSlotBytes * 8;
-                for (int k = 0; k < kSlotBytes; k++) { unsigned v = 0; for (int q = 0; q < 8; q++) v = (v << 1) | bits[(size_t)(a + 8 * k + q)]; out[k] = (uint8_t)v; }
-            }
+            uint8_t* out = &inter[(size_t)((f * kSlots + s) * kSlotBytes)];
+            const uint8_t* d = &dibits[(size_t)firstStep(s)];
+            if (L.groups[(size_t)L.group[(size_t)s]].mod == kTc8psk23)
+                for (int k = 0; k < kSlotBytes; k++, d += 4) out[k] = (uint8_t)(d[0] << 6 | d[1] << 4 | d[2] << 2 | d[3]);
+            else
+                for (int k = 0; k < kSlotBytes; k++, d += 8) out[k] = (uint8_t)(d[0] << 7 | d[1] << 6 | d[2] << 5 | d[3] << 4 | d[4] << 3 | d[5] << 2 | d[6] << 1 | d[7]);
         }
     }
 
@@ -567,20 +539,23 @@ struct IsdbsReceiver::Impl {
         if (!cfg.valid || use != cfg) applyConfig(use);
         if (!layout.ok || active < 0) { publish(3); return; }
         // the selected stream: inner code, de-interleaving, energy dispersal, Reed-Solomon
-        std::vector<uint8_t> inter[kFramesPerSuper];
-        for (int f = 0; f < kFramesPerSuper; f++) inter[f].assign((size_t)kSlots * kSlotBytes, 0);
-        for (int f = 0; f < kFramesPerSuper; f++) decodeFrame(f, inter);
+        inter.assign((size_t)(kFramesPerSuper * kSlots * kSlotBytes), 0);
+        for (int f = 0; f < kFramesPerSuper; f++) decodeFrame(f);
+        static const std::vector<int> place = [] {   // where byte j of frame f lies in `inter` (slot 0)
+            std::vector<int> t((size_t)(kFramesPerSuper * kSlotBytes));
+            for (int f = 0; f < kFramesPerSuper; f++) for (int j = 0; j < kSlotBytes; j++) { int F, k; interleavePos(f, j, F, k); t[(size_t)(f * kSlotBytes + j)] = F * kSlots * kSlotBytes + k; }
+            return t;
+        }();
         tsOut.clear();
         for (int f = 0; f < kFramesPerSuper; f++)
             for (int s = 0; s < kSlots; s++) {
                 if (!wanted(s)) continue;
                 uint8_t blk[204];
                 blk[0] = 0x47;
-                for (int j = 0; j < kSlotBytes; j++) {
-                    int F, k;
-                    interleavePos(f, j, F, k);
-                    blk[j + 1] = inter[F][(size_t)s * kSlotBytes + (size_t)k] ^ prbsByte(f, s, j + 1);
-                }
+                const uint8_t* in = inter.data() + s * kSlotBytes;
+                const uint8_t* pr = prbsRow(f, s);
+                const int* pl = place.data() + f * kSlotBytes;
+                for (int j = 0; j < kSlotBytes; j++) blk[j + 1] = in[pl[j]] ^ pr[j];
                 const int r = fecp::rs204Decode(blk);
                 packets++;
                 if (r < 0) rsFailed++; else if (r == 0) rsClean++; else rsCorrected++;
@@ -614,7 +589,7 @@ struct IsdbsReceiver::Impl {
             // free what has been used
             if (head > (size_t)kFrameSyms * 2 + 4096) {
                 const size_t cut = head - kBack;
-                sy.erase(sy.begin(), sy.begin() + (long)cut);
+                sy.erase(sy.begin(), sy.begin() + (std::ptrdiff_t)cut);
                 head -= cut;
             }
         }
@@ -629,9 +604,7 @@ void IsdbsReceiver::configure(double inputRateHz) {
     m.rate = inputRateHz;
     m.configured = ready();
     if (m.configured) {
-        dvbs::DvbsFront::Config c;
-        c.fs = inputRateHz; c.symbolRate = kSymbolRate; c.rollOff = kRollOff; c.centerHz = m.offsetHz;
-        m.front.configure(c);
+        m.front.configure(inputRateHz, m.offsetHz);
     }
     { std::lock_guard<std::mutex> l(m.mu); m.tel.inputRate = inputRateHz; }
     m.resetAll();
@@ -664,10 +637,18 @@ void IsdbsReceiver::feed(const std::complex<float>* x, size_t n) {
             if (m.idleSkip) break;
             m.front.reset();   // the next window starts on fresh samples
         }
-        // while searching, in pieces: a search that finds nothing starts the skip at once
-        const size_t k = m.locked ? n : std::min<size_t>(n, 32768);
-        m.front.process(x, k, m.sy);
-        x += k; n -= k;
+        // always whole blocks of the same size
+        if (m.carry.empty() && n >= Front::kIn) {
+            m.front.process(x, Front::kIn, m.sy);
+            x += Front::kIn; n -= Front::kIn;
+        } else {
+            const size_t k = std::min(n, Front::kIn - m.carry.size());
+            m.carry.insert(m.carry.end(), x, x + k);
+            x += k; n -= k;
+            if (m.carry.size() < Front::kIn) break;
+            m.front.process(m.carry.data(), Front::kIn, m.sy);
+            m.carry.clear();
+        }
         m.run();
     }
     // a stream change the interface asked for
