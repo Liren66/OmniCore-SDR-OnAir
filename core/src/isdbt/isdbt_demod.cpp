@@ -909,6 +909,7 @@ size_t Demod::Impl::mergeInto(std::vector<uint8_t>& out) {
     }
     return n;
 }
+void Demod::drain() { impl_->drain(); }
 size_t Demod::takeMerged(std::vector<uint8_t>& out) {
     Impl& I = *impl_;
     size_t n = I.carryOut.size() / 188;
