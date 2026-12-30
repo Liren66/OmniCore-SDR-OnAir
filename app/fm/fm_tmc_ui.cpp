@@ -8,6 +8,7 @@
 #include "app.h"
 #include "../adsb/adsb_map.h"
 #include "../ui/kit/kit.h"
+#include "tmc_event_texts.h"
 #include "../ui/theme.h"
 #include "../ui/typography.h"
 #include "../ui/ui_common.h"
@@ -186,7 +187,7 @@ void fmTmcPanel(App& a) {
         const td::Plain p = td::describe(m, haveDb ? &gDb : nullptr, evLang());
         ImGui::PushID((int)i);
         ImGui::PushTextWrapPos(0);
-        ImGui::Text("%s", p.event.c_str());
+        ImGui::TextUnformatted(tr(p.event.c_str()));
         if (!p.eventKnown) { ImGui::SameLine(); ImGui::TextDisabled("(?)"); hint(); }
         for (const auto& s : p.details) ImGui::TextDisabled("  + %s", s.c_str());
         std::string where = p.road.empty() ? p.location : p.road + ", " + p.location;
@@ -413,7 +414,7 @@ void fmTmcWindow(App& a) {
         ImGui::TextDisabled("%s", tr(when));
         ImGui::SameLine();
         ImGui::TextDisabled(tr("(expires in %d min)"), (int)std::max(0.0, (m.expires - now) / 60));
-        for (size_t i = 0; const auto& e : eventsOf(p)) { if (i++) ImGui::SameLine(); chip(e); }
+        for (size_t i = 0; const auto& e : eventsOf(p)) { if (i++) ImGui::SameLine(); chip(tr(e.c_str())); }
         if (!p.eventKnown) { ImGui::SameLine(); ImGui::TextDisabled("(?)"); hint(); }
         field(tr("Road"), p.road, lw);
         field(tr("From"), p.from.empty() ? (p.extent.empty() ? std::string() : p.extent) : p.from, lw);

@@ -4530,3 +4530,67 @@ Click to fold or open this group, Shift and a click for every group. The right c
 Scan group (%d)
 Rename group...
 Delete group (%d memories)
+traffic problem
+bridge closed
+tunnel closed
+overtaking lane closed
+stationary traffic
+queuing traffic
+slow traffic
+heavy traffic
+traffic congestion cleared
+danger of stationary traffic
+danger of queuing traffic
+accident
+serious accident
+multi-vehicle accident
+broken down vehicle
+broken down heavy lorr(y/ies)
+vehicle fire
+road closed due to accident
+accident cleared
+blocked
+entry slip road closed
+exit slip road closed
+slip roads closed
+reopened
+lane closed
+right lane closed
+left lane closed
+centre lane closed
+hard shoulder closed
+two lanes closed
+contraflow
+narrow lanes
+carriageway reduced to one lane
+carriageway closed
+both directions closed
+roadworks
+major roadworks
+maintenance work
+resurfacing work
+closed due to roadworks
+roadworks cleared
+long-term roadworks
+slow moving maintenance vehicles
+flooding
+rockfalls
+animals on roadway
+slippery road
+ice
+danger of ice
+snow on the road
+heavy snowfall
+snowfall
+heavy rain
+rain
+strong winds
+dense fog
+fog
+visibility reduced
+demonstration
+police checkpoint
+delays
+long delays
+delays expected
+car park full

@@ -12319,7 +12319,6 @@ By default the wheel over the spectrum zooms the frequency only, so the dB range
 Carrier lock	载波锁定
 Choose modes in a large window with a card for each mode, as before, instead of this list	像以前一样在大窗口中选择模式，每个模式一张卡片，而不是这个列表
 Choose modes in a list under the mode button instead of this window	在模式按钮下的列表中选择模式，而不是这个窗口
-Click to fold or open this group. Shift and a click, or the right click: every group.	点击折叠或展开此组。Shift 加点击，或右键：所有组。
 Connected: %s	已连接：%s
 Down (NBTV)	纵向（NBTV）
 Down: the lines run top to bottom, side by side, as mechanical television scanned. Across: left to right, one under the other, as television does.	纵向：各行从上到下排列，并排，如机械电视的扫描方式。横向：从左到右，一行在另一行之下，如电视的方式。
@@ -17065,3 +17064,67 @@ Click to fold or open this group, Shift and a click for every group. The right c
 Scan group (%d)	扫描分组 (%d)
 Rename group...	重命名分组...
 Delete group (%d memories)	删除分组（%d 个存储）
+traffic problem	交通问题
+bridge closed	桥梁封闭
+tunnel closed	隧道封闭
+overtaking lane closed	超车道封闭
+stationary traffic	交通停滞
+queuing traffic	车辆排队
+slow traffic	车流缓慢
+heavy traffic	交通繁忙
+traffic congestion cleared	拥堵已解除
+danger of stationary traffic	注意交通停滞
+danger of queuing traffic	注意车辆排队
+accident	交通事故
+serious accident	严重事故
+multi-vehicle accident	多车事故
+broken down vehicle	故障车辆
+broken down heavy lorr(y/ies)	故障重型货车
+vehicle fire	车辆起火
+road closed due to accident	因事故道路封闭
+accident cleared	事故已处理
+blocked	受阻
+entry slip road closed	入口匝道封闭
+exit slip road closed	出口匝道封闭
+slip roads closed	匝道封闭
+reopened	已重新开放
+lane closed	车道封闭
+right lane closed	右车道封闭
+left lane closed	左车道封闭
+centre lane closed	中间车道封闭
+hard shoulder closed	应急车道封闭
+two lanes closed	两条车道封闭
+contraflow	对向通行
+narrow lanes	车道变窄
+carriageway reduced to one lane	车行道缩减为一条车道
+carriageway closed	车行道封闭
+both directions closed	双向封闭
+roadworks	道路施工
+major roadworks	大型道路施工
+maintenance work	养护作业
+resurfacing work	路面重铺
+closed due to roadworks	因施工封闭
+roadworks cleared	施工结束
+long-term roadworks	长期施工
+slow moving maintenance vehicles	缓行养护车辆
+flooding	积水
+rockfalls	落石
+animals on roadway	路面有动物
+slippery road	路面湿滑
+ice	结冰
+danger of ice	注意结冰
+snow on the road	路面积雪
+heavy snowfall	大雪
+snowfall	降雪
+heavy rain	大雨
+rain	降雨
+strong winds	大风
+dense fog	浓雾
+fog	雾
+visibility reduced	能见度降低
+demonstration	示威活动
+police checkpoint	警方检查站
+delays	延误
+long delays	长时间延误
+delays expected	预计延误
+car park full	停车场已满

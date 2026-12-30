@@ -8214,3 +8214,67 @@ Fit all to the canvas	Adatta tutto alla tela
 Makes everything larger or smaller together until it fills the canvas, and puts it in the middle.	Ingrandisce o rimpicciolisce tutto insieme finché riempie la tela, e lo mette al centro.
 Signal report	Rapporto
 To station	A
+traffic problem	problema di traffico
+bridge closed	ponte chiuso
+tunnel closed	galleria chiusa
+overtaking lane closed	corsia di sorpasso chiusa
+stationary traffic	traffico fermo
+queuing traffic	code
+slow traffic	traffico rallentato
+heavy traffic	traffico intenso
+traffic congestion cleared	congestione risolta
+danger of stationary traffic	pericolo di traffico fermo
+danger of queuing traffic	pericolo di code
+accident	incidente
+serious accident	incidente grave
+multi-vehicle accident	incidente tra più veicoli
+broken down vehicle	veicolo in avaria
+broken down heavy lorr(y/ies)	mezzo pesante in avaria
+vehicle fire	veicolo in fiamme
+road closed due to accident	strada chiusa per incidente
+accident cleared	incidente rimosso
+blocked	bloccato
+entry slip road closed	rampa di entrata chiusa
+exit slip road closed	rampa di uscita chiusa
+slip roads closed	rampe chiuse
+reopened	riaperto
+lane closed	corsia chiusa
+right lane closed	corsia destra chiusa
+left lane closed	corsia sinistra chiusa
+centre lane closed	corsia centrale chiusa
+hard shoulder closed	corsia di emergenza chiusa
+two lanes closed	due corsie chiuse
+contraflow	doppio senso di marcia
+narrow lanes	corsie ristrette
+carriageway reduced to one lane	carreggiata ridotta a una corsia
+carriageway closed	carreggiata chiusa
+both directions closed	chiuso in entrambe le direzioni
+roadworks	lavori in corso
+major roadworks	lavori importanti
+maintenance work	lavori di manutenzione
+resurfacing work	lavori di asfaltatura
+closed due to roadworks	chiuso per lavori
+roadworks cleared	lavori terminati
+long-term roadworks	lavori di lunga durata
+slow moving maintenance vehicles	veicoli di manutenzione lenti
+flooding	allagamento
+rockfalls	caduta massi
+animals on roadway	animali sulla carreggiata
+slippery road	strada scivolosa
+ice	ghiaccio
+danger of ice	pericolo di ghiaccio
+snow on the road	neve sulla strada
+heavy snowfall	forte nevicata
+snowfall	nevicata
+heavy rain	pioggia intensa
+rain	pioggia
+strong winds	vento forte
+dense fog	nebbia fitta
+fog	nebbia
+visibility reduced	visibilità ridotta
+demonstration	manifestazione
+police checkpoint	posto di blocco della polizia
+delays	ritardi
+long delays	lunghi ritardi
+delays expected	ritardi previsti
+car park full	parcheggio pieno
