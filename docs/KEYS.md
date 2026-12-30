@@ -13,7 +13,7 @@ encrypted channel you are authorised to monitor. There is no automatic decrypter
 |---|---|---|
 | **P25** | ADP (RC4, 40-bit), DES-OFB, AES-256-OFB | Per TIA-102.AAAD. The message indicator (MI), algorithm id and key id come from the HDU / LDU2, so a key associated with that key id is selected automatically. Fully wired. |
 | **NXDN** | scrambler (15-bit LFSR), DES, AES | The scrambler seed is your 15-bit key. The cipher type and key id come from the call. Fully wired. |
-| **DMR** | **ARC4** (enhanced privacy, PI header algorithm 0x21: 5 byte key), AES-128 / AES-256 (ETSI TS 102 361-4 framing), **Hytera-BP** (Hytera Basic Privacy: 5, 16 or 32 byte key), **Hytera-Enhanced** (Hytera Enhanced Privacy: 5 byte key + message indicator) | None of these DMR privacy schemes is an ETSI standard as deployed; the ARC4 and Hytera key streams follow the open-source DSD-FME (ISC licence, credited in THIRD_PARTY.md and the in-app Credits). You enter your own key in hex; OnAir never searches for or recovers a key. **Status:** ARC4 calls are decrypted live (5.4): the PI header gives the key id and message indicator, the key stream is applied to the 49 vocoder bits of every frame after error correction, before the codec; a call whose PI header was missed starts from the message indicator the voice bursts carry (late entry). A key without a key id fits any call; when the call's key id is not known and several different keys fit, none is used. Checked against reference values of an independent RC4 with the DSD-FME structure, not yet against a live recording. AES and the two Hytera types are not yet applied to live DMR audio. |
+| **DMR** | **ARC4** (enhanced privacy, PI header algorithm 0x21: 5 byte key), AES-128 / AES-256 (ETSI TS 102 361-4 framing), **Hytera-BP** (Hytera Basic Privacy: 5, 16 or 32 byte key), **Hytera-Enhanced** (Hytera Enhanced Privacy: 5 byte key + message indicator), **Motorola-BP** (Motorola Basic Privacy: key number 1 to 255) | None of these DMR privacy schemes is an ETSI standard as deployed; the ARC4, Hytera and Motorola-BP key streams follow the open-source DSD-FME (ISC licence, credited in THIRD_PARTY.md and the in-app Credits). You enter your own key in hex; OnAir never searches for or recovers a key. **Status:** ARC4 calls are decrypted live (5.4): the PI header gives the key id and message indicator, the key stream is applied to the 49 vocoder bits of every frame after error correction, before the codec; a call whose PI header was missed starts from the message indicator the voice bursts carry (late entry). A key without a key id fits any call; when the call's key id is not known and several different keys fit, none is used. Checked against reference values of an independent RC4 with the DSD-FME structure, not yet against a live recording. AES and the two Hytera types are not yet applied to live DMR audio. **Motorola-BP** calls (privacy flag, manufacturer 0x10, no PI header) are decrypted live with the key number of your own radios. Enter it in decimal, or enter its 16 bit value as exactly 4 hex digits. Such a call never says which key it uses: a key bound to its talkgroup, radio or colour code is used first, and when several different keys fit none is used. A call joined in the middle starts after two voice superframes, once it is clear that it is not enhanced privacy. Checked against the values and method of open-source decoders and OnAir's own generated calls, not yet against a live recording. |
 | **dPMR** | scrambler | The dPMR cipher field is not yet parsed by the receiver; detection/skip is unchanged for now. |
 
 OnAir implements **only ciphers with public specifications and standard primitives** (RC4, DES per FIPS 46-3, AES per FIPS 197,
@@ -29,14 +29,14 @@ Open **Decode > Voice keys** (or press **Add key...** next to "encrypted: add yo
 
 - a **name** (shown in the status line, e.g. *decrypted with key "club net"*),
 - a **protocol** (DMR / P25 / NXDN / dPMR, or *any*),
-- an **algorithm** (RC4, DES-OFB, AES-128-OFB, AES-256-OFB, scrambler),
-- the **key** itself, entered as hex and validated for the algorithm's length (RC4 any length; DES 8 bytes; AES-128 16; AES-256 32; scrambler a 15-bit seed, so the first hex digit is 0–7),
+- an **algorithm** (RC4, DES-OFB, AES-128-OFB, AES-256-OFB, scrambler, Hytera-BP, Hytera-Enhanced, Motorola-BP),
+- the **key** itself, entered as hex and validated for the algorithm's length (RC4 any length; DES 8 bytes; AES-128 16; AES-256 32; scrambler a 15-bit seed, so the first hex digit is 0–7; Motorola-BP is the key number in decimal, 1 to 255),
 - optional **associations** — key id, algorithm id, talkgroup, unit id, NAC (P25), colour code (DMR) — used to pick the key for a call automatically. On DMR a key without a key id is used when no key names the id of the call; a call joined in the middle, or whose PI header was missed, starts as soon as its voice has carried the message indicator (about a second).
 
 ### How a key is chosen for a call
 
 1. If the call carries a **key id** (P25/NXDN), only the enabled keys whose associations match it are used — normally exactly one.
-2. If the call carries **no key id**, OnAir tries your **enabled list for that protocol, in the order you stored it**. This is the
+2. If the call carries **no key id** (other than on DMR, where a key is used only when it is the one that fits), OnAir tries your **enabled list for that protocol, in the order you stored it**. This is the
    only "trying" OnAir ever does; it is your own small list, never the whole key space, and the window tells you it is happening.
 3. Nothing is tried, and nothing is decrypted, until you accept the first-use legal notice.
 
@@ -53,6 +53,7 @@ Columns (a header row is optional; `#` lines are comments):
 name,protocol,algorithm,key,keyid,algid,talkgroup,unit,nac,cc,enabled
 club net,DMR,AES-256-OFB,00112233…ff,,,101,,,1,1
 sar,P25,AES-256-OFB,00112233…ff,3,0x84,,,0x293,,1
+works radios,DMR,Motorola-BP,17,,,101,,,1,1
 ```
 
 ## Storage and privacy

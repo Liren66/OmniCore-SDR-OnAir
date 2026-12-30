@@ -9,6 +9,7 @@
 #include "dect2/results/results_io.h"
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/dmr/dmr_ambe.h"
+#include "dect2/voicekeys/motorola_bp.h"
 #include "dect2/voicekeys/voice_decrypt.h"
 #include "dect2/nxdn/nxdn_proto.h"
 #include "dect2/voice/vocoder_fec.h"
@@ -177,10 +178,11 @@ struct DmrReceiver::Impl {
     voice::CallInfo playing;                 // the call whose voice is in aud8
     voice::Monitor* activeMonitor() { return monSet ? monSet : silent.load() ? nullptr : &voice::monitor("dmr"); }
 
-    // #972: an encrypted call (RC4 enhanced privacy, PI header algorithm 0x21) decrypted with a key the USER loaded (voicekeys, never a
+    // #972, #1106: an encrypted call (RC4 enhanced privacy, PI header algorithm 0x21, or Motorola Basic Privacy) decrypted with a key the USER loaded (voicekeys, never a
     // search). One state per slot: the key, the message indicator of the current superframe and its 126 key stream bytes.
     // The keys are looked up for every burst: one added, changed or locked away while a call is on the air counts at once.
-    struct Crypt { std::vector<uint8_t> key; std::string name; uint32_t mi = 0; const char* why = ""; uint8_t ks[voicekeys::kDmrRc4SuperframeBytes] = {}; };
+    struct Crypt { std::vector<uint8_t> key; std::string name; uint32_t mi = 0; const char* why = ""; uint8_t ks[voicekeys::kDmrRc4SuperframeBytes] = {};
+                   bool basic = false; uint16_t value = 0; };   // basic: Motorola Basic Privacy with this 16 bit value, no key stream
     Crypt crypt[2];
     // The user's 5-byte RC4 key for this call. Keys that name the call's key number come first, then keys entered without a number (blank matches
     // any). When the number is not known (late entry) and different keys fit, none is taken: nothing is tried against the voice.
@@ -204,10 +206,41 @@ struct DmrReceiver::Impl {
         out = *k;
         return true;
     }
+    // The user's Motorola Basic Privacy key for this call: one bound to its talkgroup, radio or colour code before one bound to nothing. The call
+    // names no key, so when different keys fit none is taken.
+    static bool basicKey(const Link::VoiceCtx& v, Crypt& c) {
+        voicekeys::CallKeyInfo info;
+        info.protocol = voicekeys::Protocol::Dmr; info.colourCode = v.cc;
+        info.talkgroup = v.dst ? (long)v.dst : -1; info.unitId = v.src ? (long)v.src : -1;
+        bool found[2] = {false, false}, several[2] = {false, false};   // [0] bound, [1] not
+        uint16_t value[2] = {0, 0};
+        std::string name[2];
+        for (const voicekeys::VoiceKey& k : voicekeys::store().candidates(info, false)) {
+            uint16_t val = 0;
+            if (k.algorithm != voicekeys::Algorithm::MotorolaBp || !voicekeys::motorolaBpValue(k.key, val)) continue;
+            // bound to something the call has not said yet: not its key until it does
+            if ((k.talkgroup >= 0 && info.talkgroup < 0) || (k.unitId >= 0 && info.unitId < 0) || (k.colourCode >= 0 && info.colourCode < 0)) continue;
+            const int i = k.talkgroup >= 0 || k.unitId >= 0 || k.colourCode >= 0 ? 0 : 1;
+            if (!found[i]) { found[i] = true; value[i] = val; name[i] = k.name; }
+            else if (value[i] != val) several[i] = true;
+        }
+        const int i = found[0] ? 0 : 1;
+        if (!found[i]) { c.why = "Encrypted (basic privacy): enter the key number of this system in Voice keys"; return false; }
+        if (several[i]) { c.why = "Encrypted (basic privacy): several of your keys fit, set the talkgroup of each"; return false; }
+        c.value = value[i]; c.name = name[i];
+        return true;
+    }
+    // takes the encryption off frame f (0..17 of the superframe) of slot s; only after cryptReady
+    void cryptApply(int s, int f, uint8_t* d49) {
+        if (crypt[s].basic) voicekeys::motorolaBpApply(crypt[s].value, d49);
+        else voicekeys::dmrRc4ApplyFrame(crypt[s].ks, f, d49);
+    }
     bool cryptReady(int s, const Link::VoiceCtx& v) {
         Crypt& c = crypt[s];
         voicekeys::VoiceKey k;
         c.why = "";
+        c.basic = v.basic;
+        if (c.basic) { c.key.clear(); return basicKey(v, c); }
         if (v.piAlg >= 0 && (v.piAlg & 0x07) != 1) c.why = "Encrypted: OnAir cannot decrypt this method";
         else if (cryptKey(v, k, c.why) && !v.pi) c.why = "Encrypted: waiting for the start value of the call";
         if (*c.why) { c.key.clear(); return false; }
@@ -243,7 +276,7 @@ struct DmrReceiver::Impl {
                 char fr[4][24]; uint8_t d[49];
                 nxdn::ambeFrame(f[k], fr);
                 voicefec::ambeData49(fr, d);
-                if (enc) voicekeys::dmrRc4ApplyFrame(crypt[s].ks, pos * 3 + k, d);
+                if (enc) cryptApply(s, pos * 3 + k, d);
                 dataCb(slot, pos * 3 + k, d);
             }
         }
@@ -266,7 +299,7 @@ struct DmrReceiver::Impl {
         if (!ambeOk) { ambeOk = dmrAmbeAvailable(&ambePath); if (!ambeOk) return; }   // (the monitor already said NoCodec)
         if (!ambe[s] || !ambe[s]->ok()) ambe[s] = std::make_unique<DmrAmbe>();   // again after a codec plug-in was installed while running
         if (!ambe[s]->ok()) { if (mon) mon->noteSound(voice::Monitor::Sound::CodecUnavailable); return; }
-        if (enc) ambe[s]->data49 = [this, s, pos](int k, uint8_t* d) { voicekeys::dmrRc4ApplyFrame(crypt[s].ks, pos * 3 + k, d); };
+        if (enc) ambe[s]->data49 = [this, s, pos](int k, uint8_t* d) { cryptApply(s, pos * 3 + k, d); };
         else ambe[s]->data49 = nullptr;
         int16_t pcm[480];
         ambe[s]->decodeBurstSoft(vs, link.voiceReliability(), pcm);

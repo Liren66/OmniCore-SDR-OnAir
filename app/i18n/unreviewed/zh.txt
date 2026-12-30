@@ -4507,3 +4507,8 @@ Never connect the amplifier straight to the observation receiver: it would be de
 About this mode
 Move the decoder into a window of its own
 Bring the decoder back into this window
+Enter the key number of your own radios, as their programming shows it. A call does not say which key it uses: set the talkgroup when you have more than one. The method follows open-source decoders and is not yet checked against a live call.
+Key number (1 to 255)
+Encrypted (basic privacy): enter the key number of this system in Voice keys
+Encrypted (basic privacy): several of your keys fit, set the talkgroup of each
+About this key
