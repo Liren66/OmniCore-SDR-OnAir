@@ -198,7 +198,15 @@ std::vector<cpu::Usage> Engine::cpuUsage() const {
     }
     return v;
 }
-Engine::~Engine() { stop(); if (leftSrc_.joinable()) leftSrc_.join(); flushResults(); }
+Engine::~Engine() {
+    stop();
+    if (leftSrc_.joinable()) leftSrc_.join();
+    flushResults();
+    // The receivers that hand their packets over on a thread of their own (ATSC, DVB-S, ...) end one after the other below, and what onTsPackets()
+    // uses may be gone before them: nothing passes from here on.
+    std::lock_guard<std::mutex> lk(tsMu_);
+    tsClosing_ = true;
+}
 
 void Engine::stop() {
     std::lock_guard<std::recursive_mutex> ctl(engineControlMutex());   // never in the middle of a retune on the tuning thread
@@ -620,6 +628,7 @@ void Engine::applyReset() {
 
 void Engine::onTsPackets(const uint8_t* pk, size_t n, double secs) {
     std::lock_guard<std::mutex> lk(tsMu_);
+    if (tsClosing_) return;
     const int standard = stdMode_.load();
     const auto dtmbEncoding = rxDtmb_.sixMhzChannel() ? dvbsi::TextEncoding::Latin1 : dvbsi::TextEncoding::Gb2312;
     demux_.setTextEncoding(standard == 9 ? dtmbEncoding :

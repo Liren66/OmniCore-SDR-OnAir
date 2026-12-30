@@ -914,6 +914,7 @@ private:
     void syncMultiTv();                       // the analysis thread: starts, changes or stops the multi-channel receivers when the settings or the capture changed
     void onMultiPackets(const uint8_t* pk, size_t n, double secs, const TsSnapshot& snap);
     std::mutex tsMu_;
+    bool tsClosing_ = false;   // under tsMu_: ~Engine has begun, packets of a receiver that still ends are dropped
     BbUnpacker unpack_;
     BbUnpacker commonUnpack_; std::vector<uint8_t> commonFrame_; T2PlpMerge plpMerge_;   // the common PLP of the selected group
     TsDemux demux_;

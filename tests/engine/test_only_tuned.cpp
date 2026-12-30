@@ -7,11 +7,13 @@
 #include "dect2/engine/engine.h"
 #include "dect2/engine/engine_testkit.h"
 #include "dect2/engine/mode_synth.h"
+#include "dect2/engine/mode_tuning.h"
 #include "dect2/gsmr/gsmr_gen.h"
 #include "dect2/gsmr/gsmr_tel.h"
 #include "dect2/tetra/tetra_gen.h"
 #include "dect2/tetra/tetra_tel.h"
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -58,6 +60,7 @@ static std::vector<cf32> twice(const std::vector<cf32>& x) {   // to twice the r
     return y;
 }
 
+static const int kPlugin = kPluginStdBase + 7;   // (the base itself is the Plugins row, which receives nothing)
 static uint64_t samplesHash(const Recording& r, int sw) {   // sw: 0 never touched, 1 on (a plugin mode has no channel), 2 on and off again
     constexpr size_t kTake = 3000000;
     Engine e;
@@ -68,35 +71,41 @@ static uint64_t samplesHash(const Recording& r, int sw) {   // sw: 0 never touch
         for (size_t i = 0; i < n && g < kTake; i++, g++) { uint64_t v; std::memcpy(&v, iq + 2 * i, 8); h = (h ^ v) * 1099511628211ull; }
         got = g;
     });
-    registerPluginTuning(1001, "x", "x", 1, 6000, 100, r.rate, 0.2);
+    registerPluginTuning(kPlugin, "x", "x", 1, 6000, 100, r.rate, 0.2);
     if (sw) e.setOnlyTuned(true);
     if (sw == 2) e.setOnlyTuned(false);
-    if (!r.play(e, 1001)) return 0;
+    if (!r.play(e, kPlugin)) return 0;
     enginetest::waitFor(60, [&] { return got.load() >= kTake; });
     e.stop();
     return got.load() >= kTake ? h : 0;
 }
 
+// Until `secs` of signal have passed, and two seconds of the clock: ctest plays the recording as fast as it goes, and the reports come by the clock.
+static double wall() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+struct Listen {
+    const Engine& e; double secs, sig0 = enginetest::signalSecs(e), t0 = wall();
+    bool over() const { return enginetest::signalSecs(e) - sig0 > secs && wall() - t0 > 2; }
+};
 struct Seen { bool dial = false, strong = false; };
 static Seen gsmrCells(Engine& e, double secs) {   // which of the two cells appear in the next secs of signal
     e.gsmr().clearCells();
-    const double t0 = enginetest::signalSecs(e);
+    const Listen l{e, secs};
     Seen s;
     enginetest::waitFor(90, [&] {
         GsmrTelemetry t;
         if (e.gsmr().telemetry(t, 0)) for (const auto& c : t.cells) { if (c.bsic < 0) continue; (c.bcc == 2 ? s.dial : s.strong) = true; }
-        return enginetest::signalSecs(e) - t0 > secs;
+        return l.over();
     });
     return s;
 }
 static Seen tetraCells(Engine& e, double centre, double secs) {
     e.tetra().clearCells();
-    const double t0 = enginetest::signalSecs(e);
+    const Listen l{e, secs};
     Seen s;
     enginetest::waitFor(90, [&] {
         TetraTelemetry t;
         if (e.tetra().telemetry(t, 0)) for (const auto& c : t.cells) { const double o = c.freqHz > 1e8 ? c.freqHz - centre : c.freqHz; (std::fabs(o) < 100e3 ? s.dial : s.strong) = true; }
-        return enginetest::signalSecs(e) - t0 > secs;
+        return l.over();
     });
     return s;
 }
@@ -119,7 +128,7 @@ int main(int argc, char** argv) {
     CHECK(h0 && samplesHash(g, 1) == h0 && samplesHash(g, 2) == h0, "the switch changed the samples of a receiver it is off for");
 
     CHECK(Engine::onlyTunedSupported(41) && Engine::onlyTunedSupported(48) && Engine::onlyTunedSupported(2), "a mode with a channel has no switch");
-    for (int m : {43, 44, 55, 57, 754, 784, 1001}) CHECK(!Engine::onlyTunedSupported(m), "mode %d has the switch", m);
+    for (int m : {43, 44, 55, 57, 754, 784, kPlugin}) CHECK(!Engine::onlyTunedSupported(m), "mode %d has the switch", m);
     {
         Engine e;
         CHECK(!e.onlyTuned(), "on from the start");
