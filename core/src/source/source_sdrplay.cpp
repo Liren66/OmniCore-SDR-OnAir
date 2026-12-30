@@ -582,6 +582,7 @@ protected:
             return false;
         }
         ses.switching = false;
+        ses.switchFailed = {};
         pendingWhy_ = 0;
         other.pendingWhy_ = 0;
         const double gap = gapFrom == Clock::time_point{} ? 0 : std::chrono::duration<double>(Clock::now() - gapFrom).count();

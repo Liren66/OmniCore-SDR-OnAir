@@ -4,8 +4,11 @@
 // RSPduo regression through the public IqSource interface and a strict vendor-library fake.
 // Runs on Windows, Linux and macOS; never opens a real radio.
 #include "../../core/src/source/native_common.h"
+#include "dect2/engine/device_claims.h"
 #include <filesystem>
+#include <functional>
 #include <iostream>
+#include <random>
 using namespace dect2;
 
 static int failures = 0;
@@ -74,8 +77,182 @@ static std::string singleTunerCalls(const std::vector<DeviceInfo>& devices, IqRi
     return log(1);
 }
 
+// ---- both tuners of one RSPduo, each with a receiver of its own (#1080)
+
+static double (*fakeState)(const char*);
+static void (*fakeSet)(const char*, double);
+static int violations() { return (int)std::max(0.0, fakeState("sdrplay.violations")); }
+static bool within(double seconds, const std::function<bool()>& f) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (!f()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+// Whether the ring now fills with the samples of that tuner (0 or 1) on that frequency: the fake's dual stream says both in its samples
+static bool hears(IqRing& ring, int tuner, double hz, double seconds = 2) {
+    ring.clear();
+    std::vector<cf32> b(1 << 16);
+    const float q = (float)std::lround(hz / 4e9 * 32768) / 32768;
+    return within(seconds, [&] {
+        const size_t n = ring.read(b.data(), b.size());
+        return n && std::abs(b[n - 1] - cf32(tuner ? -0.5f : 0.5f, q)) < 0.003f;
+    });
+}
+// The same for a radio used alone, whose samples are always the same
+static bool hearsAlone(IqRing& ring, double seconds = 4) {
+    ring.clear();
+    cf32 b[256];
+    return within(seconds, [&] { const size_t n = ring.read(b, 256); return n && std::abs(b[n - 1] - cf32(0.5f, -0.25f)) < 0.003f; });
+}
+static double measuredRate(IqRing& ring) {
+    std::vector<cf32> b(1 << 16);
+    ring.clear();
+    size_t n = 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    double sec = 0;
+    while (sec < 0.6) { n += ring.read(b.data(), b.size()); std::this_thread::sleep_for(std::chrono::milliseconds(1)); sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
+    return (double)n / sec;
+}
+
+static void bothTuners(const std::vector<DeviceInfo>& devices) {
+    IqRing ra(1 << 21), rb(1 << 21);
+    std::string ea, eb;
+    TuneSettings ta, tb;
+    ta.centerHz = 100e6; ta.sampleRate = 2e6; ta.bandwidthMhz = 0.2; ta.radio["ppm"] = "1.5";
+    tb.centerHz = 1090e6; tb.sampleRate = 1e6; tb.bandwidthMhz = 0.2; tb.biasTee = true; tb.radio["rfnotch"] = "1";
+    auto inits = [] { return fakeState("sdrplay.inits"); };
+    auto dual = [] { return fakeState("sdrplay.mode") == 2; };
+    fakeSet("sdrplay.violations", 0);
+
+    for (int first : {0, 1}) {   // whichever tuner was first
+        auto a = native::makeSdrplay(devices[0]), b = native::makeSdrplay(devices[1]);
+        IqRing &r1 = first ? rb : ra, &r2 = first ? ra : rb;
+        auto &s1 = first ? b : a, &s2 = first ? a : b;
+        CHECK(s1->start(first ? tb : ta, r1, ea) && hearsAlone(r1) && !dual());
+        const auto lost = r1.lostAtSource();
+        CHECK(s2->start(first ? ta : tb, r2, eb) && eb.empty() && dual());
+        CHECK(hears(ra, 0, 100e6) && hears(rb, 1, 1090e6));
+        CHECK(r1.lostAtSource() > lost);   // the change over is a gap the receiver knows of
+        CHECK(a->sampleRate() == 2e6 && b->sampleRate() == 1e6);
+        CHECK(fakeState("sdrplay.fs") == 6e6 && fakeState("sdrplay.if") == 1620 && fakeState("sdrplayB.if") == 1620);
+        CHECK(fakeState("sdrplayB.bias") == 1 && fakeState("sdrplay.biasDuo") == 0 && fakeState("sdrplayB.rfNotch") == 1 && fakeState("sdrplay.rfNotchDuo") == 0);
+        CHECK(fakeState("sdrplay.ppm") == (first ? 0 : 1.5));   // the first receiver's correction, until one of them changes it
+        std::vector<DeviceInfo> now;
+        native::listSdrplay(now);
+        CHECK(now.size() == 3);
+
+        const double n = inits();
+        const auto lostA = ra.lostAtSource(), lostB = rb.lostAtSource();
+        TuneSettings t = tb;
+        t.centerHz = 433e6; t.radio["ppm"] = "2.5"; CHECK(b->retune(t, eb) && hears(rb, 1, 433e6) && hears(ra, 0, 100e6) && fakeState("sdrplay.ppm") == 2.5);
+        t.sampleRate = 250e3; CHECK(b->retune(t, eb) && b->sampleRate() == 250e3 && hears(rb, 1, 433e6) && fakeState("sdrplayB.decim") == 8);
+        t.sampleRate = 8e6; eb.clear(); CHECK(b->retune(t, eb) && b->sampleRate() == 2e6 && eb.find("only offers 2.00 Msps") != std::string::npos && hears(rb, 1, 433e6));
+        b->stop();
+        CHECK(fakeState("sdrplayB.bias") == 0 && hears(ra, 0, 100e6));
+        native::listSdrplay(now = {});
+        CHECK(now.size() == 3);
+        CHECK(b->start(tb, rb, eb) && hears(rb, 1, 1090e6) && hears(ra, 0, 100e6));
+        a->stop();
+        CHECK(hears(rb, 1, 1090e6));
+        CHECK(a->start(ta, ra, ea) && hears(ra, 0, 100e6) && hears(rb, 1, 1090e6));
+        CHECK(inits() == n && ra.lostAtSource() == lostA && rb.lostAtSource() == lostB);   // none of it interrupted the other tuner
+        b->stop();
+        CHECK(dual());
+        t = ta; t.sampleRate = 8e6; ea.clear();   // alone again: its own next restart gives it the whole radio
+        CHECK(a->retune(t, ea) && ea.empty() && !dual() && a->sampleRate() == 8e6 && hearsAlone(ra));
+        a->stop();
+        CHECK(fakeState("sdrplay.selected") == 0 && fakeState("sdrplay.init") == 0);
+    }
+    {   // a rate that is not 2 Msps by a power of two stays exactly what the first receiver runs at
+        auto a = native::makeSdrplay(devices[2]), b = native::makeSdrplay(devices[1]);
+        TuneSettings t = ta;
+        t.centerHz = 7.1e6; t.sampleRate = 1.2e6; t.rateChosen = true;
+        CHECK(a->start(t, ra, ea) && b->start(tb, rb, eb) && a->sampleRate() == 1.2e6);
+        CHECK(hears(ra, 0, 7.1e6) && fakeState("sdrplay.amPortDuo") == 1);
+        const double rate = measuredRate(ra);
+        CHECK(rate > 1.05e6 && rate < 1.35e6);
+        a->stop();
+        auto a50 = native::makeSdrplay(devices[0]);   // the other input of the same tuner
+        CHECK(a50->start(ta, ra, ea) && hears(ra, 0, 100e6) && fakeState("sdrplay.amPortDuo") == 0);
+    }
+    {   // refusals and failed changes leave the first receiver running
+        auto a = native::makeSdrplay(devices[0]), b = native::makeSdrplay(devices[1]);
+        TuneSettings fast = ta;
+        fast.sampleRate = 8e6;
+        CHECK(a->start(fast, ra, ea));
+        double n = inits();
+        eb.clear();
+        CHECK(!b->start(tb, rb, eb) && eb.find("8.00 Msps") != std::string::npos && eb.find("2 Msps or less") != std::string::npos);
+        CHECK(inits() == n && a->sampleRate() == 8e6 && hearsAlone(ra));
+        CHECK(a->retune(ta, ea));
+        for (const char* fail : {"sdrplay.dualFail", "sdrplay.dualInitFail"}) {
+            fakeSet(fail, 1);
+            n = inits();
+            CHECK(!b->start(tb, rb, eb) && !eb.empty());
+            CHECK(within(4, [&] { return inits() == n + 1; }) && !dual() && a->sampleRate() == 2e6 && hearsAlone(ra));
+            fakeSet(fail, 0);
+        }
+        // the second one is held to 2 Msps too, and still is when both come back after an unplug
+        CHECK(b->start(fast, rb, eb) && b->sampleRate() == 2e6 && hears(rb, 1, 100e6));
+        n = inits();
+        fakeSet("sdrplay.remove", 1);
+        CHECK(within(5, [&] { return inits() >= n + 1 && dual() && fakeState("sdrplay.init") == 1; }));
+        CHECK(hears(ra, 0, 100e6, 5) && hears(rb, 1, 100e6, 5) && a->sampleRate() == 2e6 && b->sampleRate() == 2e6);
+        // back after an unplug, but not with both tuners: one of them runs, and the other one's tries do not interrupt it every second
+        fakeSet("sdrplay.dualFail", 1);
+        n = inits();
+        fakeSet("sdrplay.remove", 1);
+        std::this_thread::sleep_for(std::chrono::seconds(6));
+        CHECK(inits() >= n + 1 && inits() <= n + 2 && !dual() && fakeState("sdrplay.init") == 1);
+        fakeSet("sdrplay.dualFail", 0);
+    }
+    CHECK(fakeState("sdrplay.selected") == 0 && violations() == 0);
+    CHECK(deviceClaimKey(devices[0]) == deviceClaimKey(devices[2]) && deviceClaimKey(devices[0]) != deviceClaimKey(devices[1]));
+    DeviceInfo a2 = devices[0], b2 = devices[1];
+    a2.name = "SDRplay RSP2 1 antenna A"; b2.name = "SDRplay RSP2 1 antenna B";
+    CHECK(deviceClaimKey(a2) == deviceClaimKey(b2));
+}
+
+// Two threads start, retune and stop the two receivers at random, for the thread sanitizer; at the end both still work.
+static void bothTunersAtRandom(const std::vector<DeviceInfo>& devices, int rounds) {
+    IqRing rings[2] = {IqRing(1 << 18), IqRing(1 << 18)};
+    std::unique_ptr<IqSource> src[2] = {native::makeSdrplay(devices[0]), native::makeSdrplay(devices[1])};
+    TuneSettings last[2];
+    auto play = [&](int i) {
+        std::mt19937 rnd((unsigned)(i + 1));
+        TuneSettings& t = last[i];
+        t.bandwidthMhz = 0.2;
+        for (int k = 0; k < rounds; k++) {
+            std::string e;
+            t.sampleRate = std::vector<double>{2e6, 1e6, 1.2e6, 250e3, 4e6}[rnd() % (rnd() % 8 ? 4 : 5)];
+            t.centerHz = 1e6 * (10 + rnd() % 1500);
+            t.biasTee = rnd() % 2;
+            if (src[i]->start(t, rings[i], e)) {
+                for (unsigned j = rnd() % 4; j > 0; j--) {
+                    t.centerHz = 1e6 * (10 + rnd() % 1500); t.gainDb = rnd() % 60; t.radio["ppm"] = std::to_string(rnd() % 3);
+                    if (rnd() % 3 == 0) t.sampleRate = rnd() % 2 ? 500e3 : 2e6;
+                    src[i]->retune(t, e);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(rnd() % 20));
+                }
+            }
+            src[i]->stop();
+        }
+    };
+    std::thread other(play, 1);
+    play(0);
+    other.join();
+    CHECK(fakeState("sdrplay.selected") == 0 && fakeState("sdrplay.init") == 0);
+    std::string e;
+    for (int i : {0, 1}) { last[i].sampleRate = 1e6; CHECK(src[i]->start(last[i], rings[i], e)); }
+    for (int i : {0, 1}) CHECK(hears(rings[i], i, last[i].centerHz));
+    for (int i : {1, 0}) src[i]->stop();
+    CHECK(violations() == 0);
+}
+
 int main(int argc, char** argv) {
-    if (argc != 2) return 2;
+    if (argc < 2) return 2;   // test_sdrplay <fake library> [rounds of the random part]
     namespace fs = std::filesystem;
     const auto dir = fs::temp_directory_path() / ("onair-sdrplay-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directory(dir);
@@ -104,6 +281,9 @@ int main(int argc, char** argv) {
     const std::string calls = singleTunerCalls(devices, ring, log);
     CHECK(calls == kSingleTunerCalls);
     if (calls != kSingleTunerCalls) std::cerr << "the calls were:\n" << calls;
+    fakeState = state; fakeSet = set;
+    bothTuners(devices);
+    bothTunersAtRandom(devices, argc > 2 ? atoi(argv[2]) : 25);
     TuneSettings t;
     t.centerHz = 7.1e6; t.sampleRate = 2e6; t.bandwidthMhz = 0.2;
     std::string err;
