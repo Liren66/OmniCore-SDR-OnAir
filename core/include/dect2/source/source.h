@@ -248,6 +248,7 @@ public:
     virtual bool retune(const TuneSettings& s, std::string& err) = 0; // live changes
     virtual double sampleRate() const = 0;
     virtual bool realtimeHardware() const { return false; }
+    virtual bool ended() const { return false; }              // a recording that does not repeat is over: its last samples are in the ring
     // How long the radio still delivers samples from the old frequency after a live retune() has returned. A receiver that retunes the
     // radio itself (the spectrum analyser's stepped sweep) skips that much after each step. Negative: not known (the receiver keeps its
     // own, wider margin)

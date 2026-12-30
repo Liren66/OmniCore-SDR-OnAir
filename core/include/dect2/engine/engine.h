@@ -993,6 +993,8 @@ private:
         rxDtmb_.setComputeMode(gpupol::effectiveMode(computeMode_, gpu_.allowed[gpupol::Dtmb]));
     }
     void applyReset();
+    void finishRecording();
+    bool recordingDone_ = false;   // analysis thread
     std::vector<uint8_t> frameBuf_;
     // #734 light mode: the spectrum thread steps its automatic bins down when it uses more than 60% of real time (spec_light.h)
     std::atomic<int> specBlocksUser_{0};   // 0 = the app never chose: wide rates use one block

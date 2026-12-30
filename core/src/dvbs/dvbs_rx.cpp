@@ -545,7 +545,7 @@ struct DvbsReceiver::Impl {
         symTotal = 0; timingNarrow = timingTight = false; recentred = false;
         huntBuf.clear(); huntSinceTry = 0;
         sfStrip.reset(); sfWasLocked = sfWasPilots = false;
-        rsNominal = rs; huntFails = 0; ditherIdx = 0;
+        rsNominal = rs; rateSure = sure; huntFails = 0; ditherIdx = 0;
         // the same carrier as before the spectrum was measured again: the hunt keeps its longer interval
         const bool same = keptCycles > 0 && std::fabs(r.centerHz - keptCenterHz) < 0.02 * rs && std::fabs(rs / keptRate - 1.0) < 0.02;
         huntCycles = same ? keptCycles : 0;
@@ -555,7 +555,6 @@ struct DvbsReceiver::Impl {
         foundFine = nspec.averaged(); foundFineSegs = nspec.segments();
         spec.setReference({}, 0);
         rose = huntSpectrum = false;
-        rateSure = sure;
         raw.clear();
         mode = kHunt;
         logf("carrier found: %.3f Msym/s, %+.0f kHz from the centre", rs / 1e6, r.centerHz / 1e3);
@@ -624,7 +623,7 @@ struct DvbsReceiver::Impl {
             // after a few attempts the rate is moved a little and the front end starts again
             if (++huntFails >= 3 && huntBuf.size() >= 150000) {
                 static const double d[6] = {0.012, -0.012, 0.024, -0.024, 0.036, -0.036};
-                const double f = ditherIdx < 6 ? d[ditherIdx] : 0.0;
+                const double f = ditherIdx < 6 && !rateSure ? d[ditherIdx] : 0.0;   // a rate from the cyclic line is exact: the clock loop only gets a new start
                 ditherIdx = retry ? 0 : (ditherIdx + 1) % 7;
                 if (ditherIdx == 0) {
                     huntCycles++;
