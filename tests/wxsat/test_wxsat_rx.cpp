@@ -235,11 +235,12 @@ static void sameCases() {
         WxsatReceiver one(k.profile), fresh(k.profile);
         one.configure(k.rate); fresh.configure(k.rate);
         for (int i = 0; i < 3; i++) one.feed(noise.data(), noise.size());
+        const uint64_t before = telOf(one).blocksOk;   // the count goes on through a reset, and noise makes a false DSB frame now and then
         one.reset();
         one.feed(v.data(), v.size()); fresh.feed(v.data(), v.size());
         const WxsatTelemetry x = telOf(one), y = telOf(fresh);
-        CHECK(y.blocksOk > 5 && x.blocksOk == y.blocksOk && x.cfoHz == y.cfoHz && x.snrDb == y.snrDb && x.constellation == y.constellation, "%s after noise and a reset: %llu frames, a new receiver %llu; cfo %.3f, %.3f",
-              wxProfile(k.profile).name, (unsigned long long)x.blocksOk, (unsigned long long)y.blocksOk, x.cfoHz, y.cfoHz);
+        CHECK(y.blocksOk > 5 && x.blocksOk - before == y.blocksOk && x.cfoHz == y.cfoHz && x.snrDb == y.snrDb && x.constellation == y.constellation, "%s after noise and a reset: %llu frames, a new receiver %llu; cfo %.3f, %.3f",
+              wxProfile(k.profile).name, (unsigned long long)(x.blocksOk - before), (unsigned long long)y.blocksOk, x.cfoHz, y.cfoHz);
     }
     {   // the channel number of an RDAS frame: the generator sends one frame of channel 2, then two of channel 4; at 4 dB one frame in 40
         // would go to the wrong picture if the two copies in the header were not weighed by the size of their symbols
