@@ -116,6 +116,44 @@ int main() {
         rx.reset();
         CHECK(!rx.telemetry(t, 0) && rx.detectLevel() == 0, "nothing is shown after a reset");
     }
+    // ISDB-TSB: noise in front of the signal starts no long searches, whatever the size of the blocks
+    for (int mode : {1, 3}) {
+        constexpr double kNarrow = 2e6;
+        Params q; q.mode = mode; q.guard = mode == 1 ? kGi16 : kGi8; q.tsb = 1;
+        q.layer[0].segments = 1; q.layer[0].mod = kQpsk; q.layer[0].rate = kR12;
+        Generator gen(q, countingSource(5), 1);
+        std::vector<cf32> s, f, y;
+        while ((double)s.size() < (mode == 1 ? 0.5 : 1.3) * kSampleRate / tsbDecimation(1)) { gen.nextFrame(f); s.insert(s.end(), f.begin(), f.end()); }
+        ExactResampler rs;
+        rs.configure(kSampleRate / tsbDecimation(1), kNarrow);
+        rs.process(s.data(), s.size(), y);
+        long least = 1 << 30, uneven = 0;
+        for (int start = 0; start < 6; start++) {
+            const size_t at = (size_t)((0.13 + 0.063 * start) * kNarrow);
+            auto x = std::vector<cf32>(at, cf32(0, 0));
+            x.insert(x.end(), y.begin(), y.end());
+            double power = 0;
+            for (const cf32& v : y) power += std::norm(v);
+            const float a = (float)std::sqrt(power / (double)y.size() / std::pow(10.0, 1.2) / 2);
+            std::mt19937 rng((unsigned)start + 70);
+            dect2::normal_distribution<float> g(0.f, 1.f);
+            for (auto& v : x) v += cf32(g(rng) * a, g(rng) * a);
+            long got[2] = {0, 0};
+            for (int b = 0; b < 2; b++) {
+                const size_t block = b ? 65536 : 2048;
+                IsdbtReceiver rx;
+                rx.configureTsb(kNarrow, 6, 0);
+                rx.setPacketCallback([&](const uint8_t* k, size_t n, double) { for (size_t i = 0; i < n; i++) got[b] += !(k[i * 188 + 1] & 0x80) && checkCountingPacket(k + i * 188); });
+                for (size_t i = 0; i < x.size(); i += block) rx.feed(x.data() + i, std::min(block, x.size() - i));
+                flushIt(rx);
+            }
+            least = std::min(least, got[0]);
+            uneven += got[0] != got[1];
+        }
+        printf("  ISDB-TSB mode %d after noise: at least %ld packets\n", mode, least);
+        CHECK(least > 0, "ISDB-TSB locks after any length of noise");
+        CHECK(uneven == 0, "the block size changes nothing for ISDB-TSB");
+    }
     printf(fails ? "isdbt rest: FAILED\n" : "isdbt rest: ok\n");
     return fails ? 1 : 0;
 }

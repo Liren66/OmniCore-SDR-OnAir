@@ -36,6 +36,7 @@ constexpr double kLookSeconds = 0.064;   // from one look to the next. The short
 constexpr double kLookMost = 1 << 21;    // ... in input samples at most, which bounds what is kept at the high rates
 constexpr double kLookLevel = 0.1;       // correlation that answers (1 = no noise; acquire() wants 0.12)
 constexpr double kLookPower = 14;        // ... and its power above the mean of the positions away from the peak (acquire(): 3 times the mean, of fewer symbols)
+constexpr double kLookPowerTsb = 18;     // ISDB-TSB: guards of 8 samples give many more independent positions, and a signal that can be read reaches 60
 constexpr int kMisses = 4;               // failed acquisitions in a row after which the search rests again
 }
 
@@ -43,7 +44,7 @@ struct IsdbtReceiver::Impl {
     // ---- input
     // Without a signal the input is only kept (raw), and one window of every 64 ms is looked at (lookAt): a guard interval correlation over the
     // symbols of all modes. When it answers, everything kept since the look before goes through the receiver, so that a signal that began in
-    // between loses nothing. ISDB-TSB does not rest: with guards of 8 samples a look answers on noise too.
+    // between loses nothing.
     std::recursive_mutex run;                   // feed, flush, reset and the setters (a packet callback may call back)
     std::atomic<int> waiting{0};                // calls that want in while another thread feeds
     uint64_t setup = 0;                         // counts the resets: samples of a feed that began before one are dropped
@@ -115,6 +116,7 @@ struct IsdbtReceiver::Impl {
     std::vector<std::vector<cf32>> spec;           // spectra of consecutive symbols, window of K + 2R bins
     uint64_t specBase = 0;
     int huntFails = 0, sinceHunt = 0;
+    cd doubtCorr{0, 0}; double doubtEnergy = 0; int doubtSymbols = 0;   // the guard interval of the symbols followed (noGuard)
     bool tmccOk = false;
     Params prm;
     Tmcc tmcc;
@@ -324,8 +326,9 @@ struct IsdbtReceiver::Impl {
         }
     }
     // a new guess of the channel or a new start: looks from the next sample on, or from the first one kept
-    void searchAgain() { resting = tsb == 0; misses = 0; lookAt = pos; }
-    size_t searchSamples() const { return (size_t)(6.0 * (8192 + 2048) + 8192 + 2048) / (size_t)dec(); }   // of the resampled signal, for an acquisition or a look
+    void searchAgain() { resting = true; misses = 0; lookAt = pos; }
+    // of the resampled signal, for an acquisition or a look: 7 symbols of mode 3, or 32 where the guards are only an eighth or a quarter as long
+    size_t searchSamples() const { return tsb ? (size_t)(32 * (8192 + 2048) + 8192) / (size_t)dec() : (size_t)(6.0 * (8192 + 2048) + 8192 + 2048); }
     size_t lookWindow() const { const double r = inRate / fs; return (size_t)std::ceil((double)(searchSamples() + 64) * r + 36.0 * std::max(1.0, r)) + 16; }
     // false: not enough input for the next look
     bool rest() {
@@ -350,9 +353,14 @@ struct IsdbtReceiver::Impl {
     }
     // Is there a guard interval of any mode in these samples? The products over the symbol length are folded over the symbols with their phase
     // (the carrier offset turns all of them alike), so the noise averages away faster than in acquire(), which settles the rest.
-    bool guardAnswers(const cf32* x, size_t have) {
+    // best: the clearest answer of all modes and guard intervals, not only whether there is one.
+    struct Answer { double over = 0; int m = -1, g = -1; size_t at = 0; cd corr{0, 0}; };   // at: where a guard interval begins
+    bool guardAnswers(const cf32* all, size_t given, Answer* best = nullptr) {
         for (int m = 1; m <= 3; m++) {
             const size_t n = (size_t)(isdbt::fftN(m) / dec());
+            // ISDB-TSB: the last 64 symbols are plenty, and a clock error does not smear the short guards of mode 1 over them
+            const size_t have = tsb ? std::min(given, 64 * (n + n / 4) + n) : given;
+            const cf32* x = all + (given - have);
             if (have < 2 * n) continue;
             const size_t len = have - n;
             lagRe.resize(len); lagIm.resize(len); lagEn.resize(len);
@@ -366,12 +374,15 @@ struct IsdbtReceiver::Impl {
             for (int g = 0; g < 4; g++) {
                 const size_t G_ = (size_t)(isdbt::guardSamples(m, g) / dec()), P = n + G_;
                 if (len < 3 * P + G_) continue;
-                if (foldAnswers(P, G_, (len - G_) / P)) return true;
+                Answer a;
+                if (!foldAnswers(P, G_, (len - G_) / P, a)) continue;
+                if (!best) return true;
+                if (a.over > best->over) { *best = a; best->m = m; best->g = g; best->at = given - have + a.at; }
             }
         }
-        return false;
+        return best && best->m > 0;
     }
-    bool foldAnswers(size_t P, size_t G_, size_t symbols_) {
+    bool foldAnswers(size_t P, size_t G_, size_t symbols_, Answer& out) {
         foldRe.assign(P + G_, 0.f); foldIm.assign(P + G_, 0.f); foldEn.assign(P + G_, 0.f);
         for (size_t j = 0; j < symbols_; j++) {
             const float *r = &lagRe[j * P], *i = &lagIm[j * P], *e = &lagEn[j * P];
@@ -397,7 +408,7 @@ struct IsdbtReceiver::Impl {
         if (!(best > 0)) return false;
         // two strong paths a long guard interval apart: a peak of three guard intervals (as in acquire())
         const double E = sumEn[top], whole = std::hypot((double)sumRe[top], (double)sumIm[top]) / E;
-        if (G_ >= 256 && whole > 0.2 && whole > 1.8 * flatMean / (double)P) return true;
+        if (!tsb && G_ >= 256 && whole > 0.2 && whole > 1.8 * flatMean / (double)P) return true;
         // a steady carrier correlates at every position alike: what the positions away from the peak have in common is taken off
         const size_t skip = G_ + G_ / 4, count = P - 2 * skip;
         double cr = 0, ci = 0, rest = 0;
@@ -406,7 +417,8 @@ struct IsdbtReceiver::Impl {
         for (size_t k = 0, at = (top + skip) % P; k < count; k++) { const double dr = sumRe[at] - cr, di = sumIm[at] - ci; rest += dr * dr + di * di; if (++at == P) at = 0; }
         rest /= (double)count;
         const double pr = sumRe[top] - cr, pi = sumIm[top] - ci, power = pr * pr + pi * pi, ref = std::max(E - std::hypot(cr, ci), 0.02 * E);
-        return power > kLookLevel * kLookLevel * ref * ref && power > kLookPower * rest;
+        out.over = power / std::max(rest, 1e-30); out.at = top; out.corr = cd(pr, pi);
+        return power > kLookLevel * kLookLevel * ref * ref && out.over > (tsb ? kLookPowerTsb : kLookPower);
     }
     // the resampled samples: acquisition, then symbol by symbol
     void symbolLoop() {
@@ -419,7 +431,7 @@ struct IsdbtReceiver::Impl {
                 const size_t drop = buf.size() - need / 2;
                 buf.erase(buf.begin(), buf.begin() + (long)drop);
                 base += (int64_t)drop;
-                if (tsb == 0 && misses >= kMisses && pos >= awakeTo) {   // nothing there: rest, from a look at the last samples on
+                if (misses >= kMisses && pos >= awakeTo) {   // nothing there: rest, from a look at the last samples on
                     pos = std::max(rawBase, pos - (int64_t)lookWindow());
                     searchAgain();
                 }
@@ -457,13 +469,17 @@ struct IsdbtReceiver::Impl {
         struct Cand { double score; int m, g; int64_t pos; cd corr; };
         Cand best{0, -1, -1, 0, cd(0, 0)};
         const int64_t b0 = base;
+        // ISDB-TSB: with guards of 8 or 16 samples the magnitude of one window's correlation is mostly noise (it never averages away); the complex
+        // sum over many symbols does, as the carrier offset turns every symbol's prefix the same way: the same measure as a look
+        if (tsb) {
+            Answer a;
+            if (guardAnswers(buf.data(), buf.size(), &a)) { best.m = a.m; best.g = a.g; best.pos = b0 + (int64_t)a.at; best.corr = a.corr; }
+        } else
         for (int m = 1; m <= 3; m++) {
-            const int n = isdbt::fftN(m) / dec();
+            const int n = isdbt::fftN(m);
             const int64_t avail = (int64_t)buf.size();
             if (avail < (int64_t)(6.0 * (n + n / 4) + n + n / 4)) continue;
-            // ISDB-TSB: the guard intervals are an eighth or a quarter as long (mode 1, 1/32: 8 samples), so the correlation is averaged over
-            // up to 32 symbols instead of 8
-            const int64_t B = std::min<int64_t>(avail, (int64_t)((tsb ? 32 : 8) * (n + n / 4) + n));
+            const int64_t B = std::min<int64_t>(avail, (int64_t)(8 * (n + n / 4) + n));
             const int64_t Dn = B - n;
             std::vector<cd> cum((size_t)Dn + 1);
             std::vector<double> en((size_t)Dn + 1);
@@ -476,29 +492,25 @@ struct IsdbtReceiver::Impl {
                 cum[(size_t)i + 1] = acc; en[(size_t)i + 1] = ea;
             }
             for (int g = 0; g < 4; g++) {
-                const int G_ = isdbt::guardSamples(m, g) / dec(), P = n + G_;
+                const int G_ = isdbt::guardSamples(m, g), P = n + G_;
                 const int64_t D = Dn - G_;
                 if (D < (int64_t)P * 3) continue;
                 std::vector<double> F((size_t)P, 0.0);
                 std::vector<cd> Fc((size_t)P, cd(0, 0));
                 std::vector<int> cnt((size_t)P, 0);
-                std::vector<double> Fe((size_t)P, 0.0);
                 for (int64_t d = 0; d < D; d++) {
                     const cd c = cum[(size_t)(d + G_)] - cum[(size_t)d];
                     const double e = en[(size_t)(d + G_)] - en[(size_t)d];
                     const double r = e > 1e-12 ? std::abs(c) / e : 0.0;
-                    F[(size_t)(d % P)] += r; Fc[(size_t)(d % P)] += c; Fe[(size_t)(d % P)] += e; cnt[(size_t)(d % P)]++;
+                    F[(size_t)(d % P)] += r; Fc[(size_t)(d % P)] += c; cnt[(size_t)(d % P)]++;
                 }
-                // ISDB-TSB: with guards of 8 or 16 samples the magnitude of one window's correlation is mostly noise (it never averages away);
-                // the complex sum over the symbols does, as the carrier offset turns every symbol's prefix the same way
-                if (tsb) for (int i = 0; i < P; i++) F[(size_t)i] = Fe[(size_t)i] > 1e-12 ? std::abs(Fc[(size_t)i]) / Fe[(size_t)i] * cnt[(size_t)i] : 0.0;
                 double mx = 0, mean = 0; int arg = 0;
                 for (int i = 0; i < P; i++) { if (cnt[(size_t)i]) F[(size_t)i] /= cnt[(size_t)i]; mean += F[(size_t)i]; if (F[(size_t)i] > mx) { mx = F[(size_t)i]; arg = i; } }
                 mean /= P;
                 const double ratio = mean > 0 ? mx / mean : 0;
                 const double score = mx * std::min(ratio, 12.0) / 12.0;
                 // Two strong paths a long guard interval apart flatten the peak to twice its width and half its height (a ratio of 2.5 at 1/4)
-                const bool flat = !tsb && G_ >= 256 && mx > 0.2 && ratio > 1.8;
+                const bool flat = G_ >= 256 && mx > 0.2 && ratio > 1.8;
                 if (mx > 0.12 && (ratio > 3.0 || flat) && score > best.score) {
                     best.score = score; best.m = m; best.g = g;
                     const int64_t first = b0 + (int64_t)buf.size() - B;
@@ -526,6 +538,7 @@ struct IsdbtReceiver::Impl {
         const double spacing = fs / N;
         R = std::max(8, std::min(80, (int)std::ceil(60e3 / spacing)));
         spec.clear(); specBase = 0; huntFails = 0; sinceHunt = 0; tmccOk = false; prevTmcc.clear(); tmccSoft.clear(); tmccFailures = 0;
+        doubtCorr = 0; doubtEnergy = 0; doubtSymbols = 0;
         absSym = 0;
         state = 1;
         return true;
@@ -585,6 +598,17 @@ struct IsdbtReceiver::Impl {
         epsRaw = -std::arg(bestC) / (2 * M_PI);
         mag = bestM;
     }
+    // The search for the TMCC takes up to 1224 symbols, 1.5 s in mode 3 of ISDB-TSB: it ends where the symbols it follows have no guard interval.
+    // Noise reaches about 1 to 3 (the filter colours it) of the measure below, a signal that can be read 100 and more.
+    bool noGuard(int64_t s) {
+        cd c = 0; double e = 0;
+        for (int i = 0; i < G; i++) { const cf32 a = at(s + i), b = at(s + i + N); c += cd(a.real(), a.imag()) * std::conj(cd(b.real(), b.imag())); e += 0.5 * (std::norm(a) + std::norm(b)); }
+        doubtCorr += c; doubtEnergy += e;
+        if (++doubtSymbols < 64) return false;
+        const bool none = std::norm(doubtCorr) * 64.0 * G < 8.0 * doubtEnergy * doubtEnergy;
+        doubtCorr = 0; doubtEnergy = 0; doubtSymbols = 0;
+        return none;
+    }
     static double wrap(double v) { while (v > 0.5) v -= 1; while (v < -0.5) v += 1; return v; }
 
     // The radio's sample clock is a few ppm off: the symbols then drift against the window. The drift of the timing loop over a few hundred
@@ -612,6 +636,7 @@ struct IsdbtReceiver::Impl {
         if (s - 16 < base) { symStart += P; return true; }
         double terr, eraw, mag;
         cpTrack(s, terr, eraw, mag);
+        if (tsb && state == 1 && noGuard(s)) { state = 0; detect = 0; agreeCount = 0; spec.clear(); return true; }
         // Under strong echoes the correlation's peak wanders between the paths: once the impulse response has placed the window, only the drift of
         // the clock moves it (processLocked), and the next look at the impulse response
         const bool ir = state == 2 && window.anchored();
