@@ -179,7 +179,10 @@ std::vector<RadioSetting> hackrfStageSettings() {
 // A SpyServer advertises discrete IQ rates at HELLO. Before that its desktop defaults
 // describe an Airspy R2, so leave the phone's controls empty until a probe or start.
 std::string tunerCaps(const DeviceInfo& d, const SpyServerStatus& spy) {
-    if (!spy.known && d.board != "airspyhf") return {};
+    // a radio with fixed rates only (HydraSDR 2.5, 5 and 10, Airspy): its own list instead of the usual one, which lacks 2.5 and 5 (#1098)
+    bool fixed = d.board != "spyserver" && !d.rateRanges.empty();
+    for (const auto& r : d.rateRanges) fixed = fixed && r.first == r.second && r.first > 0;
+    if (!spy.known && !fixed && d.board != "airspyhf") return {};
     std::string out = ",\"sampleRates\":[";
     bool first = true;
     for (const auto& range : d.rateRanges) {
