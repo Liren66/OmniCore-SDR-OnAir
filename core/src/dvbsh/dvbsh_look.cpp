@@ -24,6 +24,8 @@ constexpr int kBins = kSlotSymbols / 2 / 16;             // half a slot in bins 
 constexpr int kFieldBins = kPilotField / 16;
 constexpr int kLookSlots = 16;                           // slots compared with the next one
 constexpr double kSlotLeast = 0.06, kSlotOver = 22;      // the correlation of the fields, and its power over that of the data symbols
+constexpr int kPowerRun = 64;                            // samples in a run whose mean power is taken for the median
+constexpr float kLimit = 8;                              // a sample's power over the median: one sample of noise in 3000 reaches it
 
 float sumOf(const float* v, int n) {
     float a[kLanes] = {}; int i = 0;
@@ -87,6 +89,20 @@ void centre(const cf32* x, size_t n, double turns, std::vector<cf32>& out, doubl
 void SignalLook::load(const cf32* x, size_t n) {
     n_ = n; xr_.resize(n); xi_.resize(n); pw_.resize(n);
     for (size_t i = 0; i < n; i++) { const float r = x[i].real(), q = x[i].imag(); xr_[i] = r; xi_[i] = q; pw_[i] = r * r + q * q; }
+    // Impulses (ignition, a radar) far above everything else would be most of the window's power, and what all of it is compared with. So samples
+    // are limited against the median of short runs. Limited and not blanked: a strong signal that began late in the window is above the median, too
+    const size_t runs = n / kPowerRun;
+    if (runs > 0) {
+        run_.resize(runs);
+        for (size_t k = 0; k < runs; k++) run_[k] = sumOf(&pw_[k * kPowerRun], kPowerRun) / kPowerRun;
+        std::nth_element(run_.begin(), run_.begin() + (long)(runs / 2), run_.end());
+        const float most = kLimit * run_[runs / 2];
+        for (size_t at = 0; at < n; at += kPowerRun) {
+            const size_t end = std::min(n, at + kPowerRun); int over = 0;
+            for (size_t i = at; i < end; i++) over += pw_[i] > most;
+            if (over) for (size_t i = at; i < end; i++) if (pw_[i] > most) { const float g = std::sqrt(most / pw_[i]); xr_[i] *= g; xi_[i] *= g; pw_[i] = most; }
+        }
+    }
     power_ = n ? (double)sumOf(pw_.data(), (int)n) / (double)n : 0;
 }
 

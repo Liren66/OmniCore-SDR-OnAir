@@ -35,7 +35,7 @@ void centre(const cf32* x, size_t n, double turns, std::vector<cf32>& out, doubl
 
 class SignalLook {
 public:
-    // The samples both tests below look at
+    // The samples both tests below look at, without impulses: those far above the median power are limited
     void load(const cf32* x, size_t n);
     // The FFT size and the guard interval whose correlation, folded over the symbols of the window, is highest and at least `least`
     GuardFind guards(double least);
@@ -45,7 +45,7 @@ private:
     void lagProduct(int lag, int count);
     size_t n_ = 0;
     double power_ = 0;
-    std::vector<float> xr_, xi_, pw_, cr_, ci_, fr_, fi_, fe_, fe2_, br_, bi_;
+    std::vector<float> run_, xr_, xi_, pw_, cr_, ci_, fr_, fi_, fe_, fe2_, br_, bi_;
 };
 
 } // namespace dvbsh

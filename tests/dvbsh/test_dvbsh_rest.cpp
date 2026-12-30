@@ -42,6 +42,11 @@ static void addNoise(std::vector<cf32>& x, float sigma, unsigned seed) {
     std::mt19937 g(seed); normal_distribution<float> d(0.f, sigma);
     for (cf32& v : x) { const float r = d(g), q = d(g); v += cf32(r, q); }
 }
+// 5 microseconds of noise `db` dB over the test signal, every `every` seconds
+static void addImpulses(std::vector<cf32>& x, double fs, double every, double db) {
+    std::mt19937 g(5); normal_distribution<float> d(0.f, (float)(0.22 * std::sqrt(0.5) * std::pow(10.0, db / 20)));
+    for (double t = 0.003; t * fs + 5e-6 * fs < (double)x.size(); t += every) for (int i = 0; i < (int)(5e-6 * fs); i++) { const float r = d(g), q = d(g); x[(size_t)(t * fs) + (size_t)i] += cf32(r, q); }
+}
 // The test signal (5 MHz; form 0 OFDM 2K, 1 TDM QPSK) after `lead` seconds, `snr` dB over the noise of its own bandwidth of 5.7 MHz
 static std::vector<cf32> scene(double fs, double lead, double seconds, double snr, double cfo, int form, unsigned seed, double fadeAt = 0, double fade = 0) {
     SynthConfig c; c.snrDb = 100; c.cfoHz = cfo; c.modeOpt[5] = form; c.modeOpt[3] = 1;   // rate 1/5
@@ -72,6 +77,17 @@ int main() {
         std::printf("%s %+.0f kHz after noise: %ld good, %ld bad, first after %.2f s\n", form ? "TDM" : "OFDM", cfo / 1e3, h.good, h.bad, h.first - lead);
         CHECK(h.good > 600 && h.bad == 0 && h.t.tdm == (form == 1) && h.t.state == 4, "weak signal, form %d at %+.0f Hz: %ld good, %ld bad, state %d", form, cfo, h.good, h.bad, h.t.state);
         CHECK(h.first > 0 && h.first - lead < 0.75, "form %d at %+.0f Hz: first packet after %.2f s", form, cfo, h.first - lead);
+    }
+    // short impulses far above the signal, one or more in every look: they carry nearly all the power, and the signal is received all the same
+    // (before, the receiver rested on it for good); alone they do not wake it
+    for (int form = 0; form < 2; form++) {
+        const double every = form ? 0.010 : 0.014, db = form ? 50 : 45;
+        std::vector<cf32> x = scene(fs, 0, 1.6, 12, 0, form, 41), n((size_t)(1.6 * fs), cf32(0, 0));
+        addImpulses(x, fs, every, db); addNoise(n, 0.05f, 42); addImpulses(n, fs, every, db);
+        const Heard h = hear(x, fs), q = hear(n, fs);
+        std::printf("%s, impulses at %+.0f dB every %.0f ms: %ld good, state %d; alone: state %d\n", form ? "TDM" : "OFDM", db, every * 1e3, h.good, h.t.state, q.t.state);
+        CHECK(h.good > 400 && h.t.state == 4 && h.t.tdm == (form == 1), "impulses, form %d: %ld good, state %d", form, h.good, h.t.state);
+        CHECK(q.good + q.bad == 0 && q.t.state == 1, "impulses alone, form %d: state %d", form, q.t.state);
     }
     // a fade of one second: received again soon after
     {
