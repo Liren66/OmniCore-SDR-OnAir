@@ -80,7 +80,7 @@ public:
     void setCenterHz(double hz);                         // the tuned frequency (0 = unknown: the absolute carrier index is searched)
     void selectPlp(int sliceId, int plpId);              // -1, -1: the first data slice and its first PLP
     void setBlocking(bool b);                            // recordings and tests: wait for the decoder instead of dropping input
-    void flush();                                        // waits until everything fed so far is decoded
+    void flush(bool end = false);                        // waits until everything fed so far is decoded; end: the recording ends here, a short signal at its end is looked for too
 
     struct Impl;
 private:

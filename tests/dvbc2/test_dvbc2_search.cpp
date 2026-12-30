@@ -166,6 +166,23 @@ static void testDrift(const Signal& s) {
     }
 }
 
+// ---------------------------------------------------------------- the end of a recording
+static void testEnd(const Signal& s) {
+    struct { double noise, signal, last; } cases[] = {{0.1, 0.02, 15}, {0, 0.012, 7}, {0.0871, 0.02, 15}, {0.1, 0, 0}, {0.003, 0, 0}, {1.4, 0, 0}};   // seconds; ms
+    for (auto& c : cases) {
+        std::vector<cf32> x = white((size_t)(c.noise * kRate), 9, 0.03f);
+        x.insert(x.end(), s.x.begin(), s.x.begin() + (ptrdiff_t)(c.signal * kRate));
+        Rx r;
+        r.feed(x);
+        r.rx.flush(true);
+        const std::vector<uint32_t> n = r.numbers(1);
+        const double last = n.empty() ? 0 : 1e3 * n.back() / s.packetRate;
+        printf("%.0f ms of noise, %.0f ms of signal, the end: %d locks, %zu packets, up to %.1f ms\n", 1e3 * c.noise, 1e3 * c.signal, r.locks.load(), n.size(), last);
+        if (c.signal > 0) CHECK(!n.empty() && 1e3 * n.front() / s.packetRate < 1 && last > c.last, "end after %.0f ms: %zu packets, up to %.1f ms", 1e3 * (c.noise + c.signal), n.size(), last);
+        else CHECK(r.locks == 0, "end after %.0f ms of noise: %d locks", 1e3 * c.noise, r.locks.load());
+    }
+}
+
 // ---------------------------------------------------------------- the search never agrees with itself
 // each window of the search has a signal, its carrier 0.3 carrier spacings beside the one before; then a steady signal
 static void testKept() {
@@ -353,6 +370,7 @@ int main() {
     testNoise();
     testStart();
     testDrift(s);
+    testEnd(s);
     testKept();
     testFade(s);
     testRestart(s);

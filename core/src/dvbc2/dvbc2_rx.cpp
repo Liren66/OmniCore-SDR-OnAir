@@ -34,6 +34,7 @@ namespace {
 inline int64_t floorDiv(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 inline int64_t floorMod(int64_t a, int64_t b) { return a - floorDiv(a, b) * b; }
 constexpr int kLookSymbols = 16;           // symbol periods the guard interval correlation of a look is folded over (its window is one more)
+constexpr int kEndSymbols = 8;             // the same at the end of a recording, where the signal may be too short for two such looks
 constexpr int kLookEvery = 64;             // symbol periods between the looks while there is no signal
 constexpr float kLookLevel = 0.4f;         // correlation peak that counts as a signal (1 = no noise; the lowest one that decodes gives 0.9)
 constexpr float kLookContrast = 6.f;       // ... and how far it stands above the rms of the other positions (a clean guard interval: 20 and more)
@@ -66,6 +67,7 @@ namespace {
 struct Look {
     bool found = false;
     uint64_t at = 0;              // where its window starts in the input
+    int symbols = kLookSymbols;   // the symbol periods it was folded over
     int gi = 1, m = 0;            // the guard interval and where a symbol starts (samples at 64/7 Msample/s after the window's start)
     float level = 0;              // correlation, 1 = no noise
     cf32 dir{1, 0};               // its phase: the carrier offset's fraction of a carrier
@@ -181,7 +183,7 @@ struct Dvbc2Receiver::Impl : Reception {
     std::deque<std::vector<cf32>> queue;
     bool busy = false;
     std::atomic<bool> stop{false};
-    bool doReset = false, drain = false;           // under mu
+    bool doReset = false, drain = false, ending = false;   // under mu
     uint64_t setup = 0;                            // under mu: counts the calls of configure(); who waits for the worker gives up when it moves on
     std::atomic<uint64_t> dropped{0};
     int selSlice = -1, selPlp = -1;
@@ -223,7 +225,7 @@ struct Dvbc2Receiver::Impl : Reception {
     void loop() {
         for (;;) {
             std::vector<cf32> chunk;
-            bool fresh, all = false;
+            bool fresh, all = false, end = false;
             {
                 std::unique_lock<std::mutex> lk(mu);
                 cv.wait(lk, [&] { return stop || doReset || drain || !queue.empty(); });
@@ -231,12 +233,12 @@ struct Dvbc2Receiver::Impl : Reception {
                 fresh = std::exchange(doReset, false);
                 if (fresh) { centerHz = wantCenter; sigOffset = wantOffset; }
                 if (!queue.empty()) { chunk = std::move(queue.front()); queue.pop_front(); }
-                if (drain && queue.empty()) { all = true; drain = false; }
+                if (drain && queue.empty()) { all = true; drain = false; end = std::exchange(ending, false); }
                 busy = true;
             }
             if (fresh) resetState();
             take(chunk);
-            pump(all);
+            pump(all, end);
             publish();
             {
                 std::lock_guard<std::mutex> lk(mu);
@@ -246,7 +248,7 @@ struct Dvbc2Receiver::Impl : Reception {
         }
     }
     // under mu: what is still waiting belongs to the old reception
-    void restart() { queue.clear(); doReset = true; }
+    void restart() { queue.clear(); doReset = true; ending = false; }
     void change(double& want, double hz) {
         if (!std::isfinite(hz)) return;
         {
@@ -264,7 +266,7 @@ struct Dvbc2Receiver::Impl : Reception {
         {   // the worker is not running; until the new rate is in place feed() and flush() from other threads return at once
             std::lock_guard<std::mutex> lk(mu);
             ok = false;
-            queue.clear(); doReset = drain = busy = false;
+            queue.clear(); doReset = drain = ending = busy = false;
             centerHz = wantCenter; sigOffset = wantOffset;
             setup++;
         }
@@ -331,10 +333,10 @@ struct Dvbc2Receiver::Impl : Reception {
             psdBuf.insert(psdBuf.end(), s, s + n);
         }
     }
-    // everything that can be done with the input so far; all: also the last block, which is not complete
-    void pump(bool all) {
+    // everything that can be done with the input so far; all: also the last block, which is not complete; end: no more input will come
+    void pump(bool all, bool end) {
         for (;;) {
-            if (state == Search) { if (!search()) break; continue; }
+            if (state == Search) { if (!search() && !(end && searchEnd())) break; continue; }
             const size_t have = raw.size() - rawHead, left = kBlock - (size_t)(rawPos % kBlock);
             if (have == 0 || (have < left && !all)) break;
             const size_t n = std::min(have, left);
@@ -360,11 +362,11 @@ struct Dvbc2Receiver::Impl : Reception {
     // Without a signal the input is only kept. One window of 17 symbols in every 64 is resampled and correlated; what a look finds has to be
     // there in a second window with the same timing and phase, and then the reception starts at the look before, so a preamble sent in between
     // is not lost.
-    size_t lookWindow() const { return (size_t)std::ceil((double)((kLookSymbols + 1) * (kFft + 64)) * ratio()); }
-    Look look(uint64_t at) {
+    size_t lookWindow(int symbols = kLookSymbols) const { return (size_t)std::ceil((double)((symbols + 1) * (kFft + 64)) * ratio()); }
+    Look look(uint64_t at, int symbols = kLookSymbols) {
         Look r;
-        r.at = at;
-        const size_t W = lookWindow();
+        r.at = at; r.symbols = symbols;
+        const size_t W = lookWindow(symbols);
         const cf32* x = raw.data() + rawHead + (size_t)(at - rawPos);
         if (mixStep) { mix(x, W, at, lookIn); x = lookIn.data(); }
         size_t have = W;
@@ -376,7 +378,7 @@ struct Dvbc2Receiver::Impl : Reception {
             lookRr.process(tail.data(), tail.size(), lookOut);
             x = lookOut.data(); have = lookOut.size();
         }
-        const size_t len = kLookSymbols * (kFft + 64) + 64;
+        const size_t len = (size_t)symbols * (kFft + 64) + 64;
         if (have < len + kFft) return r;
         cr.resize(len); ci.resize(len); ce.resize(len);
         const float* a = reinterpret_cast<const float*>(x);
@@ -391,7 +393,7 @@ struct Dvbc2Receiver::Impl : Reception {
         for (int g = 0; g < 2; g++) {
             const int G = guardSamples(g), Ns = kFft + G;
             fr.assign((size_t)(Ns + G), 0.f); fi.assign((size_t)(Ns + G), 0.f); fe.assign((size_t)(Ns + G), 0.f);
-            for (int j = 0; j < kLookSymbols; j++) {
+            for (int j = 0; j < symbols; j++) {
                 const float *pr = &cr[(size_t)(j * Ns)], *pi = &ci[(size_t)(j * Ns)], *pe = &ce[(size_t)(j * Ns)];
                 for (int m = 0; m < Ns + G; m++) { fr[(size_t)m] += pr[m]; fi[(size_t)m] += pi[m]; fe[(size_t)m] += pe[m]; }
             }
@@ -422,14 +424,14 @@ struct Dvbc2Receiver::Impl : Reception {
                 r.dir = h > 0 ? cf32((float)(topR / h), (float)(topI / h)) : cf32(1, 0);
             }
         }
-        if (r.found) { r.early = lookPhase(r, 0); r.late = lookPhase(r, kLookSymbols / 2); }
+        if (r.found) { r.early = lookPhase(r, 0); r.late = lookPhase(r, symbols / 2); }
         return r;
     }
     // the phase at the peak over half the symbols of the look just made, from symbol `first` on
     cf32 lookPhase(const Look& l, int first) const {
         const int G = guardSamples(l.gi), Ns = symbolSamples(l.gi);
         double pr = 0, pi = 0, mr = 0, mi = 0;
-        for (int j = first; j < first + kLookSymbols / 2; j++) {
+        for (int j = first; j < first + l.symbols / 2; j++) {
             const size_t at = (size_t)(j * Ns);
             for (size_t n = at; n < at + (size_t)Ns; n++) { mr += cr[n]; mi += ci[n]; }
             for (size_t n = at + (size_t)l.m; n < at + (size_t)(l.m + G); n++) { pr += cr[n]; pi += ci[n]; }
@@ -442,7 +444,7 @@ struct Dvbc2Receiver::Impl : Reception {
     // later look alone, the signal may have begun within the earlier one. turn: the phase per symbol, measured over both.
     bool sameSignal(const Look& a, const Look& b, double& turn) const {
         if (!a.found || !b.found || a.gi != b.gi) return false;
-        const double d = ((double)b.at - (double)a.at) / ratio() + b.m - a.m, half = kLookSymbols / 2, apart = d / symbolSamples(a.gi);
+        const double d = ((double)b.at - (double)a.at) / ratio() + b.m - a.m, half = b.symbols / 2, apart = d / symbolSamples(a.gi);
         if (std::fabs(std::remainder(d, symbolSamples(a.gi))) > guardSamples(a.gi) / 2) return false;
         const double t = std::arg(b.late * std::conj(b.early)) / half;
         const double off = std::remainder(std::arg(b.early * std::conj(a.late)) - t * (apart - half), 2 * math::kPi);
@@ -473,6 +475,21 @@ struct Dvbc2Receiver::Impl : Reception {
         lookAt = l.at + (uint64_t)(kLookEvery * (kFft + 64) * ratio());
         return true;
     }
+    // At the end of a recording a signal may have begun after the last look, or the input may end before the second one: short looks from the
+    // last sample back to the start of the kept input, until two neighbours agree (a signal of 18 symbols, 8 ms).
+    bool searchEnd() {
+        const size_t W = lookWindow(kEndSymbols);
+        const uint64_t end = rawPos + (raw.size() - rawHead);
+        if (end < rawPos + 2 * W) return false;
+        Look later = look(end - W, kEndSymbols);
+        while (later.at >= rawPos + W) {
+            const Look l = look(later.at - W, kEndSymbols);
+            double turn = 0;
+            if (sameSignal(l, later, turn)) { lockOn(later, turn); return true; }
+            later = l;
+        }
+        return false;
+    }
     void lockOn(const Look& l, double turn) {
         gi = l.gi; gs = guardSamples(gi); ns = symbolSamples(gi); dxv = dx(gi);
         // the look's timing carried back to the start of the kept input
@@ -488,7 +505,7 @@ struct Dvbc2Receiver::Impl : Reception {
         advance((size_t)std::lround(first));
         const double eps = -std::atan2(l.dir.imag(), l.dir.real()) / (2 * math::kPi);   // carriers
         // that is the offset in the middle of the look; the first preamble may be the first symbol kept
-        holdDrift = guardHold + kLookSymbols / 2;
+        holdDrift = guardHold + l.symbols / 2;
         holdHz = -turn / (2 * math::kPi) * kCarrierSpacingHz;
         cfoHz = eps * kCarrierSpacingHz - holdDrift * holdHz;
         ncoPhase = 0; slopeAcc = 0;
@@ -1305,11 +1322,12 @@ void Dvbc2Receiver::setSignalOffset(double hz) { p_->change(p_->wantOffset, hz);
 void Dvbc2Receiver::setCenterHz(double hz) { p_->change(p_->wantCenter, hz); }
 void Dvbc2Receiver::selectPlp(int sliceId, int plpId) { p_->wantSlice = sliceId; p_->wantPlp = plpId; }
 void Dvbc2Receiver::setBlocking(bool b) { p_->blocking = b; }
-void Dvbc2Receiver::flush() {
+void Dvbc2Receiver::flush(bool end) {
     std::unique_lock<std::mutex> lk(p_->mu);
     if (!p_->ok) return;
     const uint64_t was = p_->setup;
     p_->drain = true;
+    if (end) p_->ending = true;
     p_->cv.notify_one();
     p_->idleCv.wait(lk, [&] { return (p_->queue.empty() && !p_->busy && !p_->doReset && !p_->drain) || p_->stop || p_->setup != was; });
 }
