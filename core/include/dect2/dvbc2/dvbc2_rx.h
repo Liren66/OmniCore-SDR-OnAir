@@ -59,6 +59,7 @@ struct Dvbc2Telemetry {
     std::vector<float> psdDb;    // spectrum of the input, fft shifted over the input rate
     double psdSpanHz = 0;
     uint64_t dropped = 0;        // input samples lost because the decoder fell behind
+    uint64_t keptInput = 0;      // input samples in memory: the search keeps some, a signal may have begun in them
 };
 
 std::string dvbc2Summary(const Dvbc2Telemetry& t);

@@ -449,11 +449,14 @@ struct Dvbc2Receiver::Impl : Reception {
         turn = t + off / apart;
         return std::cos(off) > 0.8;
     }
+    void dropInput(uint64_t to) { rawHead += (size_t)(to - rawPos); rawPos = to; }
     // false: not enough input for the next look
     bool search() {
         const uint64_t end = rawPos + (raw.size() - rawHead);
         const size_t W = lookWindow();
         if (end < lookAt + W) return false;
+        const uint64_t most = (uint64_t)(kLookEvery * (kFft + 64) * ratio()) + 2 * W;   // from the last look to the second window after the next
+        if (lookAt - rawPos > most) dropInput(lookAt - most);
         const Look l = look(lookAt);
         consumed = (uint64_t)((double)l.at / ratio()); now = (double)consumed / kSampleRate;
         double turn = 0;
@@ -461,11 +464,12 @@ struct Dvbc2Receiver::Impl : Reception {
         const bool second = std::exchange(havePending, false);
         if (l.found) {
             if (!second && l.at >= rawPos + W && sameSignal(look(l.at - W), l, turn)) { lockOn(l, turn); return true; }
+            if (second) dropInput(firstLook.at);   // they disagree: no signal before the earlier one, but one may have begun in it
             firstLook = l; havePending = true;
             lookAt = l.at + W;
             return true;
         }
-        rawHead += (size_t)(l.at - rawPos); rawPos = l.at;   // this window stays: a signal may have begun in it
+        dropInput(l.at);   // this window stays: a signal may have begun in it
         lookAt = l.at + (uint64_t)(kLookEvery * (kFft + 64) * ratio());
         return true;
     }
@@ -1238,6 +1242,7 @@ struct Dvbc2Receiver::Impl : Reception {
         if (merN > 256) { merSum /= 2; merN /= 2; }
         if (preBerN > 256) { preBerSum /= 2; preBerN /= 2; }
         t.packets = packets;
+        t.keptInput = raw.size();
         t.ipPackets = ipPackets; t.gseFields = gseFields;
         if (now - timeAtMark > 1.0) { netMbps = (double)(packets - packetsAtMark) * 188 * 8 / (now - timeAtMark) / 1e6; packetsAtMark = packets; timeAtMark = now; }
         t.netMbps = netMbps;

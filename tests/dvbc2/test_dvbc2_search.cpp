@@ -166,6 +166,30 @@ static void testDrift(const Signal& s) {
     }
 }
 
+// ---------------------------------------------------------------- the search never agrees with itself
+// each window of the search has a signal, its carrier 0.3 carrier spacings beside the one before; then a steady signal
+static void testKept() {
+    const Signal s = makeSignal(1, 0.08, kSampleRate, 0, 0);
+    const size_t window = 17 * 4160, pieces = 80;
+    std::vector<cf32> x;
+    for (size_t i = 0; i < pieces; i++)
+        for (size_t k = 0; k < window; k++) {
+            const double a = kPi2 * std::fmod(0.3 * (double)i / 4096 * (double)k, 1.0);
+            x.push_back(s.x[window + k] * cf32((float)std::cos(a), (float)std::sin(a)));
+        }
+    Rx r(kSampleRate);
+    uint64_t most = 0;
+    for (size_t i = 0; i < x.size(); i += window) { r.feed({x.begin() + (ptrdiff_t)i, x.begin() + (ptrdiff_t)(i + window)}); most = std::max(most, r.now().keptInput); }
+    const int locks = r.locks;
+    r.feed(s.x);
+    r.rx.flush();
+    const std::vector<uint32_t> n = r.numbers(1);
+    printf("pairs that disagree: at most %llu samples kept of %zu, %d locks, then %zu packets\n", (unsigned long long)most, x.size(), locks, n.size());
+    CHECK(locks == 0, "pairs that disagree: %d locks", locks);
+    CHECK(most < 14 * window, "pairs that disagree: %llu samples kept", (unsigned long long)most);
+    CHECK(!n.empty() && 1e3 * n.front() / s.packetRate < 1 && n.size() == n.back() - n.front() + 1, "after them: %zu packets, the first is %u", n.size(), n.empty() ? 0 : n.front());
+}
+
 // ---------------------------------------------------------------- a fade of 50 ms
 static void testFade(const Signal& s) {
     const size_t at = (size_t)(0.06 * kRate), len = (size_t)(0.05 * kRate);
@@ -329,6 +353,7 @@ int main() {
     testNoise();
     testStart();
     testDrift(s);
+    testKept();
     testFade(s);
     testRestart(s);
     testBlocks(s);
