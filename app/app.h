@@ -530,6 +530,7 @@ struct App {
     float specOverlap = -1.f;
     bool specResReadout = true;
     bool wfSoft = false;
+    wfscroll::TraceBlend trace;   // the drawn trace between the last two spectra (gfx/wf_scroll.h)
     zdet::ZoomDetail zd;       // the zoom spectrum's trace lines and waterfall rows (gfx/zoom_detail.h)
     bool specDemo = false;     // --specdemo: a synthetic spectrum (FM carriers, an OFDM block, an SSB voice) for screenshots
     double specLastT = 0;               // when the last spectrum frame came in
@@ -1424,6 +1425,7 @@ void channelWidthPopup(App& a);      // automatic or manual where the mode allow
 void panoramaStrip(App& a);                      // panorama_ui.cpp: the 5/10/20 MHz overview strip above the spectrum (#658), when it is on
 void panoramaButton(App& a, ImVec2 p, float w);  // panorama_ui.cpp: the one button that turns it on (a radio below 10 Msps only)
 void plotInfoLine(App& a, float foldW);   // the line over the spectrum: span, RBW, peak, cursor; foldW is kept free at its right end
+bool livePlotShown();   // the spectrum or the waterfall was drawn in the last frame (the frame rate follows it, ui/frame_pace.h)
 void spectrumWaterfall(App& a, float& frac, bool drag);   // the spectrum on top of the waterfall, one panel
 void specFreqViewUpdate(const App& a);                                     // plots.cpp: keep linked frequency pan/zoom in sync with the radio
 void specFreqViewGet(double& loMhz, double& hiMhz);

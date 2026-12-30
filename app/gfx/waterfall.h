@@ -10,6 +10,7 @@
 #include "spec_look.h"
 #include "spec_pipe.h"
 #include "wf_history.h"
+#include "wf_scroll.h"
 #include "wf_view.h"
 #include "wf3d.h"
 #include <algorithm>
@@ -59,6 +60,7 @@ struct Waterfall {
     int filled = 0;
     double pushT = 0; // when the newest row came in (glfwGetTime)
     double rowDt = 1.0 / 30; // steady seconds per row, for the time labels and the scrolling
+    wfscroll::Clock scroll;  // the even motion of the live picture between rows (wf_scroll.h)
     double stamps[128] = {};
     int nStamps = 0;
     float minDb = -100, maxDb = -32;
@@ -149,6 +151,11 @@ struct Waterfall {
         if (!hist.on() || hist.end() <= 0) return false;
         if (!back) { back = true; backY0 = (double)rows + frac; }
         return true;
+    }
+    // The part of a row the live picture has slid since the newest row, at the time now: once per drawn frame
+    double slidNow(double now) {
+        if (paused || fast() || !(pushT > 0)) { scroll.reset(); return 0; }
+        return scroll.frac(now, rows, filled, rowDt, pushT);
     }
     void goLive() { back = false; backY0 = 0; }
     double slide(double frac) const { return back ? backY0 - (double)rows : frac; }   // how far below y = 0 the newest row's top is (rows; negative: above)
