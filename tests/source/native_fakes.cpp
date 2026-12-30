@@ -390,6 +390,21 @@ struct HandleCall {   // one entry into the library for the selected radio
     }
     ~HandleCall() { inside--; }
 };
+// A stuck service: the call numbered "sdrplay.hang" (1 Update, 2 GetDevices, 3 SelectDevice) does not return until that is 0 again (30 s later at the
+// latest), and then does nothing. "sdrplay.hangWhy" and "sdrplay.hangTuner": only an Update with one of these reasons, for this tuner (0: any).
+// "sdrplay.hung" counts the calls that got stuck.
+enum { HangUpdate = 1, HangGetDevices, HangSelect };
+static bool hang(int call, unsigned why = 0, int tuner = 0) {
+    if (fake_state("sdrplay.hang") != call) return false;
+    const double w = fake_state("sdrplay.hangWhy"), t = fake_state("sdrplay.hangTuner");
+    if ((w > 0 && !((unsigned)w & why)) || (t > 0 && t != tuner)) return false;
+    rec("sdrplay.hung", std::max(0.0, fake_state("sdrplay.hung")) + 1);
+    for (int i = 0; fake_state("sdrplay.hang") == call; i++) {
+        if (i == 6000) rec("sdrplay.hang", 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
 // The calls in order, as text (fake_log): the overload acknowledgement, which comes from the API's own thread at any moment, is left out
 static std::mutex logMu;
 static std::string callLog;
@@ -483,6 +498,10 @@ static void dualStream(sp::CallbackFnsT fns, void* ctx) {
     memset(&p, 0, sizeof p);
     while (run) {
         if (fake_state("sdrplay.remove") == 1) { rec("sdrplay.remove", 0); fns.EventCbFn(sp::DeviceRemoved, sp::Tuner_Both, &ev, ctx); break; }
+        if (const double t = fake_state("sdrplay.overloadTuner"); t > 0) {   // one more overload report, for that tuner
+            rec("sdrplay.overloadTuner", 0);
+            fns.EventCbFn(sp::PowerOverloadChange, (sp::TunerSelectT)(int)t, &ev, ctx);
+        }
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         for (int i = 0; i < 2 && run; i++) {
             sent[i] += (now - last) * airRate[i];
@@ -522,6 +541,7 @@ EXPORT sp::ErrT sdrplay_api_GetDevices(sp::DeviceT* d, unsigned int* n, unsigned
     rec("sdrplay.listLocked", fakesdrplay::locked ? 1 : 0);
     fakesdrplay::note("GetDevices");
     *n = 0;
+    if (fakesdrplay::hang(fakesdrplay::HangGetDevices)) return sp::ServiceNotResponding;
     if (fake_state("sdrplay.selected") == 1 || fake_state("sdrplay.absent") == 1 || max < 1) return sp::Success;
     memset(d, 0, sizeof *d);
     strcpy(d->SerNo, "2305012345");
@@ -530,6 +550,7 @@ EXPORT sp::ErrT sdrplay_api_GetDevices(sp::DeviceT* d, unsigned int* n, unsigned
     if (d->hwVer == sp::kRspDuo) {
         d->tuner = sp::Tuner_Both;
         d->rspDuoMode = (sp::RspDuoModeT)(sp::RspDuoMode_Single_Tuner | sp::RspDuoMode_Dual_Tuner | sp::RspDuoMode_Master);   // a free one
+        if (fake_state("sdrplay.noDual") == 1) d->rspDuoMode = sp::RspDuoMode_Single_Tuner;
         if (fake_state("sdrplay.slaveOnly") == 1) d->rspDuoMode = sp::RspDuoMode_Slave;
     }
     *n = 1;
@@ -542,6 +563,8 @@ EXPORT sp::ErrT sdrplay_api_SelectDevice(sp::DeviceT* d) {
     if (duo && !dual && (d->rspDuoMode != sp::RspDuoMode_Single_Tuner || (d->tuner != sp::Tuner_A && d->tuner != sp::Tuner_B))) return sp::InvalidMode;
     if (dual && (d->tuner != sp::Tuner_Both || (d->rspDuoSampleFreq != 6e6 && d->rspDuoSampleFreq != 8e6))) return sp::InvalidMode;
     if (dual && fake_state("sdrplay.dualFail") == 1) return sp::Fail;
+    if (const double ms = fake_state("sdrplay.selectDelayMs"); ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds((int)ms));
+    if (fakesdrplay::hang(fakesdrplay::HangSelect)) return sp::ServiceNotResponding;
     fakesdrplay::note("SelectDevice tuner%d mode%d fs%.0f", duo ? (int)d->tuner : 0, (int)d->rspDuoMode, d->rspDuoSampleFreq);
     fakesdrplay::handleNo++;
     fakesdrplay::chosen = true;
@@ -590,7 +613,11 @@ EXPORT sp::ErrT sdrplay_api_Init(void* dev, sp::CallbackFnsT* cb, void* ctx) {
     rec("sdrplay.init", 1);
     run = true;
     const sp::CallbackFnsT fns = *cb;
-    if (dual) { th = std::thread(dualStream, fns, ctx); return sp::Success; }
+    if (dual) {
+        th = std::thread(dualStream, fns, ctx);
+        if (const double ms = fake_state("sdrplay.initLingerMs"); ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds((int)ms));   // the first reports come before Init returns
+        return sp::Success;
+    }
     th = std::thread([fns, ctx] {
         sp::EventParamsT ev;
         memset(&ev, 0, sizeof ev);
@@ -630,9 +657,11 @@ EXPORT sp::ErrT sdrplay_api_Uninit(void* dev) {
 }
 EXPORT sp::ErrT sdrplay_api_Update(void* dev, sp::TunerSelectT tuner, sp::ReasonForUpdateT why, sp::ReasonForUpdateExtension1T why1) {
     using namespace fakesdrplay;
+    if (hang(HangUpdate, (unsigned)why, (int)tuner)) return sp::ServiceNotResponding;
     HandleCall in(dev, "Update");
     if (!in.ok || !run) return sp::NotInitialised;
     if ((dual ? tuner != sp::Tuner_A && tuner != sp::Tuner_B : tuner != selectedTuner) || !validDuo()) return sp::InvalidParam;
+    if (fake_state("sdrplay.updateFail") == 1 && why != sp::Update_Ctrl_OverloadMsgAck) return sp::HwError;
     if ((why & ~(unsigned)sp::Update_Ctrl_OverloadMsgAck) || why1) {
         note("Update tuner%d %08x %08x", (int)tuner, (unsigned)why, (unsigned)why1);
         noteChannel(" ", dual && tuner == sp::Tuner_B ? chB : chA);

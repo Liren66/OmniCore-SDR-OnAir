@@ -9,6 +9,7 @@
 #include <functional>
 #include <iostream>
 #include <random>
+#include <sstream>
 using namespace dect2;
 
 static int failures = 0;
@@ -215,6 +216,130 @@ static void bothTuners(const std::vector<DeviceInfo>& devices) {
     CHECK(deviceClaimKey(a2) == deviceClaimKey(b2));
 }
 
+// The settings and overload reports of a receiver that joins, stops and comes back while the other tuner's one runs
+static void bothTunersJoining(const std::vector<DeviceInfo>& devices, const char* (*log)(int)) {
+    IqRing ra(1 << 21), rb(1 << 21);
+    std::string ea, eb;
+    TuneSettings ta, tb;
+    ta.centerHz = 100e6; ta.sampleRate = 2e6; ta.bandwidthMhz = 0.2;
+    tb = ta; tb.centerHz = 1090e6; tb.radio["agc"] = "slow";
+    auto a = native::makeSdrplay(devices[0]), b = native::makeSdrplay(devices[1]);
+    auto counts = [](IqSource& s) { const auto n = s.adcOverloadSamples(); return within(0.5, [&] { return s.adcOverloadSamples() > n; }); };
+
+    // the first receiver is overloaded when the radio changes over: the API reports nothing about it afterwards, so it is not any more. The report
+    // for the second one's tuner comes before Init returns.
+    CHECK(a->start(ta, ra, ea) && counts(*a));
+    fakeSet("sdrplay.initLingerMs", 150);
+    CHECK(b->start(tb, rb, eb));
+    fakeSet("sdrplay.initLingerMs", 0);
+    CHECK(!counts(*a));
+    CHECK(counts(*b));
+
+    // the radio's own AGC goes off with the update that brings the second tuner back
+    CHECK(fakeState("sdrplayB.agc") == 3);
+    b->stop();
+    tb.radio["agc"] = "off";
+    log(1);
+    CHECK(b->start(tb, rb, eb));
+    bool sent = false;
+    std::istringstream lines(log(1));
+    for (std::string l; std::getline(lines, l);) {
+        unsigned tuner = 0, why = 0;
+        if (sscanf(l.c_str(), "Update tuner%u %x", &tuner, &why) == 2 && tuner == 2 && (why & 0x01000000)) sent = true;   // Update_Ctrl_Agc
+    }
+    CHECK(sent && fakeState("sdrplayB.agc") == 0);
+    b->stop(); a->stop();
+
+    // a change the radio refused is not what the first receiver runs with after the change over
+    CHECK(a->start(ta, ra, ea));
+    TuneSettings t = ta;
+    t.centerHz = 200e6;
+    fakeSet("sdrplay.updateFail", 1);
+    CHECK(!a->retune(t, ea));
+    fakeSet("sdrplay.updateFail", 0);
+    CHECK(b->start(tb, rb, eb) && hears(ra, 0, 100e6) && hears(rb, 1, 1090e6));
+    b->stop(); a->stop();
+
+    // a radio that does not offer both tuners: the first receiver is interrupted once, not with every try
+    CHECK(a->start(ta, ra, ea));
+    fakeSet("sdrplay.noDual", 1);
+    const double n = fakeState("sdrplay.inits");
+    CHECK(!b->start(tb, rb, eb) && eb.find("both of its tuners at once") != std::string::npos && eb.find("only its second tuner") == std::string::npos);
+    CHECK(within(4, [&] { return fakeState("sdrplay.init") == 1 && fakeState("sdrplay.inits") > n; }) && hearsAlone(ra) && fakeState("sdrplay.inits") == n + 1);
+    fakeSet("sdrplay.noDual", 0);
+    a->stop();
+    for (const auto& r : devices[0].settings)
+        if (r.key == "lowif") CHECK(r.help.find("on one tuner") == std::string::npos && r.help.find("both tuners") != std::string::npos);
+    CHECK(fakeState("sdrplay.selected") == 0 && violations() == 0);
+}
+
+// Calls of the API that never return (a stuck service, #319, #1101): both receivers still stop within the driver's time limits, and are gone when
+// the calls come back. Then the radio works again.
+static void stuckCalls(const std::vector<DeviceInfo>& devices) {
+    enum { Update = 1, GetDevices, Select };
+    IqRing ra(1 << 21), rb(1 << 21);
+    std::string ea, eb;
+    TuneSettings ta, tb;
+    ta.centerHz = 100e6; ta.sampleRate = 2e6; ta.bandwidthMhz = 0.2;
+    tb = ta; tb.centerHz = 1090e6;
+    std::unique_ptr<IqSource> a, b;
+    auto hang = [](int call, unsigned why, int tuner) { fakeSet("sdrplay.hung", 0); fakeSet("sdrplay.hangWhy", why); fakeSet("sdrplay.hangTuner", tuner); fakeSet("sdrplay.hang", call); };
+    auto isHung = [] { return within(3, [] { return fakeState("sdrplay.hung") >= 1; }); };
+    auto stopSeconds = [](IqSource& s) {
+        const auto t0 = std::chrono::steady_clock::now();
+        s.stop();
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    };
+    auto start = [&](bool both) {
+        a = native::makeSdrplay(devices[0]); b = native::makeSdrplay(devices[1]);
+        CHECK(a->start(ta, ra, ea) && hearsAlone(ra));
+        if (both) CHECK(b->start(tb, rb, eb) && hears(ra, 0, 100e6) && hears(rb, 1, 1090e6));
+    };
+    auto back = [&] {   // the sources are gone when the stuck calls return
+        a.reset(); b.reset();
+        fakeSet("sdrplay.hang", 0);
+        CHECK(within(5, [] { return fakeState("sdrplay.selected") == 0 && fakeState("sdrplay.init") == 0; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    };
+    // the acknowledgement of an overload, called from the API's own thread
+    start(true);
+    hang(Update, 0x04000000, 0);   // Update_Ctrl_OverloadMsgAck
+    fakeSet("sdrplay.overloadTuner", 1);
+    CHECK(isHung());
+    CHECK(stopSeconds(*b) < 9 && stopSeconds(*a) < 9);
+    back();
+    // a retune of tuner 1 while tuner 2 is stopped, then tuner 1 itself
+    start(true);
+    hang(Update, 0x00020000, 1);   // Update_Tuner_Frf
+    std::thread retune([&] { TuneSettings t = ta; t.centerHz = 200e6; std::string e; CHECK(!a->retune(t, e) && !e.empty()); });
+    CHECK(isHung());
+    CHECK(stopSeconds(*b) < 9 && stopSeconds(*a) < 9);
+    retune.join();
+    back();
+    // the list of radios and the selection, when the second receiver starts: the first one stops all the same
+    for (int call : {GetDevices, Select}) {
+        start(false);
+        hang(call, 0, 0);
+        std::thread join([&] { std::string e; CHECK(!b->start(tb, rb, e) && e.find("does not answer") != std::string::npos); });
+        CHECK(isHung());
+        CHECK(stopSeconds(*a) < 9);
+        join.join();
+        back();
+    }
+    // Init for both tuners, which comes back with success after everybody left
+    start(false);
+    fakeSet("sdrplay.initDelayMs", 11000);
+    std::thread join([&] { std::string e; CHECK(!b->start(tb, rb, e) && e.find("does not answer") != std::string::npos); });
+    CHECK(within(3, [] { return fakeState("sdrplay.mode") == 2; }));
+    CHECK(stopSeconds(*a) < 10);
+    join.join();
+    fakeSet("sdrplay.initDelayMs", 0);
+    back();
+    start(true);
+    a->stop(); b->stop();
+    CHECK(fakeState("sdrplay.selected") == 0 && violations() == 0);
+}
+
 // Two threads start, retune and stop the two receivers at random, for the thread sanitizer; at the end both still work.
 static void bothTunersAtRandom(const std::vector<DeviceInfo>& devices, int rounds) {
     IqRing rings[2] = {IqRing(1 << 18), IqRing(1 << 18)};
@@ -287,6 +412,8 @@ int main(int argc, char** argv) {
     if (calls != kSingleTunerCalls) std::cerr << "the calls were:\n" << calls;
     fakeState = state; fakeSet = set;
     bothTuners(devices);
+    bothTunersJoining(devices, log);
+    stuckCalls(devices);
     bothTunersAtRandom(devices, argc > 2 ? atoi(argv[2]) : 25);
     TuneSettings t;
     t.centerHz = 7.1e6; t.sampleRate = 2e6; t.bandwidthMhz = 0.2;
@@ -356,6 +483,15 @@ int main(int argc, char** argv) {
     ring.clear(); set("sdrplay.absent", 0);
     CHECK(samples(ring));
     CHECK(source->sampleRate() == 250e3 && state("sdrplay.rf") == 14.2e6);
+    // The same while the radio is just being opened again with the settings from before
+    set("sdrplay.selectDelayMs", 400); set("sdrplay.remove", 1);
+    CHECK(within(2, [&] { return state("sdrplay.selected") == 0; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    t.sampleRate = 500e3; t.centerHz = 21e6;
+    CHECK(source->retune(t, err));
+    ring.clear();
+    CHECK(samples(ring) && source->sampleRate() == 500e3 && state("sdrplay.rf") == 21e6 && state("sdrplay.decim") == 4);
+    set("sdrplay.selectDelayMs", 0);
     source->stop();
     // The radio's own AGC and the low-IF modes
     {
