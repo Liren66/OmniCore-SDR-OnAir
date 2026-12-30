@@ -409,7 +409,21 @@ DECT2_AVX2_TARGET LdpcCode::Result LdpcCode::Decoder::decodeFixed(const float* l
     float mag[8] = {};
     for (int i = 0; i < kLdpcSent; i += 8) for (int k = 0; k < 8; k++) mag[k] += std::min(1000.f, std::fabs(llr[i + k]));
     const float sum = mag[0] + mag[1] + mag[2] + mag[3] + mag[4] + mag[5] + mag[6] + mag[7];
-    const float scale = sum > 0.f ? kMeanQ * (float)kLdpcSent / sum : 1.f;
+    float mean = sum / (float)kLdpcSent;
+    // a few bits far stronger than the rest (interference that comes and goes) must not set the scale: the rest would be rounded away. When the
+    // others are under a third of the mean, their own mean counts, and the strong ones end at the clip.
+    {
+        float part[8] = {0}, count[8] = {0};
+        const float strong = 3.f * mean;
+        for (int i = 0; i < kLdpcSent; i += 8) for (int k = 0; k < 8; k++) {
+            const float a = std::fabs(llr[i + k]), in = (a < strong) & (a > 0.f) ? 1.f : 0.f;
+            part[k] += in * std::min(a, 1000.f); count[k] += in;
+        }
+        float p = 0.f, c = 0.f;
+        for (int k = 0; k < 8; k++) { p += part[k]; c += count[k]; }
+        if (c > 0.f && p > 0.f && 3.f * p < mean * c) mean = p / c;
+    }
+    const float scale = mean > 0.f ? kMeanQ / mean : 1.f;
     int turn[59] = {};
     for (int col = 0; col < 59; col++) {
         int16_t* u = &lv16_[(size_t)col * kColQ];
@@ -476,15 +490,15 @@ DECT2_AVX2_TARGET LdpcCode::Result LdpcCode::Decoder::decodeFixed(const float* l
 
 // After decodeFixed has failed: whether the word was too much for 16 bits, so that float may still decode it. That is a word whose bits differ
 // greatly in reliability, and its values tell it apart from one that is only noisy, for which a second try would be a waste of time:
-// - many channel values rounded to almost nothing, because strong bits set the scale: 8 % of them (interference pulses on a strong signal: 7 to
-//   22 %; a signal at its threshold and noise: 1 %, with a 0 dB echo 4 to 7.6 %, where float gains next to nothing). Erased bits (exactly zero)
-//   lose nothing and do not count.
+// - many channel values rounded to almost nothing, because strong bits set the scale: 8 % of those that are neither erased (exactly zero, they
+//   lose nothing) nor strong themselves, over three times the mean. (Interference pulses on a strong signal: 7 to 22 % of all; a signal at its
+//   threshold and noise: 1 %, with a 0 dB echo 4 to 7.6 %, where float gains next to nothing.)
 // - many totals grown to near the clip without the checks being met (a carrier wave on a strong signal: over 1700; else none)
 DECT2_AVX2_TARGET bool LdpcCode::Decoder::fixedUnfit(const float* llr) const {
-    const float limit = kWeakQ / scaleQ_;
-    int weak = 0;
-    for (int i = 0; i < kLdpcSent; i++) { const float a = std::fabs(llr[i]); weak += (a < limit) & (a > 0.f); }
-    if (weak > kLdpcSent * 2 / 25) return true;
+    const float limit = kWeakQ / scaleQ_, strong = 3.f * kMeanQ / scaleQ_;
+    int weak = 0, plain = 0;
+    for (int i = 0; i < kLdpcSent; i++) { const float a = std::fabs(llr[i]); weak += (a < limit) & (a > 0.f); plain += (a < strong) & (a > 0.f); }
+    if (weak > plain * 2 / 25) return true;
     int high = 0;
     for (int col = 0; col < 59; col++) {
         const int16_t* u = &lv16_[(size_t)col * kColQ];
@@ -646,7 +660,7 @@ LdpcCode::Result LdpcCode::Decoder::decode(const float* llr, uint8_t* info, int 
 #ifdef DTMB_LDPC_FIXED
     if (fixed_ && !boxCorr && hasFixedPoint()) {   // the correction needs the true LLR scale
         res = decodeFixed(llr, info, maxIter, alpha);
-        if (res.ok || !fixedUnfit(llr)) return res;
+        if (res.ok || !secondTry_ || !fixedUnfit(llr)) return res;
         clip *= kMeanQ / scaleQ_;   // a second try, in float: with a clip of 1000 times the mean, as a strong signal reaches 1000 itself
     }
 #endif

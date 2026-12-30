@@ -52,6 +52,8 @@ public:
         Result decode(const float* llr, uint8_t* info, int maxIter, float alpha = 0.6f, bool boxCorr = false);
         // false: the float arithmetic (the reference of the tests and of the GPU kernel). No effect where there is no fixed point path.
         void setFixedPoint(bool on) { fixed_ = on; }
+        // false: a word that fails in fixed point is given up at once, for a machine that falls behind
+        void setSecondTry(bool on) { secondTry_ = on; }
         static bool hasFixedPoint();
     private:
         bool cleanWord(const float* llr, uint8_t* info);
@@ -62,7 +64,7 @@ public:
         const LdpcCode& code_;
         std::vector<float> lv_, r_, q_;
         std::vector<int16_t> lv16_, r16_, q16_;
-        bool fixed_ = true;
+        bool fixed_ = true, secondTry_ = true;
         float scaleQ_ = 1.f;   // fixed point steps per LLR unit in the last decodeFixed
         std::vector<uint64_t> hard_;
     };

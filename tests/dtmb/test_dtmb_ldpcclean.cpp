@@ -234,9 +234,9 @@ static void testSecondTry() {
     std::vector<float> llr(sentN);
     // 1: interference pulses, 30 % of the symbols (2 bits each) at 35 dB and the rest near the threshold: the strong ones set the scale and the
     //    weak ones are rounded away. 2: a carrier wave, 100 bits up to ten times as strong as the rest and half of them wrong: the totals grow to
-    //    the clip before the wrong ones are overruled.
-    for (int kind = 1; kind <= 2; kind++) {
-        const LdpcCode& code = ldpcCode(kind == 1 ? Rate::R08 : Rate::R04);
+    //    the clip before the wrong ones are overruled. 3: 15 % of the bits at 27 dB: fewer weak ones, and the strong ones may not hide them.
+    for (int kind = 1; kind <= 3; kind++) {
+        const LdpcCode& code = ldpcCode(kind == 2 ? Rate::R04 : Rate::R08);
         LdpcCode::Decoder fx(code), ref(code);
         ref.setFixedPoint(false);
         Word info((size_t)code.infoBits()), sent(sentN), out(info.size());
@@ -251,6 +251,9 @@ static void testSecondTry() {
                 if (kind == 1) {
                     if (i % 2 == 0) a = std::sqrt(std::pow(10.f, (rng() % 10 < 3 ? 35.f : 4.4f) / 10.f));   // signal / noise of a bit
                     llr[i] = 2.f * a * (s * a + nd(rng));
+                } else if (kind == 3) {
+                    a = std::sqrt(std::pow(10.f, (rng() % 100 < 15 ? 27.f : 4.8f) / 10.f));
+                    llr[i] = 2.f * a * (s * a + nd(rng));
                 } else llr[i] = s * (0.2f + 0.02f * (float)(rng() % 100));
             }
             if (kind == 2) for (int j = 0; j < 100; j++) {
@@ -260,7 +263,7 @@ static void testSecondTry() {
             lost += !fx.decode(llr.data(), out.data(), 60).ok || out != info;
             lostRef += !ref.decode(llr.data(), out.data(), 60).ok || out != info;
         }
-        printf("%s: %d of %d words lost, float %d\n", kind == 1 ? "30 % of the symbols strong" : "a few bits far stronger", lost, words, lostRef);
+        printf("%s: %d of %d words lost, float %d\n", kind == 1 ? "30 % of the symbols strong" : kind == 2 ? "a few bits far stronger" : "15 % of the bits strong", lost, words, lostRef);
         CHECK(lostRef < words / 5, "kind %d, level: %d", kind, lostRef);
         CHECK(lost <= lostRef + words / 50, "kind %d: %d words lost, float %d", kind, lost, lostRef);
     }
