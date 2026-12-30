@@ -41,6 +41,8 @@ constexpr float kLookContrast = 6.f;       // ... and how far it stands above th
 constexpr float kGuardSymbol = 0.35f;      // one symbol's guard correlation below which it is noise and not worth an FFT
 constexpr float kGuardKeep = 1.f / 48;     // averaging of the guard interval's phasor while locked
 constexpr float kGuardLost = 0.25f;        // its mean length (1 with a signal, about 0.1 on noise) below which the signal is gone: some 64 symbols
+constexpr double kFollow = 1.0 / 8;        // the carrier while the preamble is awaited: the part of a symbol's error that goes into the offset ...
+constexpr double kFollowRate = 1.0 / 128;  // ... and into its drift per symbol
 constexpr float kPilotComb = 1.2f;         // preamble pilots against the other carriers (16/9 with GI 1/64, 36/25 with 1/128)
 constexpr size_t kBlock = 8192;            // input samples per front end run, on a fixed raster of the stream
 constexpr size_t kHistory = 2 * (kFft + 64);   // samples kept behind the current symbol
@@ -111,8 +113,9 @@ struct Reception {
     Look firstLook;               // a look that found one and waits for a second to agree
     bool havePending = false;
     int guardHold = 0;            // symbols from before the look that found the signal: they may be noise
-    double holdHz = 0;            // the carrier's drift per symbol, followed back over these and forward again to the look's middle ...
-    int holdDrift = 0;            // ... which is this many symbols ahead
+    double driftHz = 0;           // the carrier's drift per symbol while the preamble is awaited: from the looks ...
+    int holdDrift = 0;            // ... for this many symbols, up to the middle of the look, and from the guard intervals after it
+    cf32 guardNow{0, 0};          // the phasor of the last guard interval, zero when it was noise
     cf32 guardMean{1, 0};         // mean turn of the phasor of the guard interval's correlation from one symbol to the next: what the carrier drifts
     cf32 guardLast{0, 0};         // the phasor of the symbol before
     std::vector<cf32> guardProf;  // while the preamble is awaited: the correlation around the expected guard interval, summed over some symbols
@@ -507,8 +510,8 @@ struct Dvbc2Receiver::Impl : Reception {
         const double eps = -std::atan2(l.dir.imag(), l.dir.real()) / (2 * math::kPi);   // carriers
         // that is the offset in the middle of the look; the first preamble may be the first symbol kept
         holdDrift = guardHold + l.symbols / 2;
-        holdHz = -turn / (2 * math::kPi) * kCarrierSpacingHz;
-        cfoHz = eps * kCarrierSpacingHz - holdDrift * holdHz;
+        driftHz = -turn / (2 * math::kPi) * kCarrierSpacingHz;
+        cfoHz = eps * kCarrierSpacingHz - holdDrift * driftHz;
         ncoPhase = 0; slopeAcc = 0;
         dataEst = false;
         guardMean = cf32(1, 0); guardLast = cf32(0, 0);
@@ -567,8 +570,10 @@ struct Dvbc2Receiver::Impl : Reception {
         for (int k = 0; k < gs; k++) e += 0.5f * (std::norm(x[k]) + std::norm(x[k + kFft]));
         cf32 carrier(0, 0);
         const cf32 keep = guardMean;
-        const float h = std::abs(watchGuard(bufPos, &carrier));
+        const cf32 g = watchGuard(bufPos, &carrier);
+        const float h = std::abs(g);
         e = std::max(e - std::abs(carrier), 0.02f * e);
+        guardNow = h > kGuardSymbol * e ? g : cf32(0, 0);
         if (guardHold > 0) { guardHold--; guardMean = keep; return h > kGuardSymbol * e; }
         if (bufPos >= (size_t)gs) {
             if (guardProfN == 0) { guardProf.assign((size_t)(3 * gs), cf32(0, 0)); guardProfE = 0; }
@@ -592,8 +597,18 @@ struct Dvbc2Receiver::Impl : Reception {
         return h > kGuardSymbol * e;
     }
     void skipSymbol() { advance((size_t)ns); pendingSecs += symbolSeconds(gi); preambleMiss++; followDrift(); }
-    // from the start of the kept input to the look that found the signal the carrier is where the looks put it
-    void followDrift() { if (holdDrift > 0) { holdDrift--; cfoHz += holdHz; } }
+    // From the start of the kept input to the look that found the signal the carrier is where the looks put it. After that its offset and drift
+    // are taken from the guard intervals: the preamble may be a whole frame away.
+    void followDrift() {
+        cfoHz += driftHz;
+        if (holdDrift > 0) { holdDrift--; return; }
+        if (guardNow == cf32(0, 0)) return;
+        const double e = std::remainder(-std::atan2(guardNow.imag(), guardNow.real()) / (2 * math::kPi) * kCarrierSpacingHz - (cfoHz - driftHz), kCarrierSpacingHz);
+        cfoHz += kFollow * e;
+        driftHz += kFollowRate * e;
+    }
+    // a preamble: the data symbols' pilots follow the carrier now
+    void endFollow() { holdDrift = 0; driftHz = 0; }
 
     // ---------------------------------------------------------------- one OFDM symbol -> window bins (bin 0 = lowest frequency)
     size_t symStart = 0;          // where the last symbol was taken from (for re-centring the window at a preamble)
@@ -1193,7 +1208,7 @@ struct Dvbc2Receiver::Impl : Reception {
                     if (!got) got = findKBase(Y);
                     if (got) {
                         preambleMiss = 0;
-                        if (preambleSymbol(Y, 0)) { symIndex = 1; state = Preamble; stage = "decoding the L1 signalling"; finishPreambleIfDone(); prevPreambleLike = true; continue; }
+                        if (preambleSymbol(Y, 0)) { endFollow(); symIndex = 1; state = Preamble; stage = "decoding the L1 signalling"; finishPreambleIfDone(); prevPreambleLike = true; continue; }
                     }
                 }
                 prevPreambleLike = pre;

@@ -190,11 +190,11 @@ static void testDrift(const Signal& s) {
     }
 }
 
-// a recording that starts within a frame: the carrier drifts for up to 200 ms before the first preamble, and the data symbols pull it in
+// a recording that starts within a frame: the carrier drifts for up to 200 ms before the first preamble
 static void testDriftWaiting() {
     const Signal s = makeSignal(1, 0.65, kSampleRate, 0, 0);
     const double frame = 1e3 * (kDataSymbols + 1) * symbolSeconds(1);
-    struct { double drift, start; } cases[] = {{20e3, 128}, {-10e3, 51}};   // Hz/s, ms
+    struct { double drift, start; } cases[] = {{8e3, 26}, {20e3, 128}, {-10e3, 51}, {60e3, 102}, {-60e3, 26}};   // Hz/s, ms
     for (auto& c : cases) {
         std::vector<cf32> x(s.x.begin() + (ptrdiff_t)(1e-3 * c.start * kSampleRate), s.x.end());
         for (size_t i = 0; i < x.size(); i++) {
@@ -208,7 +208,7 @@ static void testDriftWaiting() {
         const double first = n.empty() ? 1e9 : 1e3 * n.front() / s.packetRate, last = n.empty() ? 0 : 1e3 * n.back() / s.packetRate;
         printf("drift of %.0f kHz/s from %.0f ms on: %d locks, %zu packets, %.1f .. %.1f ms\n", c.drift / 1e3, c.start, r.locks.load(), n.size(), first, last);
         CHECK(r.locks == 1 && t.state == 4 && t.syncLosses == 0, "drift %.0f from %.0f ms: %d locks, state %d, %llu losses", c.drift, c.start, r.locks.load(), t.state, (unsigned long long)t.syncLosses);
-        CHECK(first < frame + 15 && last > 630 && n.size() == n.back() - n.front() + 1, "drift %.0f from %.0f ms: %zu packets, %.1f .. %.1f ms", c.drift, c.start, n.size(), first, last);
+        CHECK(first < frame + 2 && last > 630 && n.size() == n.back() - n.front() + 1, "drift %.0f from %.0f ms: %zu packets, %.1f .. %.1f ms", c.drift, c.start, n.size(), first, last);
     }
 }
 
