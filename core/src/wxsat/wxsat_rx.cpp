@@ -127,7 +127,7 @@ public:
         decRate = rate / ratio;
         if (ratio > 1) fir_.design(ratio, 0.5 / ratio * 0.95);
         spsNom_ = decRate / sym;
-        seen = 0;
+        seen = drained_ = 0;
         bank_.design((std::max(4, (int)std::ceil(4 * spsNom_)) + 1) & ~1, [&](double t) { return dsp::rrc(t / spsNom_, alpha); });
         // loop bandwidths per symbol
         loopGains(m == Pm ? 0.004 * (spsNom_ / 4.0) : 0.005, 0.707, cA_, cB_);
@@ -162,6 +162,24 @@ public:
         }
     }
 
+    // The end of a recording: what waits for a whole chunk, and in the filters' reach, comes out (`more`: symbols the decoder behind needs to
+    // finish its last frame). The meters stay as they were, and the clock of the input does too.
+    template<class S> void drain(int more, S&& sink) {
+        if (!acquired || skip_ || seen == drained_) return;
+        const float g = agc, lock = carrierLock, mean = meanAbs_, var = varAbs_;
+        const auto points = cons;
+        const uint64_t at = seen;
+        const size_t at2 = consPos;
+        const size_t zeros = (size_t)((2 * bank_.half + (more + 2 * M) * spsNom_ + fir_.n) * ratio_);
+        const std::vector<cf32> none(((in_.size() + zeros) / kChunk + 1) * kChunk - in_.size(), cf32(0, 0));
+        // only the symbols the input still holds: a frame cut short must not be filled up with nothing
+        const double held = (double)(buf_.size() + pm_.size()) + (double)(in_.size() + (size_t)fir_.n / 2) / ratio_ - pos_;
+        int64_t left = (int64_t)(held / sps_ + 0.5) + more;
+        feed(none.data(), none.size(), [&](const float* I, const float* Q) { if (left > 0) sink(I, Q); left -= M; });
+        agc = g; carrierLock = lock; meanAbs_ = mean; varAbs_ = var; cons = points; consPos = at2;
+        seen = drained_ = at;
+    }
+
 private:
     static constexpr size_t kChunk = 1024;
     static constexpr int kAcqLog = 15, kAcq = 1 << kAcqLog;
@@ -173,6 +191,7 @@ private:
     static constexpr float kAbsurd = 1e8f;
     uint64_t skip_ = 0, since_ = 0;       // since_: input samples since the last frame sync
     int rests_ = 0;
+    uint64_t drained_ = 0;                // seen at the last drain
     std::vector<cfp> in_, clean_, mixed_, acq_, buf_;   // buf_: the samples the clock has not passed yet, with the filter's reach before them
     std::vector<float> outI_, outQ_;
     FirBlock fir_;
@@ -1033,6 +1052,10 @@ struct WxsatReceiver::Impl {
         pub = tel;
     }
 
+    bool usesDem() const { return P != kWxApt && P != kWxArktikaGgak && !isFilecast() && rate >= info.minRate - 1; }
+    void drain() {   // the QPSK links: the Viterbi decoder's bits come about 96 symbols late
+        if (usesDem() && !resetReq.load()) dem.drain(dem.mod == Qpsk ? 160 : 0, [this](const float* I, const float* Q) { symbols(I, Q); });
+    }
     void feed(const cf32* x, size_t n) {
         if (rate <= 0 || n == 0) return;
         if (resetReq.exchange(false)) resetState();
@@ -1130,7 +1153,7 @@ void WxsatReceiver::setFilecastPid(int pid) { if (p_->files) p_->files->setPid(p
 void WxsatReceiver::setAptNoiseFilter(bool on) { p_->apt.setNoiseFilter(on); }
 void WxsatReceiver::setAptFmFeedback(bool on) { p_->aptFb = on; }
 void WxsatReceiver::setBlocking(bool b) { p_->fileBlocking = b; }
-void WxsatReceiver::flush() { if (p_->dvb) { p_->dvb->flush(); } if (p_->files) p_->files->flush(); p_->report(); }
+void WxsatReceiver::flush() { p_->drain(); if (p_->dvb) { p_->dvb->flush(); } if (p_->files) p_->files->flush(); p_->report(); }
 int WxsatReceiver::profile() const { return p_->P; }
 void WxsatReceiver::setLogCallback(std::function<void(const std::string&)> cb) { p_->logCb = std::move(cb); }
 

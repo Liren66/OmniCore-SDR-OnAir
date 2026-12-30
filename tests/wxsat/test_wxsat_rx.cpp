@@ -275,7 +275,7 @@ static void sameCases() {
     CHECK(got[0].size() > 30 * 126 && got[0] == got[1], "bits in groups: %zu and %zu bytes", got[0].size(), got[1].size());
 }
 
-// ---- carriers far off and moving, fades, the time of a new search ----
+// ---- carriers far off and moving, fades, the time of a new search, the end of a recording ----
 static void addNoise(std::vector<cf32>& v, size_t n, float sigma, uint32_t seed) {
     std::mt19937 rng(seed);
     std::normal_distribution<float> nd(0.f, sigma);
@@ -348,9 +348,43 @@ static void fadeCases() {
     }
 }
 
+// flush() brings out all a recording holds: the shortest lengths that give one frame more lie a frame apart, to within a few symbols (not on the
+// grid of the receiver's blocks), and a frame is there as soon as its last symbol is. It changes no meter, and a second flush() does nothing.
+static void flushCases() {
+    struct Sig { int profile; double rate, secs; int frameSyms; };
+    for (const Sig& k : {Sig{kWxAws, 6e6, 0.07, wxsat::kAwsCadu * 8}, Sig{kWxMeteorHrpt, 3e6, 0.12, wxsat::kCadu * 16}, Sig{kWxElektroRdas, 45e6, 0.01, wxsat::kCadu * 8}}) {
+        const std::vector<cf32> v = signalOf(k.profile, k.rate, k.secs, 14, 9e3, 3);
+        const auto frames = [&](size_t n) {
+            WxsatReceiver rx(k.profile); rx.configure(k.rate);
+            rx.feed(v.data(), n);
+            const WxsatTelemetry x = telOf(rx), y = telOf(rx);
+            CHECK(x.blocksOk == y.blocksOk && x.snrDb == y.snrDb && x.cfoHz == y.cfoHz && (x.blocksOk < 3 || x.snrDb > 9), "%s: a second flush, %llu and %llu frames, snr %.1f", wxProfile(k.profile).name,
+                  (unsigned long long)x.blocksOk, (unsigned long long)y.blocksOk, x.snrDb);
+            return x.blocksOk;
+        };
+        const double sps = k.rate / wxProfile(k.profile).symbolRate, period = k.frameSyms * sps;
+        const uint64_t all = frames(v.size());
+        CHECK(all > 5, "%s flush: %llu frames", wxProfile(k.profile).name, (unsigned long long)all);
+        double last = 0;
+        for (int f = 0; f < 4; f++) {
+            size_t hi = v.size() - (size_t)(f * period), lo = hi - (size_t)(1.02 * period);
+            const uint64_t want = all - (uint64_t)f;
+            while (hi - lo > 1) { const size_t mid = (lo + hi) / 2; if (frames(mid) >= want) hi = mid; else lo = mid; }
+            const double over = std::fmod((double)hi, period) / sps, apart = (last - (double)hi - period) / sps;
+            if (f == 0) {
+                const double late = over > k.frameSyms / 2 ? over - k.frameSyms : over;   // Reed-Solomon repairs an AWS frame that lacks its last symbols
+                printf("  %s flush: a frame is out %.0f symbols after its end\n", wxProfile(k.profile).name, late);
+                CHECK(late > -30 && late < 80, "%s flush: a frame is out %.0f symbols after its end", wxProfile(k.profile).name, late);
+            }
+            else CHECK(std::fabs(apart) < 12, "%s flush: frames %.0f symbols off their distance", wxProfile(k.profile).name, apart);
+            last = (double)hi;
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc > 3 && std::string(argv[1]) == "real") return realFile(argc, argv);
-    if (argc > 1 && std::string(argv[1]) == "new") { gateCases(); sameCases(); farOffCases(); fadeCases(); printf("%d failures\n", fails); return fails != 0; }   // only these, for a quick look
+    if (argc > 1 && std::string(argv[1]) == "new") { gateCases(); sameCases(); farOffCases(); fadeCases(); flushCases(); printf("%d failures\n", fails); return fails != 0; }   // only these, for a quick look
     const bool sweep = argc > 1 && std::string(argv[1]) == "sweep";
     // frames without a check of their own: what noise looks like (two poor sync words) gives none, a real signal with bit errors does
     CHECK(confirmedFrames({3, 5}) == 0, "two poor sync words are not a frame: %d", confirmedFrames({3, 5}));
@@ -434,7 +468,7 @@ int main(int argc, char** argv) {
     sameCases();
     farOffCases();
     fadeCases();
-   
+    flushCases();
     if (sweep) {
         for (double s : {16.0, 12.0, 10.0, 8.0, 6.0, 4.0}) { Case k{kWxNoaaHrpt, 4e6, 2.5, s, 12e3, 300, 20, 0, 0}; run(k); }
         for (double s : {14.0, 10.0, 8.0, 6.0, 4.0, 2.0}) { Case k{kWxAws, 6e6, 1.5, s, 12e3, 300, 20, 0, 0}; run(k); }
