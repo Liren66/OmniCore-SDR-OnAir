@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "session_bundle.h"
+#include "radio_place.h"
 #include <cctype>
 #include <cstdio>
 #include <ctime>
@@ -43,7 +44,7 @@ std::string settingsText(const std::vector<bk::PrefItem>& prefs) {
     for (const bk::PrefItem& p : plain) {
         if (p.type == 'C') continue;   // scan channels are not part of a session
         const std::string& k = p.key;
-        if (k == "adsbLat" || k == "adsbLon" || k == "setupLoc" || k == "mcLat" || k == "mcLon" || lowerHas(k, "latitude") || lowerHas(k, "longitude")) continue;
+        if (radioplace::isPlaceKey(k.c_str()) || k == "adsbLat" || k == "adsbLon" || k == "setupLoc" || k == "mcLat" || k == "mcLon" || lowerHas(k, "latitude") || lowerHas(k, "longitude")) continue;
         if (lowerHas(k, "dir") && p.type == 'S') continue;     // folders carry the user's account name
         if (lowerHas(k, "path") && p.type == 'S') continue;
         keep.push_back(p);

@@ -32,6 +32,8 @@ struct State {
     double refLat = 25.25, refLon = 55.36;      // where the antenna is: ranges and local decoding; the default is only a placeholder
     double refAltM = 0;                         // its height above sea level (metres): the pass planner's look angles
     double pushedLat = 1e9, pushedLon = 1e9;
+    std::string place;                      // whose location refLat, refLon are (plat::radioPlace)
+    std::map<int, std::string> placeSeen;   // per receiver: the one its map was last centred on
     uint32_t sel = 0xFFFFFFFFu;                 // the selected aircraft (ICAO address)
     int correction = 2;
     std::deque<float> rate, snr;                // good messages per second and SNR, a point per report

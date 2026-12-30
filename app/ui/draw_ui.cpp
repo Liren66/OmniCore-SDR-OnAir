@@ -6,6 +6,7 @@
 #include <unistd.h>
 #endif
 #include "app.h"
+#include "../station/station_loc.h"
 #include "window_groups.h"
 #include "../scan/alerts_ui.h"
 #include "ui/input_guard.h"
@@ -38,6 +39,7 @@ void sondePredict40FeedFollow();   // app/sonde/sonde_predict_ui.cpp
 
 // the per-frame work of a receiver: ingest, the mode's tick, scans, EPG, gain control, the video and subtitles (drawn or not)
 static void tickReceiver(App& a) {
+    stationloc::radioTick(a);   // before anything reads the location
     bbfSyncPrefs();
     ingestSpectrum(a);
     ingestRx(a);
@@ -161,7 +163,7 @@ static void floatingWindows(App& a, ImVec2 disp) {
     vfoPanelWindow(a);
     dect2::PskReporter::get().setDialHz(a.freqMhz * 1e6);
     dect2::WsprNet::get().setDialHz(a.freqMhz * 1e6);
-    a.engine.setWideDecode(a.wideDecode && modeSupportsWideHf(a.family));
+    a.engine.setWideDecode(a.wideDecode && modeSupportsWideHf(a.family) && !onlyTunedHere(a));
     a.engine.setMultiChannel(a.mtvOn && wholeSpanTvOffered(a), a.mtvMax, a.mtvGrid);
     feedsWindow(a);
     if (a.rxId == 1) echolinkWindow(a);   // one EchoLink client for the program

@@ -10,6 +10,7 @@
 #include "dect2/fm/fm_rx.h"
 #endif
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -210,6 +211,29 @@ int main() {
         CHECK(r.ok && f.eventCount() == 4 && f.locationCount() == 6, "folder: %s", r.message.c_str());
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
+    }
+    {   // #1104: coordinates, the affected stretch and the colour groups of the map
+        double d = 0;
+        CHECK(parseCoord("+00841233", 180, d) && std::fabs(d - 8.41233) < 1e-9, "TISA coordinate %f", d);
+        CHECK(parseCoord("-3,5", 90, d) && d == -3.5 && parseCoord("50.25", 90, d) && d == 50.25, "decimal coordinates");
+        CHECK(!parseCoord("5551234.5", 90, d) && !parseCoord("", 90, d) && !parseCoord("n/a", 90, d), "not a coordinate");
+        Database m;
+        CHECK(m.importText("LOCATION CODE;TYPE;SUBTYPE;ROAD_NUMBER;FIRST_NAME;NEGATIVE_OFFSET;POSITIVE_OFFSET;LATITUDE;LONGITUDE\n"
+                           "10;P1;3;A19;Palermo;;11;38.1;13.4\n11;P1;3;A19;Bagheria;10;12;;\n12;P1;3;A19;Termini;11;13;37.9;13.7\n13;P1;3;A19;Cefalu;12;;37.8;14.0\n", "lcl.csv").ok, "table with coordinates");
+        CHECK(m.hasPositions() && !db.hasPositions(), "which table can be drawn");
+        auto codes = [&](const TmcMessage& x) { std::string s; for (const Place& p : stretchOf(x, m)) s += std::to_string(p.code) + " "; return s; };
+        CHECK(codes(msg(701, 13, 3, false, 0, false)) == "13 12 10 ", "against the direction of travel, without the place that has no coordinates: %s", codes(msg(701, 13, 3, false, 0, false)).c_str());
+        CHECK(codes(msg(701, 10, 2, true, 0, false)) == "10 12 ", "negative direction: %s", codes(msg(701, 10, 2, true, 0, false)).c_str());
+        CHECK(codes(msg(701, 12, 7, false, 0, false)) == "12 10 " && codes(msg(701, 99, 1, false, 0, false)).empty(), "the chain ends with the table; an unknown place has no stretch");
+        const std::string pts = "CID;TABCD;LCD;CLASS;TCD;STCD;JUNCTIONNUMBER;RNID;N1ID;N2ID;POLLCD;OTHLCD;SEGLCD;ROALCD;INPOS;INNEG;OUTPOS;OUTNEG;PRESENTPOS;PRESENTNEG;DIVERSIONPOS;DIVERSIONNEG;XCOORD;YCOORD;INTERRUPTSROAD;URBAN\n"
+                                "25;1;500;P;1;3;;;1;;;;;;1;1;1;1;1;1;;;+01336112;+03811570;;0\n";
+        Database ti;
+        CHECK(ti.importText(pts, "POINTS.DAT").ok && ti.location(500) && ti.location(500)->hasPos && std::fabs(ti.location(500)->lat - 38.1157) < 1e-9 && std::fabs(ti.location(500)->lon - 13.36112) < 1e-9, "TISA points carry their place");
+        CHECK(categoryOf(msg(701, 1, 0, false, 0, false)) == Category::Roadworks && categoryOf(msg(401, 1, 0, false, 0, false)) == Category::Closed && categoryOf(msg(101, 1, 0, false, 0, false)) == Category::Queue &&
+              categoryOf(msg(800, 1, 0, false, 0, false)) == Category::Other, "colour groups");
+        TmcMessage two = msg(701, 1, 0, false, 0, false);
+        two.details.push_back({9, 401});
+        CHECK(categoryOf(two) == Category::Closed, "roadworks with the road closed is a closure");
     }
 #ifndef ONAIR_TEST_STANDALONE
     {   // generated RDS: 3A announcement, a single-group message (roadworks at 4320, 1 more location, negative), through the receiver, in words

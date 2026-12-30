@@ -639,6 +639,7 @@ struct Rig {   // an engine, a signal, an amplifier behind an adjustable gain, a
     Engine eng;
     NoiseGen gen;
     float drive = 1.f;
+    double speed = 2;   // of the transmission, in times real time
     bool deliver = true, losing = false;
     std::vector<cf> x = std::vector<cf>(16384), v = x;
     static RadioCfg radioCfg() { RadioCfg c; c.latencySec = 0.18; c.delaySec = 0.0123; c.driftPpm = 5; c.cfoHz = 900; return c; }
@@ -656,13 +657,13 @@ struct Rig {   // an engine, a signal, an amplifier behind an adjustable gain, a
         if (losing) obs->over_++;
         radio.push(v.data(), v.size(), [&](const cf* o, size_t n) { if (IqRing* r = obs->ring_.load(); r && deliver) r->write(o, n); });
     }
-    // sends at twice real time until the condition holds; false after `seconds` of wall time
+    // sends at `speed` until the condition holds; false after `seconds` of wall time
     bool until(const std::function<bool()>& f, double seconds = 40) {
         const auto t0 = std::chrono::steady_clock::now();
         for (size_t made = 0; !f(); made += x.size()) {
             if (std::chrono::steady_clock::now() - t0 > std::chrono::duration<double>(seconds)) return false;
             block();
-            std::this_thread::sleep_until(t0 + std::chrono::duration<double>((double)made / rc.ftx / 2.0));
+            std::this_thread::sleep_until(t0 + std::chrono::duration<double>((double)made / rc.ftx / speed));
         }
         return true;
     }
@@ -735,6 +736,15 @@ static void driveChecks() {
     CHECK(rig.until([&] { return stats().accepted >= a0 + 2; }), "no training was accepted at the new drive (%s)", stats().lastNote.c_str());
     CHECK(stats().rollbacks == 0, "%llu rollbacks to the coefficients of the old drive", (unsigned long long)stats().rollbacks);
     printf("  drive change: a new pass after %.2f s, error %.1f dB at the new drive, no rollback\n", dt, stats().errDb);
+    // a transmission slower than real time: what was sent at the old drive is longer on its way than the clock says, and must not be measured either
+    CHECK(rig.until([&] { return stats().errDb < -38; }), "no good training at the new drive (%s)", stats().lastNote.c_str());
+    const uint64_t a1 = stats().accepted;
+    rig.speed = 0.3;
+    rig.drive = 1.f;
+    rig.eng.driveChanged();
+    CHECK(rig.until([&] { return stats().accepted > a1; }), "no training was accepted in the slow transmission (%s)", stats().lastNote.c_str());
+    CHECK(stats().errDb > -36, "the first measurement after the change (%.1f dB) is of the old drive", stats().errDb);
+    printf("  drive change, slow transmission: first error %.1f dB\n", stats().errDb);
 }
 
 static void overflowChecks() {
@@ -877,7 +887,8 @@ static void retuneChecks() {
 
 // Without DPD, and with it bypassed, the radio gets exactly the samples of the generator and the output stage
 static void offIsIdentical() {
-    TxRequest r = dabRequest();
+    TxRequest r = dabRequest();   // teletype, not DAB: that generator writes the time of day into its frames, so two runs could differ
+    r.modeId = "rtty"; r.text = "DPD TEST DPD TEST DPD TEST";
     r.loop = false; r.onceSeconds = 0.5;
     auto send = [&](bool dpdOn) {
         auto e = std::make_shared<Events>();
@@ -895,13 +906,21 @@ static void offIsIdentical() {
     const auto off = send(false), byp = send(true);
     std::string err;
     std::vector<cf> ref((size_t)(0.5 * 2.048e6));
-    auto g = makeTxGenerator(*txModeById("dab"), r, 2.048e6, err);
+    auto g = makeTxGenerator(*txModeById("rtty"), r, 2.048e6, err);
     CHECK(g != nullptr, "generator: %s", err.c_str());
     if (!g) return;
-    g->generate(ref.data(), ref.size());
-    txOutputStage(r, ref.data(), ref.size(), 0, 2.048e6);
-    txSoftLimit(ref.data(), ref.size(), nullptr);
+    const size_t block = 32768;   // the session's own blocks at this rate: an audio mode's mixer rounds anew at each block, so one long call differs in the last digits
+    for (size_t p = 0; p < ref.size(); p += block) {
+        const size_t n = std::min(block, ref.size() - p);
+        g->generate(ref.data() + p, n);
+        txOutputStage(r, ref.data() + p, n, p, 2.048e6);
+        txSoftLimit(ref.data() + p, n, nullptr);
+    }
+    CHECK(std::count_if(ref.begin(), ref.end(), [](cf v) { return std::norm(v) > 0.01f; }) > (long)ref.size() / 5, "the signal compared is mostly silence");
     const size_t cmp = ref.size() * 9 / 10;   // (the key-down fade at the end is the session's own)
+    size_t d = 0;
+    while (d < cmp && d < off.size() && off[d] == ref[d]) d++;
+    if (d < cmp && d < off.size()) printf("  first difference at %zu: %g %g, expected %g %g\n", d, (double)off[d].real(), (double)off[d].imag(), (double)ref[d].real(), (double)ref[d].imag());
     CHECK(off.size() >= ref.size() && std::equal(ref.begin(), ref.begin() + (long)cmp, off.begin()), "DPD off changes the samples (%zu of %zu)", off.size(), ref.size());
     CHECK(byp.size() == off.size() && byp == off, "DPD bypassed changes the samples");
 }

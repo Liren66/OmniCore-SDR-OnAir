@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "dect2/net/netgate.h"
+#include "dect2/common/exe_path.h"
 #include "dect2/common/incognito.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/diag.h"
@@ -343,9 +344,7 @@ std::string executablePath() {
     const DWORD n = GetModuleFileNameA(nullptr, b, sizeof b);
     return n ? std::string(b, n) : std::string();
 #else
-    char b[4096];
-    const ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);
-    return n > 0 ? std::string(b, (size_t)n) : std::string();
+    return exePathPosix();
 #endif
 }
 

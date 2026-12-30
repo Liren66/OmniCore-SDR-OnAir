@@ -360,7 +360,7 @@ target_link_libraries(dect2core PUBLIC dect2_diag)   # diagnostic codes, [E#####
 target_sources(dect2core PRIVATE core/src/common/seen_store.cpp core/src/common/records.cpp core/src/image/gif_loop.cpp)   # heard over days and years (ADS-B, AIS): docs/SEEN-STORE-3.9.md
 target_sources(dect2core PRIVATE core/src/station/station.cpp core/src/station/heard.cpp core/src/station/fun.cpp core/src/engine/wide_placed.cpp)   # My station: radios, antennas, which mode can use what (docs/STATION-3.8.md)
 target_sources(dect2core PRIVATE core/src/sweep/station_health.cpp core/src/source/agc.cpp)   # station and antenna health report (docs/STATION_HEALTH.md)
-target_sources(dect2core PRIVATE core/src/source/autogain.cpp core/src/source/autogain_radio.cpp core/src/source/autogain_measure.cpp core/src/source/autogain_v2.cpp core/src/source/gain_meter.cpp core/src/source/gain_cal.cpp core/src/dsp/spur_notch.cpp core/src/dsp/notch_bank.cpp)   # automatic gain for every radio and mode (docs/AUTOGAIN.md)
+target_sources(dect2core PRIVATE core/src/source/autogain.cpp core/src/source/autogain_radio.cpp core/src/source/autogain_measure.cpp core/src/source/autogain_v2.cpp core/src/source/gain_meter.cpp core/src/source/gain_cal.cpp core/src/dsp/spur_notch.cpp core/src/dsp/notch_bank.cpp core/src/dsp/tuned_channel.cpp core/src/engine/only_tuned.cpp)   # automatic gain for every radio and mode (docs/AUTOGAIN.md)
 target_sources(dect2core PRIVATE core/src/source/margin.cpp core/src/source/optimise.cpp)   # signal margin meter and one-click Optimise search logic
 target_sources(dect2core PRIVATE core/src/amss/amss.cpp)   # AMSS, the AM signalling system (ETSI TS 102 386): service ID and label of AM
 target_sources(dect2core PRIVATE core/src/wirecap/wire.cpp core/src/wirecap/wire_format.cpp)   # Wireshark output (docs/WIRESHARK-3.8.md)
@@ -456,7 +456,7 @@ target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/satnog
 target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
 target_sources(dect2core PRIVATE core/src/packs/packs.cpp core/src/packs/datasets.cpp core/src/packs/datasets_inventory.cpp)   # offline data packs: catalog, download with resume, checksums, disk guard, delete
 # User-supplied voice decryption keys: the key store, standard cipher primitives, per-call decryption and encrypted-at-rest persistence (docs/KEYS.md). Never an auto-decrypter.
-target_sources(dect2core PRIVATE core/src/voicekeys/voice_crypto.cpp core/src/voicekeys/net_crypto.cpp core/src/voicekeys/voice_keys.cpp core/src/voicekeys/voice_decrypt.cpp core/src/voicekeys/hytera.cpp core/src/voicekeys/key_persist.cpp)
+target_sources(dect2core PRIVATE core/src/voicekeys/voice_crypto.cpp core/src/voicekeys/net_crypto.cpp core/src/voicekeys/voice_keys.cpp core/src/voicekeys/voice_decrypt.cpp core/src/voicekeys/hytera.cpp core/src/voicekeys/motorola_bp.cpp core/src/voicekeys/key_persist.cpp)
 target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/api_policy.cpp core/src/net/map_guard.cpp core/src/net/api_servers.cpp core/src/net/cat_ts2000.cpp core/src/net/satnogs.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/source/radio_settings.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
 target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/api_policy.cpp core/src/net/api_servers.cpp core/src/net/cat_ts2000.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
 target_sources(dect2core PRIVATE core/src/source/mount_driver.cpp core/src/source/mount_track.cpp)   # antenna mount drivers: Hamlib rotctld, ASCOM Alpaca; pass-driven mount plan
@@ -1293,6 +1293,9 @@ if(DECT2_BUILD_APP)
   add_executable(test_radio_gain tests/app/test_radio_gain.cpp)   # #1051 each radio keeps its own gain
   target_include_directories(test_radio_gain PRIVATE app)
   add_test(NAME radio_gain COMMAND test_radio_gain)
+  add_executable(test_radio_place tests/app/test_radio_place.cpp app/state/rx_prefs.cpp)   # #1056 a location per network radio
+  target_include_directories(test_radio_place PRIVATE app core/include)
+  add_test(NAME radio_place COMMAND test_radio_place)
   add_executable(test_wheel_zoom_limits tests/app/test_wheel_zoom_limits.cpp app/gfx/plot.cpp)   # #425 #442 the wheel stops at limits and never hangs; #465 modes without a slot
   target_include_directories(test_wheel_zoom_limits PRIVATE app core/include)
   target_compile_definitions(test_wheel_zoom_limits PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
@@ -3289,9 +3292,18 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_autogain_matrix tests/source/test_autogain_matrix.cpp)
   target_link_libraries(test_autogain_matrix PRIVATE dect2core)
   add_test(NAME autogain_matrix COMMAND test_autogain_matrix --quick)   # 3.7: every mode class on every radio through acquisition, interferer, retune, mode switch, idle and bursty channels (docs/AUTOGAIN-3.7.md)
+  if(NOT MSVC)
+    set_source_files_properties(tests/dvbs/test_dvbs_symtimer.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off" SKIP_PRECOMPILE_HEADERS ON)   # it compares kernels bit by bit: GCC on ARM would fuse the plain one, and a precompiled header brings its own setting back
+  endif()
   add_executable(test_autogain_collapse tests/source/test_autogain_collapse.cpp)
   target_link_libraries(test_autogain_collapse PRIVATE dect2core)
   add_test(NAME autogain_collapse COMMAND test_autogain_collapse)   # Auto must not settle at the radio's minimum gain in a normal band (the 2026-11-15 report)
+  add_executable(test_tuned_channel tests/dsp/test_tuned_channel.cpp)
+  target_link_libraries(test_tuned_channel PRIVATE dect2core)
+  add_test(NAME tuned_channel COMMAND test_tuned_channel)   # 5.9: "Only the tuned channel", the filter: 60 dB beside the channel, the channel untouched (#1061)
+  add_executable(test_only_tuned tests/engine/test_only_tuned.cpp)
+  target_link_libraries(test_only_tuned PRIVATE dect2core)
+  add_test(NAME only_tuned COMMAND test_only_tuned)   # the switch in the engine: off bit-identical, the channel follows the dial, a stronger GSM-R / TETRA carrier beside it is not reported
   add_executable(test_notch_bank tests/dsp/test_notch_bank.cpp)
   target_link_libraries(test_notch_bank PRIVATE dect2core)
   add_test(NAME notch_bank COMMAND test_notch_bank)   # 4.3: the manual notches: 40 dB on a carrier, the wanted signal untouched, RF-fixed and follow-the-tuning kinds, empty list bit-exact
@@ -3633,6 +3645,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_memory_bank tests/channels/test_memory_bank.cpp)   # the memory bank: model, JSON / CSV, damaged files, atomic save, recall order
   target_link_libraries(test_memory_bank PRIVATE dect2core)
   add_test(NAME memory_bank COMMAND test_memory_bank)
+  add_executable(test_group_path tests/channels/test_group_path.cpp)   # sub-groups of the memory bank: the paths, the tree, group scan, rename / delete / undo, every file format
+  target_link_libraries(test_group_path PRIVATE dect2core)
+  add_test(NAME group_path COMMAND test_group_path)
   add_executable(test_bookmarks_quick tests/channels/test_bookmarks_quick.cpp)   # the star and the bookmarks list: quick-store name, toggle, group filter (app/memory/bookmarks_logic.h)
   target_link_libraries(test_bookmarks_quick PRIVATE dect2core)
   add_test(NAME bookmarks_quick COMMAND test_bookmarks_quick)
@@ -4162,6 +4177,10 @@ if(DECT2_BUILD_TESTS)
   target_include_directories(test_dmr_key PRIVATE core/include app/keys)
   target_link_libraries(test_dmr_key PRIVATE dect2core)
   add_test(NAME dmr_key COMMAND test_dmr_key)
+  add_executable(test_dmr_basic tests/dmr/test_dmr_basic.cpp app/keys/keys_logic.cpp)
+  target_include_directories(test_dmr_basic PRIVATE core/include app/keys)
+  target_link_libraries(test_dmr_basic PRIVATE dect2core)
+  add_test(NAME dmr_basic COMMAND test_dmr_basic)
   add_executable(test_net_crypto tests/voicekeys/test_net_crypto.cpp)
   target_include_directories(test_net_crypto PRIVATE core/include)
   target_link_libraries(test_net_crypto PRIVATE dect2core)
@@ -4457,7 +4476,7 @@ if(DECT2_BUILD_TESTS)
   foreach(m ${DECT2_MODES})
     file(GLOB DECT2_MODE_TESTS CONFIGURE_DEPENDS tests/${m}/test_${m}_*.cpp)
     list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_[a-z0-9]+_proto_rs\\.cpp$")   # built above, only when the Rust crate is
-    list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_dmr_key\\.cpp$")   # built above, with the app's key list
+    list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_dmr_(key|basic)\\.cpp$")   # built above, with the app's key list
     foreach(src ${DECT2_MODE_TESTS})
       get_filename_component(stem ${src} NAME_WE)
       add_executable(${stem} ${src})

@@ -6,6 +6,7 @@
 // the mode list for every plugin mode, the IQ from the engine to the running plugin, and the automation events. docs/plugins.md explains the model.
 #include <cstdlib>
 #include "dect2/common/incognito.h"
+#include "dect2/common/exe_path.h"
 #include "app.h"
 #include "dect2/common/diag.h"
 #include "dect2/audio/audioout.h"
@@ -49,8 +50,7 @@ std::string exeDir() {
     char p[4096]; uint32_t n = sizeof p;
     if (_NSGetExecutablePath(p, &n) == 0) exe = p;
 #else
-    char p[4096]; const ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
-    if (n > 0) exe.assign(p, (size_t)n);
+    exe = dect2::exePathPosix();
 #endif
     const size_t cut = exe.find_last_of("/\\");
     return cut == std::string::npos ? std::string(".") : exe.substr(0, cut);

@@ -54,6 +54,8 @@ struct Location {
     int area = 0;                                  // area reference (the location code of the area it lies in)
     int linear = 0;                                // linear reference (the segment or road it lies on)
     int negOff = 0, posOff = 0;                    // the neighbours on the road in the negative and the positive direction
+    bool hasPos = false;                           // the table gave coordinates (WGS 84)
+    double lat = 0, lon = 0;
     bool isPoint() const { return !type.empty() && (type[0] == 'P' || type[0] == 'p'); }
     bool isLinear() const { return !type.empty() && (type[0] == 'L' || type[0] == 'l'); }
 };
@@ -80,6 +82,7 @@ public:
     bool hasLocations() const { return !locs_.empty(); }
     size_t eventCount() const { return events_.size(); }
     size_t locationCount() const { return locs_.size(); }
+    bool hasPositions() const;                     // at least one location has coordinates: a map can be drawn (#1104)
     std::vector<std::string> languages() const;    // of the event texts, most common first
     int tableNumber() const { return tabcd_; }     // the TABCD (= LTN) the files gave, -1 unknown
     const std::vector<std::string>& sources() const { return sources_; }
@@ -130,6 +133,18 @@ Plain describe(const TmcMessage& m, const Database* db, const std::string& lang)
 
 // The log: every new message (and every change of one) once, as a CSV row and a line of text. Repeats of the same message are not logged
 // again. basePath "…/tmc-log" writes "…/tmc-log.csv" and "…/tmc-log.txt" (appended; the CSV gets its header when it is new).
+// ---- for the map (#1104)
+enum class Category { Closed, Accident, Lane, Queue, Roadworks, Other };
+constexpr int kCategories = 6;
+Category categoryOf(const TmcMessage& m);          // of the event; a closure among the additional events counts as one
+struct Place { int code = 0; double lat = 0, lon = 0; };
+// The affected stretch: the primary location first, then every location the extent reaches, against the direction of travel. Locations
+// without coordinates are left out, and the chain ends where the table's does. Empty: the message has no place on a map.
+std::vector<Place> stretchOf(const TmcMessage& m, const Database& db);
+// A coordinate as the tables write it: decimal degrees ("8,41233"), or a whole number of 1/100000 degree ("+00841233"). False when it cannot
+// be one (projected coordinates, for example)
+bool parseCoord(const std::string& text, double limitDeg, double& deg);
+
 struct Station { double freqMhz = 0; int pi = 0; std::string ps; int ltn = -1; int sid = -1; };
 class Log {
 public:

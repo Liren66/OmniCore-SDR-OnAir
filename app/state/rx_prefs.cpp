@@ -5,11 +5,19 @@
 // get the prefix "rx<N>_" for receiver N >= 2; receiver 1 and every shared key keep today's names, so nothing is lost.
 #include "../platform/platform.h"
 #include "mode_settings.h"
+#include "radio_place.h"
 #include "streamer_keys.h"
 #include <cstring>
+#include <map>
+#include <mutex>
 
 namespace plat {
 int gPrefRx = 1;
+
+static std::mutex gPlaceMu;   // settings are read from other threads too
+static std::map<int, std::string>& places() { static std::map<int, std::string> m; return m; }
+std::string radioPlace() { std::lock_guard<std::mutex> lk(gPlaceMu); return places()[gPrefRx]; }
+void setRadioPlace(const std::string& place) { std::lock_guard<std::mutex> lk(gPlaceMu); places()[gPrefRx] = place; }
 
 namespace {
 bool perReceiver(const char* k) {
@@ -26,7 +34,10 @@ struct RxPrefs : Prefs {
         if (c == streamer::KeyClass::None || !b().getB("streamerMode", false)) return false;
         return c == streamer::KeyClass::Location ? b().getB("streamerHideLocation", true) : b().getB("streamerHideCallsign", false);
     }
-    std::string key(const char* k) const { return gPrefRx > 1 && perReceiver(k) ? "rx" + std::to_string(gPrefRx) + "_" + k : std::string(k); }
+    std::string key(const char* k) const {
+        if (*radioplace::part(k)) return radioplace::storeKey(radioPlace(), k);   // the location of a remote radio (#1056)
+        return gPrefRx > 1 && perReceiver(k) ? "rx" + std::to_string(gPrefRx) + "_" + k : std::string(k);
+    }
     bool has(const char* k) override { return !hidden(k) && b().has(key(k).c_str()); }
     // a mode screen that loads its settings: what it reads is written down for the bookmarks (mode_settings.h)
     static void note(const char* k, char type, double num, const std::string& str = std::string()) { if (modeset::loading()) modeset::registry().note(k, type, num, str); }

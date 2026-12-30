@@ -294,6 +294,7 @@ private:
     void loop();
     void doPass();
     void wake();
+    void waitSettled();                                    // training thread: after a change of the drive
     void takeRestart();                                    // training thread: forgets the statistics when restart_ is set
     void note(const std::string& s);
     void setState(const char* s);

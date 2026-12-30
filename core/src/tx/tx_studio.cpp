@@ -14,6 +14,7 @@
 #include <ctime>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <thread>
 #include "dect2/common/u8file.h"
 #include "dect2/common/endian.h"
@@ -320,7 +321,8 @@ StudioLoopback studioLoopback(const TxModeSpec& m, const StudioSignal& s, double
     const bool wrote = fwrite(s.iq.data(), sizeof(cf32), s.iq.size(), fp) == s.iq.size();
     fclose(fp);
     if (!wrote) { dect2::saveRemove(dect2::u8file(path), ec); d.summary = "cannot write the temporary file"; return d; }
-    Engine e;
+    const auto engine = std::make_unique<Engine>();   // on the heap with the report below: 350 KB, and a thread of the app has 512 KB of stack on macOS
+    Engine& e = *engine;
     DeviceInfo dev; dev.kind = DeviceInfo::File; dev.name = "TX studio";
     const ModeTuning* mt = modeTuning(m.stdMode);
     TuneSettings t;
@@ -332,7 +334,8 @@ StudioLoopback studioLoopback(const TxModeSpec& m, const StudioSignal& s, double
     if (!e.start(dev, t, fo)) { dect2::saveRemove(path, ec); d.summary = "the receiver did not start"; return d; }
     d.ran = true;
     const bool needServices = m.stdMode == 0 || m.stdMode == 3 || m.stdMode == 6 || m.stdMode == 8 || m.stdMode == 9;   // TV modes carry a transport stream
-    RxTelemetry rx;
+    const auto report = std::make_unique<RxTelemetry>();
+    RxTelemetry& rx = *report;
     uint64_t seq = 0;
     const auto t0 = std::chrono::steady_clock::now();
     while (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() < timeoutSec && !(cancel && cancel->load())) {

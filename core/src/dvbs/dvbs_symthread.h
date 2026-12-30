@@ -22,26 +22,22 @@ public:
     using BlockFn = std::function<void(const cf32* z, size_t n)>;
     ~SymbolThread() { stop(); }
 
-    // `maxSymbols`: how many symbols may wait in the queue; beyond that blocks are dropped (or, with `blocking`, push() waits)
-    void start(BlockFn fn, size_t maxSymbols, bool blocking) {
+    // `maxSymbols`: how many symbols may wait in the queue; beyond that push() waits. Nothing is ever dropped here: a block left out breaks the carrier
+    // loop, the interleaver and the frames, so a thread held up for longer than the queue lasts (0.15 s at 27.5 Msym/s) used to cost the lock without
+    // a word (#994). A radio's samples wait in the engine's ring meanwhile, which counts and reports what a computer that is too slow loses.
+    void start(BlockFn fn, size_t maxSymbols) {
         stop();
         fn_ = std::move(fn);
         maxSymbols_ = maxSymbols;
-        blocking_ = blocking;
         stopFlag_ = false;
-        dropped_ = 0;
         th_ = dect2::namedThread("onair-dvbs-sym", [this] { loop(); });
     }
 
-    // Queues a block of symbols (copied). Returns false when it was dropped because the thread is too far behind.
-    bool push(const cf32* z, size_t n) {
+    // Queues a block of symbols (copied); waits while the queue is full
+    void push(const cf32* z, size_t n) {
         std::unique_lock<std::mutex> lk(mu_);
         // a block larger than the whole queue goes in once the queue is empty (waiting for room it can never have hung push() for good)
-        auto fits = [&] { return queued_ + n <= maxSymbols_ || (blocking_ && queued_ == 0); };
-        if (!fits()) {
-            if (blocking_) spaceCv_.wait(lk, [&] { return fits() || stopFlag_; });
-            if (!fits()) { dropped_ += n; return false; }
-        }
+        spaceCv_.wait(lk, [&] { return queued_ + n <= maxSymbols_ || queued_ == 0 || stopFlag_; });
         Item it;
         if (!free_.empty()) { it.data = std::move(free_.back()); free_.pop_back(); }
         it.data.assign(z, z + n);
@@ -49,7 +45,6 @@ public:
         q_.push_back(std::move(it));
         lk.unlock();
         cv_.notify_one();
-        return true;
     }
 
     // Runs `f` on the thread after everything queued so far
@@ -98,7 +93,6 @@ public:
     }
 
     bool running() const { return th_.joinable(); }
-    uint64_t dropped() const { std::lock_guard<std::mutex> lk(mu_); return dropped_; }
     size_t queued() const { std::lock_guard<std::mutex> lk(mu_); return queued_; }
 
 private:
@@ -135,8 +129,7 @@ private:
     std::deque<Item> q_;
     std::vector<std::vector<cf32>> free_;
     size_t queued_ = 0, maxSymbols_ = 1 << 22;
-    bool blocking_ = false, stopFlag_ = false;
-    uint64_t dropped_ = 0;
+    bool stopFlag_ = false;
 };
 
 } // namespace dvbs

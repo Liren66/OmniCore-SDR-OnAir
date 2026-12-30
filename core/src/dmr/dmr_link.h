@@ -9,6 +9,7 @@
 #include "dect2/dmr/dmr_tel.h"
 #include "dect2/voice/sym_eq.h"
 #include "dect2/voice/heard_ids.h"
+#include "dect2/voicekeys/motorola_bp.h"
 #include <deque>
 #include <functional>
 #include <string>
@@ -40,7 +41,8 @@ public:
     bool slotEncrypted(int slot) const { for (const auto& t : tr_) if (t.inCall && slotOf(t) == slot && t.call.privacy) return true; return false; }
     // the call on this slot as the voice monitor lists it (voice_monitor.h): IDs, kind, flags, colour code, bit error rate (-1 not known)
     struct VoiceCtx { bool inCall = false; uint32_t src = 0, dst = 0; int kind = 0; bool emergency = false, privacy = false; int cc = -1; float ber = -1.f; std::string alias;
-                      bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0; };   // pi: piMi is the message indicator of the superframe now on the air
+                      bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0;
+                      bool basic = false; };   // basic: Motorola Basic Privacy (protected, manufacturer 0x10, no sign of a PI header). pi: piMi is the message indicator of the superframe now on the air
     VoiceCtx slotContext(int slot) const {
         VoiceCtx v;
         for (const auto& t : tr_) {
@@ -50,6 +52,7 @@ public:
             v.ber = t.berDen > 50 ? (float)(t.berNum / t.berDen) : -1.f;
             v.alias = !t.call.alias.empty() ? t.call.alias : t.alias;
             v.pi = t.pi; v.piAlg = t.piAlg; v.piKey = t.piKey; v.piMi = t.piMi;
+            v.basic = t.call.privacy && t.lcFid == voicekeys::kFidMotorola && !t.pi && t.piAlg < 0 && (t.noPi || t.plainSupers >= 2);
             break;
         }
         return v;
@@ -119,7 +122,11 @@ private:
         bool miNextOk = false; uint32_t miNext = 0; // the indicator the voice carried for the next superframe
         bool miSeen = false; uint32_t miLast = 0;   // the one before, to see that they follow each other
         int encPend = -1;
-        void forgetPi() { pi = false; piAlg = piKey = -1; piMi = 0; miPos = -1; miHave = 0; miNextOk = miSeen = false; encPend = -1; }
+        // Basic privacy has no PI header and no indicator in the voice. Known at once when the first voice burst comes right after the link control
+        // header, where a PI header would be; else after two whole superframes that carry neither an indicator nor a key number.
+        int lcFid = -1;                             // the manufacturer id in the call's link control
+        uint64_t lcAt = 0; bool noPi = false; int plainSupers = 0;
+        void forgetPi() { noPi = false; plainSupers = 0; pi = false; piAlg = piKey = -1; piMi = 0; miPos = -1; miHave = 0; miNextOk = miSeen = false; encPend = -1; }
         std::string lastBurst;
         int state = 0;                              // as DmrSlot::state
         uint64_t bursts = 0;

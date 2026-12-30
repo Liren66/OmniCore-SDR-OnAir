@@ -5,6 +5,7 @@
 // list, receiver, panels, status, summary, tuner, decoder, synth, meters). The table views are in adsb_table_ui.cpp, the
 // radar and map in adsb_map_ui.cpp.
 #include "../d40/d40_ui.h"
+#include "../station/station_loc.h"
 #include "adsb_internal.h"
 #include "ui/ui_common.h"
 #include "ui/kit/session_list.h"
@@ -57,7 +58,18 @@ void unitsFromPrefs() {
 }
 
 void loadState() {
-    if (S.loaded) return;
+    if (S.loaded) {
+        const std::string place = plat::radioPlace();
+        if (place == S.place) return;   // else another radio with a location of its own was chosen (#1056), or another receiver has its turn
+        S.place = place;
+        S.refLat = plat::prefs().getD("adsbLat", 0); S.refLon = plat::prefs().getD("adsbLon", 0);
+        S.refAltM = plat::prefs().getD("rxAltM", 0);
+        S.pushedLat = S.pushedLon = 1e9;
+        std::string& shown = S.placeSeen[plat::gPrefRx];
+        if (shown != place && receiverLocationSet()) { S.map.lat = S.refLat; S.map.lon = S.refLon; }
+        shown = place;
+        return;
+    }
     S.loaded = true;
     plat::Prefs& d = plat::prefs();
     if (d.has("adsbLat")) S.refLat = d.getD("adsbLat", S.refLat);
@@ -111,6 +123,7 @@ void positionFields(App& a) {
         plat::prefs().setD("rxAltM", S.refAltM); savePrefs(a);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Height of the antenna above sea level, metres (the pass planner's look angles and Doppler)"));
+    if (stationloc::radioIsElsewhere()) return;   // this computer's position is not that radio's
     sameLineIf(ImGui::CalcTextSize(S.locBusy ? "Locating..." : "Locate (Wi-Fi)").x + 2 * ImGui::GetStyle().FramePadding.x, 4 * gUi);
     if (ImGui::Button(S.locBusy ? "Locating..." : "Locate (Wi-Fi)") && !S.locBusy) { plat::locateStart(); S.locBusy = 1; S.locMsg = "asking the location service..."; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Ask the system for this computer's position (Wi-Fi positioning). macOS asks for permission the first time."));
@@ -121,7 +134,8 @@ void pollLocate(App& a) {
     if (S.locBusy) {   // the location request of the Locate button
         double la = 0, lo = 0, acc = 0; std::string msg;
         const int st = plat::locateState(la, lo, acc, msg);
-        if (st == 2) { setReference(a, la, lo); char b[96]; snprintf(b, sizeof b, "position found (about %.0f m)", acc); S.locMsg = b; S.locBusy = 0; }
+        if (st == 2 && stationloc::radioIsElsewhere()) S.locBusy = 0;   // a remote radio was chosen meanwhile
+        else if (st == 2) { setReference(a, la, lo); char b[96]; snprintf(b, sizeof b, "position found (about %.0f m)", acc); S.locMsg = b; S.locBusy = 0; }
         else if (st == 3) { S.locMsg = msg; S.locBusy = 0; }
     }
 }

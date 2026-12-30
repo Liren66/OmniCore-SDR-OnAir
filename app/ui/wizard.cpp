@@ -373,8 +373,8 @@ static void setupApplyRegion(App& a, const setup::Derived& d, int units) {
     plat::prefs().setD("defaultFmMhz", rd.fmMhz);
     plat::prefs().setD("defaultAprsMhz", rd.aprsMhz);
     if (!d.approx) {   // a real position (a city or coordinates); a preset keeps the position the user has
-        plat::prefs().setD("adsbLat", d.lat);
-        plat::prefs().setD("adsbLon", d.lon);
+        plat::basePrefs().setD("adsbLat", d.lat);   // the station's own, whatever radio is chosen
+        plat::basePrefs().setD("adsbLon", d.lon);
     }
     plat::prefs().setI("setupRegion", a.setupRegion);
 }

@@ -20,6 +20,9 @@
 
 #ifndef _WIN32
 #include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
 #include "dect2/common/timecompat.h"
 #endif
 

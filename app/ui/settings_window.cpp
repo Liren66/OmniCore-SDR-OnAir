@@ -140,7 +140,7 @@ const std::map<std::string, Bind>& binds() {
         SW_PF("specDefLo", -110); SW_PF("specDefHi", -30); SW_PF("dbKeyStep", 5);
         SW_NBA("agcOn", a.agcOn, (void)0);
         SW_FB("dcRemove", a.engine.iqFix().dc.load(), a.engine.iqFix().dc = on); SW_FB("iqCorrect", a.engine.iqFix().iq.load(), a.engine.iqFix().iq = on);
-        SW_FB("offsetTune", a.engine.autoOffset(), a.engine.setAutoOffset(on)); SW_FB("spurNotch", a.engine.spurNotch(), a.engine.setSpurNotch(on));
+        SW_FB("offsetTune", a.engine.autoOffset(), a.engine.setAutoOffset(on)); SW_FB("spurNotch", a.engine.spurNotch(), a.engine.setSpurNotch(on)); SW_FB("onlyTuned", a.engine.onlyTuned(), a.engine.setOnlyTuned(on));
         SW_FB("smoothGaps", a.engine.player().conceal(), a.engine.player().setConceal(on));
         NB("nbOn", a.nbOn); NB("nbThr", a.nbThr); NB("nbWidthUs", a.nbWidthUs);
         SW_PI("aclDefAgc", 0); SW_PI("aclDefSq", 0); SW_PF("aclDefSqDb", -50);
@@ -739,6 +739,7 @@ void settingsWindow(App& a) {
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Reset this page"))) for (const Info& i : t) if (catName == i.cat) resetOne(a, i);
         ImGui::Separator();
+        if (catName == kLocation) stationloc::radioRow(a);
         if (catName == kLocation && plat::prefs().getD("adsbLat", 0) == 0 && plat::prefs().getD("adsbLon", 0) == 0) {   // 0, 0 is not a place anyone lives
             ImGui::PushTextWrapPos(0);
             ImGui::TextColored(pal::warnAmber(), "%s", tr("Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below."));

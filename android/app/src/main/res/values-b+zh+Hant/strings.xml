@@ -62,6 +62,8 @@
     <string name="gain_db">%1$s dB</string>
     <string name="agc">AGC</string>
     <string name="bias_tee">饋電（天線供電）</string>
+    <string name="only_tuned">僅調諧頻道</string>
+    <string name="only_tuned_help">只解碼目前調諧頻率上的頻道，忽略電台收到的其他所有訊號。</string>
     <string name="volume">音量</string>
     <string name="mute">靜音</string>
     <string name="colours">配色</string>

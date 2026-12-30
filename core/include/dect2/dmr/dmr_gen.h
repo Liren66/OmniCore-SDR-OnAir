@@ -47,6 +47,9 @@ struct DmrGenConfig {
     std::vector<uint8_t> testKey;
     int testKeyId = 1;
     bool testPi = true, testKeyInF = true;
+    // testBasic: Motorola Basic Privacy with this 16 bit value instead (manufacturer 0x10 in the link control, no PI header); 0 is a clear call
+    // whose vocoder frames also go to testPlain. -1: off. Together with testKey only the manufacturer id is taken from it.
+    int testBasic = -1;
     std::vector<std::array<uint8_t, 49>>* testPlain = nullptr;
     bool textMessages = true, talkerAlias = true;
     bool motoLrrp = false;       // the text messages are a Motorola LRRP position behind a compressed IP/UDP header instead (#335: a real report)

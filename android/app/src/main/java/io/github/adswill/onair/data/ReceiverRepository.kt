@@ -228,7 +228,7 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
         }
         try {
             val dir = ctx.filesDir.absolutePath + "/results"
-            val (table, version) = engine.call("init") { core -> check(core.init(dir)) { "nativeInit returned false" }; core.modeTable() to core.version() }
+            val (table, version) = engine.call("init") { core -> check(core.init(dir)) { "nativeInit returned false" }; core.onlyTuned(s.onlyTuned); core.modeTable() to core.version() }
             engine.ready = true
             refreshCodecs()
             refreshCodecList()
@@ -450,6 +450,11 @@ class ReceiverRepository(private val ctx: Context, private val store: SettingsSt
         updateSettings { it.copy(biasTee = on) }
         val s = _settings.value
         if (engine.ready) engine.post("setRadio") { if (it.running()) it.setRadio(s.radioFor(s.source).encoded, on) }
+    }
+
+    fun setOnlyTuned(on: Boolean) {
+        updateSettings { it.copy(onlyTuned = on) }
+        if (engine.ready) engine.post("onlyTuned") { it.onlyTuned(on) }
     }
 
     fun setRadioSetting(key: String, value: String) {

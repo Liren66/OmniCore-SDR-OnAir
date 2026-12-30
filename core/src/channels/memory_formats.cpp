@@ -3,6 +3,7 @@
 
 // Frequency list formats (CHIRP, SDR++, SDR#, plain CSV), the import preview and merge rules, "My lists" and the built-in lists. See memory_formats.h.
 #include "dect2/channels/memory_formats.h"
+#include "dect2/channels/group_path.h"
 #include "dect2/channels/freq_db.h"
 #include "dect2/common/xmlmini.h"
 #include "memory_json.h"
@@ -496,11 +497,11 @@ bool ListSet::move(size_t from, size_t to) {
     return true;
 }
 bool ListSet::rename(MemoryBank& bank, const std::string& from, const std::string& to) {
-    if (from.empty() || to.empty() || from == to) return false;
-    size_t idx = v_.size();
-    for (size_t i = 0; i < v_.size(); i++) { if (v_[i].name == to) return false; if (v_[i].name == from) idx = i; }
-    for (const Memory& m : bank.all()) if (m.group == from) { Memory c = m; c.group = to; bank.update(m.id, c); }
-    if (idx < v_.size()) v_[idx].name = to;
+    std::vector<std::string> names = bank.groups();
+    for (const ListInfo& l : v_) names.push_back(l.name);
+    if (!grouppath::canRename(names, from, to)) return false;
+    for (const Memory& m : bank.all()) if (grouppath::isUnder(m.group, from)) { Memory c = m; c.group = grouppath::renamed(m.group, from, to); bank.update(m.id, c); }
+    for (ListInfo& l : v_) l.name = grouppath::renamed(l.name, from, to);
     return true;
 }
 std::vector<size_t> ListSet::visible(const MemoryBank& bank, const MemoryQuery& q) const {

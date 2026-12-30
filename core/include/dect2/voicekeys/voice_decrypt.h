@@ -9,9 +9,9 @@
 //   - The cipher primitives and the OFB / RC4 / scrambler keystream generation are from public specifications.
 //   - P25 (TIA-102.AAAD) carries the message indicator (MI), algorithm id and key id in the HDU / LDU2, which the receiver passes in here;
 //     the keystream runs continuously across the voice-frame bits and is reseeded from a fresh MI when one arrives.
-//   - DMR enhanced/basic privacy as deployed by Motorola / Hytera uses proprietary key/IV handling that is NOT publicly published; OnAir
-//     therefore applies only the generic ETSI-documented keystream over the voice bits and does not reverse-engineer the vendor framing.
-//     setUnsupportedNote() carries that caveat to the UI.
+//   - DMR enhanced/basic privacy as deployed by Motorola / Hytera is not published by the makers. The DMR receiver (dmr_rx.cpp) applies the
+//     two Motorola schemes public decoders document: enhanced privacy with RC4 (below) and Basic Privacy with the user's key number
+//     (motorola_bp.h). Any other method stays encrypted.
 //   - Hytera Basic / Enhanced Privacy: from DSD-FME (ISC, credited), hytera.h; applied to 49-bit frames, never searched or recovered.
 //   - NXDN / dPMR scramblers (15-bit LFSR) are applied as publicly described; the DES / AES options use the OFB keystream.
 // Nothing here tries keys against the traffic or recovers a key. Wrong-key detection is advisory only (frame sanity), never a search.

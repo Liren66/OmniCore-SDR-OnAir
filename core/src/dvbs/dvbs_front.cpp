@@ -127,14 +127,23 @@ void DvbsFront::configure(const Config& c) {
     // Use compact L1-friendly phase banks only on wideband carriers (>=10 Msym/s);
     // keep full 1024-phase banks at lower rates so weak-signal and high-order S2X tests are unaffected.
     const bool fastBank = c.symbolRate >= 10e6;
-    rs_.configure(fs1_ / (2.0 * c.symbolRate), fastBank ? 256 : 1024);
+    const double ratio = fs1_ / (2.0 * c.symbolRate);
     // exactly two samples per symbol: the resampler would be an identity (its phase-0 taps are a unit impulse), so the samples go to the timing loop as
     // they are and the loop absorbs the small symbol rate offset of the transmitter (about 0.14 CPU-s per s at 10 Msps, 5 Msym/s)
     bypass_ = false;   // was: skip the resampler at exactly 2 samples per symbol: lost VL-SNR (dvbs_vlsnr) lock, the loop alone cannot absorb the offset
     // the matched filter spans 2 * hs symbols: the tails of a root raised cosine pulse fall off more slowly the smaller the roll-off, so a small
     // roll-off needs a longer filter (the truncation stays below -40 dB; each symbol of span costs four multiply-adds per sample of the filter)
     const int hs = c.rollOff >= 0.30 ? 6 : c.rollOff >= 0.20 ? 8 : c.rollOff >= 0.10 ? 10 : 12;
-    timer_.configure(c.rollOff, hs, fastBank ? 128 : 1024);
+    // Fast carriers with few samples per symbol: the resampler does the matched filtering in its own pass and the timing loop only interpolates, which
+    // takes the filter off the one thread that cannot be split. With more samples per symbol the filter would be longer than the two passes.
+    if (fastBank && PolyResampler::matchedTaps(ratio, hs) <= 48) {
+        rs_.configureMatched(ratio, c.rollOff, hs, 256);
+        timer_.configureMatched(c.rollOff, 128);
+    } else {
+        rs_.configure(ratio, fastBank ? 256 : 1024);
+        timer_.configure(c.rollOff, hs, fastBank ? 128 : 1024);
+    }
+    timer_.setBlockLoop(fastBank);
     reset();
 }
 

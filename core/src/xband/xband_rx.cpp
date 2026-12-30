@@ -11,6 +11,7 @@
 #include "dect2/dsp/fir_dot.h"
 #include "dect2/dsp/fast_sincos.h"
 #include "dect2/dsp/rrc.h"
+#include "dect2/dsp/strobe_bank.h"
 #include "dect2/hrpt/hrpt_proto.h"
 #include "dect2/wxsat/wxsat_proto.h"
 #include <algorithm>
@@ -71,40 +72,6 @@ struct FirDec {
     }
 };
 
-// The matched filter at any instant: 128 sets of taps, one for each 1/128 of a sample, so that the filter runs only where the clock wants a
-// value (two a symbol) and the interpolation between the samples is the filter's own
-typedef float V4f __attribute__((vector_size(16)));
-struct RrcBank {
-    static constexpr int kPhases = 128;
-    std::vector<float> h2;
-    int half = 0, len = 0;   // the taps cover the samples i - half + 1 .. i + half
-    void design(double sps, double alpha) {
-        half = (std::max(4, (int)std::ceil(4 * sps)) + 1) & ~1;
-        len = 2 * half;
-        h2.assign((size_t)(kPhases * 2 * len), 0.f);
-        double e = 0;
-        for (int k = 0; k < len; k++) { const double v = dsp::rrc((k - half + 1) / sps, alpha); e += v * v; }
-        const double g = 1 / std::sqrt(e);
-        for (int p = 0; p < kPhases; p++) for (int k = 0; k < len; k++) {
-            float* t = &h2[(size_t)(2 * (p * len + k))];
-            t[0] = t[1] = (float)(g * dsp::rrc((k - half + 1 - (double)p / kPhases) / sps, alpha));
-        }
-    }
-    // at the sample position q / kPhases
-    void at(const cfp* x, int64_t q, float& re, float& im) const {
-        const float* xf = reinterpret_cast<const float*>(x + (q >> 7) - half + 1);
-        const float* h = &h2[(size_t)((q & (kPhases - 1)) * 2 * len)];
-        V4f a = {}, b = {};
-        for (int k = 0; k < 2 * len; k += 8) {
-            V4f h0, h1, x0, x1;
-            std::memcpy(&h0, h + k, 16); std::memcpy(&h1, h + k + 4, 16); std::memcpy(&x0, xf + k, 16); std::memcpy(&x1, xf + k + 4, 16);
-            a += h0 * x0; b += h1 * x1;
-        }
-        a += b;
-        re = a[0] + a[2]; im = a[1] + a[3];
-    }
-};
-
 struct Rrc {
     std::vector<float> h, h2;
     std::vector<cfp> ring;
@@ -148,7 +115,7 @@ public:
         decRate = rate / ratio;
         if (ratio > 1) fir_.design(ratio, 0.5 / ratio * 0.95);
         spsNom_ = decRate / sym;
-        bank_.design(spsNom_, alpha);
+        bank_.design((std::max(4, (int)std::ceil(4 * spsNom_)) + 1) & ~1, [&](double t) { return dsp::rrc(t / spsNom_, alpha); });
         loopGains(m == kXbBpsk ? 0.008 : 0.005, 0.707, cA_, cB_);
         tBl_ = 0.006;
         loopGains(tBl_, 0.9, tA_, tB_);
@@ -157,7 +124,7 @@ public:
     void setOffset(double hz) { offsetHz = hz; updateStep(); }
     void resetAll() {
         fir_.clear();
-        rotPh_ = 0; startTracking();
+        mixer_.ph = 0; startTracking();
         acquired = false; acq_.clear(); acq_.reserve(kAcq); cfoCoarse = 0; idle = false; skipLeft_ = 0; updateStep();
         sps_ = spsNom_;
         agc = 0.1f; carrierLock = 0; meanAbs_ = 0; varAbs_ = 0;
@@ -185,8 +152,8 @@ public:
             size_t k = std::min(n - i, (size_t)kChunk);
             if (!acquired) k = std::min(k, ((size_t)kAcq - acq_.size()) * (size_t)ratio_);   // the search block ends with the chunk: the offset it finds holds from the next one on
             std::vector<cfp>& to = acquired ? buf_ : acq_;
-            if (ratio_ == 1) { const size_t at = to.size(); to.resize(at + k); mix(x + i, k, to.data() + at); }
-            else { mixed_.resize(k); mix(x + i, k, mixed_.data()); fir_.block(mixed_.data(), k, to); }
+            if (ratio_ == 1) { const size_t at = to.size(); to.resize(at + k); mixer_.mix(x + i, k, to.data() + at); }
+            else { mixed_.resize(k); mixer_.mix(x + i, k, mixed_.data()); fir_.block(mixed_.data(), k, to); }
             i += k;
             if (acquired) track(sink);
             else if (acq_.size() >= (size_t)kAcq) { acquire(); acq_.clear(); }
@@ -198,37 +165,18 @@ private:
     uint64_t skipLeft_ = 0;
     std::vector<cfp> acq_;
     FirDec fir_;
-    RrcBank bank_;
+    dsp::StrobeBank bank_;
     std::vector<cfp> buf_, mixed_;   // the samples the clock has not passed yet (with the filter's reach before them); a mixed chunk before the decimator
     int ratio_ = 1;
     double alpha_ = 0.5;
     double spsNom_ = 2, sps_ = 2, cA_ = 0.01, cB_ = 1e-4, tBl_ = 0.005, tA_ = 0, tB_ = 0;
     double phase_ = 0, freq_ = 0;     // the carrier at pos_ (radians) and its step a sample
     double pos_ = 0;                  // where in buf_ the next mid-symbol strobe is
-    static constexpr int kChunk = 4096, kMix = 64;
-    double rotPh_ = 0, rotStep_ = 0;
-    float mixRe_[kMix] = {}, mixIm_[kMix] = {};
+    static constexpr int kChunk = 4096;
+    dsp::BlockMixer mixer_;
     float lastRe_ = 0, lastIm_ = 0, midRe_ = 0, midIm_ = 0;   // the last symbol's strobes
     float meanAbs_ = 0, varAbs_ = 0;
-    void updateStep() {
-        rotStep_ = inRate > 0 ? -2 * kPi * (offsetHz + cfoCoarse) / inRate : 0;
-        for (int k = 0; k < kMix; k++) { mixRe_[k] = (float)std::cos(rotStep_ * k); mixIm_[k] = (float)std::sin(rotStep_ * k); }
-    }
-    // the coarse offset off: a table of 64 steps turned by the phase at its start
-    void mix(const cf32* x, size_t n, cfp* y) {
-        for (size_t i = 0; i < n; i += kMix) {
-            const int m = (int)std::min<size_t>(kMix, n - i);
-            const float c = (float)std::cos(rotPh_), s = (float)std::sin(rotPh_);
-            const float* a = reinterpret_cast<const float*>(x + i);
-            float* o = reinterpret_cast<float*>(y + i);
-            for (int k = 0; k < m; k++) {
-                const float wr = mixRe_[k] * c - mixIm_[k] * s, wi = mixRe_[k] * s + mixIm_[k] * c;
-                const float xr = a[2 * k], xi = a[2 * k + 1];
-                o[2 * k] = xr * wr - xi * wi; o[2 * k + 1] = xr * wi + xi * wr;
-            }
-            rotPh_ = std::remainder(rotPh_ + rotStep_ * m, 2 * kPi);
-        }
-    }
+    void updateStep() { mixer_.set(inRate > 0 ? -2 * kPi * (offsetHz + cfoCoarse) / inRate : 0); }
     void startTracking() {
         buf_.assign((size_t)bank_.half, cfp(0, 0));
         phase_ = 0; freq_ = 0; pos_ = bank_.half + spsNom_ / 2;
@@ -326,8 +274,8 @@ private:
             mr[0] = midRe_; mi[0] = midIm_; ar[0] = lastRe_; ai[0] = lastIm_;
             const double hs = sps_ * 0.5;
             for (int k = 0; k < M; k++) {
-                bank_.at(buf_.data(), (int64_t)((pos_ + 2 * k * hs) * RrcBank::kPhases + 0.5), mr[k + 1], mi[k + 1]);
-                bank_.at(buf_.data(), (int64_t)((pos_ + (2 * k + 1) * hs) * RrcBank::kPhases + 0.5), ar[k + 1], ai[k + 1]);
+                bank_.at(buf_.data(), (int64_t)((pos_ + 2 * k * hs) * dsp::StrobeBank::kPhases + 0.5), mr[k + 1], mi[k + 1]);
+                bank_.at(buf_.data(), (int64_t)((pos_ + (2 * k + 1) * hs) * dsp::StrobeBank::kPhases + 0.5), ar[k + 1], ai[k + 1]);
             }
             const cfp base = FastSinCos::get().polar(1.f, -phase_);
             const float br = base.real(), bi = base.imag(), dw = (float)(-freq_ * hs);

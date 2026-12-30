@@ -110,7 +110,7 @@ static PaceInfo paceFrame(GLFWwindow* window, App& app, const DevOpts& o, double
     ps.shot = o.shotPath != nullptr || uidrive::active();
     ps.shown = glfwGetWindowAttrib(window, GLFW_VISIBLE) && !glfwGetWindowAttrib(window, GLFW_ICONIFIED);
     ps.occluded = ps.shown && ::power::windowOccluded(window);
-    ps.popOut = popOutShown();
+    ps.popOut = popOutShown() || ownWindowShown();   // a panel on another screen keeps its pace when the main window is covered
     ps.noOsWindows = gNoOsWindows;
     ps.reduceCpuHidden = app.reduceCpuHidden;
     ps.focused = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;

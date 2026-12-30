@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "dect2/codec/codec_paths.h"
+#include "dect2/common/exe_path.h"
 #include "dect2/common/str.h"
 #include <cctype>
 #include <cstdint>
@@ -159,9 +160,7 @@ std::string programDir() {
 #elif defined(__EMSCRIPTEN__)
     // the browser has no program folder on disk: no codecs folder next to it
 #else
-    char path[4096];
-    const ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
-    if (n > 0) exe.assign(path, (size_t)n);
+    exe = exePathPosix();
 #endif
     const size_t cut = exe.find_last_of("/\\");
     return cut == std::string::npos ? std::string() : exe.substr(0, cut);

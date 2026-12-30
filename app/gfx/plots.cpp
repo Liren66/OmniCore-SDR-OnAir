@@ -575,13 +575,40 @@ void channelWidthButton(App& a, ImVec2 plotMin, ImVec2 plotSize, const char* yLa
                                       : "Channel width: the band the receiver works with (the light band), set by the standard."),
                           tr("Zoom: mouse wheel (both axes), Ctrl+wheel (frequency), Shift+wheel (level).\nCtrl+PageUp / PageDown: step the view by one screen in frequency. Double click: tune. Home: show the whole band."));
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y + 2 * gUi), ImGuiCond_Appearing, ImVec2(1, 0));   // under the button, right-aligned
-    if (ImGui::BeginPopup("##bwpop")) { channelWidthPopup(a); ImGui::EndPopup(); }
+    if (ImGui::BeginPopup("##bwpop")) {
+        channelWidthPopup(a);
+        if (!a.engine.remote() && Engine::onlyTunedSupported(engineStd(a))) {   // #1061 (an OnAir server is not told of the switch)
+            ImGui::Separator();
+            bool only = a.engine.onlyTuned();
+            if (ImGui::Checkbox(tr("Tuned channel only"), &only)) { a.engine.setOnlyTuned(only); savePrefs(a); }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Decodes only the channel at the dial and ignores every other signal the radio picks up. Whole span rests while this is on."));
+        }
+        ImGui::EndPopup();
+    }
+    restoreCursor(keep);
+}
+
+// "Tuned channel only" is on: a lit button in the place of "Whole span", so that it is never forgotten; a click turns it off
+static void onlyTunedButton(App& a, ImVec2 plotMin, ImVec2 plotSize) {
+    const char* lb = tr("Tuned channel only###onlybtn");
+    const ImVec2 sz = ImGui::CalcTextSize(lb, nullptr, true);
+    const float w = sz.x + 2 * ImGui::GetStyle().FramePadding.x, m = 4 * gUi;
+    const float x = plotMin.x + plotSize.x - gBwBtnW - w - m;
+    if (x < plotMin.x + 40 * gUi || plotSize.y < sz.y + 2 * m) return;   // no room
+    gWideBtnW = w + m;
+    const ImVec2 keep = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(x, plotMin.y + m));
+    ImGui::PushStyleColor(ImGuiCol_Button, pal::accent(0.55f));
+    if (ImGui::SmallButton(lb)) { a.engine.setOnlyTuned(false); savePrefs(a); }
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Only the channel at the dial is decoded. Click to turn this off."));
     restoreCursor(keep);
 }
 
 // "Whole span" switch left of the BW button, for the modes that declare support (modeSupportsWide): decode every signal in the span
 void wideSwitch(App& a, ImVec2 plotMin, ImVec2 plotSize) {
     gWideBtnW = 0;
+    if (onlyTunedHere(a)) { onlyTunedButton(a, plotMin, plotSize); return; }
     if (!wideHere(a) || a.engine.remote()) return;   // (the switch is not sent to an OnAir server: not offered there)
     const char* lb = a.wideDecode ? tr("Whole span: on###widebtn") : tr("Whole span###widebtn");
     const ImVec2 sz = ImGui::CalcTextSize(lb, nullptr, true);
@@ -648,7 +675,7 @@ static WholeSpanTv wholeSpanTvState(const App& a) {
 bool wholeSpanTvOffered(const App& a) { return wholeSpanTvState(a).offered; }
 void multiSwitch(App& a, ImVec2 plotMin, ImVec2 plotSize) {
     const WholeSpanTv ws = wholeSpanTvState(a);
-    if (!ws.offered) return;
+    if (!ws.offered || onlyTunedHere(a)) return;   // (onlyTunedButton has the place)
     const bool run = a.engine.multiChannelActive();
     const char* lb = a.mtvOn && ws.usable ? tr("Whole span: on###mtvbtn") : tr("Whole span###mtvbtn");
     const ImVec2 sz = ImGui::CalcTextSize(lb, nullptr, true);

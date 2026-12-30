@@ -3,6 +3,7 @@
 
 // Server > Data feeds > Wireshark: one switch per mode. The work is in core (core/src/wirecap, docs/WIRESHARK-3.8.md); every switch is off until the user turns it on.
 #include "../app.h"
+#include "dect2/common/exe_path.h"
 #include "../ui/window_groups.h"
 #include "../ui/typography.h"
 #include "dect2/wirecap/wire.h"
@@ -40,8 +41,7 @@ std::string extcapProgram() {
     if (_NSGetExecutablePath(p, &n) == 0) exe = p;
     const char* name = "onair-extcap";
 #else
-    char p[4096]; const ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
-    if (n > 0) exe.assign(p, (size_t)n);
+    exe = dect2::exePathPosix();
     const char* name = "onair-extcap";
 #endif
     const std::string dir = fs::path(exe).parent_path().string();

@@ -67,6 +67,8 @@
     <string name="gain_db">%1$s dB</string>
     <string name="agc">AGC</string>
     <string name="bias_tee">Bias-tee (antenna power)</string>
+    <string name="only_tuned">Tuned channel only</string>
+    <string name="only_tuned_help">Decodes only the channel at the dial and ignores every other signal the radio picks up.</string>
     <string name="volume">Volume</string>
     <string name="mute">Mute</string>
     <string name="colours">Colours</string>

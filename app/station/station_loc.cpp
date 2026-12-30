@@ -4,12 +4,16 @@
 #include "station/station_loc.h"
 #include "app.h"
 #include "dect2/geo/station_location.h"
+#include "dect2/net/netradio.h"
 #include "i18n/i18n.h"
 #include "platform/platform.h"
+#include "state/radio_place.h"
 #include "ui/scale.h"
+#include "ui/streamer.h"
 #include "imgui.h"
 #include <cctype>
 #include <cstdio>
+#include <map>
 
 namespace stationloc {
 
@@ -97,6 +101,69 @@ bool locatorRow(const char* label, std::string& value, const char* ownKey, float
         if (ImGui::SmallButton((std::string(tr("use the global location")) + " (" + g + ")##g" + ownKey).c_str())) { p.setB(ownKey, false); value = g; changed = true; }
     }
     return changed;
+}
+
+void follow(double& lat, double& lon, bool& have) {
+    if (streamer::hideLocation()) return;
+    plat::Prefs& p = plat::prefs();
+    if (p.has("adsbLat") && p.has("adsbLon")) { lat = p.getD("adsbLat", lat); lon = p.getD("adsbLon", lon); have = true; }
+    else if (have) { lat = lon = 0; have = false; }
+}
+
+namespace {
+struct Chosen { bool started = false; std::string key, behind, name, place; bool remote = false; };
+Chosen& chosen() { static std::map<int, Chosen> m; return m[plat::gPrefRx]; }
+std::string on(const std::string& place) { return place + ".on"; }
+}
+
+void radioTick(App& a) {
+    Chosen& c = chosen();
+    const bool have = a.devIdx >= 0 && a.devIdx < (int)a.devices.size();
+    const std::string key = have ? radioKeyOf(a.devices[(size_t)a.devIdx]) : std::string();
+    std::string behind;
+    if (have && serverRadio(a)) {   // the server's own radio; while it has not answered, the one it had last
+        const std::string last = std::string(radioplace::kPrefix) + key + ".last";
+        const std::string was = key == c.key ? c.behind : plat::basePrefs().getS(last.c_str(), "");
+        behind = serverRadioInfo().valid && a.engine.remote() ? serverRadioInfo().device : was;
+        if (behind != was) plat::basePrefs().setS(last.c_str(), behind);
+    }
+    if (!c.started || key != c.key || behind != c.behind) {
+        c.key = key; c.behind = behind;
+        c.remote = false;
+        if (have) {
+            const DeviceInfo& d = a.devices[(size_t)a.devIdx];
+            for (const DeviceInfo& n : dect2::netRadioDevices(a.netRadios))
+                if (n.kind == d.kind && n.board == d.board && n.nativeArgs == d.nativeArgs && n.soapyArgs == d.soapyArgs) c.remote = true;
+            c.name = behind.empty() ? d.name : behind;
+        }
+        c.place = c.remote ? radioplace::placeOf(key, behind) : std::string();
+    }
+    const std::string now = !c.place.empty() && plat::basePrefs().getB(on(c.place).c_str(), false) ? c.place : std::string();
+    if (c.started && now == plat::radioPlace()) return;
+    const bool first = !c.started;
+    c.started = true;
+    plat::setRadioPlace(now);
+    if (!locator().empty()) propagate(a);
+    else if (!first && !streamer::hideLocation()) {   // a radio whose location is not known: no report leaves with that of another place
+        plat::Prefs& p = plat::prefs();
+        for (const OwnKey& k : kOwn) if (!p.getB(k.own, false)) p.setS(k.pref, "");
+        if (!p.getB("pskrLocatorOwn", false)) a.pskr.locator.clear();
+        if (!p.getB("wsprNetLocatorOwn", false)) a.wsprNet.locator.clear();
+    }
+}
+
+bool radioIsElsewhere() { return !plat::radioPlace().empty(); }
+
+void radioRow(App& a) {
+    const Chosen& c = chosen();
+    if (c.place.empty() || streamer::hideLocation()) return;
+    bool own = !plat::radioPlace().empty();
+    if (ImGui::Checkbox(tr("This radio is at another location"), &own)) {
+        plat::basePrefs().setB(on(c.place).c_str(), own);
+        plat::basePrefs().flush();
+        radioTick(a);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", c.name.c_str(), tr("A radio on the network keeps its own latitude, longitude and height. Maps, distances, passes and reports use them while it is the chosen radio; your own location stays as it is."));
 }
 
 }

@@ -256,6 +256,8 @@
 #include "dect2/dsp/dc_notch.h"
 #include "dect2/dsp/spur_notch.h"
 #include "dect2/dsp/notch_bank.h"
+#include "dect2/dsp/tuned_channel.h"
+#include "dect2/engine/only_tuned.h"
 #include <map>
 #include <utility>
 
@@ -806,6 +808,12 @@ public:
     // Takes effect at once; the single-channel receiver is untouched while it is on. Needs a restart-free toggle: the carriers appear within a second.
     void setWideVoice(bool on) { wideOn_.store(on); for (auto& v : wideSeq_) v = 0; }
     bool wideVoice() const { return wideOn_.load(); }
+    // "Only the tuned channel" (#1061, off by default): the first mode's receiver gets the channel at the dial (only_tuned.h) and noise in place of
+    // everything else in the capture. The searches and the whole-span decoders rest while it is on; their switches keep what they were set to.
+    // Any thread, takes effect at once; nothing happens in a mode without a channel (onlyTunedSupported).
+    void setOnlyTuned(bool on) { onlyReq_.store(on); }
+    bool onlyTuned() const { return onlyReq_.load(); }
+    static bool onlyTunedSupported(int stdMode) { return onlyTunedMode(stdMode); }
     // "Decode everything in view": one wide capture, every signal in it found, identified and decoded at once (wide_session.h). While on it takes
     // the capture before the mode's own receiver (the mode's receiver is idle); off: nothing here runs.
     // Smart CubeSat (docs/CUBESAT-SMART.md): in the CubeSat mode the whole capture goes to the smart decoder (any thread to switch and read)
@@ -906,6 +914,7 @@ private:
     void syncMultiTv();                       // the analysis thread: starts, changes or stops the multi-channel receivers when the settings or the capture changed
     void onMultiPackets(const uint8_t* pk, size_t n, double secs, const TsSnapshot& snap);
     std::mutex tsMu_;
+    bool tsClosing_ = false;   // under tsMu_: ~Engine has begun, packets of a receiver that still ends are dropped
     BbUnpacker unpack_;
     BbUnpacker commonUnpack_; std::vector<uint8_t> commonFrame_; T2PlpMerge plpMerge_;   // the common PLP of the selected group
     TsDemux demux_;
@@ -939,6 +948,13 @@ private:
     std::atomic<double> autoVfoHz_{0};
     void drmSearchFile(const cf32* x, size_t n);
     OffsetMixer decodeMix_;
+    // "Only the tuned channel": onlyOn_ (asked for, and the mode has a channel) and the filter change on the analysis thread while the receiver has no block
+    bool syncOnlyTuned();   // true: the receiver was reset
+    std::atomic<bool> onlyReq_{false}, onlyOn_{false};
+    TunedChannel only_;
+    std::vector<cf32> onlyBuf_;
+    int onlyMode_ = -1;
+    double onlyDialHz_ = 0;
     // with offset tuning the radio runs faster than the mode needs; right after the shift the samples go back to the mode's own rate, so the
     // receivers, the spectrum and the waterfall see exactly what they see without the offset (only the radio's USB stream is larger)
     ExactResampler offRs_;
@@ -1291,7 +1307,7 @@ private:
     double bwVote_ = 0;
     void bandwidthStep(const SpectrumFrame& f, const RxTelemetry& t, bool tLocked);
     void changeBandwidth(double mhz);
-    void feedRx(const cf32* x, size_t n);
+    void feedRx(int a, const cf32* x, size_t n);
     void feedReceiver(int a, const cf32* x, size_t n);   // the receiver of active standard a; an exception in it resets the receivers (5.2)
     void feedReceiverImpl(int a, const cf32* x, size_t n);
 public:

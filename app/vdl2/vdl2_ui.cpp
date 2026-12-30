@@ -171,7 +171,7 @@ void tick(App& a) {
     gLog.feed(a.rx.vdl2);
     feedEstimates(a.rx.vdl2);
     if (!a.engine.running()) { S.wasRunning = false; S.pushedChans[0] = '\x01'; S.pushedChans[1] = 0; return; }
-    a.engine.vdl2().setWholeSpan(a.family == 27 && a.wideDecode);   // the Whole span switch (top right of the spectrum)
+    a.engine.vdl2().setWholeSpan(a.family == 27 && a.wideDecode && !onlyTunedHere(a));   // the Whole span switch (top right of the spectrum)
     if (std::strcmp(S.pushedChans, S.chans) != 0) {
         std::vector<double> hz;
         const char* p = S.chans;

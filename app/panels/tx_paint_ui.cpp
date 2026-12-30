@@ -79,6 +79,7 @@ namespace J = dect2::automation::json;
 [[maybe_unused]] const char* const kCoreTexts[] = {
     N_("The picture could not be written to the data folder, so nothing was transmitted: is the disk full or the folder read-only?"),
     N_("RF painting needs the rig's own sound card, and no sound output has exactly its name, so nothing was transmitted. You can send to Sound card instead, choose the card there and key the rig by VOX."),
+    N_("SSB transceiver (audio)"), N_("Other, audio"), N_("Other, IQ samples"),   // paintProfiles()
     N_("Hamlib: PTT and frequency only. RF painting is also played into the rig's sound card; no other mode is."),
 };
 const char* const kProjKeys[] = {"paint.lowKhz", "paint.highKhz", "paint.rowMs", "paint.order", "paint.tone", "paint.mirror", "paint.gamma", "paint.repeats", "paint.pauseSec", "paint.phases", "paint.levelDb"};

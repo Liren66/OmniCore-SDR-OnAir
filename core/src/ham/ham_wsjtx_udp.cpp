@@ -7,6 +7,8 @@
 #include <string>
 #ifndef _WIN32
 #include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #endif
 
 namespace dect2::ham::wsjtx {

@@ -19,6 +19,16 @@ std::string name();                            // Settings > Location > Station 
 bool setFromText(App& a, const std::string&);  // a locator or coordinates typed by the user: sets latitude and longitude
 void propagate(App& a);                        // after the global position changed: the screens that follow it get the new locator
 
+// A screen's own copy of the location, brought up to date (every frame): it changes with the chosen radio (below) and in other screens.
+// Left alone while Streamer mode hides the location
+void follow(double& lat, double& lon, bool& have);
+
+// A radio on the network can have a location of its own (#1056, state/radio_place.h). radioTick, once per frame and receiver before anything
+// reads the location, puts the one of the chosen radio in force; radioRow is the switch for it (nothing for a radio on this computer).
+void radioTick(App& a);
+bool radioIsElsewhere();                       // a radio's own location is in force: this computer's position must not be written into it
+void radioRow(App& a);
+
 // A locator field of a screen. Follows the global location until the user chooses another; returns true when `value` changed
 bool locatorRow(const char* label, std::string& value, const char* ownKey, float width);
 

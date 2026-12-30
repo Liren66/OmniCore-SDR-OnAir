@@ -6,6 +6,7 @@
 // saved per radio (app_state.cpp: syncRadioSettings / saveRadioSettings) and reach a running radio at once (a retune); one that takes
 // effect when the radio is opened restarts a running receiver. A value set back to its default is dropped, so the driver does what it always did.
 #include "setting_row_ui.h"
+#include "../station/station_loc.h"
 #include "dect2/common/exit_stop.h"
 #include "../app.h"
 #include "../ui/ui_common.h"
@@ -664,6 +665,8 @@ void radioSettingsUi(App& a, bool vertical) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Measure this radio's frequency error against an FM station or a carrier of known frequency"));
         }
     }
+    stationloc::radioRow(a);
+    if (stationloc::radioIsElsewhere()) receiverPositionFields(a);
     {   // the level offset of this radio, for the spectrum in dBm (plots.cpp): only the picture changes, the radio is not touched
         float off = dbmOffset(a);
         ImGui::SetNextItemWidth((vertical ? 150 : 170) * gUi);

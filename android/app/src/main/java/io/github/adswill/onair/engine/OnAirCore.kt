@@ -62,6 +62,8 @@ class OnAirCore internal constructor() {
         OnAirNative.nativeGeneral(demod.ordinal, widthHz, squelch, squelchAuto, squelchDb)
     /** DTMB channel width for the next start: 0 automatic, 6 or 8 MHz (#785). */
     fun dtmbWidth(mhz: Int) = OnAirNative.nativeSetDtmbWidth(mhz)
+    /** The receivers keep to the channel at the dial and ignore the rest of the capture (#1061). */
+    fun onlyTuned(on: Boolean) = OnAirNative.nativeSetOnlyTuned(on)
     fun fmDeemphasis(us: Double) = OnAirNative.nativeFmDeemphasis(us)
 
     /** Starts an IQ recording into [dir]; Result with the file path, or the reason. Only on explicit user action. */

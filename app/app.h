@@ -922,6 +922,9 @@ bool frequenciesInOwnWindow();       // the Frequencies window lives in an OS wi
 void frequenciesSetOwnWindow(bool out);
 bool mapInOwnWindow();               // the same for the Map: mapWindow() draws nothing then
 void mapSetOwnWindow(bool out);
+bool decoderInOwnWindow();           // the decoder's column (its status, tabs and list): the main window keeps the spectrum and waterfall then (#1052)
+void decoderSetOwnWindow(bool out);
+void decoderWindowBody();            // ui2.cpp: that column for the receiver the main window shows
 void mapPanelBody(App& a);           // map_ui.cpp: the Map's content, for a window of either kind
 void ownWindowsReset();              // View > Reset layout: every panel back into the main window, saved places forgotten
 void ownWindowFrame(App& a);         // inside the main ImGui frame: opens/closes the window and builds its interface (switches context and back)
@@ -1331,7 +1334,7 @@ void secondModeTabs(App& a);                 // in mainTabs(): the tab "Second: 
 void secondModeControl(App& a, bool vertical);   // the tuner panel: the button and its pop-up (pick a mode and its frequency)
 std::string scanModeKey(const ModeDef& m);         // scanner_ui.cpp: the mode key the scan list and the memories store (the protocol id, the mode's id, or dvb / atsc / ... / fm)
 int scanModeIndex(const std::string& key);         // its index in kModes, -1 when this build has no such mode
-struct ScanSeed { double mhz = 0; std::string mode, name; double dwellSec = 2; bool priority = false, lockout = false; };
+struct ScanSeed { double mhz = 0; std::string mode, name; double dwellSec = 2; bool priority = false, lockout = false; uint64_t memory = 0; };   // memory: its id, when its saved settings go with it
 void scannerLoadList(App& a, const std::vector<ScanSeed>& list);   // scanner_ui.cpp: scans this list and shows the Memories tab of the Scan view
 std::vector<ScanSeed> memoryScanSeeds();          // memory_ui.cpp: the memories marked for the memory scan
 // the scanner machine (scanner_ui.cpp): the Scanner view was removed in 4.9, these stay for the Sweep and classic paths
@@ -1432,6 +1435,7 @@ struct ChanWidth { double mhz = 0; bool settable = false, hasAuto = false, manua
 ChanWidth channelWidth(const App& a);
 inline double boxCentre(const App& a, const ChanWidth& cw) { return a.freqMhz + cw.centreMhz; }   // where the box sits (the dial for centred modes)
 std::string widthText(double mhz);   // "7 MHz", "1.536 MHz", "12.5 kHz"
+bool onlyTunedHere(const App& a);     // "Tuned channel only" (#1061) is on and this mode has a channel to keep to
 void channelWidthPopup(App& a);      // automatic or manual where the mode allows, otherwise what fixes the width
 void panoramaStrip(App& a);                      // panorama_ui.cpp: the 5/10/20 MHz overview strip above the spectrum (#658), when it is on
 void panoramaButton(App& a, ImVec2 p, float w);  // panorama_ui.cpp: the one button that turns it on (a radio below 10 Msps only)

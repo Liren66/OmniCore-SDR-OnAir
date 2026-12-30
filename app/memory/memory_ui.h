@@ -3,6 +3,7 @@
 
 // Internal to app/memory: the pieces memory_ui.cpp (the panel) and memory_edit.cpp (the edit and duplicate dialogs) share.
 #pragma once
+#include "dect2/channels/memory_formats.h"
 #include "memory_options.h"
 #include "dect2/channels/memory_formats.h"
 
@@ -19,6 +20,9 @@ std::string memoryTitle(const dect2::Memory& m);
 std::string freqReadout(uint64_t hz);
 
 // memory_lists_ui.cpp: the import preview, Export as, "My lists" and the quick-tune bar's model
+const dect2::ListSet& memoryLists();                // "My lists" as they are, and back after an undo
+void memoryListsPut(const dect2::ListSet& l);
+bool memoryListRename(dect2::MemoryBank& b, const std::string& from, const std::string& to);   // a group with the groups below it; false: the name is taken or empty
 bool memoryListEnabled(const std::string& group);   // false: the list of that group is switched off
 void importButton(dect2::MemoryBank& b);
 void exportAs(dect2::MemoryBank& b);
