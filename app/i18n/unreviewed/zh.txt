@@ -4425,3 +4425,6 @@ Opens the radio for a moment to read which settings its driver has. Nothing is t
 The picture could not be written to the data folder, so nothing was transmitted: is the disk full or the folder read-only?
 RF painting needs the rig's own sound card, and no sound output has exactly its name, so nothing was transmitted. You can send to Sound card instead, choose the card there and key the rig by VOX.
 Hamlib: PTT and frequency only. RF painting is also played into the rig's sound card; no other mode is.
+Put on key
+The mode this key picks: its place in the mode list, or a mode you choose.
+This version has no mode called %s, so the key follows the mode list.

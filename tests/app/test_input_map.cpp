@@ -231,6 +231,50 @@ int main() {
         loadBindings(l, saveBindings(k));
         check(l.bind[(int)Action::TxPtt] == key(ImGuiKey_F12), "the transmit key round-trips in the saved text");
     }
+    // 5.9 (#1116): the reset buttons have keys, and the user chooses the mode on each number key
+    {
+        Settings k;
+        for (Action a : {Action::SpecReset, Action::ModeReset}) {
+            check(k.bind[(int)a].bound() && conflictsWith(k, (int)a).empty() && shadowedBy(k, (int)a).empty(), "the reset actions have a default key of their own");
+            check(defs()[(int)a].scope == Scope::Global && !(defs()[(int)a].flags & F_Typing), "the reset keys work anywhere, but not while typing");
+        }
+        const std::vector<Action> order = editorOrder();
+        int seen[kActions] = {};
+        for (Action a : order) seen[(int)a]++;
+        bool once = (int)order.size() == kActions;
+        for (int c : seen) once = once && c == 1;
+        check(once, "the editor lists every action once");
+        const auto at = [&](Action a) { return std::find(order.begin(), order.end(), a) - order.begin(); };
+        check(at(Action::SpecReset) == at(Action::DbReset) + 1 && at(Action::ModeReset) == at(Action::Mode9) + 1, "the reset rows sit with their groups");
+
+        const std::vector<std::string> names = {"DVB-T2", "FM", "AIS", "DAB+", "FT8"};
+        const std::vector<int> listed = {3, 0, 4};   // the list: DAB+, DVB-T2, FT8 (FM and AIS are hidden)
+        check(modeForKey(k, 0, names, listed) == 3 && modeForKey(k, 1, names, listed) == 0 && modeForKey(k, 2, names, listed) == 4, "nothing set: the k-th mode of the list");
+        check(modeForKey(k, 3, names, listed) == -1 && modeForKey(k, 9, names, listed) == -1 && modeForKey(k, -1, names, listed) == -1, "past the end of the list: none");
+        check(saveModeKeys(k).empty(), "nothing to save for the default order");
+        k.modeName[1] = "AIS"; k.modeName[8] = "FM";
+        check(modeForKey(k, 1, names, listed) == 2 && modeForKey(k, 8, names, listed) == 1, "a set key picks its mode, listed or not");
+        check(modeForKey(k, 0, names, listed) == 3 && modeForKey(k, 2, names, listed) == 4, "the other keys keep their place in the list");
+        check(!k.isDefault() && !k.actionIsDefault((int)Action::Mode2) && k.actionIsDefault((int)Action::Mode1), "a set key is not the default");
+        Settings l;
+        loadModeKeys(l, saveModeKeys(k));
+        bool same = true;
+        for (int i = 0; i < kModeKeys; i++) same = same && l.modeName[i] == k.modeName[i];
+        check(same && saveModeKeys(k) == "2=AIS|9=FM", "the modes on the keys round-trip in the saved text");
+        Settings x;
+        std::vector<std::string> bad;
+        importText(x, exportText(k), &bad);
+        check(bad.empty() && x.modeName[1] == "AIS" && x.modeName[8] == "FM" && x.modeName[0].empty(), "and in the export file");
+        l.modeName[1] = "Gone";
+        check(modeForKey(l, 1, names, listed) == 0 && saveModeKeys(l) == "2=Gone|9=FM", "a mode this build does not have: the place in the list, and the choice is kept");
+        Settings g;
+        loadModeKeys(g, "|0=FM|x|3=|10=FM|=|4=FM");
+        check(saveModeKeys(g) == "4=FM", "garbage in the saved text is ignored");
+        k.resetAction((int)Action::Mode2);
+        check(k.modeName[1].empty() && k.modeName[8] == "FM", "Default on a row puts its mode back too");
+        k.reset();
+        check(k.isDefault(), "reset clears the modes on the keys");
+    }
     printf(fails ? "%d FAILED\n" : "input_map: all passed\n", fails);
     return fails ? 1 : 0;
 }

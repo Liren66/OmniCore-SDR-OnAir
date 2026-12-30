@@ -1053,6 +1053,7 @@ std::string modeAntennaHint(const App& a);    // ui/mode_hints.cpp: the antenna 
 std::string modeGeoNote(const ModeDef& m);   // ui/mode_hints.cpp: non-blocking "below your horizon" note for the mode browser
 void navaidFetchTick(App& a);                // ui/mode_hints.cpp: VOR: the public navaid list is fetched once and becomes the station list
 void modeActionBar(App& a);                  // ui/kit/mode_actions.cpp: above the tabs: the Undo of "Reset this mode" and what the first start did, while there is something to say
+void resetThisMode(App& a);                  // what that button and its key do; nothing without a radio
 void modeResetButton(App& a);                // "Reset this mode": frequency, bandwidth and sample rate back to the mode's defaults
 bool captureRowShown(const App& a);           // the Advanced row is drawn for a radio or the test signal (not a recording or a sound card)
 double savedSampleRate(const App& a);
@@ -1359,6 +1360,8 @@ void autodetTick(App& a);                        // every frame
 void autodetStatus(App& a);                      // its line at the top of the status bar
 void marineVhfJump(App& a, int channel, char suffix = 0);   // marinevhf_ui.cpp: open the Marine VHF mode on this channel (the DSC screen names one in a call)
 bool modeSelected(const App& a, const ModeDef& m);    // the row of the current mode
+int modeKeyIndex(const App& a, int k);                // the row the mode key k (0 .. 8: the keys 1 to 9) picks, -1: none (mode_select.cpp, rules in ui/input_map.h)
+bool modeKeyMenu(const App& a, const ModeDef& m, bool hovered);   // right click on a mode of a list: "Put on key"; true while the menu is open
 const char* modeSearchBox();                          // a search box at the top of a mode drop-down (mode_select.cpp); returns the query
 bool modeMatches(const ModeDef& m, const char* query); // the search box: name, subtitle, description and keywords
 // Modes shown (mode_visibility.cpp, rules in mode_visibility.h): what the lists leave out. --mode, --pick, deep links and the remote API ignore it.

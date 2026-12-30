@@ -16961,3 +16961,6 @@ To station	致
 The picture could not be written to the data folder, so nothing was transmitted: is the disk full or the folder read-only?	图片无法写入数据文件夹，因此未发射：磁盘是否已满，或文件夹是否为只读？
 RF painting needs the rig's own sound card, and no sound output has exactly its name, so nothing was transmitted. You can send to Sound card instead, choose the card there and key the rig by VOX.	射频绘图需要电台自己的声卡，但没有名称完全相同的声音输出，因此未发射。您可以改为发送到“声卡”，在那里选择声卡，并用 VOX 控制电台发射。
 Hamlib: PTT and frequency only. RF painting is also played into the rig's sound card; no other mode is.	Hamlib：仅 PTT 和频率。射频绘图还会播放到电台的声卡；其他模式不会。
+Put on key	放到按键
+The mode this key picks: its place in the mode list, or a mode you choose.	此按键选择的模式：按模式列表中的位置，或你指定的模式。
+This version has no mode called %s, so the key follows the mode list.	此版本没有名为 %s 的模式，因此该按键按模式列表选择。
