@@ -205,7 +205,7 @@ private:
     static constexpr int kAcqLog = 15, kAcq = 1 << kAcqLog;
     static constexpr double kLineMin = 40;
     static constexpr double kRestLine = 18;    // the same for a link that rests: noise alone gets there once in a thousand looks
-    static constexpr size_t kLookEvery = 8;
+    static constexpr size_t kLookEvery = 12;
     static constexpr int kGateSkip = 7;
     static constexpr double kGiveUp = 0.04, kRestMax = 0.16;   // s
     static constexpr double kPmStep = 0.02;    // phase modulation: the most the carrier may turn a sample before the mixer takes it over (rad)
@@ -1138,7 +1138,7 @@ struct WxsatReceiver::Impl {
             tel.frameLock = fl;
             const double since = now() - lastGood;
             tel.state = tel.blocksOk > 0 && since < 3 ? 3 : fl ? 2 : (dem.acquired && dem.carrierLock > 0.3f ? 1 : 0);
-            const double again = dem.mod == Qpsk ? 0.5 : 2.5;   // s without a frame: another search. QPSK: a hundred frames, a wrong line must not hold
+            const double again = dem.rests ? 0.5 : 2.5;   // s without a frame: another search. A link that rests: three frames or more, a wrong line must not hold
             if (dem.rests) lastAcq = (double)dem.wokeAt / std::max(1.0, rate);
             if (!dem.lineGate && (dem.acquired || !dem.rests) && !fl && now() - lastAcq > again && since > again) { dem.reacquire(); dropSearch(); lastAcq = now(); }
         } else tel.hint = "the sample rate is below what this link needs";
