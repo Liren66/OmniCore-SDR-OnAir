@@ -16,7 +16,9 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <iterator>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace wfhist {
@@ -403,5 +405,24 @@ private:
         s.known = lines >= 4;   // few rows yet: measured again
     }
 };
+
+// The labels of a time scale over the live rows [a, b): (row, wall clock time) at whole steps of time, at most about `want` of them, oldest
+// first. None in a gap (paused, or the radio stopped).
+inline std::vector<std::pair<double, double>> timeTicks(const History& h, double a, double b, int want) {
+    std::vector<std::pair<double, double>> out;
+    a = std::max(a, (double)h.oldest()); b = std::min(b, (double)h.end() - 1);
+    const double t0 = h.timeAt(a), t1 = h.timeAt(b);
+    if (!(b > a) || !(t1 > t0) || want < 1) return out;
+    static constexpr double steps[] = {1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400};
+    double step = steps[std::size(steps) - 1];
+    for (const double s : steps) if ((t1 - t0) / s <= want) { step = s; break; }
+    if ((t1 - t0) / step > 10.0 * want) return out;   // the clock was set by days
+    for (double t = std::ceil(t0 / step) * step; t <= t1; t += step) {
+        const double r = (double)h.rowAt(t);
+        if (r < a || r > b || t - h.timeAt(r) > step / 2 || (!out.empty() && r <= out.back().first)) continue;
+        out.push_back({r, t});
+    }
+    return out;
+}
 
 }  // namespace wfhist

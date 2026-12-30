@@ -515,6 +515,7 @@ struct App {
     bool specDensity = false;  // colour behind the trace: how much of the last moments each level was there (gfx/density.h)
     float specDensitySec = 1.5f;   // how long a single hit stays in it, in seconds
     density::Density dens;
+    int wfHistoryMb = 128;     // the memory of the waterfall's long history (MB), to look back through minutes and hours; 0: off
     int specWheelAction = 0;  // mouse wheel on the spectrum: 0 tunes in the VFO band and zooms elsewhere, 1 tunes anywhere, 2 zooms anywhere
     bool specSmoothZoom = true;// the wheel zoom eases in over a few frames
     int specSnapHz = 0;        // a click tunes to a multiple of this (0: the mode's own step)

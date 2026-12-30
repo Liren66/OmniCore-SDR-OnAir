@@ -3,7 +3,8 @@
 
 // The waterfall's long history (app/gfx/wf_history.h): a burst of one row and one column is found at its time and frequency at every level
 // of detail, also after a retune and a new sample rate; the memory stays within the limit for a day; the live rows and the store join
-// without a gap or a repeated row; the picture shows no made-up level. Prints what a row and a picture cost and how far back 128 MB reach.
+// without a gap or a repeated row; looking back stands still while rows are still written, and goes back to live (waterfall.h); the picture shows no made-up level. Prints what a row and a picture cost and how far back 128 MB reach.
+#include "gfx/waterfall.h"
 #include "gfx/wf_history.h"
 #include "gfx/wf_view.h"
 #include <chrono>
@@ -280,6 +281,68 @@ static void steadyNoise() {
     check(most - least <= 4, "the noise has one colour at every zoom and sample rate", least, most);
 }
 
+// Looking back in the app's own waterfall
+static void lookBack() {
+    Waterfall w;
+    w.setHistory(32);
+    check(!w.lookBack(), "nothing to look back to before the first row");
+    std::vector<float> frame(8192, -90.f);
+    const double c = 100, fs = 2.4;
+    auto rows = [&](int n, int burstAt = -1) {
+        for (int i = 0; i < n; i++) {
+            w.follow(c, fs);
+            if (i == burstAt) frame[1000] = -40.f;
+            w.offerFast(frame.data(), frame.size(), (n - 1 - i) / 30.0);
+            frame[1000] = -90.f;
+        }
+    };
+    const double mhz = specaxis::imageLo(c, fs, 8192) + 1000.5 * fs / 8192;
+    rows(700, 50);   // the live rows have lost the burst
+    check(w.rows == 700 && w.hist.end() == 700 && w.hist.oldest() == 0, "every row written is in the long history", (double)w.hist.end());
+    check(w.hist.levelAt(50, mhz) > 200 && w.hist.levelAt(49, mhz) < 100 && w.hist.levelAt(50, mhz + 0.01) < 100, "a burst is at its row and frequency", w.hist.levelAt(50, mhz));
+    check(std::abs(w.hist.timeAt(699) - w.hist.timeAt(99) - 20) < 0.1, "a batch of rows has its times spread", w.hist.timeAt(699) - w.hist.timeAt(99));
+    check(w.slide(0.25) == 0.25, "live: the picture slides as before");
+
+    check(w.lookBack(0.25) && w.back, "looking back");
+    check(w.slide(0.25) == 0.25, "no jump when the look back starts", w.slide(0.25));
+    const double yBurst = 50 - w.backY0, y0 = w.backY0;
+    check(w.backOldest() == -w.backY0 && w.backNewest() == 0, "the y limits reach the oldest row", w.backOldest(), w.backNewest());
+    rows(300);
+    check(w.rows == 1000 && w.hist.end() == 1000, "new rows are written while looking back", (double)w.rows, (double)w.hist.end());
+    w.lookBack(0.9);   // already there: nothing moves
+    check(w.backY0 == y0, "the picture stands still", w.backY0, y0);
+    // the row drawn at y = 0 before is still there: the newest row's top is at -slide
+    check(-w.slide(0.5) == 1000 - y0 && w.hist.levelAt((long long)std::floor(yBurst + w.backY0), mhz) > 200, "the rows keep their places as new ones come", w.slide(0.5));
+    check(w.backNewest() == 1000 - y0, "the y limits grow with the new rows", w.backNewest());
+    w.paused = true; rows(10);
+    check(w.rows == 1000, "pause still stops the rows"); w.paused = false;
+    w.goLive();
+    check(!w.back && w.slide(0.5) == 0.5, "back to live", w.slide(0.5));
+    check(w.lookBack(0) && w.backY0 == 1000, "a new look back starts at the newest row", w.backY0);
+
+    w.follow(c + 0.3, fs); w.offerFast(frame.data(), frame.size());
+    const double lo = specaxis::imageLo(c + 0.3, fs, 8192);
+    check(w.hist.levelAt(1000, lo + 0.0001) >= 0 && w.hist.levelAt(1000, lo - 0.001) < 0 && w.hist.levelAt(50, mhz) > 200, "after a retune old and new rows are at their own frequencies");
+
+    w.setHistory(0);
+    check(!w.back && !w.hist.on() && !w.lookBack() && w.slide(0.5) == 0.5, "without memory there is no look back, and one ends");
+    rows(5);
+    check(w.rows == 1006 && w.hist.end() == 0, "and nothing is kept", (double)w.hist.end());
+}
+static void ticks() {
+    wfhist::History h; h.setBudget(32);
+    std::vector<uint8_t> row;
+    const Band b{99, 101, 8192};
+    for (int s = 0; s < 6000; s++) addRow(h, row, b, s, 1000.5 + s / 30.0 + (s >= 3000 ? 500 : 0), 1 / 30.0);   // a pause in the middle
+    const auto one = wfhist::timeTicks(h, 0, 2999, 10);
+    check(one.size() >= 5 && one.size() <= 11, "the number of time labels", (double)one.size());
+    for (const auto& [r, t] : one) check(std::fmod(t, 10) == 0 && std::abs(h.timeAt(r) - t) < 0.2, "a label is at the row of its time", r, t);
+    const auto all = wfhist::timeTicks(h, 0, 6000, 10);
+    check(all.size() >= 2, "labels on both sides of a pause", (double)all.size());
+    for (const auto& [r, t] : all) check(std::abs(h.timeAt(r) - t) <= 60, "no label in a pause", r, t);
+    check(wfhist::timeTicks(h, 10, 10, 10).empty() && wfhist::timeTicks(wfhist::History(), 0, 100, 10).empty(), "no rows, no labels");
+}
+
 static void figures() {
     for (const int mb : {128, 1024}) for (const int cols : {8192, 32768, 65536}) {
         const auto rows = noiseRows(cols, 16);
@@ -311,7 +374,7 @@ static void figures() {
 
 int main() {
     const auto timed = [](const char* what, void (*fn)()) { const double t = now(); fn(); printf("[%s %.1f s]\n", what, now() - t); };
-    timed("bursts", bursts); timed("rolling", rolling); timed("joins", joins); timed("day", day); timed("noise", steadyNoise); timed("figures", figures);
+    timed("bursts", bursts); timed("rolling", rolling); timed("joins", joins); timed("day", day); timed("noise", steadyNoise); timed("look back", lookBack); timed("labels", ticks); timed("figures", figures);
     if (fails) { printf("%d checks FAILED\n", fails); return 1; }
     printf("wf_history: all passed\n");
     return 0;
