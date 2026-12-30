@@ -637,7 +637,7 @@ struct DvbsReceiver::Impl {
         snapS1();
         // blocking (a file): a short queue, so the front end cannot run seconds ahead of the decoder; the symbols queued when the decoder
         // loses sync are thrown away, and how many that were depended on the thread scheduling
-        s1th.start([this](const cf32* z, size_t m) { s1Work(z, m); }, blocking.load() ? 1u << 16 : 1u << 22, blocking.load());
+        s1th.start([this](const cf32* z, size_t m) { s1Work(z, m); }, blocking.load() ? 1u << 16 : 1u << 22);
         mode = kS1;
         static const char* rn[5] = {"1/2", "2/3", "3/4", "5/6", "7/8"};
         log(std::string("DVB-S, QPSK ") + rn[h.rate] + ((h.variant & 2) ? ", spectrum inverted" : ""));
