@@ -5,6 +5,7 @@
 // This test never opens a real radio. It also runs on Windows without SoapySDR.
 #include "../../core/src/source/native_common.h"
 #include "dect2/tx/tx.h"
+#include <cerrno>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -194,6 +195,21 @@ int main(int argc, char** argv) {
     rx->stop(); send(); set("pluto.failRxBuffer", 0);
     bad = r; bad.sampleRate = 8e6; CHECK(!rx->start(bad, ring, err), "RX cannot raise active TX rate"); send();
     CHECK(rx->start(r, ring, err), "RX recovers after startup failures"); receive(ring); rx->stop(); tx->close(); noLeaks();
+    // A radio with less memory than OnAir asks for gets smaller buffers; one that refuses them all says why (#1122)
+    for (const double room : {8.0 * 65536, 4.0 * 65536, 4.0 * 16384}) {
+        set("pluto.rxMemory", room);
+        CHECK(rx->start(r, ring, err), "RX with memory for " << room << " samples: " << err);
+        CHECK(st("pluto.bufSamples") * st("pluto.rxKernelBuffers") == room, "all of the memory is used: " << st("pluto.bufSamples") << " x " << st("pluto.rxKernelBuffers"));
+        receive(ring); rx->stop(); noLeaks();
+    }
+    set("pluto.rxMemory", 1000); err.clear();
+    CHECK(!rx->start(r, ring, err) && err.find("sample buffer: ") != std::string::npos && err.find("(" + std::to_string(ENOMEM) + ")") != std::string::npos, "the reason is told: " << err);
+    rx->stop(); set("pluto.rxMemory", 0);
+    set("pluto.rxBufferBusy", 1); err.clear();
+    CHECK(!rx->start(r, ring, err) && err.find("Another program") != std::string::npos, "a radio in use is told: " << err);
+    CHECK(st("pluto.rxKernelBuffers") == 8, "a radio in use is not asked for less");
+    rx->stop(); set("pluto.rxBufferBusy", 0);
+    CHECK(rx->start(r, ring, err), "RX after a buffer refused"); CHECK(st("pluto.rxKernelBuffers") == 8, "eight buffers again"); receive(ring); rx->stop(); noLeaks();
     // Low-rate FIR and Tezuka CS8 remain usable alone, and refuse a TX join.
     r.sampleRate = 2.048e6; r.radio["lowratefir"] = "1";
     CHECK(rx->start(r, ring, err), "explicit RX-only FIR still works");

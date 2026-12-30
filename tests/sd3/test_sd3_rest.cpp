@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
+
+// GK-2A CDAS and GOES SD rest while there is only noise, and a signal that begins later is received from its start. Simulated only.
+#include "dect2/common/stable_random.h"
+#include "dect2/sd3/sd3_gen.h"
+#include "dect2/sd3/sd3_rx.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <random>
+#include <vector>
+using namespace dect2;
+static int fails = 0;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+constexpr size_t kBlock = 1 << 14;
+constexpr double kPi = 3.14159265358979323846;
+
+struct Bench {
+    int p;
+    double rate;
+    Sd3Receiver rx;
+    std::vector<cf32> pool, b;
+    std::mt19937 rng{5};
+    int64_t at = 0;
+    explicit Bench(int profile) : p(profile), rate(sd3Profile(profile).sampleRate), rx(profile), pool((size_t)1 << 21), b(kBlock) {
+        dect2::normal_distribution<float> nd(0.f, 1.f);
+        for (auto& v : pool) v = cf32(nd(rng), nd(rng));
+        rx.configure(rate);
+    }
+    // the noise of the generator at this Es/N0, a dimension
+    double sigma(double snr) const { return 0.4 * std::sqrt(rate / sd3LinkAt(p, 0).sym / 2 / std::pow(10.0, snr / 10)); }
+    // slope: a first-order filter's (0.17: 3 dB from end to end); tone: a steady carrier's amplitude
+    void noise(double sec, double sg, double slope = 0, double tone = 0) {
+        cf32 y(0, 0);
+        for (double done = 0; done < sec * rate; done += (double)kBlock) {
+            const cf32* s = &pool[rng() % (pool.size() - kBlock)];
+            for (size_t i = 0; i < kBlock; i++, at++) {
+                y = (float)slope * y * cf32(0.6f, 0.8f) + (float)sg * s[i];
+                b[i] = y;
+                if (tone > 0) b[i] += std::polar((float)tone, (float)(2 * kPi * (double)(at % 32) / 32));
+            }
+            rx.feed(b.data(), kBlock);
+        }
+    }
+    void signal(Sd3Generator& g, double sec) { for (double done = 0; done < sec * rate; done += (double)kBlock) { g.generate(b.data(), kBlock); rx.feed(b.data(), kBlock); } }
+    // a generator without noise, and the bench's (its own takes most of the time of a long signal)
+    void signalIn(Sd3Generator& g, double sec, double sg) {
+        for (double done = 0; done < sec * rate; done += (double)kBlock) {
+            g.generate(b.data(), kBlock);
+            const cf32* s = &pool[rng() % (pool.size() - kBlock)];
+            for (size_t i = 0; i < kBlock; i++) b[i] += (float)sg * s[i];
+            rx.feed(b.data(), kBlock);
+        }
+    }
+    Sd3GenConfig gen(double snr, double cfo) const {
+        Sd3GenConfig g; g.profile = p; g.rate = rate; g.snrDb = snr; g.cfoHz = cfo; g.clockPpm = 10; g.seed = 3; g.phaseDeg = 50;
+        return g;
+    }
+    Sd3Telemetry now() { rx.flush(); Sd3Telemetry t; rx.telemetry(t, 0); return t; }
+};
+
+// the generator's signal with noise before and after it, as one recording
+static std::vector<cf32> recording(Bench& r, double before, double snr, double sec, double after) {
+    std::vector<cf32> x((size_t)((before + sec + after) * r.rate));
+    const float sg = (float)r.sigma(snr);
+    for (size_t i = 0; i < x.size(); i++) x[i] = sg * r.pool[i % r.pool.size()];
+    Sd3Generator g(r.gen(snr, 30000));
+    g.generate(x.data() + (size_t)(before * r.rate), (size_t)(sec * r.rate));
+    return x;
+}
+
+static void feedAll(Sd3Receiver& rx, const std::vector<cf32>& x, size_t block) {
+    for (size_t at = 0; at < x.size(); at += block) rx.feed(x.data() + at, std::min(block, x.size() - at));
+}
+
+// the state after a reset: nothing is left of the signal in the modes that rest, the others go on showing it for three seconds
+static void afterReset() {
+    for (int p : {(int)kSd3Mdl, (int)kSd3GoesSd}) {
+        Bench r(p);
+        Sd3Generator g(r.gen(18, 0));
+        r.signal(g, p == kSd3Mdl ? 1.5 : 0.3);
+        const int before = r.now().state;
+        r.rx.reset();
+        r.noise(0.05, 0.01);
+        const int after = r.now().state;
+        printf("  %-9s state %d, after reset() %d\n", sd3Profile(p).id, before, after);
+        CHECK(before == 3 && after == (p == kSd3Mdl ? 3 : 0), "%s: state %d, after reset() %d", sd3Profile(p).id, before, after);
+    }
+}
+
+// the size of the caller's blocks makes no difference, also when one block holds a signal, its end and the next one
+static void blockSizes() {
+    for (int p : {(int)kSd3Cdas, (int)kSd3GoesSd}) {
+        Bench r(p);
+        const double snr = p == kSd3Cdas ? 10 : 0;
+        std::vector<cf32> x = recording(r, 0.2, snr, 0.15, 1.6);
+        const std::vector<cf32> y = recording(r, 0.03, snr, 0.1, 0.03);
+        x.insert(x.end(), y.begin(), y.end());
+        uint64_t frames = 0, used = 0;
+        for (size_t block : {(size_t)4096, (size_t)1, (size_t)8000000}) {
+            Sd3Receiver rx(p);
+            rx.configure(r.rate);
+            feedAll(rx, x, block);
+            rx.flush();
+            Sd3Telemetry t; rx.telemetry(t, 0);
+            printf("  %-9s blocks of %zu: %llu frames, %llu samples demodulated\n", sd3Profile(p).id, block, (unsigned long long)t.blocksOk, (unsigned long long)rx.demodulated());
+            if (block == 4096) { frames = t.blocksOk; used = rx.demodulated(); CHECK(frames > (p == kSd3Cdas ? 130u : 1200u), "%s: only %llu frames", sd3Profile(p).id, (unsigned long long)frames); }
+            CHECK(t.blocksOk == frames && rx.demodulated() == used, "%s: blocks of %zu give another result", sd3Profile(p).id, block);
+        }
+    }
+}
+
+// flush() at the end of a recording: a signal still among the kept samples is received, noise is not demodulated
+static void recordingEnds() {
+    Bench r(kSd3Cdas);
+    uint64_t used = 0;
+    const auto run = [&](const std::vector<cf32>& x) {
+        Sd3Receiver rx(kSd3Cdas);
+        rx.configure(r.rate); feedAll(rx, x, kBlock); rx.flush();
+        used = rx.demodulated();
+        Sd3Telemetry t; rx.telemetry(t, 0);
+        return t;
+    };
+    const double look = 4 * 32768 / r.rate;
+    // shorter than one look, down to less than one transform
+    for (double sec : {0.9 * look, 0.2 * look}) {
+        std::vector<cf32> x = recording(r, 0, 15, sec, 0);
+        const Sd3Telemetry t = run(x);
+        printf("  recording of %.1f ms: %llu frames, %.0f %% demodulated\n", 1e3 * sec, (unsigned long long)t.blocksOk, 100 * (double)used / (double)x.size());
+        CHECK(used == x.size(), "a recording of %.1f ms was not demodulated", 1e3 * sec);
+        CHECK(sec < 0.5 * look || t.blocksOk >= 5, "a recording of %.1f ms: %llu frames", 1e3 * sec, (unsigned long long)t.blocksOk);
+    }
+    // the signal begins after the last look
+    {
+        const Sd3Telemetry t = run(recording(r, look + 0.01, 10, 0.035, 0));
+        printf("  signal in the last 35 ms: %llu frames\n", (unsigned long long)t.blocksOk);
+        CHECK(t.blocksOk >= 15, "a signal in the last 35 ms: %llu frames", (unsigned long long)t.blocksOk);
+    }
+    // a wake has just ended, less than a look is kept: with a signal in it and without
+    for (bool signal : {true, false}) {
+        Bench w(kSd3Cdas);
+        Sd3Generator g(w.gen(10, 0));
+        w.signal(g, 0.1);
+        const uint64_t had = w.now().blocksOk;
+        uint64_t was = 0;   // noise until the demodulator rests
+        for (int i = 0; i < 2000 && w.rx.demodulated() != was; i++) { was = w.rx.demodulated(); w.noise(1e-9, w.sigma(10)); }
+        const double sec = 0.6 * look;
+        if (signal) { Sd3Generator h(w.gen(15, 0)); w.signal(h, sec); } else w.noise(sec, w.sigma(10));
+        const uint64_t more = w.now().blocksOk - had;
+        printf("  %.1f ms of %s after a wake: %llu samples demodulated, %llu frames\n", 1e3 * sec, signal ? "signal" : "noise", (unsigned long long)(w.rx.demodulated() - was), (unsigned long long)more);
+        CHECK(signal ? more >= 3 : w.rx.demodulated() == was, "%s after a wake: %llu frames", signal ? "signal" : "noise", (unsigned long long)more);
+    }
+    // in noise flush() changes nothing, however often it is called
+    {
+        Bench n(kSd3GoesSd);
+        for (int i = 0; i < 40; i++) { n.noise(0.03, 0.2); n.now(); }
+        CHECK(n.rx.demodulated() == 0, "flush() in noise: %llu samples demodulated", (unsigned long long)n.rx.demodulated());
+    }
+}
+
+// a NaN or an infinite sample counts as zero: at rest it does not hide a signal, in the loops it does not stay
+static void nonFinite() {
+    const float bad[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
+    for (int p : {(int)kSd3Cdas, (int)kSd3GoesSd}) {
+        Bench r(p);
+        const double snr = p == kSd3Cdas ? 10 : 0;
+        const auto frames = [&](const std::vector<cf32>& x) {
+            Sd3Receiver rx(p);
+            rx.configure(r.rate); feedAll(rx, x, kBlock); rx.flush();
+            Sd3Telemetry t; rx.telemetry(t, 0);
+            CHECK(std::isfinite(t.levelDb) && std::isfinite(t.cfoHz) && std::isfinite(t.snrDb), "%s: the telemetry is not finite", sd3Profile(p).id);
+            return t.blocksOk;
+        };
+        std::vector<cf32> x = recording(r, 0.12, snr, 0.2, 0.05);
+        const uint64_t clean = frames(x);
+        std::vector<cf32> rest = x, awake = x;
+        for (size_t i = 0; i < (size_t)(0.13 * r.rate); i += 30011) rest[i] = cf32(bad[i % 3], 0);          // in every look before the signal is found
+        for (size_t i = (size_t)(0.25 * r.rate); i < x.size(); i += 100003) awake[i] = cf32(0, bad[i % 3]);   // and then in the loops
+        const uint64_t a = frames(rest), b = frames(awake);
+        printf("  %-9s not finite: %llu frames, at rest %llu, in the loops %llu\n", sd3Profile(p).id, (unsigned long long)clean, (unsigned long long)a, (unsigned long long)b);
+        CHECK(clean > 100 && a + a / 50 >= clean, "%s: %llu of %llu frames after samples that are not finite", sd3Profile(p).id, (unsigned long long)a, (unsigned long long)clean);
+        CHECK(b + b / 10 >= clean, "%s: %llu of %llu frames with samples that are not finite", sd3Profile(p).id, (unsigned long long)b, (unsigned long long)clean);
+    }
+    // awake without frames: the looks that keep a weak signal awake have such samples in them
+    Bench r(kSd3GoesSd);
+    std::vector<cf32> x = recording(r, 0.1, -4.5, 1.6, 0);
+    for (size_t i = (size_t)(0.3 * r.rate); i < x.size(); i += 30011) x[i] = cf32(bad[i % 3], bad[i % 2]);
+    feedAll(r.rx, x, kBlock);
+    const double used = (double)r.rx.demodulated() / (1.6 * r.rate);
+    printf("  goessd -4.5 dB, not finite: %.0f %% demodulated\n", 100 * used);
+    CHECK(used > 0.95, "weak signal with samples that are not finite: %.0f %% demodulated", 100 * used);
+}
+
+// A strong signal whose frames cannot be read for a while (the data are inverted every 0.5 ms) is not taken for a foreign carrier: its first frames count.
+// The signal of another satellite is tried and left alone.
+static void unframedFirst() {
+    Bench r(kSd3Cdas);
+    Sd3Generator g(r.gen(99, 30000));
+    const float sg = (float)r.sigma(20);
+    const auto run = [&](double sec, bool broken) {
+        for (double done = 0; done < sec * r.rate; done += (double)kBlock) {
+            g.generate(r.b.data(), kBlock);
+            const cf32* s = &r.pool[r.rng() % (r.pool.size() - kBlock)];
+            for (size_t i = 0; i < kBlock; i++, r.at++) r.b[i] = (broken && (r.at / 4000) % 2 ? -r.b[i] : r.b[i]) + sg * s[i];
+            r.rx.feed(r.b.data(), kBlock);
+        }
+    };
+    run(1.5, true);
+    const uint64_t before = r.now().blocksOk;
+    run(0.5, false);
+    const uint64_t got = r.now().blocksOk - before;
+    printf("  strong, unreadable for 1.5 s: %llu frames, then %llu in 0.5 s\n", (unsigned long long)before, (unsigned long long)got);
+    CHECK(before == 0 && got >= 290, "strong, unreadable for 1.5 s: %llu frames, then %llu in 0.5 s (of 305)", (unsigned long long)before, (unsigned long long)got);
+
+    Bench c(kSd3GoesSd);
+    Sd3GenConfig other = c.gen(99, 30000);
+    other.profile = 1; other.seed = 91; other.clockPpm = 0; other.phaseDeg = 0;
+    Sd3Generator o(other);
+    c.signalIn(o, 4, c.sigma(1));
+    const double used = (double)c.rx.demodulated() / (4 * c.rate);
+    printf("  goessd    a signal of %s: %.0f %% demodulated\n", sd3Profile(1).id, 100 * used);
+    CHECK(used > 0.1 && used < 0.65, "goessd: a signal of %s: %.0f %% demodulated", sd3Profile(1).id, 100 * used);   // tried for a second, left alone for two
+}
+
+int main() {
+    afterReset();
+    unframedFirst();
+    blockSizes();
+    recordingEnds();
+    nonFinite();
+    for (int p : {(int)kSd3Cdas, (int)kSd3GoesSd}) {
+        const char* id = sd3Profile(p).id;
+        const double weak = p == kSd3Cdas ? 10 : 0;
+        const uint64_t want = p == kSd3Cdas ? 114 : 1040;   // of 122 and 1092 in 0.2 s: the loops may take a few frames
+
+        // noise, also with a slope and with a steady carrier, does not reach the demodulator
+        const struct { double slope, tone; } kinds[] = {{0, 0}, {0.17, 0}, {0, 0.2}, {0, 0.01}};
+        for (auto& k : kinds) {
+            Bench n(p);
+            n.noise(2, 0.2, k.slope, k.tone);
+            const Sd3Telemetry t = n.now();
+            const double used = (double)n.rx.demodulated() / (2 * n.rate);
+            printf("  %-9s noise, slope %.2f, carrier %.2f: %.1f %% demodulated, state %d\n", id, k.slope, k.tone, 100 * used, t.state);
+            CHECK(used < 0.05 && t.state == 0 && t.blocksOk == 0, "%s: %.0f %% of the noise demodulated, %llu frames", id, 100 * used, (unsigned long long)t.blocksOk);
+        }
+
+        // a weak signal after noise, on frequency and far off it, comes from its first frame on
+        for (double start : {1.05, 3.3}) for (double cfo : {0.0, 890000.0}) {
+            Bench r(p);
+            r.noise(start, r.sigma(weak));
+            Sd3Generator g(r.gen(weak, cfo));
+            r.signal(g, 0.2);
+            const Sd3Telemetry t = r.now();
+            printf("  %-9s %.0f dB %+.0f kHz after %.2f s: %llu frames, offset %.0f Hz\n", id, weak, cfo / 1e3, start, (unsigned long long)t.blocksOk, t.cfoHz);
+            CHECK(t.blocksOk >= want, "%s: %llu frames after the noise", id, (unsigned long long)t.blocksOk);
+            // the signal ends: rest again after a second; reset() leaves nothing of it, a signal at another offset is found
+            const uint64_t d0 = r.rx.demodulated();
+            r.noise(3, r.sigma(weak));
+            CHECK((double)(r.rx.demodulated() - d0) < 1.2 * r.rate, "%s: still demodulating noise after the signal", id);
+            r.rx.reset();
+            r.noise(0.3, r.sigma(weak));
+            CHECK(r.rx.demodulated() == 0 && r.now().state == 0, "%s: awake after reset()", id);
+            Sd3Generator h(r.gen(weak, -300000));
+            r.signal(h, 0.2);
+            const Sd3Telemetry u = r.now();
+            CHECK(u.blocksOk >= want && std::fabs(u.cfoHz + 300000) < 500, "%s: %llu frames after reset(), offset %.0f", id, (unsigned long long)u.blocksOk, u.cfoHz);
+        }
+    }
+
+    // GOES SD near its threshold gives no frames for seconds, but its carrier line is there: the demodulator keeps running, however the signal
+    // begins, and rests once the line is gone. The frames themselves come by chance here, so the samples demodulated are counted.
+    for (double lead : {0.0, 2.0}) for (double snr : {-3.5, -4.5}) {
+        Bench r(kSd3GoesSd);
+        const double sg = r.sigma(snr);
+        r.noise(lead, sg);
+        Sd3Generator g(r.gen(99, 30000));
+        const uint64_t d0 = r.rx.demodulated();
+        r.signalIn(g, 3, sg);
+        const uint64_t d1 = r.rx.demodulated();
+        r.noise(2.5, sg);
+        const double used = (double)(d1 - d0) / (3 * r.rate), after = (double)(r.rx.demodulated() - d1) / r.rate;
+        printf("  goessd %.1f dB after %.0f s: %.0f %% demodulated, %.2f s of the noise after it, %llu frames\n", snr, lead, 100 * used, after, (unsigned long long)r.now().blocksOk);
+        CHECK(used > 0.98, "weak signal at %.1f dB: only %.0f %% demodulated", snr, 100 * used);
+        CHECK(after < 1.5, "%.2f s of noise demodulated after the weak signal", after);
+    }
+
+    // a signal that gave frames, then fades so far that it gives none: not taken for a foreign one when it is strong again
+    {
+        Bench r(kSd3GoesSd);
+        Sd3Generator g(r.gen(0, 30000)), w(r.gen(99, 30000));
+        r.signal(g, 0.5);
+        const uint64_t d0 = r.rx.demodulated();
+        r.signalIn(w, 3, r.sigma(-5));
+        const double used = (double)(r.rx.demodulated() - d0) / (3 * r.rate);
+        const uint64_t was = r.now().blocksOk;
+        Sd3Generator h(r.gen(0, 30000));
+        r.signal(h, 0.2);
+        const uint64_t more = r.now().blocksOk - was;
+        printf("  goessd faded for 3 s: %.0f %% demodulated, then %llu frames in 0.2 s\n", 100 * used, (unsigned long long)more);
+        CHECK(used > 0.98 && more > 800, "after a fade: %.0f %% demodulated, %llu frames", 100 * used, (unsigned long long)more);
+    }
+
+    // another signal in the channel: its line wakes the demodulator, but not all the time
+    {
+        Bench r(kSd3Cdas);
+        Sd3GenConfig c; c.profile = kSd3Mdl; c.rate = r.rate; c.snrDb = 15;
+        Sd3Generator g(c);
+        r.signal(g, 6);
+        const double used = (double)r.rx.demodulated() / (6 * r.rate);
+        printf("  another signal: %.0f %% demodulated\n", 100 * used);
+        CHECK(used > 0.05 && used < 0.6, "another signal: %.0f %% demodulated", 100 * used);
+    }
+
+    // a signal that rises 1 dB every 0.1 s out of the noise, from 9 dB below the first frame: found when it is strong enough, not seconds later
+    {
+        Bench r(kSd3Cdas);
+        Sd3Generator g(r.gen(99, 50000));
+        std::vector<cf32> s(kBlock);
+        const float sg = (float)r.sigma(0);
+        double t = 0, first = -1;
+        for (; t < 2.6 && first < 0; t += (double)kBlock / r.rate) {
+            const float a = (float)std::pow(10.0, t * 10 / 20);
+            g.generate(s.data(), kBlock);
+            const cf32* n = &r.pool[r.rng() % (r.pool.size() - kBlock)];
+            for (size_t i = 0; i < kBlock; i++) r.b[i] = a * s[i] + sg * n[i];
+            r.rx.feed(r.b.data(), kBlock);
+            Sd3Telemetry q;   // as it is shown, every 0.1 s: flush() would look at every block
+            if (r.rx.telemetry(q, 0) && q.blocksOk) first = t;
+        }
+        printf("  rising signal: the first frame at %.2f s, %.1f dB\n", first, 10 * first);
+        CHECK(first > 0 && first < 1.3, "rising signal: first frame at %.2f s", first);
+    }
+    printf("%s\n", fails ? "FAILED" : "ok");
+    return fails ? 1 : 0;
+}

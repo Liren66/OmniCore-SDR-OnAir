@@ -37,7 +37,7 @@ public:
     void setStandardHint(int standard);                  // 0 automatic, 1 DVB-S only, 2 DVB-S2 only (S2X signalling is reported either way)
     void setRollOff(double rollOff);                     // 0 = automatic: the spectrum, then the stream's own signalling
     void setCidSearch(bool on);                          // look for the DVB-CID signal under the carrier (costs processing; off by default)
-    void selectCarrier(bool on, double offsetHz);        // wide inputs with several carriers: work on the one nearest this offset (off: the one nearest the centre)
+    void selectCarrier(bool on, double offsetHz);        // wide inputs with several carriers: work on the one at this offset, no other one while it is not seen (off: the one nearest the centre)
     void setIsi(int isi);                                // DVB-S2 multiple input streams: the stream to decode, -1 the first one seen
     void setPlScrambling(int n);                         // DVB-S2 physical layer scrambling code, -1 = auto (detects from pilots, defaults to 0)
     void setComputeMode(int mode);                       // 0 CPU, 1 GPU, 2 auto: where LDPC (DVB-S2) and Viterbi (DVB-S) run; the output is the same

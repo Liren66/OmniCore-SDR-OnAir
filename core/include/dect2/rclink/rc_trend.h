@@ -42,13 +42,14 @@ private:
     std::vector<Pt> pts_;
 };
 
-// Events per whole second over the last `seconds` seconds (a ring of one bin per second).
+// Events per whole second over the last `seconds` seconds (a ring of one bin per second). An event of the second before the newest one still counts
+// there (a long packet is finished later than a short one that ended after it); time going back further (a new capture) starts the ring again.
 class RateRing {
 public:
     explicit RateRing(size_t seconds = (size_t)kRcTrendSec) : bins_(seconds ? seconds : 1, 0) {}
     void count(double t, uint32_t n = 1) {
         const int64_t s = (int64_t)std::floor(t);
-        if (!started_ || s < base_) { clear(); started_ = true; base_ = s; }
+        if (!started_ || s < base_ - 1) { clear(); started_ = true; base_ = s; }
         else if (s > base_) {
             const int64_t span = std::min<int64_t>(s - base_, (int64_t)bins_.size());
             for (int64_t k = s - span + 1; k <= s; k++) bins_[idx(k)] = 0;
