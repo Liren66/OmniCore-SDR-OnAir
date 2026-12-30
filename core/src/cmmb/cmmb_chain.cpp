@@ -25,6 +25,7 @@
 #include "dect2/cmmb/cmmb_fec.h"
 #include "dect2/cmmb/cmmb_mfs.h"
 #include "dect2/cmmb/cmmb_ofdm.h"
+#include "dect2/cmmb/cmmb_payload.h"
 #include "cmmb_slotinfo.h"
 #include "dect2/common/platform.h"
 #include "dect2/common/thread_name.h"
@@ -46,20 +47,6 @@ namespace {
 constexpr double kSlotSeconds = 0.025;
 // The slots waiting for a worker: four, about 100 ms of signal.
 constexpr size_t kQueueLimit = 4;
-// The transport stream packet of the physical layer (loopback / legacy).
-constexpr size_t kTsPacket = 188;
-
-// Parse a GY/T 220.2 multiplex-frame header at p. Returns total header bytes
-// including CRC (hdr_len+4), MF_ID, and the sum of subframe lengths; 0 on failure.
-struct MfsHead {
-    int total = 0;       // hdr_len + 4
-    int mfId = -1;
-    int payload = 0;     // sum of subframe lengths
-};
-MfsHead parseMfs(const uint8_t* p, size_t n) {
-    MfsHead h;
-    return mfsHeaderOk(p, n, &h.mfId, &h.total, &h.payload) ? h : MfsHead{};
-}
 
 bool looksBpskSlot(const std::vector<cf32>& sym) {
     const size_t n = std::min<size_t>(2048, sym.size());
@@ -137,8 +124,8 @@ struct ChainState {
     int slotBytes = 0;              // the bytes of the byte interleaver that a slot carries
     int blockBytes = 0;             // the byte interleaver block: MI * 240 bytes, two slots
     // Annex C: the codeword position of every transmitted bit, and the other way round
-    std::vector<uint16_t> colOrderHalf, varIndexHalf;
-    std::vector<uint16_t> colOrderThreeQ, varIndexThreeQ;
+    // the position of every information bit in the transmitted codeword, by rate
+    std::vector<uint16_t> infoPos[2];
     int colMode = 0;              // TEMPORARY: where the information bits sit (0 tail, 1 Annex C, 2 inverse)
     int byteOrder = 0;            // TEMPORARY: the bit order inside a byte (0 the low bit first)
     int cwOrder = 0;              // TEMPORARY: the order of the codewords in the slot
@@ -177,7 +164,8 @@ struct ChainState {
     std::mutex bufMu;
     std::mutex rawCbMu;
     Chain::RawMfsCb rawMfsCb;
-    std::vector<uint8_t> byteBuf, tsBuf, rows, packets;
+    std::vector<uint8_t> byteBuf, block;
+    PayloadSplitter splitter;
     bool collectCmctActive = false;
     std::map<int, CmctMf> collectCmctMfs;
     std::map<int, MfCollect> mfBufs;
@@ -235,13 +223,16 @@ void ChainState::start(const TxConfig& c, int w) {
     std::fill(slotToMf, slotToMf + 40, -1);
     if (const char* mf = std::getenv("CMMB_MF")) mfFilter = std::atoi(mf);
     if (const char* e = std::getenv("CMMB_TS")) forceTs = std::atoi(e) != 0;
-    {
-        colOrderHalf.assign(kColOrderHalf, kColOrderHalf + kLdpcLength);
-        varIndexHalf.assign(kLdpcLength, 0);
-        for (int i = 0; i < kLdpcLength; i++) varIndexHalf[colOrderHalf[(size_t)i]] = (uint16_t)i;
-        colOrderThreeQ.assign(kColOrderThreeQuarters, kColOrderThreeQuarters + kLdpcLength);
-        varIndexThreeQ.assign(kLdpcLength, 0);
-        for (int i = 0; i < kLdpcLength; i++) varIndexThreeQ[colOrderThreeQ[(size_t)i]] = (uint16_t)i;
+    splitter.setTsOnly(forceTs);
+    for (LdpcRate rate : {LdpcRate::Half, LdpcRate::ThreeQuarters}) {
+        const uint16_t* order = rate == LdpcRate::ThreeQuarters ? kColOrderThreeQuarters : kColOrderHalf;
+        const int n = ldpcInfoBits(rate), first = kLdpcLength - n;
+        std::vector<uint16_t>& pos = infoPos[rate == LdpcRate::ThreeQuarters];
+        pos.resize((size_t)n);
+        for (int j = 0; j < n; j++) pos[(size_t)j] = colMode == 1 ? order[first + j] : (uint16_t)(first + j);
+        if (colMode == 2)
+            for (int i = 0; i < kLdpcLength; i++)
+                if (order[i] >= first) pos[(size_t)(order[i] - first)] = (uint16_t)i;
     }
     workers = dect2::fecWorkers(std::max(0, w));
     const Geometry& g = geometry();
@@ -283,9 +274,9 @@ std::vector<int> gDecOnes;   // TEMPORARY: the ones of the decoded codeword: the
 void ChainState::decodeCodewords(LdpcDecoder& dec, LdpcRate rate, int cwCount, const std::vector<float>& llr,
                                  std::vector<uint8_t>& outBytes, int* okOut, int* badOut, int* itOut,
                                  uint64_t jobSeq, bool isProbe, std::vector<uint8_t>* allBitsOut) {
+    DECT2_STAGE("cmmb.bits out");
     const int infoBits = ldpcInfoBits(rate);
-    const std::vector<uint16_t>& colOrd = (rate == LdpcRate::ThreeQuarters) ? colOrderThreeQ : colOrderHalf;
-    const std::vector<uint16_t>& varIdx = (rate == LdpcRate::ThreeQuarters) ? varIndexThreeQ : varIndexHalf;
+    const uint16_t* pos = infoPos[rate == LdpcRate::ThreeQuarters].data();
     outBytes.assign((size_t)cwCount * (size_t)infoBits / 8, 0);
     std::vector<uint8_t> bits((kLdpcLength + 7) / 8, 0);
     std::vector<uint8_t> dumpCw;
@@ -294,11 +285,12 @@ void ChainState::decodeCodewords(LdpcDecoder& dec, LdpcRate rate, int cwCount, c
     static const bool dump3 = std::getenv("CMMB_DUMP3") != nullptr;
     static const bool dump = std::getenv("CMMB_DUMP2") != nullptr;
     if (!isProbe && dump) dumpCw.reserve((size_t)cwCount * (kLdpcLength + 7) / 8);
+    uint8_t* packed = diag || dumpBits || dump ? bits.data() : nullptr;   // only the diagnostics want the whole codeword
     int okCnt = 0, badCnt = 0, lastIt = 0;
     for (int c = 0; c < cwCount; c++) {
         const float* cl = &llr[(size_t)c * kLdpcLength];
         bool ok;
-        { DECT2_STAGE("cmmb.ldpc"); ok = dec.decode(cl, bits.data()); }
+        { DECT2_STAGE("cmmb.ldpc"); ok = dec.decode(cl, packed); }
         lastIt = dec.iterations();
         if (ok) okCnt++;
         else badCnt++;
@@ -338,17 +330,14 @@ void ChainState::decodeCodewords(LdpcDecoder& dec, LdpcRate rate, int cwCount, c
                 gSlotOnes[(size_t)jobSeq][(size_t)c] = rawOnes;
             }
         }
-        for (int j = 0; j < infoBits; j++) {
-            const int m = kLdpcLength - infoBits + j;
-            int i = m;
-            if (colMode == 1) i = colOrd[(size_t)m];
-            else if (colMode == 2) i = varIdx[(size_t)m];
-            if (!((bits[(size_t)(i >> 3)] >> (i & 7)) & 1u)) continue;
-            int cc = c;
-            if (cwOrder == 1) cc = cwCount - 1 - c;
-            const int b = cc * infoBits + j;
-            const int bit = (byteOrder == 1) ? (7 - (b & 7)) : (b & 7);
-            outBytes[(size_t)(b >> 3)] |= (uint8_t)(1u << bit);
+        const uint8_t* hard = dec.hardBits();
+        uint8_t* o = &outBytes[(size_t)(cwOrder == 1 ? cwCount - 1 - c : c) * (size_t)infoBits / 8];
+        for (int j = 0; j < infoBits / 8; j++) {
+            const uint16_t* q = pos + 8 * j;
+            unsigned v = 0;
+            if (byteOrder == 1) for (int k = 0; k < 8; k++) v |= (unsigned)hard[q[k]] << (7 - k);
+            else for (int k = 0; k < 8; k++) v |= (unsigned)hard[q[k]] << k;
+            o[j] = (uint8_t)v;
         }
     }
     if (okOut) *okOut = okCnt;
@@ -640,19 +629,10 @@ void ChainState::finishCmctMf(const CmctMf& mf, const std::vector<uint8_t>& stre
     const size_t nBlocks = stream.size() / blk;
     std::vector<std::vector<uint8_t>> cleanSegs;
     std::vector<uint8_t> curSeg;
-    std::vector<uint8_t> block((size_t)mfMi * (size_t)mfKrs, 0);
-    std::vector<uint8_t> info((size_t)mfKrs, 0);
-    rows.assign(blk, 0);
+    block.resize((size_t)mfMi * (size_t)mfKrs);
     uint64_t totalOk = 0, totalBad = 0;
     for (size_t bi = 0; bi < nBlocks; bi++) {
-        byteDeinterleave(mfMi, stream.data() + bi * blk, blk, rows.data());
-        int good = 0;
-        for (int r = 0; r < mfMi; r++) {
-            const uint8_t* rp = &rows[(size_t)r * 240];
-            if (!rsDecode(mf.rs, rp, info.data())) continue;
-            good++;
-            for (int j = 0; j < mfKrs; j++) block[(size_t)j * (size_t)mfMi + (size_t)r] = info[(size_t)j];
-        }
+        const int good = rsDecodeBlock(mf.rs, mfMi, stream.data() + bi * blk, block.data());
         totalOk += (uint64_t)good;
         totalBad += (uint64_t)(mfMi - good);
         if (good == mfMi) {
@@ -669,11 +649,7 @@ void ChainState::finishCmctMf(const CmctMf& mf, const std::vector<uint8_t>& stre
         st.rsBlocksBad += totalBad;
     }
     auto emitCleanPayload = [&](const std::vector<uint8_t>& buf) {
-        for (size_t p = 0; p + 12 < buf.size();) {
-            if (buf[p] || buf[p + 1] || buf[p + 2] || buf[p + 3] != 1) {
-                p++;
-                continue;
-            }
+        for (size_t p = 0; (p = findMfsStart(buf.data(), buf.size(), p)) + 12 < buf.size();) {
             int hdrMf = -1, hdrBytes = 0, payBytes = 0;
             if (!mfsHeaderOk(buf.data() + p, buf.size() - p, &hdrMf, &hdrBytes, &payBytes)) {
                 p++;
@@ -698,37 +674,36 @@ void ChainState::finishCmctMf(const CmctMf& mf, const std::vector<uint8_t>& stre
 // ---------------------------------------------------------------------------------------------------
 // The byte interleaver block (5.1) and the payload it carries.
 void ChainState::processBlocks(const Chain::PacketCb& cb) {
-    rows.assign((size_t)mi * 240, 0);
-    while ((int)byteBuf.size() >= blockBytes) {
-        byteDeinterleave(mi, byteBuf.data(), (size_t)blockBytes, rows.data());
-        // every row of the block is one RS(240,K) codeword
-        int good = 0;
-        std::vector<uint8_t> info((size_t)krs, 0);
-        std::vector<uint8_t> block((size_t)mi * (size_t)krs, 0);
-        for (int r = 0; r < mi; r++) {
-            if (!rsDecode(cfg.rs, &rows[(size_t)r * 240], info.data())) continue;
-            good++;
-            // 5.1: the upper layer filled the information region column by column, so the
-            // payload of the block is the information region read the same way
-            for (int j = 0; j < krs; j++) block[(size_t)(j * mi + r)] = info[(size_t)j];
+    DECT2_STAGE("cmmb.packets");
+    const size_t blk = (size_t)blockBytes;
+    const auto frame = [&](const uint8_t* p, size_t n) { emitMfsFrame(p, n, cb); };
+    const auto packet = [&](const uint8_t* p, size_t n) {
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            st.packets += 1;
+            st.bytes += (uint64_t)n;
         }
-        const bool blockOk = good == mi;
+        cb(p, 1, pendingSecs);
+        pendingSecs = 0;
+    };
+    block.resize((size_t)mi * (size_t)krs);
+    size_t at = 0;                    // the blocks in front of it are done
+    while (byteBuf.size() - at >= blk) {
+        const uint8_t* in = byteBuf.data() + at;
+        int good;
+        { DECT2_STAGE("cmmb.rs"); good = rsDecodeBlock(cfg.rs, mi, in, block.data()); }
         {
             std::lock_guard<std::mutex> lk(mu);
             st.rsBlocksOk += (uint64_t)good;
             st.rsBlocksBad += (uint64_t)(mi - good);
         }
-        if (!blockOk) {
-            if (!aligned) {
-                // still looking for the start of a block: shift by half a block (one slot) and try
-                byteBuf.erase(byteBuf.begin(), byteBuf.begin() + (long)slotBytes);
-                continue;
-            }
-            byteBuf.erase(byteBuf.begin(), byteBuf.begin() + (long)blockBytes);
+        if (good != mi) {
+            // still looking for the start of a block: shift by half a block (one slot) and try
+            at += aligned ? blk : std::min(blk, (size_t)slotBytes);
             continue;
         }
         aligned = true;
-        byteBuf.erase(byteBuf.begin(), byteBuf.begin() + (long)blockBytes);
+        at += blk;
         // TEMPORARY: the payload of the first blocks, to look at the byte stream itself
         if (std::getenv("CMMB_DUMP2") && dumpedBlocks < 2) {
             dumpedBlocks++;
@@ -736,73 +711,18 @@ void ChainState::processBlocks(const Chain::PacketCb& cb) {
             if (f) {
                 // the whole matrix of the byte interleaver, the MI rows of 240 bytes: the
                 // information region and the parity region of every row
-                std::fwrite(rows.data(), 1, (size_t)blockBytes, f);
+                std::vector<uint8_t> rows(blk);
+                byteDeinterleave(mi, in, blk, rows.data());
+                std::fwrite(rows.data(), 1, blk, f);
                 std::fclose(f);
             }
         }
         // GY/T 220.2: the PHY payload is a multiplex frame stream (MFS), start code 0x00000001.
         // Prefer a CRC-valid MFS header; fall back to the legacy 0x47 / 188 grid so in-tree
         // loopback tests that still feed bare MPEG-TS keep working (or set CMMB_TS=1).
-        tsBuf.insert(tsBuf.end(), block.begin(), block.end());
-        const bool forceTs = std::getenv("CMMB_TS") && std::atoi(std::getenv("CMMB_TS")) != 0;
-        while (!tsBuf.empty()) {
-            size_t mfsAt = (size_t)-1;
-            MfsHead head;
-            size_t tsAt = (size_t)-1;
-            if (!forceTs) {
-                for (size_t p = 0; p + 9 < tsBuf.size(); p++) {
-                    if (tsBuf[p] || tsBuf[p + 1] || tsBuf[p + 2] || tsBuf[p + 3] != 1) continue;
-                    head = parseMfs(tsBuf.data() + p, tsBuf.size() - p);
-                    if (!head.total) continue;
-                    mfsAt = p;
-                    break;
-                }
-            }
-            if (forceTs || mfsAt == (size_t)-1) {
-                const bool canConfirm = tsBuf.size() >= 2 * kTsPacket;
-                if (!canConfirm) {
-                    if (tsBuf.size() >= kTsPacket && tsBuf[0] == 0x47) tsAt = 0;
-                } else {
-                    for (size_t p = 0; p + kTsPacket < tsBuf.size(); p++) {
-                        if (tsBuf[p] != 0x47) continue;
-                        if (tsBuf[p + kTsPacket] != 0x47) continue;
-                        tsAt = p;
-                        break;
-                    }
-                }
-            }
-            if (mfsAt != (size_t)-1 && (tsAt == (size_t)-1 || mfsAt <= tsAt)) {
-                const size_t frameBytes = (size_t)head.total + (size_t)std::max(0, head.payload);
-                if (mfsAt + frameBytes > tsBuf.size()) {
-                    if (mfsAt) tsBuf.erase(tsBuf.begin(), tsBuf.begin() + (long)mfsAt);
-                    break;
-                }
-                packets.assign(tsBuf.begin() + (long)mfsAt,
-                               tsBuf.begin() + (long)(mfsAt + frameBytes));
-                emitMfsFrame(packets.data(), packets.size(), cb);
-                packets.clear();
-                tsBuf.erase(tsBuf.begin(), tsBuf.begin() + (long)(mfsAt + frameBytes));
-                continue;
-            }
-            if (tsAt != (size_t)-1) {
-                packets.assign(tsBuf.begin() + (long)tsAt,
-                               tsBuf.begin() + (long)(tsAt + kTsPacket));
-                {
-                    std::lock_guard<std::mutex> lk(mu);
-                    st.packets += 1;
-                    st.bytes += (uint64_t)kTsPacket;
-                }
-                cb(packets.data(), 1, pendingSecs);
-                pendingSecs = 0;
-                packets.clear();
-                tsBuf.erase(tsBuf.begin(), tsBuf.begin() + (long)(tsAt + kTsPacket));
-                continue;
-            }
-            if (tsBuf.size() > 512)
-                tsBuf.erase(tsBuf.begin(), tsBuf.end() - 256);
-            break;
-        }
+        splitter.feed(block.data(), block.size(), frame, packet);
     }
+    byteBuf.erase(byteBuf.begin(), byteBuf.begin() + (std::ptrdiff_t)at);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -853,7 +773,7 @@ void ChainState::collect(const Chain::PacketCb& cb, bool wait) {
                 }
                 if (!legacyClearedForCmct) {
                     byteBuf.clear();
-                    tsBuf.clear();
+                    splitter.clear();
                     aligned = false;
                     legacyClearedForCmct = true;
                 }
@@ -868,7 +788,7 @@ void ChainState::collect(const Chain::PacketCb& cb, bool wait) {
             }
             if (!legacyClearedForCmct) {
                 byteBuf.clear();
-                tsBuf.clear();
+                splitter.clear();
                 aligned = false;
                 legacyClearedForCmct = true;
             }
