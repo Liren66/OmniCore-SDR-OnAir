@@ -815,6 +815,7 @@ void propagationWindow(App& a);                     // prop_ui.cpp: Analyse > Pr
 void menuAccelOpen(int menu, const char* popupId);  // ui2_shell.cpp: call just before BeginMenu: opens that top-level menu when its Alt+letter (menugroups::TopMenu) was pressed this frame (#596)
 void mapSendServerMenu(App& a, bool menuOpen);      // map_send.cpp: Tools > Server (opt-in public map); menuOpen false: only its pop-ups
 void antennaDesignerWindow(App& a);                 // antd_ui.cpp: Analyse > Antenna designer (a.antdOpen): templates, wires, SWR, pattern, optimiser
+void audioLayoutTick(App& a);   // toolbar_source.cpp, once a frame: a sound-card source with the same sound left and right is read as audio (#1059)
 void mapSendTick(App& a, bool popups = true);       // POST current decoded positions when opted in; popups false: outside a drawn frame, its dialogs wait
 bool mapPauseForTransmit(App& a);                   // turn the map connection off before the radio is keyed; true if it was on
 void mapTransmitAbort(App& a);                      // the radio did not start: put the connection back if it was on

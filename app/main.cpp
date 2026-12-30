@@ -415,6 +415,7 @@ static void frame(void* p) {
 #ifndef __EMSCRIPTEN__
     discordTick(app);
 #endif
+    audioLayoutTick(app);   // a sound card with a receiver's sound: read as audio, not as I/Q (#1059)
     savePrefsTick();   // a deferred tuning save (savePrefsSoon), once the tuning has been still
     ext::tick(app);
     {

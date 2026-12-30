@@ -258,6 +258,27 @@ static void testTools() {
     k.gainDb = 0;
     audioIfProcess(in.data(), 4800, k, out.data(), st2);
     CHECK(!audioSourceClipping() && audioSourceLayoutHint() == 2, "I/Q pair: clip %d hint %d", audioSourceClipping(), audioSourceLayoutHint());
+
+    // a receiver's sound read as I/Q (#1059): told once after 3 s, not for an I/Q pair, also with an offset alike on both channels, and not once it is read as audio
+    auto feed = [&](AudioIqMode mode, bool pair, double sec) {
+        AudioIfConfig c; c.mode = mode; c.rate = 48000;
+        AudioIfState s;
+        int told = 0;
+        for (int b = 0; b < (int)(sec * 10); b++) {
+            for (int i = 0; i < 4800; i++) {
+                const double t = 0.3 * (b * 4800 + i);
+                in[2 * i] = 0.3f + 0.05f * (float)std::cos(t);
+                in[2 * i + 1] = 0.3f + 0.05f * (float)(pair ? std::sin(t) : std::cos(t));
+            }
+            audioIfProcess(in.data(), 4800, c, out.data(), s);
+            told += audioSourceIsMono();
+        }
+        return told;
+    };
+    CHECK(feed(AudioIqMode::StereoIq, false, 2.5) == 0, "too early to tell");
+    CHECK(feed(AudioIqMode::StereoIq, false, 5) >= 1, "a receiver's sound taken as I/Q is found");
+    CHECK(feed(AudioIqMode::StereoIq, true, 5) == 0, "an I/Q pair with an offset stays one");
+    CHECK(feed(AudioIqMode::MonoReal, false, 5) == 0, "already read as audio");
 }
 
 
