@@ -62,6 +62,15 @@ int main() {
             if (sf == 7) CHECK(packets(x, 4096) == a && packets(x, x.size()) == a, "blocks of 4096 samples and of everything at once give the same packets");
         }
     }
+    {   // the shortest preamble at its threshold, on the channel and 100 kHz beside it
+        const double gap = lora::airSeconds(params(6), 8) + 0.0021;
+        std::vector<cf32> x((size_t)((60 * gap + 0.004) * kFs), cf32(0, 0));
+        for (int i = 0; i < 60; i++) add(x, i, 6, 0.001 + i * gap + i * 37e-6, (i * 5) % 13, (i % 3 - 1) * 100e3, -4, i % 4 > 1);
+        addNoise(x, unit, 12);
+        const int n = heard(packets(x, 65536), 0, 60);
+        std::printf("SF6 at -4 dB: %d of 60\n", n);
+        CHECK(n >= 52, "SF6 at -4 dB: %d of 60 packets", n);
+    }
     {   // a recording that ends with the packet, and one sample at a time
         std::vector<cf32> x((size_t)((0.002 + lora::airSeconds(params(6), 8)) * kFs), cf32(0, 0));
         add(x, 77, 6, 0.002, 3, 400, 5, false);
@@ -92,7 +101,7 @@ int main() {
             }
         });
         std::printf("noise: all channels cost %.1f times one\n", all / single);
-        CHECK(all < 11 * single, "26 channels cost %.1f times one", all / single);
+        CHECK(all < 7 * single, "26 channels cost %.1f times one", all / single);
     }
     return testSummary("rclink_elrsfront");
 }
