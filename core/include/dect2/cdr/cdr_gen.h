@@ -66,6 +66,9 @@ struct CdrTxConfig {
     int audioChannels = 2;         // 1, 2 or 6 (5.1)
     // The user's FM programme in the hybrid spectrum modes, L/R at 48 kHz (as FmGenConfig::pull48k). Empty: the two test tones. For makeCdrStation.
     std::function<void(float* stereo, int frames)> fmAudio;
+    bool uniform = true;           // SI b31: false signals unequal protection
+    int rateLo = 0;                // SI b34..b35 when !uniform or hierarchical
+    std::vector<int> cwRates;      // optional per-codeword LDPC rate indices when !uniform (empty: all `rate`)
 };
 CdrTxConfig cdrTxConfigFrom(const SynthConfig& sc);
 
