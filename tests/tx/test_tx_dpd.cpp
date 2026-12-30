@@ -877,7 +877,8 @@ static void retuneChecks() {
 
 // Without DPD, and with it bypassed, the radio gets exactly the samples of the generator and the output stage
 static void offIsIdentical() {
-    TxRequest r = dabRequest();
+    TxRequest r = dabRequest();   // Morse, not DAB: that generator writes the time of day into its frames, so two runs could differ
+    r.modeId = "cw"; r.text = "DPD TEST DPD TEST DPD TEST";
     r.loop = false; r.onceSeconds = 0.5;
     auto send = [&](bool dpdOn) {
         auto e = std::make_shared<Events>();
@@ -895,12 +896,13 @@ static void offIsIdentical() {
     const auto off = send(false), byp = send(true);
     std::string err;
     std::vector<cf> ref((size_t)(0.5 * 2.048e6));
-    auto g = makeTxGenerator(*txModeById("dab"), r, 2.048e6, err);
+    auto g = makeTxGenerator(*txModeById("cw"), r, 2.048e6, err);
     CHECK(g != nullptr, "generator: %s", err.c_str());
     if (!g) return;
     g->generate(ref.data(), ref.size());
     txOutputStage(r, ref.data(), ref.size(), 0, 2.048e6);
     txSoftLimit(ref.data(), ref.size(), nullptr);
+    CHECK(std::count_if(ref.begin(), ref.end(), [](cf v) { return std::norm(v) > 0.01f; }) > (long)ref.size() / 5, "the signal compared is mostly silence");
     const size_t cmp = ref.size() * 9 / 10;   // (the key-down fade at the end is the session's own)
     CHECK(off.size() >= ref.size() && std::equal(ref.begin(), ref.begin() + (long)cmp, off.begin()), "DPD off changes the samples (%zu of %zu)", off.size(), ref.size());
     CHECK(byp.size() == off.size() && byp == off, "DPD bypassed changes the samples");
