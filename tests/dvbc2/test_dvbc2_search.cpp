@@ -111,6 +111,30 @@ struct Rx {
     }
 };
 
+// ---------------------------------------------------------------- 1024- and 4096-QAM as the first thing a program receives
+// (the error correction's codes are made once and kept: what comes first makes them)
+static void testLargeFirst() {
+    struct { int mod, cod; double snr; } cases[] = {{4, 2, 33}, {5, 3, 40}};
+    for (auto& k : cases) {
+        GenConfig c = defaultSystem(1, (int64_t)kTune);
+        SliceConfig& s = c.slices[0];
+        s.offsetLeft = -40; s.offsetRight = 40;
+        s.plps[0].mod = k.mod; s.plps[0].cod = k.cod; s.plps[0].fecType = 1;
+        auto n = std::make_shared<uint32_t>(0);
+        s.plps[0].ts = [n](uint8_t* p) { testPacket(3, (*n)++, p); };
+        c.sampleRate = kSampleRate; c.snrDb = k.snr;
+        std::vector<cf32> x((size_t)(0.1 * kSampleRate));
+        Generator(c).generate(x.data(), x.size());
+        Rx r(kSampleRate);
+        r.feed(x);
+        const Dvbc2Telemetry t = r.now();
+        const size_t good = r.numbers(3).size();
+        printf("modulation %d, code %d first: %zu packets, %llu blocks bad\n", k.mod, k.cod, good, (unsigned long long)t.blocksBad);
+        CHECK(good > 100 && t.blocksOk > 4 * t.blocksBad, "modulation %d, code %d first: %zu packets, %llu blocks good, %llu bad", k.mod, k.cod, good,
+              (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
+    }
+}
+
 // ---------------------------------------------------------------- noise
 // 25 s each, 1.1 s of samples repeated: the looks never fall on the same place twice
 static void testNoise() {
@@ -366,6 +390,7 @@ static void testWaiting() {
 }
 
 int main() {
+    testLargeFirst();
     const Signal s = makeSignal(1, 0.4);
     testNoise();
     testStart();
