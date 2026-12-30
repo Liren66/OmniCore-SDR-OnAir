@@ -18,6 +18,7 @@
 //   --replace-noise  the mode's signal is replaced by white noise of the same power (nothing may be reported right)
 //   --skip S         the capture starts S seconds later in the generator's signal: other data, other bursts
 //   --field          every case goes through what a real receiver adds, drawn from the seed: struct Field below
+//   --without a,b    with --field: leave out fading, neighbour, slope or radio (which condition costs what)
 //   --features F     also write what was measured on every region of the signal (sigid::featureVector), for tools/fit_likeness.py
 //   --noise N        N more captures of nothing but noise, at 48 kHz, 250 kHz, 2.4 MHz and 10 MHz in turn
 //
@@ -407,6 +408,12 @@ int recording(const char* path, double rate, double centre, double at) {
     printf("%.2f s from %.2f s: %zu signals, %.0f ms of CPU\n", x.size() / rate, at, ps.size(), 1e3 * (double)(std::clock() - c0) / CLOCKS_PER_SEC);
     for (const specx::Proposal& p : ps)
         printf("%12.4f kHz %9.1f Hz wide %5.1f dB  %-7s %3.0f %%  %s  [%s]\n", p.rfHz / 1e3, p.bwHz, p.snrDb, specx::surenessName(p.sureness), 100 * p.confidence, p.name.c_str(), p.summary.c_str());
+    if (const char* v = std::getenv("CANDS"); v && *v)      // the first names of every signal with their scores
+        for (const specx::Proposal& p : ps) {
+            printf("%12.4f kHz:", p.rfHz / 1e3);
+            for (const sigid::Candidate& c : p.result.cands) printf(" %s/%s %.0f (%.0f %%)", c.modeId.c_str(), c.subId.c_str(), c.score, 100 * c.confidence);
+            printf("\n");
+        }
     return 0;
 }
 
@@ -419,7 +426,7 @@ std::vector<std::string> split(const std::string& s) {
 } // namespace
 
 int main(int argc, char** argv) {
-    std::set<std::string> only;
+    std::set<std::string> only, without;
     std::vector<double> snrs = {20, 10, 5};
     int shard = 0, shards = 1, trials = 1, noise = 0;
     double seconds = 0;
@@ -456,6 +463,7 @@ int main(int argc, char** argv) {
         else {
             i++;
             if (a == "--mode") { for (const std::string& s : split(v)) only.insert(s); }
+            else if (a == "--without") { for (const std::string& s : split(v)) without.insert(s); }
             else if (a == "--shard") { if (sscanf(v, "%d/%d", &shard, &shards) != 2 || shards < 1 || shard < 0 || shard >= shards) { fprintf(stderr, "--shard i/n, i from 0\n"); return 2; } }
             else if (a == "--snr") { snrs.clear(); for (const std::string& s : split(v)) snrs.push_back(atof(s.c_str())); }
             else if (a == "--seconds") seconds = atof(v);
@@ -507,13 +515,17 @@ int main(int argc, char** argv) {
             std::vector<cf32> base = replace ? std::vector<cf32>(sig.size()) : impair::clock(sig, ppm);
             if (replace) addNoise(base, t.onPower, draw); else impair::shift(base, offset, m.rate);
             const double lo = t.lo + offset, hi = t.hi + offset;
-            if (field && !replace) { fl.channel(base, m.rate, m.mhz); fl.neighbour(base, m.rate, lo, hi, t.onPower); fl.slope(base); }
+            if (field && !replace) { 
+                if (!without.count("fading")) fl.channel(base, m.rate, m.mhz);
+                if (!without.count("neighbour")) fl.neighbour(base, m.rate, lo, hi, t.onPower);
+                if (!without.count("slope")) fl.slope(base);
+            }
             const double err = field ? fl.r.u(-0.1, 0.1) * (hi - lo) : 0, centre = rf ? m.mhz * 1e6 - offset : 0;
             for (double snr : snrs) {
                 std::vector<cf32> x = base;
                 Rng nr(noiseSeed);
                 addNoise(x, t.onPower / std::pow(10.0, snr / 10) * m.rate / t.width, nr);
-                if (field) { Field at = fl; at.radio(x); }
+                if (field && !without.count("radio")) { Field at = fl; at.radio(x); }
                 Row r;
                 r.label = m.label; r.snr = snr; r.trial = trial; r.widthHz = t.width; r.duty = t.duty; r.offsetHz = offset; r.ppm = ppm;
                 const std::clock_t t0 = std::clock();
