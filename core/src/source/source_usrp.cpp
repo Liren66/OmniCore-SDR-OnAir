@@ -494,10 +494,16 @@ private:
     bool startReceiving(std::string& err) {
         size_t chan = ch_;
         // fc32 out of UHD: it converts sc8 (half the Ethernet load, 8-bit samples) and sc16 on the wire itself
-        char cpu[] = "fc32", none[] = "";
+        char cpu[] = "fc32";
         char otw[8];
         snprintf(otw, sizeof otw, "%s", otw_.c_str());
-        UhdApi::stream_args_t sa{cpu, otw, none, &chan, 1};
+#ifdef _WIN32
+        const bool windows = true;
+#else
+        const bool windows = false;
+#endif
+        std::string sargs = usrpRxStreamArgs(usrpDeviceArgs(args_, false), otw_, windows);
+        UhdApi::stream_args_t sa{cpu, otw, sargs.data(), &chan, 1};
         if (uhd().rx_streamer_make(&streamer_) != 0 || uhd().rx_metadata_make(&md_) != 0 || uhd().get_rx_stream(dev_, &sa, streamer_) != 0) { DIAG_ERROR(403518, "The USRP receive stream could not be set up (UHD: %s), so the radio is not started.", uhd().text(dev_).c_str()); err = "USRP: cannot set up the sample stream: " + uhd().text(dev_); stopReceiving(); return false; }
         armHardwareTime(timeSourcePicked_);
         UhdApi::stream_cmd_t cmd{UhdApi::kStartContinuous, 0, true, 0, 0.0};

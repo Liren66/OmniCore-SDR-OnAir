@@ -1108,6 +1108,7 @@ static void radioSettingsChecks(const char* dir, const char* ext) {
         e.clear();
         bool ok = src->start(t, ring, e);
         CHECK(ok && st("usrp.clockCalls") == kNone && st("usrp.freq") == 522e6, "USRP defaults: clock calls %.0f", st("usrp.clockCalls"));
+        CHECK(st("usrp.spp") == 0, "USRP sc16: UHD's own packet size, got %.0f", st("usrp.spp"));
         if (ok) src->stop();
         src.reset();
         t.radio = {{"clock", "external"}, {"ppm", "1"}};
@@ -1116,6 +1117,12 @@ static void radioSettingsChecks(const char* dir, const char* ext) {
         ok = ext->start(t, ring, e);
         CHECK(ok && st("usrp.clock") == 2 && st("usrp.clockMb") == 0 && std::fabs(st("usrp.freq") - 522e6 / 1.000001) < 1e-3, "USRP external reference, 1 ppm: clock %.0f freq %.3f", st("usrp.clock"), st("usrp.freq"));
         if (ok) ext->stop();
+        t.radio = {{"wire", "sc8"}};
+        auto s8 = makeSource(d);
+        e.clear();
+        ok = s8->start(t, ring, e);
+        CHECK(ok && st("usrp.spp") == 4090, "USRP sc8: %.0f samples per packet (%s)", st("usrp.spp"), e.c_str());
+        if (ok) s8->stop();
         t.radio = {{"time", "mimo"}};
         auto tsrc = makeSource(d);
         e.clear();

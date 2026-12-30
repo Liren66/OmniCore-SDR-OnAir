@@ -37,6 +37,10 @@ installed once by the user. OnAir then talks to UHD through its C API (`uhd_usrp
   USB transfers above about 20 Msps: on one PC (USB 3, UHD 4.11) a B210 delivered about 15 Msps of a 30 Msps stream and the rest overflowed;
   with 16360 bytes it ran 35 Msps without a drop. UHD's own `benchmark_rate --rx_rate 30e6 --args type=b200,recv_frame_size=16360`
   shows what a PC and port can carry.
+- OnAir also sets the samples per packet (UHD's `spp` stream argument). sc16 on Windows: 3834, because WinUSB does only about 20000 reads per
+  second and a packet that fills the 16360-byte frame costs two. sc8: 4090, because UHD's own 4092 fill the FPGA's packet FIFO and every packet
+  overflows at the full rate. `benchmark_rate --rx_rate 61.44e6 --args type=b200,recv_frame_size=16360,num_recv_frames=256` on UHD 4.11 lost
+  91 % of the samples with a B210 clone, and about 0.2 % with `--rx_stream_args spp=3834`.
 - Receive and transmit use the same UHD handle; see `docs/DEVICES.md` for the transmit notes.
 
 ## If the radio is not found
