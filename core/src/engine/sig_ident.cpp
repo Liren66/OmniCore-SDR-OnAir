@@ -890,6 +890,9 @@ constexpr double kR0 = -3.42, kR1 = 3.23, kR3 = 7.64, kRulesAtMost = 0.75;
 static void judge(Result& R, double b0, double b1, double b3, double near, double tiedFrom);
 static void calibrate(Result& R, double good, const std::vector<double>& rules) {
     Result L = R;
+    // what only the rules proposed is not the likeness's to weigh: its confidences share a sum of one
+    L.cands.erase(std::remove_if(L.cands.begin(), L.cands.end(), [](const Candidate& c) { return c.score < 20; }), L.cands.end());
+    if (L.cands.size() > 6) L.cands.resize(6);
     judge(L, kB0 + kB4 * good, kB1, kB3, 8, 0.40);
     for (Candidate& c : R.cands) if (c.sig >= 0 && c.source != 2) c.score = std::min(100.0, rules[(size_t)c.sig] + 0.03 * c.score);   // the likeness orders what the rules leave open
     std::stable_sort(R.cands.begin(), R.cands.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
