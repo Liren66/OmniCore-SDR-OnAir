@@ -368,7 +368,7 @@ DECT2_SIMD_BODY void q8Output(const int8_t* Lj, int8_t* mj, int8_t* dst, const i
     }
 }
 // The two-minimum correction: min1 + g(min1 + min2) - g(min2 - min1), not below 0. g falls in steps of one from g(0) = steps; thr[k]: the first
-// argument where it is k or less, so g(t) is the number of thresholds above t.
+// argument where it is k or less, so g(t) is the number of thresholds above t (but for a constant, which cancels).
 DECT2_SIMD_BODY void q8BoxCorr(int8_t* __restrict min1, const int8_t* __restrict min2, const uint8_t* thr, int steps) {
     constexpr int kChunk = 64;
     for (int b = 0; b < kLanes; b += kChunk) {
@@ -406,14 +406,15 @@ DECT2_SIMD_BODY void q8Quantise(const float* __restrict in, int8_t* __restrict o
         out[i] = (int8_t)(int32_t)r;
     }
 }
-// How the correction falls: thr[k], k < return value, see q8BoxCorr
+// How the correction falls: thr[k], k < return value, see q8BoxCorr. The part of g that every argument (at most 254) has cancels in the difference and is
+// left out; the rest falls by half a step per step at most, so it is below 128 steps for LLRs of any size.
 int q8BoxThresholds(float scale, uint8_t thr[256]) {
     int g[256];
     for (int t = 0; t < 256; t++) g[t] = (int)std::lround(scale * std::log1p(std::exp(-(double)t / scale)));
-    const int steps = std::min(g[0], 255);
+    const int low = g[254], steps = std::max(0, std::min(g[0] - low, 255));
     for (int k = 0; k < steps; k++) {
         int t = 0;
-        while (t < 255 && g[t] > k) t++;
+        while (t < 255 && g[t] > low + k) t++;
         thr[k] = (uint8_t)t;
     }
     return steps;
