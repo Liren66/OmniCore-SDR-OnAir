@@ -20,6 +20,9 @@ std::string deviceClaimKey(const DeviceInfo& d) {
     // listing position when two are alike. Never the position alone: it changes when any dongle is put in another USB port, and a dongle in use
     // then looked like a second, free one that a receiver tried to open (#1085)
     if (d.board == "rtlsdr" && !d.serial.empty()) id += "@" + d.name;
+    // An SDRplay RSPduo has two tuners that two receivers may use at once (#1080): tuner 2 is a device of its own. "Tuner 1" and "Tuner 1 Hi-Z" are
+    // two inputs of one tuner, and so are the inputs "#1" of the other RSPs
+    if (d.board == "sdrplay" && d.name.find("RSPduo") != std::string::npos && d.nativeArgs.size() > 2 && d.nativeArgs.compare(d.nativeArgs.size() - 2, 2, "#1") == 0) id += "#1";
     return std::to_string((int)d.kind) + "|" + d.board + "|" + id;
 }
 

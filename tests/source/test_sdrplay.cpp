@@ -46,6 +46,34 @@ static double toneHz(IqRing& ring, double rate, double& amp) {
     return std::arg(a) * rate / (2 * 3.14159265358979323846);
 }
 
+// Every call the driver makes with one tuner of an RSPduo in use, as the fake writes them down: the reference was taken from the driver before it
+// could run both tuners (#1080), and with one tuner in use nothing may change.
+static const char* const kSingleTunerCalls =
+#include "sdrplay_single_calls.inc"
+;
+static std::string singleTunerCalls(const std::vector<DeviceInfo>& devices, IqRing& ring, const char* (*log)(int)) {
+    std::string err;
+    log(1);
+    for (int port : {0, 1, 2}) {
+        auto src = native::makeSdrplay(devices[(size_t)port]);
+        TuneSettings t;
+        t.centerHz = 7.1e6; t.sampleRate = 2e6; t.bandwidthMhz = 0.2; t.gainDb = 20; t.biasTee = true;
+        CHECK(src->start(t, ring, err));
+        t.centerHz = 14.2e6; CHECK(src->retune(t, err));
+        t.gainDb = 35; t.radio["ppm"] = "1.5"; t.radio["rfnotch"] = "1"; t.radio["dabnotch"] = "1"; CHECK(src->retune(t, err));
+        t.radio["agc"] = "slow"; CHECK(src->retune(t, err));
+        t.biasTee = false; CHECK(src->retune(t, err));
+        for (double rate : {250e3, 8e6}) { t.sampleRate = rate; CHECK(src->retune(t, err)); }
+        src->stop();
+        for (const char* lowIf : {"450", "1620", "2048"}) { t.sampleRate = 1e6; t.radio["lowif"] = lowIf; CHECK(src->start(t, ring, err)); src->stop(); }
+        t.radio.erase("lowif"); t.scanMode = true; t.sampleRate = 8e6;
+        CHECK(src->start(t, ring, err));
+        t.centerHz = 21e6; CHECK(src->retune(t, err));
+        src->stop();
+    }
+    return log(1);
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     namespace fs = std::filesystem;
@@ -62,7 +90,8 @@ int main(int argc, char** argv) {
     native::DynLib fake;
     double (*state)(const char*) = nullptr;
     void (*set)(const char*, double) = nullptr;
-    if (!fake.open({file.string()}) || !fake.get(state, "fake_state") || !fake.get(set, "fake_set")) return 2;
+    const char* (*log)(int) = nullptr;
+    if (!fake.open({file.string()}) || !fake.get(state, "fake_state") || !fake.get(set, "fake_set") || !fake.get(log, "fake_log")) return 2;
     set("sdrplay.model", 3);
     std::vector<DeviceInfo> devices;
     native::listSdrplay(devices);
@@ -72,6 +101,9 @@ int main(int argc, char** argv) {
     CHECK(devices[2].maxFreqHz == 30e6 && devices[2].gainMaxDb == 76);
     CHECK(devices[0].minRateHz == 62500 && devices[0].maxRateHz == 10000000);
     IqRing ring(1 << 20);
+    const std::string calls = singleTunerCalls(devices, ring, log);
+    CHECK(calls == kSingleTunerCalls);
+    if (calls != kSingleTunerCalls) std::cerr << "the calls were:\n" << calls;
     TuneSettings t;
     t.centerHz = 7.1e6; t.sampleRate = 2e6; t.bandwidthMhz = 0.2;
     std::string err;
