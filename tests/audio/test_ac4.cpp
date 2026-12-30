@@ -12,14 +12,22 @@
 //     any AC-4 bitstream decodes: that needs the patched FFmpeg and a real stream (not available here).
 #include "dect2/audio/ac4_dec.h"
 #include "dect2/atsc3/atsc3_remux.h"
+#include "dect2/common/abort_guard.h"
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -192,8 +200,44 @@ static void testStartGate() {
     step(2, false, Do::Skip, "after a flush an I-frame is needed again");
 }
 
+// #650, still there in 5.6: whatever makes the user's library call abort(), the program goes on
+#ifndef _WIN32
+static void firstHandler(int) { _exit(7); }   // stands for the crash reporter
+#endif
+static void testAbortGuard() {
+#ifndef _WIN32
+    signal(SIGABRT, firstHandler);
+#endif
+    int done = 0;
+    auto fine = [&done] { done++; };
+    auto bad = [&done] { done += 10; abort(); };
+    CHECK(runGuarded(fine) && done == 1, "guarded work runs");
+    for (int i = 0; i < 3; i++) CHECK(!runGuarded(bad), "an abort() ends only the work, also the second and third time");
+    CHECK(done == 31, "the work before each abort() was done");
+    std::atomic<int> back{0};
+    std::vector<std::thread> t;
+    for (int i = 0; i < 4; i++) t.emplace_back([&back, i] {
+        auto b = [] { abort(); };
+        auto g = [] {};
+        for (int k = 0; k < 50; k++) if ((i & 1) ? !runGuarded(b) : runGuarded(g)) back++;
+    });
+    for (auto& x : t) x.join();
+    CHECK(back == 200, "each thread comes back to its own place");
+#ifndef _WIN32
+    // an abort() anywhere else still reaches the crash reporter's handler, which was there first
+    if (const pid_t pid = fork(); pid == 0) {
+        abort();
+    } else {
+        int st = 0;
+        waitpid(pid, &st, 0);
+        CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 7, "an abort() outside guarded work goes to the crash reporter");
+    }
+#endif
+}
+
 int main(int argc, char** argv) {
     testStartGate();
+    testAbortGuard();
     const std::string libDir = argc > 1 ? argv[1] : "";
 
     // ---- signalling ----
