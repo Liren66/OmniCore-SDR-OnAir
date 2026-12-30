@@ -4464,7 +4464,7 @@ if(DECT2_BUILD_TESTS)
   foreach(m ${DECT2_MODES})
     file(GLOB DECT2_MODE_TESTS CONFIGURE_DEPENDS tests/${m}/test_${m}_*.cpp)
     list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_[a-z0-9]+_proto_rs\\.cpp$")   # built above, only when the Rust crate is
-    list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_dmr_key\\.cpp$")   # built above, with the app's key list
+    list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_dmr_(key|basic)\\.cpp$")   # built above, with the app's key list
     foreach(src ${DECT2_MODE_TESTS})
       get_filename_component(stem ${src} NAME_WE)
       add_executable(${stem} ${src})
