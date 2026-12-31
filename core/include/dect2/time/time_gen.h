@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Time signal test signal: DCF77, MSF, WWVB, JJY, WWV / WWVH or CHU carrying a known time. Nothing is transmitted: the samples only exist in
+// Time signal test signal: DCF77, ALS162, MSF, WWVB, JJY, WWV / WWVH or CHU carrying a known time. Nothing is transmitted: the samples only exist in
 // memory or in a file.
 //
-// LF stations: the carrier keyed as the station keys it (time_proto.h), at dialOffsetHz in the samples. HF stations: an AM carrier with the
+// LF stations: the carrier keyed as the station keys it (time_proto.h), ALS162 phase modulated (als162_phase.h), at dialOffsetHz in the samples. HF stations: an AM carrier with the
 // station's audio: WWV / WWVH ticks (1000 / 1200 Hz, 5 ms), the minute tone and the 100 Hz BCD subcarrier; CHU ticks and the 300 bit/s
 // Bell 103 FSK frames (B in second 31, A in 32 - 39).
 //

@@ -13958,7 +13958,7 @@ date	日期
 Date and time	日期和时间
 day %03d, %02d:%02d UTC%s%s%s	第 %03d 天，%02d:%02d UTC%s%s%s
 DC offset	DC 偏移
-DCF77 Germany, MSF UK, WWVB and WWV USA, WWVH Hawaii, JJY Japan, BPM China (ticks, and the coded signal), BPC China (68.5 kHz, needs an LF radio or an upconverter), HLA Korea, RWM Russia.\nIn Europe DCF77 and MSF are heard across the continent at night and in the day.	DCF77（德国）、MSF（英国）、WWVB 和 WWV（美国）、WWVH（夏威夷）、JJY（日本）、BPM（中国，滴答脉冲和编码信号）、BPC（中国，68.5 kHz，需要 LF 无线电或上变频器）、HLA（韩国）、RWM（俄罗斯）。\n在欧洲，无论夜间还是白天，整个大陆都能收到 DCF77 和 MSF。
+DCF77 Germany, ALS162 France (162 kHz, phase modulated), MSF UK, WWVB and WWV USA, WWVH Hawaii, JJY Japan, BPM China (ticks, and the coded signal), BPC China (68.5 kHz, needs an LF radio or an upconverter), HLA Korea, RWM Russia.\nIn Europe DCF77 and MSF are heard across the continent at night and in the day.	DCF77（德国）、ALS162 法国（162 kHz，相位调制）、MSF（英国）、WWVB 和 WWV（美国）、WWVH（夏威夷）、JJY（日本）、BPM（中国，滴答脉冲和编码信号）、BPC（中国，68.5 kHz，需要 LF 无线电或上变频器）、HLA（韩国）、RWM（俄罗斯）。\n在欧洲，无论夜间还是白天，整个大陆都能收到 DCF77 和 MSF。
 DCF77 phase code: locked, correlation %.2f, last bit %d	DCF77 相位码：已锁定，相关值 %.2f，最后一位 %d
 de-emphasis	去加重
 De-emphasis##mvde	去加重##mvde
@@ -14432,7 +14432,7 @@ GPS interference	GPS 干扰
 GPS interference##popup	GPS 干扰##popup
 GPS text	GPS 文本
 GPS time	GPS 时间
-GPS: the satellites' UTC, read in the GNSS mode.\nTime station: DCF77, MSF, WWVB, JJY, WWV, BPM, BPC or HLA, read in the Time signals mode.\nThe radio runs one mode at a time: switch to the mode of the source and wait for it to lock.	GPS：卫星的 UTC，在 GNSS 模式下读取。\n授时台：DCF77、MSF、WWVB、JJY、WWV、BPM、BPC 或 HLA，在“时间信号”模式下读取。\n接收机一次只运行一种模式：请切换到该信号源对应的模式，并等待锁定。
+GPS: the satellites' UTC, read in the GNSS mode.\nTime station: DCF77, ALS162, MSF, WWVB, JJY, WWV, BPM, BPC or HLA, read in the Time signals mode.\nThe radio runs one mode at a time: switch to the mode of the source and wait for it to lock.	GPS：卫星的 UTC，在 GNSS 模式下读取。\n授时台：DCF77、ALS162、MSF、WWVB、JJY、WWV、BPM、BPC 或 HLA，在“时间信号”模式下读取。\n接收机一次只运行一种模式：请切换到该信号源对应的模式，并等待锁定。
 Grants	授权
 Graticule	经纬网
 GRAVES space radar view: 143.050 MHz, 6 kHz wide, the finest resolution, no averaging. Meteors and satellites crossing the beam show up as short bright tracks that bend with their Doppler shift. Needs an antenna for 2 m and a radio that tunes there.	GRAVES 空间雷达视图: 143.050 MHz, 6 kHz 宽, 分辨率最高, 不做平均. 穿过波束的流星和卫星会显示为短而亮的轨迹并随多普勒频移弯曲. 需要 2 m 天线和能调到该频段的接收机.
@@ -17178,3 +17178,21 @@ Test signal: a moving picture, a status packet and two rows of text	测试信号
 HDZero digital FPV video on 5.8 GHz: the live picture, the status packet and the on-screen text, with a channel list of the race channels	5.8 GHz 上的 HDZero 数字 FPV 视频：实时画面、状态包和屏幕叠加文字，并附竞速信道列表
 HDZero digital FPV video on 5.8 GHz, receive only: the picture is decoded and shown live, with the status packet and the on-screen text rows the transmitter sends, the modulation error and the pictures that arrived whole or damaged. The wide signal needs 27 Msps or more (bladeRF, USRP), the narrow one 17 Msps or more (a HackRF at 20 Msps is enough for it). Tested with our own test signal only, no real transmitter yet.	5.8 GHz 上的 HDZero 数字 FPV 视频，仅接收：解码并实时显示画面，同时显示状态包和发射机发送的屏幕叠加文字、调制误差，以及完整与损坏的画面数。宽带信号需要 27 Msps 或更高（bladeRF、USRP），窄带需要 17 Msps 或更高（HackRF 的 20 Msps 即可）。目前只用我们自己的测试信号测试过，尚未用真实的发射机测试。
 Digital FPV video, 5.8 GHz	数字 FPV 视频，5.8 GHz
+About the PR100	关于 PR100
+A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its address (command port 5555). OnAir SDR sets the frequency, the bandwidth and the gain, and takes the IQ stream over UDP, or over TCP if you choose that under Radio settings. A PR100 gives up to 500 kHz. This is new and has not been tried on a real receiver yet.	网络上的罗德与施瓦茨 PR100、EB200、EB500、EM100 或 DDF255：输入其地址（命令端口 5555）。OnAir SDR 设置频率、带宽和增益，并通过 UDP 接收 IQ 数据流；如在“电台设置”中选择，也可使用 TCP。PR100 最高 500 kHz。此功能是新的，尚未在真实接收机上试过。
+About NetSDR	关于 NetSDR
+An RFspace NetSDR, or a receiver that speaks its protocol (SDR-IP, CloudIQ), on your network, port 50000. The samples come over UDP: allow OnAir SDR in the firewall. The receiver serves one program at a time. Receive only. This is new and has not been tried on a real receiver yet.	网络上的 RFspace NetSDR，或使用其协议的接收机（SDR-IP、CloudIQ），端口 50000。采样通过 UDP 传来：请在防火墙中允许 OnAir SDR。接收机一次只服务一个程序。仅接收。此功能是新的，尚未在真实接收机上试过。
+RFspace NetSDR, SDR-IP or CloudIQ: a receiver on the network. Receive only.	RFspace NetSDR、SDR-IP 或 CloudIQ：网络上的接收机。仅接收。
+public holiday	法定假日
+today and tomorrow (France)	今天和明天（法国）
+today (France)	今天（法国）
+tomorrow (France)	明天（法国）
+not today, not tomorrow	今天和明天都不是
+reserved bit	保留位
+set (second 15, reserved for abnormal operation)	已置位（第 15 秒，为异常运行保留）
+clear (second 15)	未置位（第 15 秒）
+three parity bits and the count of ones pass	三个奇偶校验位和 1 的个数校验通过
+phase code	相位码
+other data	其他数据
+%.2f rad rms between the second marks; the format is not published, so it is not decoded	秒标记之间有效值 %.2f rad；格式未公开，因此不解码
+Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way	收听电台：WWV 的 AM 音频（滴答声、语音），长波台（DCF77、MSF、WWVB、JJY）为载波键控的单音，ALS162 在每个相位标记处发出单音；两种情况下解码相同
