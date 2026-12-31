@@ -4,6 +4,9 @@
 // Analog TV receiver, radio side. See atv_front.h.
 #include "atv_front.h"
 #include "atv_dsp.h"
+#include "atv_fm_kernels.h"
+#include "atv_sound_kernels.h"
+#include "dect2/common/stage_prof.h"
 #include "dect2/dsp/fftutil.h"
 #include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/exact_resampler.h"
@@ -36,7 +39,7 @@ struct AtvFront::Dec {
         const size_t j0 = (size_t)(d - 1 - cnt);
         if (j0 < n) {
             o = (n - 1 - j0) / (size_t)d + 1;
-            desamp(x.data() + j0, d, h.data(), out, (int)o, (int)nt);
+            fmvec::fir(x.data() + j0, d, h.data(), out, (int)o, (int)nt);
         }
         cnt = (int)(((size_t)cnt + n) % (size_t)d);
         memcpy(hist.data(), x.data() + n, base * sizeof(float));
@@ -298,8 +301,8 @@ struct AtvSound::Impl {
             const size_t j0 = (size_t)(d - 1 - cnt);
             if (j0 < n) {
                 o = (n - 1 - j0) / (size_t)d + 1;
-                desamp(xi.data() + j0, d, h.data(), oi, (int)o, (int)nt);
-                desamp(xq.data() + j0, d, h.data(), oq, (int)o, (int)nt);
+                fmvec::fir(xi.data() + j0, d, h.data(), oi, (int)o, (int)nt);
+                fmvec::fir(xq.data() + j0, d, h.data(), oq, (int)o, (int)nt);
             }
             cnt = (int)(((size_t)cnt + n) % (size_t)d);
             memcpy(hi.data(), xi.data() + n, base * sizeof(float)); memcpy(hq.data(), xq.data() + n, base * sizeof(float));
@@ -396,6 +399,7 @@ void AtvSound::reset() {
 }
 
 void AtvSound::process(const cf32* x, size_t n, std::vector<float>& out) {
+    DECT2_STAGE("atv.sound1");
     if (!p_ || !p_->rsOk) return;
     Impl& s = *p_;
     const double fc = carrier_ + trim_;
@@ -405,35 +409,9 @@ void AtvSound::process(const cf32* x, size_t n, std::vector<float>& out) {
     std::vector<float>& mi = s.mi;
     std::vector<float>& mq = s.mq;
     mi.resize(n); mq.resize(n);
-    {
-        // four phasors a sample apart, each stepped by four samples
-        const std::complex<double> p0 = std::polar(1.0, s.ph), r1 = std::polar(1.0, w);
-        float pr[4], pm[4];
-        for (int q = 0; q < 4; q++) { const std::complex<float> v(p0 * std::pow(r1, q)); pr[q] = v.real(); pm[q] = v.imag(); }
-        const std::complex<float> r4(std::pow(r1, 4));
-        const float r4r = r4.real(), r4i = r4.imag();
-        size_t j = 0;
-        for (; j + 4 <= n; j += 4) {
-            for (int q = 0; q < 4; q++) {
-                const float xr = x[j + q].real(), xi = x[j + q].imag();
-                mi[j + q] = xr * pr[q] - xi * pm[q];
-                mq[j + q] = xr * pm[q] + xi * pr[q];
-                const float nr = pr[q] * r4r - pm[q] * r4i;
-                pm[q] = pr[q] * r4i + pm[q] * r4r;
-                pr[q] = nr;
-            }
-        }
-        {
-            const std::complex<float> r1f(r1);
-            std::complex<float> p(pr[0], pm[0]);
-            for (; j < n; j++) {
-                const cf32 v = x[j] * p;
-                mi[j] = v.real(); mq[j] = v.imag();
-                p *= r1f;
-            }
-        }
-        s.ph = std::fmod(s.ph + w * (double)n, 2 * kPi);
-    }
+    std::complex<double> p0 = std::polar(1.0, s.ph);
+    sndvec::turn(x, n, p0, std::polar(1.0, w), mi.data(), mq.data());
+    s.ph = std::fmod(s.ph + w * (double)n, 2 * kPi);
     const size_t n1 = s.s1.run(mi.data(), mq.data(), n, s.t1i.data(), s.t1q.data());
     s.t2i.resize(n1 / (size_t)s.d2 + 4); s.t2q.resize(s.t2i.size());
     const size_t n2 = s.s2.run(s.t1i.data(), s.t1q.data(), n1, s.t2i.data(), s.t2q.data());
@@ -612,77 +590,26 @@ void AtvFront::carrierError(double rad, double trust) {
 }
 
 size_t AtvFront::process(const cf32* x, size_t n) {
+    DECT2_STAGE("atv.front");
     if (!ready_ || n == 0) return 0;
     n = std::min(n, kMaxBlock);
     const double fmix = carrier_ + trim_ + centreHz_;
     const double w = -2 * kPi * fmix / fs_;
     m1i_.resize(n); m1q_.resize(n);
-    {
-        // four phasors a quarter of a turn apart in the block, each stepped by four samples: the multiplications do not wait for each other
-        const std::complex<double> p0 = std::polar(1.0, -ph1_), r1 = std::polar(1.0, w);
-        float pr[4], pm[4];
-        for (int q = 0; q < 4; q++) { const std::complex<float> v(p0 * std::pow(r1, q)); pr[q] = v.real(); pm[q] = v.imag(); }
-        const std::complex<float> r4(std::pow(r1, 4));
-        const float r4r = r4.real(), r4i = r4.imag();
-        float* mi = m1i_.data(); float* mq = m1q_.data();
-        size_t j = 0;
-        for (; j + 4 <= n; j += 4) {
-            for (int q = 0; q < 4; q++) {
-                const float xr = x[j + q].real(), xi = x[j + q].imag();
-                mi[j + q] = xr * pr[q] - xi * pm[q];
-                mq[j + q] = xr * pm[q] + xi * pr[q];
-                const float nr = pr[q] * r4r - pm[q] * r4i;       // explicit arithmetic: the complex operators of the library are slower
-                pm[q] = pr[q] * r4i + pm[q] * r4r;
-                pr[q] = nr;
-            }
-        }
-        {
-            const std::complex<float> r1f(r1);
-            std::complex<float> p(pr[0], pm[0]);
-            for (; j < n; j++) {
-                const std::complex<float> v = x[j] * p;
-                mi[j] = v.real(); mq[j] = v.imag();
-                p *= r1f;
-            }
-        }
-        ph1_ = std::fmod(ph1_ - w * (double)n, 2 * kPi);
-    }
+    std::complex<double> p1 = std::polar(1.0, -ph1_);
+    sndvec::turn(x, n, p1, std::polar(1.0, w), m1i_.data(), m1q_.data());
+    ph1_ = std::fmod(ph1_ - w * (double)n, 2 * kPi);
     const size_t cap = n / (size_t)decim_ + 4;
     d1i_.resize(cap); d1q_.resize(cap);
     const size_t m = di_->process(m1i_.data(), n, d1i_.data());
     const size_t m2 = dq_->process(m1q_.data(), n, d1q_.data());
     (void)m2;
     // carrier to 0 Hz: multiply by e^{+j 2 pi centre nv / fv}
-    y_i_.resize(m); y_q_.resize(m);
-    {
-        const double c = centreHz_ / fv_;
-        const double p0 = 2 * kPi * std::fmod(c * nv_, 1.0);
-        const std::complex<double> pd = std::polar(1.0, p0), rd = std::polar(1.0, 2 * kPi * c);
-        float pr[4], pm[4];
-        for (int q = 0; q < 4; q++) { const std::complex<float> v(pd * std::pow(rd, q)); pr[q] = v.real(); pm[q] = v.imag(); }
-        const std::complex<float> r4(std::pow(rd, 4));
-        const float r4r = r4.real(), r4i = r4.imag();
-        size_t j = 0;
-        for (; j + 4 <= m; j += 4) {
-            for (int q = 0; q < 4; q++) {
-                y_i_[j + q] = d1i_[j + q] * pr[q] - d1q_[j + q] * pm[q];
-                y_q_[j + q] = d1i_[j + q] * pm[q] + d1q_[j + q] * pr[q];
-                const float nr = pr[q] * r4r - pm[q] * r4i;
-                pm[q] = pr[q] * r4i + pm[q] * r4r;
-                pr[q] = nr;
-            }
-        }
-        {
-            const std::complex<float> rdf(rd);
-            std::complex<float> p(pr[0], pm[0]);
-            for (; j < m; j++) {
-                y_i_[j] = d1i_[j] * p.real() - d1q_[j] * p.imag();
-                y_q_[j] = d1i_[j] * p.imag() + d1q_[j] * p.real();
-                p *= rdf;
-            }
-        }
-        nv_ += (double)m;
-    }
+    y_i_.assign(d1i_.begin(), d1i_.begin() + (std::ptrdiff_t)m); y_q_.assign(d1q_.begin(), d1q_.begin() + (std::ptrdiff_t)m);
+    const double c = centreHz_ / fv_;
+    std::complex<double> p2 = std::polar(1.0, 2 * kPi * std::fmod(c * nv_, 1.0));
+    sndvec::turn(nullptr, m, p2, std::polar(1.0, 2 * kPi * c), y_i_.data(), y_q_.data());
+    nv_ += (double)m;
     // detectors, delayed by half the length of the low-frequency correction so that video and baseband stay aligned
     const size_t nt = corrTaps_.size(), H = nt - 1, dly = nt / 2;
     corrIn_.resize(H + m);
@@ -695,7 +622,7 @@ size_t AtvFront::process(const cf32* x, size_t n) {
     i_.resize(m); q_.resize(m); v_.resize(m);
     for (size_t j = 0; j < m; j++) { i_[j] = corrIn_[j + dly]; q_[j] = qi[j + dly]; }
     if (syncDet_) {
-        desamp(corrIn_.data(), 1, corrTaps_.data(), v_.data(), (int)m, (int)nt);
+        fmvec::fir(corrIn_.data(), 1, corrTaps_.data(), v_.data(), (int)m, (int)nt);
         if (dsbAmt_ < 1.f) for (size_t j = 0; j < m; j++) v_[j] = dsbAmt_ * v_[j] + (1.f - dsbAmt_) * 0.5f * i_[j];
     } else {
         for (size_t j = 0; j < m; j++) v_[j] = 0.5f * std::sqrt(i_[j] * i_[j] + q_[j] * q_[j]);

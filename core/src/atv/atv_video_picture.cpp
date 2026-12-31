@@ -4,6 +4,7 @@
 // Analog TV picture decoder: turning a line into pixels (extractPicture), publishing fields and capturing lines.
 #include "atv_video_impl.h"
 #include "atv_luma_clean.h"
+#include "atv_fm_kernels.h"
 #include "dect2/atv/atv_blend.h"
 #include "dect2/atv/atv_comb.h"
 #include "dect2/atv/atv_comb_pal.h"
@@ -86,6 +87,7 @@ bool AtvVideo::Impl::plusPicture() {
 }
 
 void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
+    DECT2_STAGE("atv.pixels");
     plusBegin(row, field);
     const int W = this->W;                    // a copy: the byte stores below could change the member as far as the compiler knows, which keeps loops from vectorising
     const AtvFormat& F = fmt;
@@ -149,10 +151,11 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     const double cyc = mainLock.fsc * Pslow / fv;
     const bool lineHalf = halfCycle(1) && std::fabs(cyc - std::floor(cyc) - 0.5) < 0.06;
     if (colourNow || secamNow) {
+        DECT2_STAGE("atv.comb");
         const int nb = (int)bpf.size(), mb = nb / 2;
         bp.resize(len);
         std::fill(bp.begin(), bp.end(), 0.f);
-        desamp(rawv.data(), 1, bpf.data(), bp.data() + mb, (int)(len - (size_t)nb + 1), nb);
+        fmvec::fir(rawv.data(), 1, bpf.data(), bp.data() + mb, (int)(len - (size_t)nb + 1), nb);
         // NTSC: the line comb takes the chrominance out, using the line one period back (read from the sample ring). Only where the subcarrier turns
         // half a cycle from line to line: not with the 4.43 and 3.58 MHz subcarriers of 625 lines, nor NTSC 4.43 on 525 lines
         if (colourKind == kAtvNtsc && colourNow && lineHalf && P > 0 && (double)sa - P - 8 >= 0) {
@@ -191,7 +194,7 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
             if (backLuma) {
                 backLumv.resize(len); combBackv.resize(len); bpBackv.resize(len); combPrevBackv.resize(len);
                 std::fill(bpBackv.begin(), bpBackv.end(), 0.f);
-                desamp(backv.data(), 1, bpf.data(), bpBackv.data() + mbB, (int)(len - (size_t)nbB + 1), nbB);
+                fmvec::fir(backv.data(), 1, bpf.data(), bpBackv.data() + mbB, (int)(len - (size_t)nbB + 1), nbB);
                 combPrevLine(fr.data(), fMask, (double)sa - D - P, len, combPrevBackv.data());
                 ntscCombChroma(backv.data(), combPrevBackv.data(), bpBackv.data(), combBackv.data(), len);
                 for (size_t k = 0; k < len; k++) backLumv[k] = backv[k] - combBackv[k];
@@ -210,6 +213,7 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
         if (snrDb < 25.0) atvLumaSmooth(lum.data(), lum.size(), atvLumaCutoffHz(snrDb), fv);
     }
     if (colourNow) {
+        DECT2_STAGE("atv.chroma");
         // chroma: mix the baseband down by the reference, low-pass at every Dz-th sample
         ti.resize(len); tq.resize(len);
         const double dph = 2 * kPi * mainLock.fsc / fv;
@@ -254,8 +258,8 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
         // outputs for k = m, m + Dz, ...: z[j] belongs to sample m + j Dz
         nz = (len - (size_t)nt) / (size_t)Dz + 1;
         zr.resize(nz); zq_.resize(nz);
-        desamp(ti.data(), Dz, lpC.data(), zr.data(), (int)nz, nt);
-        desamp(tq.data(), Dz, lpC.data(), zq_.data(), (int)nz, nt);
+        fmvec::fir(ti.data(), Dz, lpC.data(), zr.data(), (int)nz, nt);
+        fmvec::fir(tq.data(), Dz, lpC.data(), zq_.data(), (int)nz, nt);
         zoff = (double)m;
     }
     // pixels
@@ -406,6 +410,7 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
 }
 
 void AtvVideo::Impl::publish(int field, bool bob) {
+    DECT2_STAGE("atv.frame");
     if (!owner || !owner->frameReady || W <= 0) return;
     auto f = std::make_shared<AtvFrame>();
     f->seq = ++frameSeq;
