@@ -4,6 +4,7 @@
 // HRPT / AHRPT layers above the demodulator (see hrpt_proto.h).
 #include "dect2/hrpt/hrpt_proto.h"
 #include "dect2/dsp/viterbi27_step.h"
+#include <algorithm>
 #include <cstring>
 #include "dect2/common/bits.h"
 
@@ -107,7 +108,7 @@ namespace {
 constexpr int kTb = 96, kEmit = 64;
 }
 
-void Viterbi::reset() { for (auto& v : m_) v = 0; n_ = 0; traced_ = 0; sinceNorm_ = 0; out_.clear(); }
+void Viterbi::reset() { for (auto& v : m_) v = 0; n_ = 0; from_ = 0; traced_ = 0; sinceNorm_ = 0; out_.clear(); }
 
 void Viterbi::push(int a, int b) {
     vit27::step(vit27::signs(), m_, dec_[n_++], a, b);
@@ -116,26 +117,35 @@ void Viterbi::push(int a, int b) {
         const int16_t base = m_[0];
         for (int s = 0; s < 64; s++) m_[s] = (int16_t)(m_[s] - base);
     }
-    if (n_ >= kTb + kEmit) traceback(kEmit, false);
+    if (n_ - from_ >= kTb + kEmit) traceback(kEmit, false);
 }
 
 void Viterbi::traceback(int emit, bool all) {
+    vit27::V8 top, v;
+    std::memcpy(&top, m_, 16);
+    for (int i = 8; i < 64; i += 8) { std::memcpy(&v, m_ + i, 16); const vit27::V8 more = v > top; top = (more & v) | (~more & top); }
+    int16_t best = top[0];
+    for (int i = 1; i < 8; i++) best = std::max<int16_t>(best, top[i]);
     int s = 0;
-    for (int i = 1; i < 64; i++) if (m_[i] > m_[s]) s = i;
+    while (m_[s] != best) s++;
     // back to where this path meets the one of the last traceback: from there on the two are the same
-    for (int t = n_ - 1; t >= 0; t--) {
+    for (int t = n_ - 1; t >= from_; t--) {
         if (t < traced_ && path_[t] == s) break;
         path_[t] = (uint8_t)s;
         s = vit27::previous(dec_[t], s);
     }
-    const int k = all ? n_ : emit;
-    for (int t = 0; t < k; t++) out_.push_back((uint8_t)(path_[t] & 1));
-    traced_ = n_ - k;
-    std::memmove(path_, path_ + k, (size_t)traced_);
-    std::memmove(dec_, dec_[k], (size_t)traced_ * sizeof dec_[0]);
-    n_ -= k;
+    const int k = all ? n_ - from_ : emit;
+    const size_t at = out_.size();
+    out_.resize(at + (size_t)k);
+    for (int t = 0; t < k; t++) out_[at + (size_t)t] = (uint8_t)(path_[from_ + t] & 1);
+    from_ += k; traced_ = n_;
+    if (from_ + kTb + kEmit < kKeep) return;
+    const size_t left = (size_t)(n_ - from_);
+    std::memmove(path_, path_ + from_, left);
+    std::memmove(dec_, dec_[from_], left * sizeof dec_[0]);
+    n_ = traced_ = (int)left; from_ = 0;
 }
 
-void Viterbi::flush() { if (n_ > 0) traceback(0, true); }
+void Viterbi::flush() { if (n_ > from_) traceback(0, true); }
 
 } // namespace dect2::hrpt
