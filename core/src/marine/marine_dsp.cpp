@@ -4,6 +4,9 @@
 #include "dect2/marine/marine_dsp.h"
 #include "dect2/common/window.h"
 #include "dect2/dsp/fftutil.h"
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include "dect2/common/mathconst.h"
@@ -76,6 +79,16 @@ void Front::reset() {
     pos_ = kTaps;
 }
 
+// llrintf() as one instruction: MinGW calls a function that goes through the x87 unit, and with six bands at 10 Msps that alone was more than a core
+// (run 53053516846: 178 products a sample on Windows, 23 on Linux). Not lrintf(): long is 32 bits on Windows
+static inline int64_t nearest(float v) {
+#if defined(__x86_64__) || defined(_M_X64)
+    return (int64_t)_mm_cvtss_si64(_mm_set_ss(v));
+#else
+    return (int64_t)std::llrintf(v);
+#endif
+}
+
 void Front::process(const cf32* x, size_t n, std::vector<cf32>& out) {
     if (fs_ <= 0 || table_.empty()) return;
     const float SC = 1048576.f;
@@ -87,7 +100,7 @@ void Front::process(const cf32* x, size_t n, std::vector<cf32>& out) {
         const float nr = rr * sr - ri * si; ri = rr * si + ri * sr; rr = nr;
         if (++rotCount_ >= 1024) { rotCount_ = 0; const float g = 1.f / std::sqrt(rr * rr + ri * ri); rr *= g; ri *= g; }
         zr = std::max(-clip_, std::min(clip_, zr)); zi = std::max(-clip_, std::min(clip_, zi));
-        uint64_t a = (uint64_t)(int64_t)std::llrintf(zr * SC), b = (uint64_t)(int64_t)std::llrintf(zi * SC);   // llrint: long is 32 bits on Windows
+        uint64_t a = (uint64_t)nearest(zr * SC), b = (uint64_t)nearest(zi * SC);
         integ_[0][0] += a; integ_[0][1] += integ_[0][0]; integ_[0][2] += integ_[0][1]; integ_[0][3] += integ_[0][2];
         integ_[1][0] += b; integ_[1][1] += integ_[1][0]; integ_[1][2] += integ_[1][1]; integ_[1][3] += integ_[1][2];
         if (++cnt_ >= dec_) {
