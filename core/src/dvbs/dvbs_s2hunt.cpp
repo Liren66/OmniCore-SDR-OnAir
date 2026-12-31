@@ -257,7 +257,8 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots, bool vlSnr) {
         // in noise). A header alone does not tell the sense of the spectrum there: a header at the frequency g is, symbol for symbol, the mirrored
         // one at pi - g, so both fit equally well and the rounding would choose. No carrier is found a quarter of the symbol rate off (the matched
         // filter would have cut half of it away), so the sense is the one that puts the frequency closer to zero.
-        if (f.code < 0 || f.rho < 0.36f || f.rho2 > 0.88f * f.rho) {
+        // The best fit at the edge of the grid is the slope of a header further off, whose word it gets wrong.
+        if (f.code < 0 || f.rho < 0.36f || f.rho2 > 0.88f * f.rho || std::fabs(f.g) > 0.13) {
             cf32 a(0, 0);
             for (int k = 0; k < 25; k++) a += z[cd.p + (size_t)k + 1] * std::conj(z[cd.p + (size_t)k]) * std::conj(R.rs[k]);
             const bool inv = a.real() < 0;
@@ -315,11 +316,19 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots, bool vlSnr) {
         if (chains.back().pos.size() >= 4) break;       // plenty: no need to look at the weaker candidates
     }
     // ---- 3. the best chain: a verified header and at least one more a frame later
+    // (or a header that is clear by itself). A clear header goes before any chain of weak ones: noise can give three in a row, and a carrier that drifts
+    // by more than the followed range in a frame has short chains only. Of such chains of one length the earliest is taken: no frame is lost.
     int bi = -1;
+    auto clear = [](const Chain& c) { return c.first.rho >= 0.8f && c.first.snrDb > 6.f; };
+    auto better = [&](const Chain& a, const Chain& b) {
+        const bool ca = clear(a), cb = clear(b);
+        if (ca != cb) return ca;
+        if (ca && a.pos.size() == b.pos.size()) return a.pos[0] < b.pos[0];
+        return a.score > b.score;
+    };
     for (size_t i = 0; i < chains.size(); i++) {
-        const Chain& c = chains[i];
-        if (c.pos.size() < 2 && !(c.first.rho >= 0.8f && c.first.snrDb > 6.f)) continue;
-        if (bi < 0 || c.score > chains[(size_t)bi].score) bi = (int)i;
+        if (chains[i].pos.size() < 2 && !clear(chains[i])) continue;
+        if (bi < 0 || better(chains[i], chains[(size_t)bi])) bi = (int)i;
     }
     if (bi < 0) { S2HuntResult v; if (vlSnr && vlHunt(z, n, v)) return v; return best; }
     const Chain& c = chains[(size_t)bi];
