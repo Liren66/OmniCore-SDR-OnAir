@@ -68,7 +68,9 @@ int main() {
     printf("engine, 4 Msps, %.0f s of signal (pace %.1f): %d reports, first satellite tracked after %.1f s, fix after %.1f s of signal\n  %s\n  dropped samples %llu\n", signalSecs, pace, reports, firstTrack, firstFix,
            gnssSummary(g).c_str(), (unsigned long long)e.droppedSamples());
     CHECK(tracked && firstTrack < 8.0 * (pace > 1 ? 1.0 : 5.0), "first satellite after %.1f s", firstTrack);
-    CHECK(seqOk && reports > wall * 2, "report numbers: %d reports, grew %d", reports, seqOk);
+    // by their numbers: a loaded machine works in bursts, and this loop then sees only the last report of each (51 seen of 36 s on a CI runner)
+    CHECK(seqOk && reports > 0 && last > wall * 2, "report numbers: %d reports seen, the last is number %llu, grew %d", reports, (unsigned long long)last, seqOk);
+    printf("  %d reports seen, the last is number %llu\n", reports, (unsigned long long)last);
     CHECK(rx.rateOk, "the engine says the rate is too low");
     CHECK(e.droppedSamples() == 0, "dropped %llu samples", (unsigned long long)e.droppedSamples());
     CHECK(g.nTracked >= 5 && rx.dataSnrDb > 38 && rx.dataSnrDb < 46 && std::fabs(rx.dataSnrDb - g.snrDb) < 1e-3, "tracked %d, best C/N0 %.1f", g.nTracked, rx.dataSnrDb);
