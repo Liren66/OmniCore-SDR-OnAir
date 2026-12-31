@@ -70,7 +70,7 @@ int main() {
 #ifdef __APPLE__
     const double room = 1;
 #else
-    const double room = 3;   // other processors and compilers
+    const double room = 5;   // other compilers and the portable FFT: 64 products on GitHub's ARM machines
 #endif
     CHECK(ratio < 20 * room, "a sample of noise costs %.1f products", ratio);
     return testSummary("lorawan cost");

@@ -9,11 +9,11 @@
 #include "dect2/mesh/mesh_lora.h"
 #include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/gen_util.h"
-#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <cstring>
 #include <complex>
 #include "dect2/common/mathconst.h"
 #include "dect2/common/window.h"
@@ -39,45 +39,39 @@ double kaiserBeta(double a) { return a > 50 ? 0.1102 * (a - 8.7) : a > 21 ? 0.58
 
 namespace {
 // The two loops every search window runs over all its bins (N a multiple of 8). Plain loops with a running sum or maximum are not vectorised
-// without -ffast-math.
+// without -ffast-math. Four floats at a time: GCC is slow with eight where the processor has four.
+typedef float Vec4f __attribute__((vector_size(16)));
+inline Vec4f load4(const float* p) { Vec4f v; std::memcpy(&v, p, sizeof v); return v; }
+inline void store4(float* p, Vec4f v) { std::memcpy(p, &v, sizeof v); }
 // pw = re^2 + im^2; returns the sum
-DECT2_SIMD_BODY float binPowersBody(const float* re, const float* im, float* pw, int N) {
-    Vec8f acc = {};
+float binPowers(const float* re, const float* im, float* pw, int N) {
+    Vec4f s0 = {}, s1 = {};
     for (int k = 0; k < N; k += 8) {
-        Vec8f a, b;
-        DECT2_VEC_LOAD(a, re + k); DECT2_VEC_LOAD(b, im + k);
-        const Vec8f p = a * a + b * b;
-        DECT2_VEC_STORE(pw + k, p);
-        acc += p;
+        const Vec4f a = load4(re + k), b = load4(im + k), c = load4(re + k + 4), d = load4(im + k + 4);
+        const Vec4f p = a * a + b * b, q = c * c + d * d;
+        store4(pw + k, p); store4(pw + k + 4, q);
+        s0 += p; s1 += q;
     }
-    float s = 0;
-    for (int l = 0; l < 8; l++) s += acc[l];
-    return s;
+    s0 += s1;
+    return (s0[0] + s0[1]) + (s0[2] + s0[3]);
 }
 // replaces the spectrum in hist by pw * inv, keeps sum up to date; returns the largest sum of two neighbouring bins (cyclic)
-DECT2_SIMD_BODY float searchStepBody(const float* pw, float inv, float* hist, float* sum, int N) {
-    for (int k = 0; k < N; k += 8) {
-        Vec8f p, h, s;
-        DECT2_VEC_LOAD(p, pw + k); DECT2_VEC_LOAD(h, hist + k); DECT2_VEC_LOAD(s, sum + k);
-        const Vec8f v = p * inv;
-        s += v - h;
-        DECT2_VEC_STORE(sum + k, s); DECT2_VEC_STORE(hist + k, v);
+float searchStep(const float* pw, float inv, float* hist, float* sum, int N) {
+    for (int k = 0; k < N; k += 4) {
+        const Vec4f v = load4(pw + k) * inv;
+        store4(sum + k, load4(sum + k) + (v - load4(hist + k)));
+        store4(hist + k, v);
     }
-    Vec8f mv = {};
+    Vec4f most = {};
     int k = 0;
-    for (; k + 9 <= N; k += 8) {
-        Vec8f a, b;
-        DECT2_VEC_LOAD(a, sum + k); DECT2_VEC_LOAD(b, sum + k + 1);
-        const Vec8f q = a + b;
-        mv = q > mv ? q : mv;
+    for (; k + 5 <= N; k += 4) {
+        const Vec4f q = load4(sum + k) + load4(sum + k + 1);
+        most = q > most ? q : most;
     }
-    float mq = 0;
-    for (int l = 0; l < 8; l++) mq = std::max(mq, mv[l]);
+    float mq = std::max(std::max(most[0], most[1]), std::max(most[2], most[3]));
     for (; k < N; k++) mq = std::max(mq, sum[k] + sum[(k + 1) & (N - 1)]);
     return mq;
 }
-DECT2_AVX2_DISPATCH(float, binPowers, (const float* re, const float* im, float* pw, int N), (re, im, pw, N))
-DECT2_AVX2_DISPATCH(float, searchStep, (const float* pw, float inv, float* hist, float* sum, int N), (pw, inv, hist, sum, N))
 } // namespace
 
 // ------------------------------------------------------------------ channel buffer and channelizer
