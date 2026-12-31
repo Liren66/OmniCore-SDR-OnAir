@@ -66,6 +66,7 @@ struct SigReaderRx::Impl {
     int L = 1;
     std::vector<cf32> pend, hist;                     // input waiting for the filter; channel samples
     uint64_t base = 0, inCount = 0;                   // channel index of hist[0]
+    double origin = 0;                                // signal time of channel index 0: a new band or a reset counts from 0 again
 
     // the look for a signal
     uint64_t looked = 0;
@@ -91,6 +92,7 @@ struct SigReaderRx::Impl {
     std::vector<ReadItem> list;
 
     double now() const { return inCount / std::max(1.0, rate); }
+    double timeAt(uint64_t i) const { return origin + (double)i / fs; }
     uint64_t end() const { return base + hist.size(); }
     uint64_t secs(double s) const { return (uint64_t)(s * fs); }
 
@@ -119,7 +121,7 @@ struct SigReaderRx::Impl {
         restart();
     }
     void restart() {
-        pend.clear(); hist.clear(); base = 0; looked = 0; phase = 0;
+        pend.clear(); hist.clear(); base = 0; origin = now(); looked = 0; phase = 0;
         active = false; start = fresh = lastOn = heldTo = 0;
         drop();
     }
@@ -130,7 +132,7 @@ struct SigReaderRx::Impl {
     void toList() {
         if (!reading) return;
         ReadItem it;
-        it.timeSec = (double)readFrom / fs; it.lengthSec = std::max(0.0, (double)(lastOn - std::min(lastOn, readFrom)) / fs);
+        it.timeSec = timeAt(readFrom); it.lengthSec = std::max(0.0, (double)(lastOn - std::min(lastOn, readFrom)) / fs);
         it.family = cur.family; it.symbolRate = cur.symbolRate; it.shiftHz = cur.shiftHz; it.carrierHz = cur.carrierHz;
         if (chosen < cand.size() && !cand[chosen].texts.empty()) {
             const TextFound& t = cand[chosen].texts[0];
@@ -333,7 +335,7 @@ struct SigReaderRx::Impl {
         for (const HdlcFrame& f : cand[chosen].reader->frames()) {
             if (f.firstBit < frameNext) continue;
             frameNext = f.firstBit + 1;
-            frames.push_back({(double)t / fs, f.checkBits, hexOf(f.data)});
+            frames.push_back({timeAt(t), f.checkBits, hexOf(f.data)});
             if (frames.size() > kFramesMax) frames.pop_front();
         }
         // the repeating frame: the same length twice before it is shown

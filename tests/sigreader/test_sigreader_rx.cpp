@@ -138,6 +138,26 @@ static void early() {
     CHECK(got && wrong == 0, "switch right after the first read: %s, %zu wrong looks", got ? "read" : "not read", wrong);
 }
 
+// Every time is signal time since configure, also after a new width or a reset: a list with packets from before and after stays in order
+static void signalTimes() {
+    TestSignal sig(TestSignal::Packet, 19200, 0, 20, 5);
+    Run r(19200, 0, widthFor(TestSignal::Packet), 5);
+    const auto source = [&](cf32* x, size_t n) { sig.generate(x, n); };
+    double from = 0;
+    for (int part = 0; part < 3; part++) {   // as configured, a new width, a reset
+        if (part == 1) r.rx.setBand(0, 1.05 * widthFor(TestSignal::Packet));
+        if (part == 2) r.rx.reset();
+        const bool ok = r.until(12, source, [&](const Telemetry& t) { return t.timeSec > from + 6 && t.state == Telemetry::State::Reading && t.frames.size() >= 3; });
+        CHECK(ok, "part %d: state %d, %zu frames", part, (int)r.t.state, r.t.frames.size());
+        for (const FrameRead& f : r.t.frames) CHECK(f.timeSec >= from && f.timeSec <= r.t.timeSec, "part %d: a frame at %.1f s, read between %.1f and %.1f", part, f.timeSec, from, r.t.timeSec);
+        from = r.t.timeSec;
+    }
+    // the signal that ends now is listed where the last part began
+    r.until(4, [](cf32* x, size_t n) { std::fill(x, x + n, cf32(0, 0)); }, [](const Telemetry& t) { return !t.list.empty(); });
+    CHECK(!r.t.list.empty() && r.t.list.back().timeSec > 10 && r.t.list.back().timeSec + r.t.list.back().lengthSec <= r.t.timeSec, "%zu listed, the last at %.1f s, now %.1f",
+          r.t.list.size(), r.t.list.empty() ? 0.0 : r.t.list.back().timeSec, r.t.timeSec);
+}
+
 static void nothing() {
     const double fs = 48000, seconds[2] = {testLongPick(60.0, 600.0), testLongPick(60.0, 300.0)};
     for (int k = 0; k < 2; k++) {
@@ -200,6 +220,7 @@ int main() {
     firstWords();
     changes();
     early();
+    signalTimes();
     nothing();
     cost();
     printf("CPU %.1f s\n", threadCpuSecs() - t0);
