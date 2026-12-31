@@ -288,7 +288,10 @@ SurveyResult loraSurvey(const cf32* x, size_t n, double fs, const SurveyOptions&
         // nothing (no frame at all, or none with a good CRC) counts next to a signal that decoded with a good CRC: it is that signal seen off-centre
         if (e.crcOk == 0) {
             bool shadow = false;
-            for (const SurveyEntry& d : all) if (d.crcOk > 0 && std::fabs(d.offsetHz - e.offsetHz) < std::max(0.6 * std::max(d.bwHz, e.bwHz), 0.45 * (d.bwHz + e.bwHz))) shadow = true;
+            for (const SurveyEntry& d : all) {   // d's place is where its frames were measured, e's the centre of its filter or of its frames: their bands overlap
+                const double at = d.offsetHz + d.cfoHz, apart = std::min(std::fabs(at - e.offsetHz), std::fabs(at - e.offsetHz - e.cfoHz));
+                if (d.crcOk > 0 && apart < std::max(0.6 * std::max(d.bwHz, e.bwHz), 0.48 * (d.bwHz + e.bwHz))) shadow = true;
+            }
             if (shadow) continue;
         }
         keep.push_back(e);

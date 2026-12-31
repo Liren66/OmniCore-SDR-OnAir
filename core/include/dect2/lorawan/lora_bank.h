@@ -53,7 +53,11 @@ public:
     Bank();
     ~Bank();
     // Starts afresh (drops what was buffered). Channels outside the captured band are listed in stats() with inBand = false and not decoded.
-    void configure(double inputRate, const std::vector<Channel>& chans);
+    // taps: channels another receiver wants from the same capture, filtered and decimated by the Bank's shared FFT. The Bank only serves them
+    // when it uses that FFT (three channels or more in band); tapRate() is 0 otherwise and the other receiver has to filter for itself.
+    void configure(double inputRate, const std::vector<Channel>& chans, const std::vector<lora::FdChannelizer::Spec>& taps = {});
+    double tapRate(size_t i) const;
+    lora::ChanBuf& tap(size_t i);    // its samples so far (number 0 = the first input sample); the reader clears what it has read
     // The samples (any amount); the finished frames are appended to out. Equal results whatever the chunking.
     void feed(const cf32* x, size_t n, std::vector<Decoded>& out);
     // At end of input, process the Bank's last partial block and append any finished frames to out.

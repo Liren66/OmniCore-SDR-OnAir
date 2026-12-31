@@ -156,7 +156,7 @@ struct LorawanGenerator::Impl {
     }
 
     void schedule(double until) {
-        while (!c.frames.empty() && nextStart <= until) {
+        while (!c.frames.empty()) {   // a frame with a fixed start may begin long before the one ahead of it ends
             if (next >= c.frames.size()) {
                 if (!c.loop) return;
                 next = 0;
