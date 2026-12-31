@@ -6111,7 +6111,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	観測
 best S/N	最良 S/N
 detected	検出
-not detected: needs 7	未検出: 7 が必要
+not detected	未検出
 period, DM	周期、DM
 Folded profile (one pulse period)	畳み込みプロファイル (1 パルス周期)
 S/N against dispersion measure	分散量に対する S/N

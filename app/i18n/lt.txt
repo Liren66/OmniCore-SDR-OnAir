@@ -6121,7 +6121,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	stebėta
 best S/N	geriausias S/N
 detected	aptikta
-not detected: needs 7	neaptikta: reikia 7
+not detected	neaptikta
 period, DM	periodas, DM
 Folded profile (one pulse period)	Sulankstytas profilis (vienas impulso periodas)
 S/N against dispersion measure	S/N pagal dispersijos matą

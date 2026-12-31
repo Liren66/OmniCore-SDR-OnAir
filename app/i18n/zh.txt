@@ -9948,7 +9948,7 @@ not connected	未连接
 not decodable here	此处无法解码
 not decoded	未解码
 not delivering	未投递
-not detected: needs 7	未检测到：需要 7
+not detected	未检测到
 not found: using the default	未找到：使用默认值
 not heard yet	尚未收到
 not identified	未识别

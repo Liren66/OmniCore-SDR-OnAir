@@ -242,7 +242,7 @@ void rioTab(App& a, const HamsciTelemetry& t) {
 void pulsarTab(App& a, const HamsciTelemetry& t, State& s) {
     const auto& p = t.pulsar;
     kv(a, tr("observed"), "%.0f s%s", t.pulsarObservedSec, t.pulsarSearching ? "  (searching)" : "");
-    kv(a, tr("best S/N"), "%.1f  (%s)", p.snr, p.ok ? tr("detected") : tr("not detected: needs 7"));
+    kv(a, tr("best S/N"), "%.1f  (%s)", p.snr, p.ok ? tr("detected") : tr("not detected"));
     if (p.snr > 0) kv(a, tr("period, DM"), "%.6f s, %.2f pc/cm3", p.periodS, p.dm);
     ImGui::Spacing();
     ImGui::TextDisabled("%s", tr("Folded profile (one pulse period)"));

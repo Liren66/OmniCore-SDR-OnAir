@@ -248,8 +248,35 @@ int main() {
             }
         }
         std::printf("pulsar weak, 20 s: %d of 40 found; without it %d, with a wandering level %d reported, worst S/N %.1f\n", found, noise, wandering, worst);
-        CHECK(found >= 28, "weak pulsars in 20 s: %d of 40 found", found);
+        CHECK(found >= 34, "weak pulsars in 20 s: %d of 40 found", found);
         CHECK(noise == 0 && wandering == 0, "reported without a pulsar: %d in noise, %d with a wandering level", noise, wandering);
+    }
+    // 15. a strong pulsar that scintillation or a filter's slope makes uneven across the band is found at any strength, and its S/N grows with it; a pulse at the
+    // period in one half only is not reported, however strong
+    {
+        const size_t C = (size_t)c.channels;
+        for (int upperWeak = 0; upperWeak < 2; upperWeak++) {
+            double last = 0;
+            for (const double amp : {0.05, 0.1, 0.4}) {
+                std::vector<float> rows = pulsarRenderRows(c, 120, amp, 9100, 0.03);
+                const std::vector<float> weak = pulsarRenderRows(c, 120, amp * 0.33, 9100, 0.03);   // the same noise
+                for (size_t i = 0; i < rows.size(); i++) if ((i % C >= C / 2) == (upperWeak == 1)) rows[i] = weak[i];
+                const PulsarResult r = fold(c, rows);
+                std::printf("pulsar uneven, %s half at a third, amplitude %.2f: S/N %.1f\n", upperWeak ? "upper" : "lower", amp, r.snr);
+                CHECK(r.ok && r.snr > last * 1.3, "uneven band, amplitude %.2f: S/N %.1f after %.1f", amp, r.snr, last);
+                last = r.snr;
+            }
+        }
+        int half = 0; double worst = 0;
+        for (uint32_t seed = 1; seed <= 24; seed++) {
+            std::vector<float> rows = pulsarRenderRows(c, 40, 0.0, 9200 + seed, 0.03);
+            const std::vector<float> on = pulsarRenderRows(c, 40, seed % 3 == 0 ? 0.05 : seed % 3 == 1 ? 0.2 : 1.0, 9200 + seed, 0.03);
+            for (size_t i = 0; i < rows.size(); i++) if ((i % C >= C / 2) == (seed % 2 == 1)) rows[i] = on[i];
+            const PulsarResult r = fold(c, rows);
+            half += r.ok; worst = std::max(worst, r.snr);
+        }
+        std::printf("pulsar in one half only: %d of 24 reported, worst S/N %.1f\n", half, worst);
+        CHECK(half == 0, "a pulse in one half of the band: %d of 24 reported", half);
     }
     std::printf(g_fails ? "pulsar: %d failures\n" : "pulsar: all passed\n", g_fails);
     return g_fails ? 1 : 0;
