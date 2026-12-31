@@ -110,6 +110,8 @@ Many other modes need less too, above all while there is only noise.
 - Workspaces bring their panes back (#1087), and a pane moves by its title only (#1117).
 - Every receiver stays on the tab you left it on (#1084).
 - The Memory button opens its menu again (#1121).
+- Long menus of the spectrum and the waterfall stay inside the window and scroll.
+- The ADS-B band list opens the UAT mode on 978 MHz (#1134).
 - The setup wizard opens on a new user's first start (#1110).
 - **Updates**: one installer at a time, none over a running OnAir, a failed update is reported (#1124), and closing the program installs a downloaded update (#1054).
 - **Windows**: codecs, plug-ins and radio libraries load from folders with non-English letters.
@@ -128,7 +130,7 @@ Many other modes need less too, above all while there is only noise.
 - **DAB**: MP2 stations carry over short fades better.
 - **dPMR** follows the published standard, and the old form is still read (#1109).
 - **ZVEI and other selective calls**: long and slightly off-tone calls decode (#1097).
-- **Pulsar**: long observations keep up, with fewer false detections (#1125).
+- **Pulsar**: long observations keep up, with far fewer false detections from interference (#1125).
 - **Horus balloons**: the first message on a new frequency decodes (#835).
 - **Radiosondes**: GTH6 and CF-06-AH decode through long gaps (#214), MRZ drops old calibration data (#733), and DFM height goes to SondeHub as sent (#526).
 - **Bluetooth and Auracast**: strong packets that are off frequency are no longer lost, and a restarted Auracast broadcast is picked up again.
