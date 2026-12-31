@@ -3681,6 +3681,12 @@ if(DECT2_BUILD_TESTS)
   target_link_libraries(test_memory_formats PRIVATE dect2core)
   add_test(NAME memory_formats COMMAND test_memory_formats)
 
+  add_executable(test_isdbt_viterbi tests/isdbt/test_isdbt_viterbi.cpp)   # CleanViterbi (also DVB-T's) against the full decoder
+  target_link_libraries(test_isdbt_viterbi PRIVATE dect2core)
+  add_test(NAME isdbt_viterbi COMMAND test_isdbt_viterbi)
+  add_executable(test_recording_end tests/engine/test_recording_end.cpp)   # the last message of a recording that ends with it
+  target_link_libraries(test_recording_end PRIVATE dect2core)
+  add_test(NAME recording_end COMMAND test_recording_end)
   add_executable(test_isdbt_basic tests/isdbt/test_isdbt_basic.cpp)
   target_link_libraries(test_isdbt_basic PRIVATE dect2core)
   add_test(NAME isdbt_basic COMMAND test_isdbt_basic)
