@@ -47,7 +47,7 @@ public:
             if (s >= 0) force(s);
             const size_t lead = part_.size() / 2 + (good - lo);
             part_.insert(part_.end(), soft.begin() + (ptrdiff_t)(2 * lo), soft.begin() + (ptrdiff_t)(2 * hi));
-            Viterbi::decode(part_, dec_, 4);
+            Viterbi::decode(part_, dec_, 1);   // in this thread: waking others for such short stretches costs a third more
             const uint8_t* const d = dec_.data() + lead;
             const int before = s;
             s = 0;
@@ -87,7 +87,7 @@ private:
             const int a = soft[2 * i], b = soft[2 * i + 1];
             const unsigned p = par[st], ux = (unsigned)(a < 0) ^ (p & 1), uy = (unsigned)(b < 0) ^ (p >> 1);
             const unsigned u = a != 0 ? ux : uy;
-            if ((a != 0) & (b != 0) ? ux != uy : (a | b) == 0) return i;
+            if (((a != 0) & (b != 0)) ? ux != uy : (a | b) == 0) return i;
             w[i] = (uint8_t)u;
             st = (u << 5) | (st >> 1);
         }
@@ -96,15 +96,28 @@ private:
     // the soft values that the bits d of the steps a .. b - 1 contradict; s: the state before, -1 not known
     static long disagreement(const int8_t* soft, size_t a, size_t b, const uint8_t* d, int s) {
         const uint8_t* const par = parity();
+        const size_t n = b - a;
+        soft += 2 * a;
         unsigned st = s >= 0 ? (unsigned)s : 0;
         long sum = 0;
-        for (size_t k = a; k < b; k++) {
-            const unsigned u = d[k - a], p = par[st] ^ (u ? 3u : 0u);
-            if (s >= 0 || k >= a + 6) {
+        for (size_t k = 0; k < std::min(n, (size_t)6); k++) {
+            const unsigned u = d[k], p = par[st] ^ (u ? 3u : 0u);
+            if (s >= 0) {
                 const int x = p & 1 ? -soft[2 * k] : soft[2 * k], y = p & 2 ? -soft[2 * k + 1] : soft[2 * k + 1];
                 sum += (x < 0 ? -x : 0) + (y < 0 ? -y : 0);
             }
             st = (u << 5) | (st >> 1);
+        }
+        // from here on the six bits before are bits of d: both outputs without the state, many steps at once
+        for (size_t k = 6; k < n; k += 64) {   // (in 16 bits: 128 values of at most 128)
+            const size_t e = std::min(n, k + 64);
+            uint16_t part = 0;
+            for (size_t j = k; j < e; j++) {
+                const int both = d[j] ^ d[j - 2] ^ d[j - 3] ^ d[j - 6], x = both ^ d[j - 1], y = both ^ d[j - 5];
+                const int p = soft[2 * j], q = soft[2 * j + 1], px = (p ^ -x) + x, qy = (q ^ -y) + y;   // the sign turned where the bit is 1
+                part = (uint16_t)(part + (px < 0 ? -px : 0) + (qy < 0 ? -qy : 0));
+            }
+            sum += part;
         }
         return sum;
     }
