@@ -71,7 +71,7 @@ void Generator::next(std::vector<cf32>& out) {
     const int len = m_.frameSymbols + (frame_ % (uint64_t)m_.longEvery == (uint64_t)m_.longEvery - 1);
     const bool tail3 = m_.id == ModeId::P540x90Crop || m_.id == ModeId::P540x60;   // the picture before ends in symbols 0 to 2, elsewhere in symbol 2 alone
     const int start = m_.pictureStart + ((m_.id == ModeId::P540x90 || m_.id == ModeId::P540x60) && frame_ % 2 ? 1 : 0);
-    const int cells = cellsSent(frame_), need = (cells + 822) / 823, room = len - start + (tail3 ? 3 : 1);   // a fill symbol where there is one symbol too many
+    const int cells = cellsSent(frame_), need = (int)std::ceil(cells / 823.25), room = len - start + (tail3 ? 3 : 1);   // a fill symbol where there is one symbol too many
     const int spare = room > need ? room - need : 0;
     for (int s = 0; s < len; s++) {
         if (s == start) { cells_.assign((size_t)m_.cells(), 0); src_(frame_, cells_); at_ = 0; end_ = (size_t)cells; }
