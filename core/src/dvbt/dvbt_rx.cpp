@@ -149,7 +149,10 @@ struct DvbtReceiver::Impl {
     int64_t gvT[4][kHist] = {}; int gridAge[4] = {255, 255, 255, 255}, gridCnt[4] = {0, 0, 0, 0};   // symbols since the last pilot, pilots averaged since it was last fresh
     void ageGrid() { for (int& a : gridAge) a = 255; }
     cf32 gridPoint(size_t n) const { const size_t q = n & 3, at = (size_t)(gvHead[q] * gridM) + (n >> 2); return cf32(gvRe[q][at], gvIm[q][at]); }   // its newest estimate
-    void gatherGrid() { for (size_t n = 0; n < grid.size(); n++) grid[n] = gridPoint(n); }
+    void gatherGrid() {
+        for (size_t n = 0; n < grid.size(); n++) grid[n] = gridPoint(n);
+        if (lostPilot >= 0) grid[(size_t)lostPilot] = guessLost([&](size_t n) { return grid[n]; });
+    }
     std::vector<float> cpInv;         // 1 / the value sent, for each continual pilot
     std::vector<cf32> cpRef;          // continual-pilot reference (channel at the continual pilot carriers)
     bool cpRefValid = false;
@@ -894,7 +897,7 @@ struct DvbtReceiver::Impl {
     std::vector<double> pdp; double pdpNoise = 0;
     int irLen = 0;
     std::unique_ptr<Fft> irFft; std::vector<cf32> irBuf;
-    void protoReset() { refValid = false; jumpSeen = false; erP.clear(); cvN = 0; rawFill = 0; for (int& v : covJ) v = 0; twReady = false; cpFoldN = 0; paths.clear(); irAnchored = false; irLooks = 0; wReady = false; phN = 0; prePhase = -1; for (double& v : phPow) v = 0; driftAcc = 0; driftN = 0; moveAvg = 0; moveN = 0; driftSkip = 0; pilCoh = 1; tpsCoh = 1; moveValid = false; }
+    void protoReset() { refValid = false; jumpSeen = false; erP.clear(); cvN = 0; rawFill = 0; for (int& v : covJ) v = 0; twReady = false; cpFoldN = 0; paths.clear(); irAnchored = false; irLooks = 0; wReady = false; lostPilot = -1; phN = 0; prePhase = -1; for (double& v : phPow) v = 0; driftAcc = 0; driftN = 0; moveAvg = 0; moveN = 0; driftSkip = 0; pilCoh = 1; tpsCoh = 1; moveValid = false; }
     void preScattered() {
         double pw[4] = {0, 0, 0, 0};
         for (int h = 0; h < 4; h++) { int n = 0; for (int k = 3 * h + 12; k < K - 12; k += 12) { pw[h] += std::norm(Y[k]); n++; } pw[h] /= n; }
@@ -1088,6 +1091,7 @@ struct DvbtReceiver::Impl {
     void weaveGrid() {
         const float *re[4], *im[4]; for (int q = 0; q < 4; q++) { re[q] = &twOut[(size_t)(2 * q * gridM)]; im[q] = re[q] + gridM; }
         wGr.resize((size_t)(4 * gridM)); wGi.resize((size_t)(4 * gridM)); weave4(re, wGr.data(), gridM); weave4(im, wGi.data(), gridM);
+        if (lostPilot >= 0) { const cf32 v = guessLost([&](size_t n) { return cf32(wGr[n], wGi[n]); }); wGr[(size_t)lostPilot] = v.real(); wGi[(size_t)lostPilot] = v.imag(); }
     }
     // the grid tD symbols back, from each point's last twCnt raw pilots
     void runTime(int l4) {
@@ -1168,6 +1172,32 @@ struct DvbtReceiver::Impl {
     static constexpr int WT = 32;
     std::vector<cf32> wW; std::vector<float> wErr; bool wReady = false, wFresh = false;   // [position] x WT taps; positions inside the block of WT pilots
     PilotFilters<WT> wFilters;
+    // The DC removal in feed() cannot tell the radio's spike from the pilot in the middle of the signal when that stands within a few hertz of
+    // zero: it takes both. Its grid point (-1: not lost) is then worked out from its neighbours, or the carriers around it suffer in every symbol.
+    static constexpr double kDcTau = 0.05;   // seconds, the time constant of the DC removal
+    static constexpr int kLostAt = WT / 2 - 1;
+    int lostPilot = -1; cf32 lostW[WT]; double lostErr = 0;   // the weights of the points from lostPilot - kLostAt on; the variance of the error
+    template <class At> cf32 guessLost(At at) const {
+        float a = 0, b = 0;
+        for (int i = 0; i < WT; i++) { const cf32 v = at((size_t)(lostPilot - kLostAt + i)), w = lostW[i]; a += v.real() * w.real() - v.imag() * w.imag(); b += v.real() * w.imag() + v.imag() * w.real(); }
+        return cf32(a, b);
+    }
+    void findLost(double power, double noiseGrid) {   // after wFilters.build(); power: of the channel
+        lostPilot = -1;
+        const auto& cp = continualPilots(mode);
+        // what the filter takes: all of a pilot sent in every symbol, a quarter of one sent in every fourth (the middle of 2K), less with the offset
+        const double hz = (epsFrac + intShift) * fn / N + (mirror ? -mixer.hz : mixer.hz), corner = 1 / (2 * M_PI * kDcTau);
+        const double taken = power * (std::binary_search(cp.begin(), cp.end(), kc) ? 1.0 : 1.0 / 16) / (1 + hz * hz / (corner * corner));
+        // The best guess of one point from the others: its column of the inverse of the covariance A = L L^H
+        cd y[WT]; const auto& lr = wFilters.lr; const auto& li = wFilters.li;
+        for (int i = 0; i < WT; i++) { cd v = i == kLostAt ? 1.0 : 0.0; for (int j = 0; j < i; j++) v -= cd(lr[i * WT + j], li[i * WT + j]) * y[j]; y[i] = v / lr[i * WT + i]; }
+        for (int i = WT - 1; i >= 0; i--) { cd v = y[i]; for (int j = i + 1; j < WT; j++) v -= cd(lr[j * WT + i], -li[j * WT + i]) * y[j]; y[i] = v / lr[i * WT + i]; }
+        const double c = 1.0 / y[kLostAt].real();
+        lostErr = std::max(0.0, c - noiseGrid);
+        if (taken <= lostErr) return;   // the guess would be further off
+        lostPilot = kc / 3;   // a grid point in every mode
+        for (int i = 0; i < WT; i++) lostW[i] = i == kLostAt ? cf32(0, 0) : cf32((float)(-y[i].real() * c), (float)(y[i].imag() * c));
+    }
     void buildWiener(double noiseGrid) {
         const int L = irLen; const double bin = N / 3.0 / L;
         double peak = 0, tot = 0; for (double v : pdp) { peak = std::max(peak, v); }
@@ -1183,6 +1213,7 @@ struct DvbtReceiver::Impl {
         for (auto& t : tp) { const cd st = std::polar(1.0, -2 * M_PI * t.first / N); cd z = t.second; for (int m = 0; m < 3 * WT; m++) { r[m] += z; z *= st; } }
         for (int m = 0; m < 3 * WT; m++) { const double a = M_PI * m * (double)G / N; r[m] += fl * (m ? std::sin(a) / a : 1.0) * std::polar(1.0, -2 * M_PI * m * c / N); }
         wFilters.build(r.data(), noiseGrid + 1e-6 * tot, wW, wErr);   // r[m]: E H[k] H*[k - m]
+        findLost(r[0].real(), noiseGrid + 1e-6 * tot);
         wFresh = true;
         wReady = true;
     }
@@ -1199,6 +1230,10 @@ struct DvbtReceiver::Impl {
         Hr.resize((size_t)K); Hi.resize((size_t)K); apartH = true;
         if (wFresh || (int)hErr.size() != K) {
             wFresh = false; hErr.resize(K); for (int k = 0; k < K; k++) hErr[k] = wErr[k - 3 * std::clamp(k / 3 - lo, 0, M - WT)];
+            if (lostPilot >= 0) for (int k = std::max(0, 3 * (lostPilot - WT)); k < std::min(K, 3 * (lostPilot + WT)); k++) {   // the error of the guess, as far as it gets through
+                const int first = std::clamp(k / 3 - lo, 0, M - WT), tap = lostPilot - first;
+                if (tap >= 0 && tap < WT) hErr[k] += (float)lostErr * std::norm(wW[(size_t)((k - 3 * first) * WT + tap)]);
+            }
             // the filters of the ends, tap by tap: one row for all positions
             wEndR.resize((size_t)(WT * ends)); wEndI.resize((size_t)(WT * ends));
             for (int e = 0; e < ends; e++) for (int i = 0; i < WT; i++) { const cf32 v = wW[(size_t)((e < left ? e : 3 * (lo + mid) + e - left - 3 * (M - WT)) * WT + i)]; wEndR[(size_t)(i * ends + e)] = v.real(); wEndI[(size_t)(i * ends + e)] = v.imag(); }
@@ -2050,7 +2085,7 @@ void DvbtReceiver::feed(const cf32* x, size_t n) {
     // DC removal (the radio's centre spike, a HackRF's is several times a carrier): the mean of the block moves a slow estimate. Left in,
     // it lands on the centre carrier, which is a continual pilot: that pilot's error then poisons the common phase, the noise estimate
     // and, through the pilot grid, the channel estimate of every carrier, and nothing decodes. The time constant is long (50 ms) so that
-    // the centre pilot itself, which turns at the carrier offset, is not taken out with it unless that offset is within a few hertz.
+    // the centre pilot itself, which turns at the carrier offset, is not taken out with it unless that offset is within a few hertz (findLost()).
     {
         float sr4[4] = {0, 0, 0, 0}, si4[4] = {0, 0, 0, 0};
         size_t k = 0;
@@ -2064,7 +2099,7 @@ void DvbtReceiver::feed(const cf32* x, size_t n) {
             for (auto& v : I.dcOut) { if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0); sr += v.real(); si += v.imag(); }
             x = I.dcOut.data();
         }
-        const float w = (float)std::min(1.0, (double)n / (0.05 * I.inRate));
+        const float w = (float)std::min(1.0, (double)n / (Impl::kDcTau * I.inRate));
         I.dc += (cf32(sr, si) / (float)n - I.dc) * w;
         I.dcOut.resize(n);
         const float dr = I.dc.real(), di = I.dc.imag();
