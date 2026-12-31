@@ -273,6 +273,8 @@ def main():
         want = set(a.only.split())
         missing = sorted(want - set(tests))
         if missing: print("::warning::no such test here: " + " ".join(missing) + " (not registered in CMakeLists.txt, or not on this platform)")
+        # Linux has every test, so there a name that does not exist is a typing mistake: a green run would claim a test that never ran
+        if missing and os.environ.get("RUNNER_OS") == "Linux": sys.exit("::error::unknown test name: " + " ".join(missing))
         scope, sel = "only", {n for n in tests if n in want}
     elif scope == "full": sel = {n for n in tests if not is_measure(n) and (a.slow or not is_slow(n) or is_long(n))}
     elif scope == "wide": sel = {n for n in tests if not is_slow(n)}
