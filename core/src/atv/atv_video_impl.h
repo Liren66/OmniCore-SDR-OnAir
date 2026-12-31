@@ -52,6 +52,7 @@ struct AtvVideo::Impl {
     std::vector<float> rv, ri, rq, vsr, m1r;
     std::vector<float> fr;                       // the sample history of a colour frame (3-D comb): 45 ms, enough for PAL's 4 fields
     uint64_t fMask = 0;
+    uint64_t frFrom = 0;                          // the history has every sample from this one on (it is only kept while the 3-D comb is on)
     std::vector<float> comb2v, comb3v, backv;    // 3-D comb scratch
     std::vector<float> backLumv, combBackv, bpBackv, combPrevBackv;    // 3-D comb luma motion: the frame-back line's luminance and its comb
     std::vector<double> wcs, wsc, wtp;               // weak-signal sync matching: prefix sums of the video, matched-filter scores
@@ -167,7 +168,7 @@ struct AtvVideo::Impl {
     int W = 768, Hh = 576;
     std::vector<uint8_t> fbuf;
     std::vector<uint8_t> tfPrev;                // the previous published picture (temporal noise reduction)
-    std::vector<float> yRow, uRow, vRow, prevU, prevV;
+    std::vector<float> yRow, prevU, prevV;
     bool prevValid = false;
     uint64_t prevLineNo = 0;
     int fieldLines = 0;
@@ -252,7 +253,7 @@ struct AtvVideo::Impl {
         std::fill(rv.begin(), rv.end(), 0.f); std::fill(ri.begin(), ri.end(), 0.f); std::fill(rq.begin(), rq.end(), 0.f); std::fill(vsr.begin(), vsr.end(), 0.f); std::fill(m1r.begin(), m1r.end(), 0.f);
         nAbs = 0;
         pol = forcedPol() < 0 ? -1 : 1;
-        sum1 = sum2 = 0; smoothCount = 0;
+        sum1 = sum2 = 0; smoothCount = 0; frFrom = 0;
         resetSync();
         counters_reset();
     }
@@ -316,7 +317,7 @@ struct AtvVideo::Impl {
         if (!(fmt.picW == f.picW && fmt.picH == f.picH) || fbuf.size() != (size_t)f.picW * f.picH * 4) { W = f.picW; Hh = f.picH; plusFlags = plusCand = 0; plusSecond = false; fbuf.assign((size_t)W * Hh * 4, 0); for (size_t i = 3; i < fbuf.size(); i += 4) fbuf[i] = 255; }
         fmt = f;
         fmtKnown = true;
-        yRow.assign((size_t)W, 0.f); uRow = yRow; vRow = yRow; prevU = yRow; prevV = yRow;
+        yRow.assign((size_t)W, 0.f); prevU = yRow; prevV = yRow;
         designChroma();
     }
 
@@ -478,6 +479,15 @@ struct AtvVideo::Impl {
     double lineGain() const { return (Tr - Br) / std::max(1e-9, -fmt.syncLevel); }     // raw units for one unit of normalised video
 
     // mean of the raw video over [a, b] samples (absolute, fractional ends rounded)
+    // The Hann window of n samples and its sum, made once for each length (two or three of them, some 15 samples long)
+    struct HannWin { std::vector<double> w; double sum = 0; };
+    mutable std::vector<HannWin> hannTab;
+    const HannWin& hannWin(size_t n) const {
+        if (hannTab.size() <= n) hannTab.resize(n + 1);
+        HannWin& h = hannTab[n];
+        if (h.w.empty()) for (size_t k = 0; k < n; k++) { h.w.push_back(0.5 - 0.5 * std::cos(2 * kPi * ((double)k + 0.5) / (double)n)); h.sum += h.w.back(); }
+        return h;
+    }
     double meanRaw(double a, double b) const {
         const uint64_t ia = (uint64_t)std::max(0.0, std::ceil(a)), ib = (uint64_t)std::max(0.0, std::floor(b));
         if (ib < ia) return rvAt(ia);
@@ -632,10 +642,9 @@ struct AtvVideo::Impl {
     void extractPicture(double tL, int row, int field);
     static inline uint8_t to8(float v) { const int i = (int)(v * 255.f + 0.5f); return (uint8_t)(i < 0 ? 0 : i > 255 ? 255 : i); }
     bool lastColourNow = false;
-    std::vector<float> bpf, lumBuf, bp, ti, tq, yiL, yqL, yRowP, cuRow, cvRow, cvtY, cvtU, cvtV, cvtR, czP, czW;
+    std::vector<float> bpf, lumBuf, bp, ti, tq, yRowP, cuRow, cvRow, cvtY, cvtU, cvtV, cvtR, czU, czV;
     std::vector<float> combPrev, combC;         // NTSC line comb: the line one line period back, and the chrominance taken out
     std::vector<float> palPrev, palD, palBpD, palOut;      // PAL two-line comb scratch (atv_comb_pal.h)
-    std::vector<int> czIdx;
     int zdec = 2;
     AtvChromaAvg chromaAvg;
     double zoff = 0;

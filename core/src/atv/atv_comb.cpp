@@ -54,8 +54,30 @@ inline float combMix(float ed, float ec, float eb, float comb, float band) {
 DECT2_SIMD_BODY void combChromaBody(const float* cur, const float* prev, const float* bp, float* out, size_t n, size_t h) {
     using fmvec::Vec8i;
     const Vec8f zero = {}, one = zero + 1.f;
+    constexpr size_t kPiece = 256, kReach = 16;
     size_t k = 0;
     while (k < n) {
+        if (k >= h && h <= kReach && k + 8 + h <= n) {       // the middle: the energies once for each sample, summed in pairs over the window
+            const size_t m = std::min(kPiece, (n - h - k) & ~(size_t)7), ne = m + 2 * h;
+            float ed[kPiece + 2 * kReach + 16], et[kPiece + 2 * kReach + 16], pd[kPiece + 2 * kReach + 16], pt[kPiece + 2 * kReach + 16];
+            const float *cu = cur + k - h, *pr = prev + k - h, *ba = bp + k - h;
+            for (size_t j = 0; j < ne; j++) { const float c = 0.5f * (cu[j] - pr[j]), p = ba[j], d = c - p; ed[j] = d * d; et[j] = c * c + p * p; }
+            for (size_t j = 0; j + 1 < ne; j++) { pd[j] = ed[j] + ed[j + 1]; pt[j] = et[j] + et[j + 1]; }
+            for (size_t i = 0; i < m; i += 8) {
+                Vec8f sd, st, u, v, p;
+                DECT2_VEC_LOAD(sd, ed + i + 2 * h); DECT2_VEC_LOAD(st, et + i + 2 * h);
+                for (size_t j = 0; j < 2 * h; j += 2) { DECT2_VEC_LOAD(u, pd + i + j); DECT2_VEC_LOAD(v, pt + i + j); sd += u; st += v; }
+                DECT2_VEC_LOAD(u, cur + k + i); DECT2_VEC_LOAD(v, prev + k + i); DECT2_VEC_LOAD(p, bp + k + i);
+                Vec8f s = (0.5f - sd / (st + 1e-6f)) * 4.f;
+                s = (Vec8f)((Vec8i)s & (Vec8i)(s > zero));   // 0 .. 1, not a number: 0
+                const Vec8i in = (Vec8i)(s < one);
+                s = (Vec8f)(((Vec8i)s & in) | ((Vec8i)one & ~in));
+                const Vec8f r = s * (0.5f * (u - v)) + (1.f - s) * p;
+                DECT2_VEC_STORE(out + k + i, r);
+            }
+            k += m;
+            continue;
+        }
         if (k < h || k + 8 + h > n) {                        // the ends of the line: one output at a time over what there is
             const size_t a = k >= h ? k - h : 0, b = std::min(n - 1, k + h);
             float ed = 0.f, ec = 0.f, eb = 0.f;

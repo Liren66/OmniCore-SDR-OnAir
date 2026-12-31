@@ -19,23 +19,21 @@ bool AtvVideo::Impl::measureBurst(double tL, const Lock& L, std::complex<double>
     // the same measurement on the back porch after the burst (nothing there but noise): the size of the noise in the burst measurement
     const double a2 = tL + (bsUs + 2.7) * spu, e2 = tL + (bsUs + 3.9) * spu;
     const uint64_t na2 = (uint64_t)std::ceil(a2), nb2i = (uint64_t)std::floor(e2);
+    const std::complex<double> turn = std::polar(1.0, -2 * kPi * L.fsc / fv);
     auto project = [&](uint64_t n0, uint64_t n1) {
-        std::complex<double> mean = 0;
-        double wsum = 0;
+        const HannWin& W = hannWin((size_t)(n1 - n0 + 1));
+        double mi = 0, mq = 0;
+        for (uint64_t n = n0; n <= n1; n++) { const double w = W.w[(size_t)(n - n0)]; mi += w * ri[n & kMask]; mq += w * rq[n & kMask]; }
+        mi /= W.sum; mq /= W.sum;
+        const std::complex<double> p0 = std::polar(1.0, -(L.ph + 2 * kPi * L.fsc * ((double)n0 - L.tRef) / fv));
+        double pr = p0.real(), pi = p0.imag(), si = 0, sq = 0;
         for (uint64_t n = n0; n <= n1; n++) {
-            const double w = 0.5 - 0.5 * std::cos(2 * kPi * (double)(n - n0 + 0.5) / (double)(n1 - n0 + 1));
-            mean += w * std::complex<double>(ri[n & kMask], rq[n & kMask]);
-            wsum += w;
+            const double w = W.w[(size_t)(n - n0)], a = w * (ri[n & kMask] - mi), c = w * (rq[n & kMask] - mq);
+            si += a * pr - c * pi; sq += a * pi + c * pr;
+            const double t = pr * turn.real() - pi * turn.imag();
+            pi = pr * turn.imag() + pi * turn.real(); pr = t;
         }
-        mean /= wsum;
-        std::complex<double> sum = 0;
-        for (uint64_t n = n0; n <= n1; n++) {
-            const double w = 0.5 - 0.5 * std::cos(2 * kPi * (double)(n - n0 + 0.5) / (double)(n1 - n0 + 1));
-            const std::complex<double> y = std::complex<double>(ri[n & kMask], rq[n & kMask]) - mean;
-            const double ph = L.ph + 2 * kPi * L.fsc * ((double)n - L.tRef) / fv;
-            sum += w * y * std::polar(1.0, -ph);
-        }
-        return sum / wsum;
+        return std::complex<double>(si / W.sum, sq / W.sum);
     };
     // p = (B - r) / G, so the complex amplitude flips sign. The burst sits on the carrier at blanking level, a constant in the complex
     // baseband: project() takes that away first.
@@ -53,12 +51,10 @@ bool AtvVideo::Impl::burstShift(double tL, double& dv) const {
     const uint64_t na = (uint64_t)std::ceil(tL + (bsUs + 0.45) * spu), nb = (uint64_t)std::floor(tL + (bsUs + 1.95) * spu);
     const double g = lineGain();
     if (nb <= na + 6 || g <= 0) return false;
-    double s = 0, ws = 0;
-    for (uint64_t n = na; n <= nb; n++) {
-        const double w = 0.5 - 0.5 * std::cos(2 * kPi * (double)(n - na + 0.5) / (double)(nb - na + 1));
-        s += w * rvAt(n); ws += w;
-    }
-    dv = (Bline - s / ws) / g;
+    const HannWin& W = hannWin((size_t)(nb - na + 1));
+    double s = 0;
+    for (uint64_t n = na; n <= nb; n++) s += W.w[(size_t)(n - na)] * rvAt(n);
+    dv = (Bline - s / W.sum) / g;
     return true;
 }
 

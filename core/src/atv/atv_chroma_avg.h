@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -47,9 +48,28 @@ DECT2_SIMD_BODY int countBelowBody(const float* v, int n, float t) {
 }
 DECT2_AVX2_DISPATCH(inline int, countBelow, (const float* v, int n, float t), (v, n, t))
 
+// The values of v with lo <= v < hi, in order, to o (room for n + 1); returns how many. They are few and lie together: a group of eight without one is passed over.
+DECT2_SIMD_BODY int pickBetweenBody(const float* v, int n, float lo, float hi, float* o) {
+    typedef float V4 __attribute__((vector_size(16)));
+    typedef int32_t I4 __attribute__((vector_size(16)));
+    int m = 0, i = 0;
+    for (; i + 8 <= n; i += 8) {
+        V4 a, b;
+        std::memcpy(&a, v + i, sizeof a); std::memcpy(&b, v + i + 4, sizeof b);
+        const I4 in = ((I4)(a >= lo) & (I4)(a < hi)) | ((I4)(b >= lo) & (I4)(b < hi));
+        uint64_t w[2];
+        std::memcpy(w, &in, sizeof w);
+        if (!(w[0] | w[1])) continue;
+        for (int j = i; j < i + 8; j++) { const float x = v[j]; o[m] = x; m += (int)(x >= lo) & (int)(x < hi); }
+    }
+    for (; i < n; i++) { const float x = v[i]; o[m] = x; m += (int)(x >= lo) & (int)(x < hi); }
+    return m;
+}
+DECT2_AVX2_DISPATCH(inline int, pickBetween, (const float* v, int n, float lo, float hi, float* o), (v, n, lo, hi, o))
+
 // The value std::nth_element puts at place k (0 <= k < n) of v[0 .. n), which are not negative. `guess` is a value near it (the one of the row
 // before): the place is closed in from there by counting, which is a vector loop, and only the few values left are sorted out. The result does not
-// depend on the guess. Values that are not numbers count as larger than all others. tmp: room for n values.
+// depend on the guess. Values that are not numbers count as larger than all others. tmp: room for n + 1 values.
 inline float nthNear(const float* v, int n, int k, float guess, float* tmp) {
     const float inf = std::numeric_limits<float>::infinity();
     float lo = 0.f, hi = inf;                // lo <= the value < hi
@@ -65,8 +85,7 @@ inline float nthNear(const float* v, int n, int k, float guess, float* tmp) {
             if (!(t > lo && t < hi)) break;  // nothing between the two
         }
     }
-    int m = 0;
-    for (int i = 0; i < n; i++) { const float a = v[i]; tmp[m] = a; m += (int)(a >= lo) & (int)(a < hi); }
+    const int m = pickBetween(v, n, lo, hi, tmp);
     if (k - cLo >= m) return inf;            // only when values are not numbers or infinite
     std::nth_element(tmp, tmp + (k - cLo), tmp + m);
     return tmp[k - cLo];
@@ -76,8 +95,25 @@ inline float nthNear(const float* v, int n, int k, float guess, float* tmp) {
 template <bool Nb>
 DECT2_SIMD_BODY void blendBody(const float* __restrict sm, float thr, float* __restrict u, float* __restrict v, const float* __restrict ua, const float* __restrict ub,
                                const float* __restrict va, const float* __restrict vb, float* __restrict cu, float* __restrict cv, int W) {
-    for (int x = 0; x < W; x++) {
-        const float s = std::min(1.f, std::max(0.f, (2.f * thr - sm[x]) / thr));        // 1 = static, 0 = moving
+    typedef float V4 __attribute__((vector_size(16)));
+    const float it = 1.f / thr;
+    int x = 0;
+    for (; x + 4 <= W; x += 4) {             // the loop below, four at a time (the compiler gives up on so many arrays)
+        const auto get = [x](const float* p) __attribute__((always_inline)) { V4 r; std::memcpy(&r, p + x, sizeof r); return r; };
+        const auto put = [x](float* p, V4 r) __attribute__((always_inline)) { std::memcpy(p + x, &r, sizeof r); };
+        const V4 zero = {}, one = zero + 1.f;
+        V4 s = 2.f - get(sm) * it;
+        s = s > zero ? s : zero; s = s < one ? s : one;
+        const V4 k = 1.f - 0.62f * s, u0 = get(u), v0 = get(v), nu = u0 + k * (get(cu) - u0), nv = v0 + k * (get(cv) - v0);
+        put(u, nu); put(v, nv);
+        if constexpr (Nb) {
+            const V4 w = 0.25f * s, c = 1.f - 2.f * w;
+            put(cu, c * nu + w * (get(ua) + get(ub)));
+            put(cv, c * nv + w * (get(va) + get(vb)));
+        } else { put(cu, nu); put(cv, nv); }
+    }
+    for (; x < W; x++) {
+        const float s = std::min(1.f, std::max(0.f, 2.f - sm[x] * it));                 // 1 = static, 0 = moving
         const float k = 1.f - 0.62f * s;                                                // weight of the new value
         const float nu = u[x] + k * (cu[x] - u[x]), nv = v[x] + k * (cv[x] - v[x]);
         u[x] = nu; v[x] = nv;
@@ -110,7 +146,7 @@ public:
         if (stamp_.size() < need) { stamp_.resize(need, 0); u_.resize(need * (size_t)W, 0.f); v_.resize(need * (size_t)W, 0.f); y_.resize(need * (size_t)W, 0.f); }
         const size_t o = (size_t)row * (size_t)W;
         const size_t w = (size_t)W;
-        dm_.resize(w); sm_.resize(w); tmp_.resize(w);
+        dm_.resize(w); sm_.resize(w); tmp_.resize(w + 1);
         atvchroma::lumaStep(yraw, cY, ky, ko, y_.data() + o, dm_.data(), W);
         const bool have = stamp_[(size_t)row] != 0 && stamp > stamp_[(size_t)row] && stamp - stamp_[(size_t)row] < 3000;
         float* u = u_.data() + o;
