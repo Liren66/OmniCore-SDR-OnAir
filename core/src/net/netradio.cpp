@@ -48,7 +48,7 @@ std::string hostPort(const std::string& host, int port) {
 
 // the type tables and the settings text of the list are in net_proto.h (C++ or the Rust crate onair_net)
 const char* netRadioTypeName(NetRadio::Type t) {
-    constexpr unsigned kTypes = NetRadio::RsEb200 + 1;
+    constexpr unsigned kTypes = NetRadio::NetSdr + 1;
     static const std::vector<std::string> names = [] {
         std::vector<std::string> v;
         for (unsigned i = 0; i < kTypes; i++) v.push_back(netp::radioTypeName(i));
@@ -266,6 +266,7 @@ std::string netRadioDeviceName(const NetRadio& r) {
     case NetRadio::SdrppServer: return native::sdrppDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::Hpsdr2: return native::hpsdr2Device(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::RsEb200: return eb200Device(cleanHost(r.host), netRadioPort(r)).name;
+    case NetRadio::NetSdr: return native::netSdrDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::NrspSt: return native::nrspStDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::KiwiSdr: return native::kiwiSdrDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::OpenWebRx: return native::openWebRxDevice(cleanHost(r.host), netRadioPort(r)).name;
@@ -353,6 +354,7 @@ std::vector<DeviceInfo> netRadioDevices(const std::vector<NetRadio>& v) {
         case NetRadio::Hpsdr2: out.push_back(native::hpsdr2Device(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::SdrppServer: out.push_back(native::sdrppDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::RsEb200: out.push_back(eb200Device(cleanHost(r.host), netRadioPort(r))); break;
+        case NetRadio::NetSdr: out.push_back(native::netSdrDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::NrspSt: out.push_back(native::nrspStDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::Tci: out.push_back(native::tciDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::OnAirServer: {
@@ -444,6 +446,7 @@ bool probeNetRadio(const NetRadio& r, int timeoutMs, std::string& err) {
     if (r.type == NetRadio::OpenWebRx) { openWebRxSetPath(hostPort(host, netRadioPort(r)), r.remote); return native::openWebRxProbe(host, netRadioPort(r), timeoutMs, err); }
     if (r.type == NetRadio::OnAirServer) return onairServerProbe(host, netRadioPort(r), r.remote, timeoutMs, err);   // its status, with the token
     if (r.type == NetRadio::Tci) return native::tciProbe(host, netRadioPort(r), timeoutMs, err);   // WebSocket upgrade, then the server's "ready;"
+    if (r.type == NetRadio::NetSdr) return native::netSdrProbe(host, netRadioPort(r), timeoutMs, err);   // asks its name
     if (r.type == NetRadio::NrspSt) return native::nrspStProbe(host, netRadioPort(r), timeoutMs, err);   // WebSocket upgrade, then api_version
     if (r.type == NetRadio::SdrppServer) return native::sdrppProbe(host, netRadioPort(r), timeoutMs, err);   // GET_UI, then its menu
     if (r.type == NetRadio::IqStream) return native::iqStreamProbe(host, netRadioPort(r), timeoutMs, err, false, r.remote);   // a TCP connection; what arrives is looked at when the receiver starts
