@@ -76,7 +76,7 @@ struct Rrc {
         pos = 0;
     }
     void clear() { std::fill(re.begin(), re.end(), 0.f); std::fill(im.begin(), im.end(), 0.f); pos = 0; }
-    cfp push(cfp x, bool complexIn) {
+    inline __attribute__((always_inline)) cfp push(cfp x, bool complexIn) {
         pos = (pos == 0 ? n : pos) - 1;
         re[(size_t)pos] = re[(size_t)pos + n] = x.real();
         const float a = dot8(h.data(), &re[(size_t)pos], n);
@@ -766,7 +766,8 @@ private:
         acquired = true;
     }
 
-    template<class S> void sample(cfp y, S&& sink) {
+    // Built into the loops at both its calls: as a function of its own it costs them two fifths (GCC)
+    template<class S> inline __attribute__((always_inline)) void sample(cfp y, S&& sink) {
         if (!acquired) {
             acq_.push_back(y);
             if ((int)acq_.size() >= kAcq) { acquire(); acq_.clear(); }
