@@ -75,7 +75,10 @@ void FecChain::reset() {
         nextOut_ = nextSeq_;
         pendingSecs_ = 0;
     }
-    SymVar z{cf32(0, 0), 1e30f};
+    const cf32 nothing(0, 0);
+    const float unknown = 1e30f;
+    SoftCell z;
+    packCells(&nothing, &unknown, 1, &z);
     symDe_.reset(z);
     bitDe_.reset(0.f);
     frames_ = 0;
@@ -109,24 +112,20 @@ void FecChain::llrFrame(const cf32* sym, const float* var, std::vector<float>& o
     }
     scrIn_.resize((size_t)kDataSymbols);
     scrDe_.resize((size_t)kDataSymbols);
-    scrXs_.resize((size_t)kDataSymbols);
-    scrVs_.resize((size_t)kDataSymbols);
-    for (int i = 0; i < kDataSymbols; i++) scrIn_[(size_t)i] = SymVar{sym[i], var[i]};
+    packCells(sym, var, (size_t)kDataSymbols, scrIn_.data());
     symDe_.process(scrIn_.data(), scrDe_.data(), scrIn_.size());
-    for (int i = 0; i < kDataSymbols; i++) { scrXs_[(size_t)i] = scrDe_[(size_t)i].s; scrVs_[(size_t)i] = scrDe_[(size_t)i].v; }
     const int bps = bitsPerSymbol(m);
     const size_t at = out.size();
     out.resize(at + (size_t)kDataSymbols * (size_t)bps);
-    demapBlock(m, scrXs_.data(), scrVs_.data(), (size_t)kDataSymbols, &out[at]);
+    demapCells(m, scrDe_.data(), (size_t)kDataSymbols, &out[at]);
 }
 
 void FecChain::pushFrame(const cf32* sym, const float* var) {
-    std::vector<float> l;
-    llrFrame(sym, var, l);
-    frames_++;
-    if (frames_ <= primed_) return;   // the de-interleaver still holds its start-up zeros
     if (llr0_ > 0 && llr0_ > llr_.size() / 2) { llr_.erase(llr_.begin(), llr_.begin() + (long)llr0_); llr0_ = 0; }
-    llr_.insert(llr_.end(), l.begin(), l.end());
+    const size_t had = llr_.size();
+    llrFrame(sym, var, llr_);
+    frames_++;
+    if (frames_ <= primed_) { llr_.resize(had); return; }   // the de-interleaver still holds its start-up zeros
     if (!aligned_) trySearch();
     if (aligned_) dispatch();
 }
@@ -135,11 +134,10 @@ void FecChain::skipFrame() {
     std::vector<cf32> s((size_t)kDataSymbols, cf32(0, 0));
     std::vector<float> v((size_t)kDataSymbols, 1e30f);
     // erased symbols keep the interleaver in step; the codewords that depend on them will fail
-    std::vector<float> l;
-    llrFrame(s.data(), v.data(), l);
+    const size_t had = llr_.size();
+    llrFrame(s.data(), v.data(), llr_);
     frames_++;
-    if (frames_ <= primed_) return;
-    llr_.insert(llr_.end(), l.begin(), l.end());
+    if (frames_ <= primed_) { llr_.resize(had); return; }
     if (aligned_) dispatch();
 }
 
@@ -244,8 +242,9 @@ FecChain::Result FecChain::afterLdpc(const Job& j, uint8_t* info, Result r) cons
         const size_t base = (size_t)(gi % perFrame_) * kTsBits;
         uint8_t* p = &r.packets[(size_t)k * 188];
         for (int i = 0; i < 188; i++) {
-            int v = 0;
-            for (int b = 0; b < 8; b++) v = (v << 1) | (bits[(size_t)(k * kTsBits + i * 8 + b)] ^ descr_[base + (size_t)(i * 8 + b)]);
+            uint64_t v, w;   // eight bits, one a byte, the first on top: gathered by the product (little-endian, as every machine this runs on)
+            std::memcpy(&v, &bits[(size_t)(k * kTsBits + i * 8)], 8); std::memcpy(&w, &descr_[base + (size_t)(i * 8)], 8);
+            v = ((v ^ w) * 0x8040201008040201ull) >> 56;
             p[i] = (uint8_t)v;
         }
         if (p[0] != 0x47) return r;

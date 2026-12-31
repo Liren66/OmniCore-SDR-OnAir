@@ -5,11 +5,14 @@
 // says little about the machine and much about the code. And what the look in front of the frame search (dtmb_look.h) lets through: little of
 // noise, of noise with a gap or with a carrier (the products of a carrier with the noise before and after it are not independent for PN595, so that
 // a quarter of those looks passes: the search rests three quarters of the time), and every header 8 dB under the noise, with an offset, an echo as strong as the signal, a
-// carrier far above it.
+// carrier far above it. And two parts of the receiver at work, each against a plain way of doing the same in the same program: the input filter
+// against one dot product after the other, the de-interleaver against itself when it is not at the start of a round of its branches.
 #include "dect2/dtmb/dtmb_demod.h"
 #include "dect2/dtmb/dtmb_front.h"
+#include "dect2/dtmb/dtmb_ldpc.h"
 #include "dect2/dtmb/dtmb_look.h"
 #include "dect2/dtmb/dtmb_testkit.h"
+#include "../../core/src/dtmb/dtmb_simd.h"
 #include "../common/cpu_time.h"
 #include "../common/test_util.h"
 #include <algorithm>
@@ -73,6 +76,58 @@ static double equaliserNs() {
         best = std::min(best, processCpuSecs() - t0);
     }
     return best / (4000.0 * kBody) * 1e9;
+}
+
+// The least time of two jobs run in turn, a over b; each stretch is long enough for the clock it is read from
+template <class A, class B>
+static double timeRatio(int times, A a, B b) {
+    const double stretch = cpuClockCoarse() ? 0.5 : 0;
+    double best[2] = {1e9, 1e9};
+    for (int run = 0; run < 7; run++)
+        for (int k = 0; k < 2; k++) {
+            const double t0 = processCpuSecs();
+            double took = 0;
+            int rounds = 0;
+            do {
+                for (int i = 0; i < times; i++) { if (k == 0) a(); else b(); }
+                rounds++;
+                took = processCpuSecs() - t0;
+            } while (took < stretch);
+            best[k] = std::min(best[k], took / rounds);
+        }
+    return best[0] / best[1];
+}
+
+static double filterRatio() {
+    const std::vector<cf32> in = noise(20000, 5);
+    std::vector<float> re(20100), im(20100), h(64, 0.01f);
+    for (size_t i = 0; i < in.size(); i++) { re[i] = in[i].real(); im[i] = in[i].imag(); }
+    SrrcResampler front;
+    front.configure(10e6);
+    const int taps = (2 * (int)std::ceil(20 * front.ratio()) + 7) & ~7;   // as the filter has them
+    std::vector<cf32> out;
+    volatile float sink = 0;
+    return timeRatio(100, [&] { out.clear(); front.process(in.data(), in.size(), out); sink = out[5].real(); },
+                     [&] {
+                         const int n = (int)(20000 / front.ratio());
+                         float sum = 0;
+                         for (int k = 0; k < n; k++) {
+                             float a, b;
+                             const size_t at = (size_t)((double)k * front.ratio());
+                             dotRI(&re[at], &im[at], h.data(), taps, a, b);
+                             sum += a + b;
+                         }
+                         sink = sum;
+                     });
+}
+
+static double interleaverRatio() {
+    struct Cell { float a, b; };
+    const size_t n = (size_t)kDataSymbols;   // whole rounds
+    ConvInterleaver<Cell> even(720, true), odd(720, true);
+    std::vector<Cell> in(n, Cell{1, 2}), out(n);
+    odd.process(in.data(), out.data(), 1);
+    return timeRatio(1000, [&] { even.process(in.data(), out.data(), n); }, [&] { odd.process(in.data(), out.data(), n); });
 }
 
 struct Share { int seen = 0, of = 0; };
@@ -151,5 +206,9 @@ int main() {
     printf("  the equaliser costs %.1f products a carrier, %.1f a symbol of a single carrier\n", many, one);
     CHECK(many < 8 * room, "the equaliser costs %.1f products a carrier", many);
     CHECK(one < 8.5 * room, "the equaliser costs %.1f products a symbol of a single carrier", one);
+    const double filter = filterRatio(), cells = interleaverRatio();
+    printf("  of the plain way: filter %.2f, de-interleaver %.2f\n", filter, cells);
+    CHECK(filter < 1.2 * room, "the input filter costs %.2f of single dot products", filter);   // measured on a Mac: 0.95, and 1.46 with two outputs at once
+    CHECK(cells < 0.6, "whole rounds of the de-interleaver cost %.2f of cell by cell", cells);  // measured: 0.2 to 0.3, and 1 to 1.9 before
     return testSummary("dtmb cost");
 }

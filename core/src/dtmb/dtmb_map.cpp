@@ -3,9 +3,11 @@
 
 // DTMB constellation mapping and soft demapping (see dtmb_map.h).
 #include "dect2/dtmb/dtmb_map.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace dect2::dtmb {
@@ -77,26 +79,97 @@ void demapSymbol(Mapping m, cf32 x, float var, float* llr) {
 
 namespace {
 
-// Max-log LLR of every axis bit at unit noise variance, tabulated over the received level: tab[bit][i] for y = (i - kHalf + 0.5) * kStep
-constexpr int kAxisBins = 1024;
-constexpr float kAxisRange = 1.6f;                 // levels beyond +-range clamp (unit power constellations reach 1.2)
-struct AxisTables {
-    float t[3][kAxisBins];
-    float inv;                                     // bins per unit
-    AxisTables(const Axis& ax) {
-        inv = (float)kAxisBins / (2 * kAxisRange);
-        for (int i = 0; i < kAxisBins; i++) {
-            const float y = ((float)i + 0.5f) / inv - kAxisRange;
-            float l[3] = {0, 0, 0};
-            axisLlr(ax, y, 1.f, l);
-            for (int b = 0; b < ax.bits; b++) t[b][i] = l[b];
-        }
+constexpr float kCellRange = 1.6f;                 // levels beyond +-range clamp (unit power constellations reach 1.2)
+constexpr float kCellSteps = 65536 / (2 * kCellRange);
+typedef float Vec4 __attribute__((vector_size(16)));
+typedef int32_t Int4 __attribute__((vector_size(16)));
+DECT2_SIMD_BODY Vec4 least(Vec4 a, Vec4 b) { return (Vec4)(((Int4)a & (a < b)) | ((Int4)b & ~(a < b))); }
+DECT2_SIMD_BODY Vec4 most(Vec4 a, Vec4 b) { return (Vec4)(((Int4)a & (a > b)) | ((Int4)b & ~(a > b))); }
+DECT2_SIMD_BODY Vec4 all(float v) { return Vec4{v, v, v, v}; }
+
+DECT2_SIMD_BODY Int4 level(Vec4 y) { return __builtin_convertvector(least(all(65535.f), most(all(0.f), (y + kCellRange) * kCellSteps)), Int4); }
+DECT2_SIMD_BODY uint32_t level(float y) { return (uint32_t)std::min(65535.f, std::max(0.f, (y + kCellRange) * kCellSteps)); }
+
+DECT2_SIMD_BODY void packCellsBody(const cf32* x, const float* var, size_t n, SoftCell* out) {
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        Vec4 a, b, v;
+        std::memcpy(&a, x + i, sizeof a); std::memcpy(&b, x + i + 2, sizeof b); std::memcpy(&v, var + i, sizeof v);
+        const Int4 p = level(a), q = level(b);
+        const Int4 xy = __builtin_shufflevector(p, q, 0, 2, 4, 6) | (__builtin_shufflevector(p, q, 1, 3, 5, 7) << 16);
+        const Int4 w = (Int4)(1.f / most(v, all(1e-12f)));
+        const Int4 lo = __builtin_shufflevector(xy, w, 0, 4, 1, 5), hi = __builtin_shufflevector(xy, w, 2, 6, 3, 7);
+        std::memcpy(out + i, &lo, sizeof lo); std::memcpy(out + i + 2, &hi, sizeof hi);
     }
-};
-const AxisTables& tablesOf(Mapping m) {
-    static const AxisTables t4(axisOf(Mapping::Qam4)), t16(axisOf(Mapping::Qam16)), t64(axisOf(Mapping::Qam64));
-    return m == Mapping::Qam16 ? t16 : m == Mapping::Qam64 ? t64 : t4;
+    for (; i < n; i++) {
+        out[i] = SoftCell{level(x[i].real()) | (level(x[i].imag()) << 16), 1.f / std::max(var[i], 1e-12f)};
+    }
 }
+
+DECT2_SIMD_BODY Vec4 above0(Vec4 z) { return (Vec4)((Int4)z & ~((Int4)z >> 31)); }   // max(z, 0)
+
+// The max-log LLRs of an axis (axisLlr at unit variance) written out: straight pieces of the received level y, with the levels of the
+// constellation at 1, 3, 5, 7 (64QAM), 2, 6 (16QAM), 4.5 (4QAM); d: four, eight and 18 times |y|. Bits: 3, 2, 1.
+template <int Bits>
+DECT2_SIMD_BODY void axisBits(Vec4 y, Vec4 w, Vec4* o) {
+    const Int4 minus = (Int4)all(-0.f), sign = (Int4)y & minus;
+    const Vec4 d = (Vec4)((Int4)y ^ sign) * (Bits == 1 ? 18.f : Bits == 2 ? 8.f : 4.f);
+    Vec4 top = d;
+    if constexpr (Bits == 2) { o[0] = (d - 32.f) * w; top += above0(d - 32.f); }
+    if constexpr (Bits == 3) {
+        const Vec4 d1 = d - 8.f, d2 = d - 16.f, m1 = above0(d1), m3 = above0(d - 24.f);
+        o[0] = ((Vec4)((Int4)d2 & ~minus) - 8.f) * w;
+        o[1] = (d2 + (d1 - m1) + m3) * w;
+        top += m1 + above0(d2) + m3;
+    }
+    o[Bits - 1] = (Vec4)((Int4)(top * w) ^ sign ^ minus);
+}
+
+// n: a multiple of four
+template <int Bits>
+DECT2_SIMD_BODY void cellBits(const SoftCell* c, size_t n, float* llr) {
+    constexpr float kPower = Bits == 1 ? 40.5f : Bits == 2 ? 40.f : 42.f;
+    const float unit = std::sqrt(kPower), slope = unit / kCellSteps, start = (0.5f / kCellSteps - kCellRange) * unit;   // the middle of a step: never zero
+    for (size_t i = 0; i < n; i += 4) {
+        Int4 p, q;
+        std::memcpy(&p, c + i, sizeof p); std::memcpy(&q, c + i + 2, sizeof q);
+        const Int4 xy = __builtin_shufflevector(p, q, 0, 2, 4, 6);
+        const Vec4 w = (Vec4)__builtin_shufflevector(p, q, 1, 3, 5, 7) * (1.f / kPower);
+        const Vec4 x = __builtin_convertvector(xy & 0xFFFF, Vec4) * slope + start, y = __builtin_convertvector((xy >> 16) & 0xFFFF, Vec4) * slope + start;
+        Vec4 b[2 * Bits], o[2 * Bits];   // by bit, by symbol
+        axisBits<Bits>(x, w, b); axisBits<Bits>(y, w, b + Bits);
+        if constexpr (Bits == 1) { o[0] = __builtin_shufflevector(b[0], b[1], 0, 4, 1, 5); o[1] = __builtin_shufflevector(b[0], b[1], 2, 6, 3, 7); }
+        else {
+            const Vec4 s = __builtin_shufflevector(b[0], b[1], 0, 4, 1, 5), t = __builtin_shufflevector(b[2], b[3], 0, 4, 1, 5);
+            const Vec4 u = __builtin_shufflevector(b[0], b[1], 2, 6, 3, 7), v = __builtin_shufflevector(b[2], b[3], 2, 6, 3, 7);
+            const Vec4 r0 = __builtin_shufflevector(s, t, 0, 1, 4, 5), r1 = __builtin_shufflevector(s, t, 2, 3, 6, 7);   // bits 0 to 3 of a symbol
+            const Vec4 r2 = __builtin_shufflevector(u, v, 0, 1, 4, 5), r3 = __builtin_shufflevector(u, v, 2, 3, 6, 7);
+            if constexpr (Bits == 2) { o[0] = r0; o[1] = r1; o[2] = r2; o[3] = r3; }
+            else {
+                const Vec4 e = __builtin_shufflevector(b[4], b[5], 0, 4, 1, 5), f = __builtin_shufflevector(b[4], b[5], 2, 6, 3, 7);   // bits 4 and 5
+                o[0] = r0; o[1] = __builtin_shufflevector(e, r1, 0, 1, 4, 5); o[2] = __builtin_shufflevector(r1, e, 2, 3, 6, 7);
+                o[3] = r2; o[4] = __builtin_shufflevector(f, r3, 0, 1, 4, 5); o[5] = __builtin_shufflevector(r3, f, 2, 3, 6, 7);
+            }
+        }
+        std::memcpy(llr + i * 2 * Bits, o, sizeof o);
+    }
+}
+DECT2_SIMD_BODY void axesBits(int bits, const SoftCell* c, size_t n, float* llr) {
+    if (bits == 1) cellBits<1>(c, n, llr);
+    else if (bits == 2) cellBits<2>(c, n, llr);
+    else cellBits<3>(c, n, llr);
+}
+DECT2_SIMD_BODY void demapAxesBody(int bits, const SoftCell* c, size_t n, float* llr) {
+    const size_t whole = n & ~(size_t)3;
+    axesBits(bits, c, whole, llr);
+    if (whole == n) return;
+    SoftCell t[4] = {};   // the rest, with empty cells behind it
+    float l[24];
+    std::copy(c + whole, c + n, t);
+    axesBits(bits, t, 4, l);
+    std::copy(l, l + (n - whole) * (size_t)(2 * bits), llr + whole * (size_t)(2 * bits));
+}
+DECT2_AVX2_DISPATCH(void, demapAxes, (int bits, const SoftCell* c, size_t n, float* llr), (bits, c, n, llr))
 
 // 32QAM: the LLRs of the five bits on a grid over the plane
 constexpr int kGrid = 80;
@@ -121,33 +194,34 @@ struct Grid32 {
 };
 } // namespace
 
-void demapBlock(Mapping m, const cf32* x, const float* var, size_t n, float* llr) {
-    if (m == Mapping::Qam32) {
-        static const Grid32 g;
-        for (size_t i = 0; i < n; i++) {
-            const float inv = 1.f / std::max(var[i], 1e-12f);
-            // bilinear interpolation between the cell centres
-            float gx = (x[i].real() + kGridRange) * g.inv - 0.5f, gy = (x[i].imag() + kGridRange) * g.inv - 0.5f;
-            gx = std::max(0.f, std::min((float)(kGrid - 1) - 1e-3f, gx)); gy = std::max(0.f, std::min((float)(kGrid - 1) - 1e-3f, gy));
-            const int ix = (int)gx, iy = (int)gy;
-            const float fx = gx - (float)ix, fy = gy - (float)iy;
-            float* o = llr + i * 5;
-            for (int b = 0; b < 5; b++) {
-                const float* tb = &g.t[(size_t)b * kGrid * kGrid];
-                const float a = tb[iy * kGrid + ix], bb = tb[iy * kGrid + ix + 1], c = tb[(iy + 1) * kGrid + ix], d = tb[(iy + 1) * kGrid + ix + 1];
-                o[b] = ((a + (bb - a) * fx) * (1.f - fy) + (c + (d - c) * fx) * fy) * inv;
-            }
-        }
-        return;
-    }
-    const AxisTables& t = tablesOf(m);
-    const int bits = m == Mapping::Qam64 ? 3 : m == Mapping::Qam16 ? 2 : 1;
+DECT2_AVX2_DISPATCH(void, packCells, (const cf32* x, const float* var, size_t n, SoftCell* out), (x, var, n, out))
+
+void demapCells(Mapping m, const SoftCell* c, size_t n, float* llr) {
+    if (m != Mapping::Qam32) { demapAxes(m == Mapping::Qam64 ? 3 : m == Mapping::Qam16 ? 2 : 1, c, n, llr); return; }
+    static const Grid32 g;
     for (size_t i = 0; i < n; i++) {
-        const float inv = 1.f / std::max(var[i], 1e-12f);
-        int ix = (int)((x[i].real() + kAxisRange) * t.inv), iy = (int)((x[i].imag() + kAxisRange) * t.inv);
-        ix = std::max(0, std::min(kAxisBins - 1, ix)); iy = std::max(0, std::min(kAxisBins - 1, iy));
-        float* o = llr + i * (size_t)(2 * bits);
-        for (int b = 0; b < bits; b++) { o[b] = t.t[b][ix] * inv; o[bits + b] = t.t[b][iy] * inv; }
+        const float inv = c[i].inv;
+        const float re = ((float)(c[i].xy & 0xFFFF) + 0.5f) / kCellSteps - kCellRange, im = ((float)(c[i].xy >> 16) + 0.5f) / kCellSteps - kCellRange;
+        // bilinear interpolation between the cell centres
+        float gx = (re + kGridRange) * g.inv - 0.5f, gy = (im + kGridRange) * g.inv - 0.5f;
+        gx = std::max(0.f, std::min((float)(kGrid - 1) - 1e-3f, gx)); gy = std::max(0.f, std::min((float)(kGrid - 1) - 1e-3f, gy));
+        const int ix = (int)gx, iy = (int)gy;
+        const float fx = gx - (float)ix, fy = gy - (float)iy;
+        float* o = llr + i * 5;
+        for (int b = 0; b < 5; b++) {
+            const float* tb = &g.t[(size_t)b * kGrid * kGrid];
+            const float a = tb[iy * kGrid + ix], bb = tb[iy * kGrid + ix + 1], cc = tb[(iy + 1) * kGrid + ix], d = tb[(iy + 1) * kGrid + ix + 1];
+            o[b] = ((a + (bb - a) * fx) * (1.f - fy) + (cc + (d - cc) * fx) * fy) * inv;
+        }
+    }
+}
+
+void demapBlock(Mapping m, const cf32* x, const float* var, size_t n, float* llr) {
+    SoftCell c[256];
+    for (size_t i = 0; i < n; i += 256) {
+        const size_t k = std::min<size_t>(256, n - i);
+        packCells(x + i, var + i, k, c);
+        demapCells(m, c, k, llr + i * (size_t)bitsPerSymbol(m));
     }
 }
 

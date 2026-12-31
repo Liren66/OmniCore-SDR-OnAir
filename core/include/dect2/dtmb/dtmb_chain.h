@@ -7,6 +7,7 @@
 #pragma once
 #include "dtmb_defs.h"
 #include "dtmb_ldpc.h"
+#include "dtmb_map.h"
 #include "dect2/common/ring.h"
 #include <atomic>
 #include <condition_variable>
@@ -88,12 +89,10 @@ private:
     size_t llr0_ = 0;
     uint64_t cwIndex_ = 0;
     ConvInterleaver<float> bitDe_;               // 4QAM-NR bit de-interleaver
-    struct SymVar { cf32 s; float v; };
-    ConvInterleaver<SymVar> symDe_;
+    ConvInterleaver<SoftCell> symDe_;
     // per-frame scratch of llrFrame (receiver thread only), kept so a frame does not allocate
-    std::vector<SymVar> scrIn_, scrDe_;
-    std::vector<cf32> scrXs_;
-    std::vector<float> scrVs_, scrRaw_, scrInfo_, scrDeint_;
+    std::vector<SoftCell> scrIn_, scrDe_;
+    std::vector<float> scrRaw_, scrInfo_, scrDeint_;
     LdpcCode::Decoder syncDec_;                  // used by the alignment search and the synchronous mode
 
     // worker pool

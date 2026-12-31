@@ -55,6 +55,50 @@ DECT2_SIMD_BODY double blockEnergyBody(const float* x, size_t n) {
     return e;
 }
 DECT2_AVX2_DISPATCH(double, blockEnergy, (const float* x, size_t n), (x, n))
+
+// The sum of n values (a few thousand), each counted up to `cap`
+DECT2_SIMD_BODY double cappedSumBody(const float* x, size_t n, float cap) {
+    typedef float Vec4 __attribute__((vector_size(16)));
+    typedef int32_t Int4 __attribute__((vector_size(16)));
+    const Vec4 top = {cap, cap, cap, cap};
+    Vec4 a[4] = {};
+    size_t i = 0;
+    for (; i + 16 <= n; i += 16)
+        for (int k = 0; k < 4; k++) { Vec4 v; std::memcpy(&v, x + i + 4 * k, sizeof v); a[k] += (Vec4)(((Int4)v & (v < top)) | ((Int4)top & ~(v < top))); }
+    const Vec4 s = (a[0] + a[1]) + (a[2] + a[3]);
+    float e = s[0] + s[1] + s[2] + s[3];
+    for (; i < n; i++) e += std::min(x[i], cap);
+    return e;
+}
+DECT2_AVX2_DISPATCH(double, cappedSum, (const float* x, size_t n, float cap), (x, n, cap))
+
+// Turns n complex samples by a phase that starts at `phase` and grows by dph a sample
+DECT2_SIMD_BODY void rotateBody(float* x, size_t n, double phase, double dph) {
+    typedef float Vec4 __attribute__((vector_size(16)));
+    for (size_t from = 0; from < n; from += 1024) {   // the rotators start afresh before their rounding errors add up
+        const size_t to = std::min(n, from + 1024);
+        const double p = phase + dph * (double)from;
+        Vec4 c, s;
+        for (int k = 0; k < 4; k++) { c[k] = (float)std::cos(p + dph * k); s[k] = (float)std::sin(p + dph * k); }
+        const float c4 = (float)std::cos(4 * dph), s4 = (float)std::sin(4 * dph);
+        size_t i = from;
+        for (; i + 4 <= to; i += 4) {
+            Vec4 a, b;
+            std::memcpy(&a, x + 2 * i, sizeof a); std::memcpy(&b, x + 2 * i + 4, sizeof b);
+            const Vec4 re = __builtin_shufflevector(a, b, 0, 2, 4, 6), im = __builtin_shufflevector(a, b, 1, 3, 5, 7);
+            const Vec4 u = re * c - im * s, v = re * s + im * c;
+            a = __builtin_shufflevector(u, v, 0, 4, 1, 5); b = __builtin_shufflevector(u, v, 2, 6, 3, 7);
+            std::memcpy(x + 2 * i, &a, sizeof a); std::memcpy(x + 2 * i + 4, &b, sizeof b);
+            const Vec4 t = c * c4 - s * s4;
+            s = c * s4 + s * c4; c = t;
+        }
+        for (int k = 0; i < to; i++, k++) {
+            const float re = x[2 * i], im = x[2 * i + 1];
+            x[2 * i] = re * c[k] - im * s[k]; x[2 * i + 1] = re * s[k] + im * c[k];
+        }
+    }
+}
+DECT2_AVX2_DISPATCH(void, rotate, (float* x, size_t n, double phase, double dph), (x, n, phase, dph))
 }
 
 namespace {
@@ -139,7 +183,6 @@ struct DtmbReceiver::Impl {
     double widthFound = 0;
     int widthRequest = 0;               // receiver thread: the width to change to (before the next block)
     void widthTick(const cf32* x, size_t n);
-    std::vector<cf32> tmp;
     double levelAcc = 0; uint64_t levelN = 0; float levelDb = -120;
 
     // ---- symbol stream
@@ -236,33 +279,11 @@ struct DtmbReceiver::Impl {
 
     size_t pullMore(size_t want) {
         Prof::Scope pp(prof, 8);
-        tmp.clear();
-        const size_t n = front.pull(tmp, want);
+        const size_t at = buf.size();
+        const size_t n = front.pull(buf, want);
         if (!n) return 0;
         const double dph = -2.0 * kPi * cfoHz / symRate;
-        cf32 step((float)std::cos(dph), (float)std::sin(dph));
-        cf32 rot((float)std::cos(derotPhase), (float)std::sin(derotPhase));
-        const size_t at = buf.size();
-        buf.resize(at + n);
-        // Four rotators, so that the multiplications do not wait for each other. (Written out: std::complex multiplication checks for NaN and
-        // calls a library routine unless the compiler is allowed to ignore them.)
-        auto mul = [](cf32 a, cf32 b) { return cf32(a.real() * b.real() - a.imag() * b.imag(), a.real() * b.imag() + a.imag() * b.real()); };
-        cf32 r4[4];
-        {
-            cf32 r = rot;
-            for (int k = 0; k < 4; k++) { r4[k] = r; r = mul(r, step); }
-        }
-        const cf32 step2 = mul(step, step), step4 = mul(step2, step2);
-        size_t i = 0;
-        for (; i + 4 <= n; i += 4) {
-            for (int k = 0; k < 4; k++) { buf[at + i + (size_t)k] = mul(tmp[i + (size_t)k], r4[k]); r4[k] = mul(r4[k], step4); }
-            if ((i & 1023) == 1020) for (int k = 0; k < 4; k++) r4[k] /= std::abs(r4[k]);
-        }
-        rot = r4[0];
-        for (; i < n; i++) {
-            buf[at + i] = mul(tmp[i], rot);
-            rot = mul(rot, step);
-        }
+        rotate(reinterpret_cast<float*>(buf.data() + at), n, derotPhase, dph);
         derotPhase = std::fmod(derotPhase + dph * (double)n, 2.0 * kPi);
         return n;
     }
@@ -767,9 +788,8 @@ struct DtmbReceiver::Impl {
     // The gain of the body against the header, taken out of the symbols and their variances; the symbols have unit power afterwards
     void normalise(Body& b) {
         Prof::Scope pn(prof, 15);
-        double pData = 0, nvData = 0;
-        for (int i = 0; i < kDataSymbols; i++) { pData += std::norm(b.data[(size_t)i]); nvData += std::min(b.dvar[(size_t)i], 4.f); }
-        pData /= kDataSymbols; nvData /= kDataSymbols;
+        const double pData = blockEnergy(reinterpret_cast<const float*>(b.data.data()), 2 * (size_t)kDataSymbols) / kDataSymbols;
+        const double nvData = cappedSum(b.dvar.data(), (size_t)kDataSymbols, 4.f) / kDataSymbols;
         const double g = b.gain.update(std::sqrt(std::max(0.05, pData - nvData)));
         const float gi = (float)(1.0 / g), gi2 = gi * gi;
         for (int i = 0; i < kDataSymbols; i++) { b.data[(size_t)i] *= gi; b.dvar[(size_t)i] = std::max(1e-6f, b.dvar[(size_t)i] * gi2); }
@@ -847,9 +867,7 @@ struct DtmbReceiver::Impl {
         if (siOk) {
             Body& act = body[carriers == 1 ? 1 : 0];
             frameErr = decisionError(profile.map, act.data.data(), kDataSymbols, 3);
-            double vm = 0;
-            for (int i = 0; i < kDataSymbols; i++) vm += act.dvar[(size_t)i];
-            vm /= kDataSymbols;
+            const double vm = cappedSum(act.dvar.data(), (size_t)kDataSymbols, 1e30f) / kDataSymbols;
             const double ratio = frameErr / std::max(vm, 1e-9);
             if (ratio > 1.5) {
                 const float sc = (float)ratio;
