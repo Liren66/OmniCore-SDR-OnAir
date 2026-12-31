@@ -23,6 +23,13 @@ constexpr int kBoot = 4;           // symbols that complete the comb
 constexpr int kGiveUp = 2600;      // lost symbols in a row until the search starts again
 constexpr size_t kChunk = 2048;
 constexpr double kBandRate[2] = {kWideRate, kNarrowRate}, kBandWidth[2] = {kOccupiedWide, kOccupiedNarrow};
+// The resampler's length: 16 taps for the wide band from a rate close to it, else 24 (the narrow band loses at the threshold with 16, so does the
+// wide one from 40 Msps). half() is in input samples.
+int lobes(int band, double in) {
+    const double down = std::min(1.0, kBandRate[band] / in);
+    return (int)((band || down < 0.8 ? 12 : 8) * down);
+}
+int half(int band, double in) { return (int)std::ceil(lobes(band, in) / std::min(1.0, kBandRate[band] / in)); }
 
 // (re, im)[i] = (re, im)[i] e^{j (phase + i step)}; the table of 64 turns is built by doubling, so there are few calls of sin and cos
 struct Turns {
@@ -102,7 +109,13 @@ const Tables& tables() {
 
 } // namespace
 
-Receiver::Receiver(double rateHz) : rate_(rateHz) { reset(); }
+Receiver::Receiver(double rateHz) : rate_(rateHz) {
+    for (int b = 0; b < 2; b++) {
+        // a hair off, so that equal rates go through the filter too and the step can follow the clock
+        look_[b].configure(rate_, kBandRate[b] * (1 + 1e-9), lobes(b, rate_));
+    }
+    reset();
+}
 
 void Receiver::reset() {
     t_ = {};
@@ -228,9 +241,10 @@ void Receiver::search() {
     Found f[2];
     bool ok[2] = {};
     for (int b = 0; b < 2; b++) {
-        ExactResampler r;
+        ExactResampler& r = look_[b];
         nat_.clear();
-        if (!r.configure(rate_, kBandRate[b] * (1 + 1e-9))) continue;
+        if (r.passthrough()) continue;   // the ratio could not be done
+        r.reset();
         r.process(hold_.data(), hold_.size(), nat_);
         ok[b] = pilots(nat_.data(), nat_.size(), b, f[b]);
     }
@@ -245,9 +259,10 @@ void Receiver::search() {
 
 void Receiver::start(int band, const Found& f) {
     band_ = band;
-    rs_.configure(rate_, kBandRate[band] * (1 + 1e-9));   // a hair off, so that equal rates go through the filter too and the step can follow the clock
+    rs_ = look_[band];
+    rs_.reset();
     step0_ = rs_.step();
-    halfIn_ = (int)std::ceil(16 / std::min(1.0, kBandRate[band] / rate_));
+    halfIn_ = half(band, rate_);
     nat_.clear(); natBase_ = 0; damage_.clear();
     pos_ = (int64_t)f.at;
     abs_ = (4 - f.phase) & 3;
