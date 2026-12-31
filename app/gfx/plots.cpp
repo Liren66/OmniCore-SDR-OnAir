@@ -1110,6 +1110,9 @@ static float cornerPopup(App& a, const char* label, const char* popId, ImVec2 pl
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(tip));
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y + 2 * gUi), ImGuiCond_Appearing, ImVec2(1, 0));
+    // a long menu ends at the bottom of the window and scrolls: its last rows were below the edge, out of reach
+    const float below = ImGui::GetMainViewport()->WorkPos.y + ImGui::GetMainViewport()->WorkSize.y - (ImGui::GetItemRectMax().y + 2 * gUi) - m;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, std::max(160 * gUi, below)));
     if (ImGui::BeginPopup(popId)) { body(a); ImGui::EndPopup(); }
     restoreCursor(keep);
     return w + m;
