@@ -6,6 +6,7 @@
 // applied from the one with the largest stride (the first radix to be computed) to the one with stride 1, which produces the natural order.
 #include "dect2/dtmb/dtmb_fft.h"
 #include "dect2/dsp/simd.h"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
@@ -95,13 +96,14 @@ DECT2_SIMD_BODY void butterfly(const V* xr, const V* xi, V* yr, V* yi) {
     else DftOdd<R>::run(xr, xi, yr, yi, coef<R>());
 }
 
-// The sub-transforms q .. q + (values in V) - 1 of one p. ir .. oi: the R rows of the input and of the output
-template <int R, class V>
+// The sub-transforms q .. q + (values in V) - 1 of one p. ir .. oi: the R rows of the input and of the output. Turn: false when all twiddles are 1
+template <int R, class V, bool Turn>
 DECT2_SIMD_BODY void columns(const float* const* ir, const float* const* ii, float* const* orr, float* const* oi, const float* wr, const float* wi, int q) {
     V xr[R], xi[R], yr[R], yi[R];
     xr[0] = *(const V*)(ir[0] + q); xi[0] = *(const V*)(ii[0] + q);
     for (int k = 1; k < R; k++) {
         const V a = *(const V*)(ir[k] + q), b = *(const V*)(ii[k] + q);
+        if constexpr (!Turn) { xr[k] = a; xi[k] = b; continue; }
         xr[k] = a * wr[k] - b * wi[k];
         xi[k] = a * wi[k] + b * wr[k];
     }
@@ -110,7 +112,7 @@ DECT2_SIMD_BODY void columns(const float* const* ir, const float* const* ii, flo
 }
 
 // One level: p < m, q < s. W: the widest vector
-template <int R, class W>
+template <int R, class W, bool Turn>
 DECT2_SIMD_BODY void level(const float* inr, const float* ini, float* outr, float* outi, int m, int s, const float* twr, const float* twi) {
     constexpr int lanes = (int)(sizeof(W) / sizeof(float));
     for (int p = 0; p < m; p++) {
@@ -126,20 +128,20 @@ DECT2_SIMD_BODY void level(const float* inr, const float* ini, float* outr, floa
             orr[k] = outr + (size_t)s * (size_t)(p + m * k); oi[k] = outi + (size_t)s * (size_t)(p + m * k);
         }
         int q = 0;
-        if (lanes > 4) for (; q + lanes <= s; q += lanes) columns<R, W>(ir, ii, orr, oi, wr, wi, q);
-        for (; q + 4 <= s; q += 4) columns<R, Vec4>(ir, ii, orr, oi, wr, wi, q);
-        for (; q < s; q++) columns<R, float>(ir, ii, orr, oi, wr, wi, q);
+        if (lanes > 4) for (; q + lanes <= s; q += lanes) columns<R, W, Turn>(ir, ii, orr, oi, wr, wi, q);
+        for (; q + 4 <= s; q += 4) columns<R, Vec4, Turn>(ir, ii, orr, oi, wr, wi, q);
+        for (; q < s; q++) columns<R, float, Turn>(ir, ii, orr, oi, wr, wi, q);
     }
 }
 
-template <class W>
+template <class W, bool Turn>
 DECT2_SIMD_BODY void applyLevel(int r, const float* inr, const float* ini, float* outr, float* outi, int m, int s, const float* twr, const float* twi) {
     switch (r) {
-    case 2: level<2, W>(inr, ini, outr, outi, m, s, twr, twi); break;
-    case 3: level<3, W>(inr, ini, outr, outi, m, s, twr, twi); break;
-    case 4: level<4, W>(inr, ini, outr, outi, m, s, twr, twi); break;
-    case 5: level<5, W>(inr, ini, outr, outi, m, s, twr, twi); break;
-    default: level<7, W>(inr, ini, outr, outi, m, s, twr, twi); break;
+    case 2: level<2, W, Turn>(inr, ini, outr, outi, m, s, twr, twi); break;
+    case 3: level<3, W, Turn>(inr, ini, outr, outi, m, s, twr, twi); break;
+    case 4: level<4, W, Turn>(inr, ini, outr, outi, m, s, twr, twi); break;
+    case 5: level<5, W, Turn>(inr, ini, outr, outi, m, s, twr, twi); break;
+    default: level<7, W, Turn>(inr, ini, outr, outi, m, s, twr, twi); break;
     }
 }
 
@@ -260,11 +262,11 @@ DECT2_SIMD_BODY void lastLevel4(const float* inr, const float* ini, cf32* x, int
 } // namespace
 
 template <class W>
-DECT2_SIMD_MEMBER_BODY void MixedFft::runBody(cf32* x, bool inv) {
+DECT2_SIMD_MEMBER_BODY void MixedFft::runBody(cf32* x, bool inv, size_t from) {
     const int N = n_;
     // split the input (the inverse transform is the forward one of the conjugate)
     const float sg = inv ? -1.f : 1.f;
-    {
+    if (from == 0) {
         const float* xf = reinterpret_cast<const float*>(x);
         int i = 0;
 #if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
@@ -280,10 +282,11 @@ DECT2_SIMD_MEMBER_BODY void MixedFft::runBody(cf32* x, bool inv) {
     float* ir = ar_.data(); float* ii = ai_.data();
     float* orr = br_.data(); float* oi = bi_.data();
     const size_t last = levels_.size() - 1;
-    for (size_t li = 0; li < levels_.size(); li++) {
+    for (size_t li = from; li < levels_.size(); li++) {
         const Level& L = levels_[li];
         if (li == last && L.r == 4 && L.s == 1) { lastLevel4(ir, ii, x, L.m, L.twr.data(), L.twi.data(), sg); return; }
-        applyLevel<W>(L.r, ir, ii, orr, oi, L.m, L.s, L.twr.data(), L.twi.data());
+        if (L.m == 1) applyLevel<W, false>(L.r, ir, ii, orr, oi, 1, L.s, L.twr.data(), L.twi.data());
+        else applyLevel<W, true>(L.r, ir, ii, orr, oi, L.m, L.s, L.twr.data(), L.twi.data());
         std::swap(ir, orr); std::swap(ii, oi);
     }
     for (int i = 0; i < N; i++) x[i] = cf32(ir[i], sg * ii[i]);
@@ -292,11 +295,34 @@ DECT2_SIMD_MEMBER_BODY void MixedFft::runBody(cf32* x, bool inv) {
 } // namespace dect2::dtmb
 
 namespace dect2::dtmb {
-DECT2_AVX2_TARGET void MixedFft::runAvx2(cf32* x, bool inv) { runBody<Vec8>(x, inv); }
-void MixedFft::run(cf32* x, bool inv) {
+DECT2_AVX2_TARGET void MixedFft::runAvx2(cf32* x, bool inv, size_t from) { runBody<Vec8>(x, inv, from); }
+void MixedFft::run(cf32* x, bool inv, size_t from) {
 #ifdef DECT2_X86_DISPATCH
-    if (cpuHasAvx2()) { runAvx2(x, inv); return; }
+    if (cpuHasAvx2()) { runAvx2(x, inv, from); return; }
 #endif
-    runBody<Vec4>(x, inv);
+    runBody<Vec4>(x, inv, from);
+}
+void MixedFft::forwardEnds(cf32* x, int head, int tail) {
+    const Level& L = levels_.front();
+    const int s = L.s, r = L.r;
+    if (levels_.size() < 2 || head > s || tail > s) {
+        std::fill(x + head, x + (n_ - tail), cf32(0, 0));
+        run(x, false);
+        return;
+    }
+    // The first level (all its twiddles are 1) sees at most two values other than zero in a column: the first from the head, the last from the tail
+    for (int m = 0; m < r; m++) {
+        float* or_ = &ar_[(size_t)(s * m)]; float* oi = &ai_[(size_t)(s * m)];
+        for (int q = 0; q < head; q++) { or_[q] = x[q].real(); oi[q] = x[q].imag(); }
+        std::fill(or_ + head, or_ + s, 0.f); std::fill(oi + head, oi + s, 0.f);
+        const double a = kTwoPi * m / r;
+        const float c = (float)std::cos(a), d = (float)std::sin(a);
+        for (int q = s - tail; q < s; q++) {
+            const float re = x[n_ - s + q].real(), im = x[n_ - s + q].imag();
+            or_[q] += re * c - im * d;
+            oi[q] += im * c + re * d;
+        }
+    }
+    run(x, false, 1);
 }
 } // namespace dect2::dtmb

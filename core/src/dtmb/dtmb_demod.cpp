@@ -10,6 +10,9 @@
 
 namespace dect2::dtmb {
 
+constexpr int kMaxHeader = 945, kMaxWindow = 1024;   // a window: the lags of a channel estimate
+constexpr int kChipPad = 1536;                       // zeros on both sides of the chips, for the paths that end inside the window
+
 // ---------------------------------------------------------------- channel estimate
 namespace {
 // sum over t < n of (re + j im)[t] * c[t]; re and im carry zeros up to the next multiple of 8, the chips may run on.
@@ -20,42 +23,59 @@ DECT2_SIMD_BODY void correlateBody(const float* re, const float* im, const float
 }
 DECT2_AVX2_DISPATCH(void, correlate, (const float* re, const float* im, const float* c, int n, float& sr, float& si), (re, im, c, n, sr, si))
 
-// Body equaliser: the per-bin pass (a complex multiply with a reciprocal of the response magnitude). 4096 bins a frame, and
-// this loop is the single hottest scalar loop of the multi-carrier path: compiled for baseline and AVX2 + FMA like the rest.
-DECT2_SIMD_BODY void equalizeBinsBody(const cf32* y, const cf32* h, cf32* out, float* var, float noise, int n) {
-    for (int k = 0; k < n; k++) {
-        const float hr = h[(size_t)k].real(), hi = h[(size_t)k].imag();
-        const float p = hr * hr + hi * hi;
-        const float den = p > 1e-9f ? p : 1e-9f;
-        const float inv = 1.f / den;
-        const float yr = y[(size_t)k].real(), yi = y[(size_t)k].imag();
-        out[(size_t)k] = cf32((yr * hr + yi * hi) * inv, (yi * hr - yr * hi) * inv);
-        var[(size_t)k] = noise * inv;
+// Both equalisers work on blocks of 64 bins, split into real and imaginary parts: loops that every compiler turns into vectors
+constexpr int kBlock = 64;
+struct SplitBins { float yr[kBlock], yi[kBlock], hr[kBlock], hi[kBlock]; };
+DECT2_SIMD_BODY void loadBins(const cf32* y, const cf32* h, int n, SplitBins& b) {
+    const float* yf = reinterpret_cast<const float*>(y); const float* hf = reinterpret_cast<const float*>(h);
+    for (int k = 0; k < n; k++) { b.yr[k] = yf[2 * k]; b.yi[k] = yf[2 * k + 1]; }
+    for (int k = 0; k < n; k++) { b.hr[k] = hf[2 * k]; b.hi[k] = hf[2 * k + 1]; }
+}
+
+// Body equaliser: y * scale / h and the noise of each bin
+DECT2_SIMD_BODY void equalizeBinsBody(const cf32* y, float scale, const cf32* h, cf32* out, float* var, float noise, int n) {
+    SplitBins b;
+    float re[kBlock], im[kBlock], v[kBlock];
+    for (int at = 0; at < n; at += kBlock) {
+        const int len = std::min(kBlock, n - at);
+        loadBins(y + at, h + at, len, b);
+        for (int k = 0; k < len; k++) {
+            const float hr = b.hr[k], hi = b.hi[k];
+            const float p = hr * hr + hi * hi;
+            const float den = p > 1e-9f ? p : 1e-9f;
+            const float inv = 1.f / den;
+            const float yr = b.yr[k] * scale, yi = b.yi[k] * scale;
+            re[k] = (yr * hr + yi * hi) * inv; im[k] = (yi * hr - yr * hi) * inv;
+            v[k] = noise * inv;
+        }
+        std::memcpy(var + at, v, (size_t)len * sizeof(float));
+        float* o = reinterpret_cast<float*>(out + at);
+        for (int k = 0; k < len; k++) { o[2 * k] = re[k]; o[2 * k + 1] = im[k]; }
     }
 }
-DECT2_AVX2_DISPATCH(void, equalizeBins, (const cf32* y, const cf32* h, cf32* out, float* var, float noise, int n), (y, h, out, var, noise, n))
+DECT2_AVX2_DISPATCH(void, equalizeBins, (const cf32* y, float scale, const cf32* h, cf32* out, float* var, float noise, int n), (y, scale, h, out, var, noise, n))
 
 // Single-carrier equaliser: the MMSE filter of one bin, y *= conj(h) / (|h|^2 + lambda), and the mean gain over the bins.
 DECT2_SIMD_BODY void mmseBinsBody(cf32* y, const cf32* h, int n, float lambda, float& gSum) {
-    float acc = 0.f;
-    for (int k = 0; k < n; k++) {
-        const float hr = h[(size_t)k].real(), hi = h[(size_t)k].imag();
-        const float p = hr * hr + hi * hi;
-        const float d = p + lambda;
-        const float inv = 1.f / d;
-        acc += p * inv;
-        const float yr = y[(size_t)k].real(), yi = y[(size_t)k].imag();
-        y[(size_t)k] = cf32((yr * hr + yi * hi) * inv, (yi * hr - yr * hi) * inv);
+    SplitBins b;
+    float re[kBlock], im[kBlock], g[kBlock], acc[8] = {};
+    for (int at = 0; at < n; at += kBlock) {   // n is a multiple of the block
+        loadBins(y + at, h + at, kBlock, b);
+        for (int k = 0; k < kBlock; k++) {
+            const float hr = b.hr[k], hi = b.hi[k];
+            const float p = hr * hr + hi * hi;
+            const float inv = 1.f / (p + lambda);
+            g[k] = p * inv;
+            re[k] = (b.yr[k] * hr + b.yi[k] * hi) * inv; im[k] = (b.yi[k] * hr - b.yr[k] * hi) * inv;
+        }
+        for (int k = 0; k < kBlock; k += 8) for (int j = 0; j < 8; j++) acc[j] += g[k + j];
+        float* o = reinterpret_cast<float*>(y + at);
+        for (int k = 0; k < kBlock; k++) { o[2 * k] = re[k]; o[2 * k + 1] = im[k]; }
     }
-    gSum = acc;
+    gSum = ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]));
 }
 DECT2_AVX2_DISPATCH(void, mmseBins, (cf32* y, const cf32* h, int n, float lambda, float& gSum), (y, h, n, lambda, gSum))
 
-// v *= s over n complex values (the FFT normalisation of the body)
-DECT2_SIMD_BODY void scaleCf32Body(cf32* v, float s, int n) {
-    for (int i = 0; i < n; i++) v[(size_t)i] *= s;
-}
-DECT2_AVX2_DISPATCH(void, scaleCf32, (cf32* v, float s, int n), (v, s, n))
 } // namespace
 
 HeaderEstimator::HeaderEstimator(Header h) : h_(h) {
@@ -185,51 +205,49 @@ void HeaderEstimator::clean(Taps& t, float sigmaTap, float threshold) {
 
 // ---------------------------------------------------------------- body
 BodyEqualizer::BodyEqualizer() : fft_(kBody) {
-    z_.resize((size_t)kBody + 2048);
+    start_.resize(kMaxWindow); end_.resize(kMaxWindow);
     y_.resize((size_t)kBody);
     hh_.resize((size_t)kBody);
 }
 
 namespace {
-constexpr int kMaxHeader = 945, kChipPad = 1024;   // zeros on both sides of the chips: no path reaches further than its window
-
 struct Path { int lag; float re, im; };
 
-// z[i] -= sum over the paths of (re + j im) chips[first + i - lag] for i < n, in blocks of eight that stay in registers. The products with a
-// chip are exact, so that only the order of the paths decides about the rounding.
-DECT2_SIMD_BODY void subtractPathsBody(float* z, int n, const Path* p, int np, const float* chips, int first) {
+// z[i] -= sum over the paths of (re + j im) chips[first + i - lag] for i < n (at most kMaxWindow), sixteen samples at a time that stay in
+// registers. The products with a chip are exact, so that only the order of the paths decides about the rounding.
+DECT2_SIMD_BODY void subtractPathsBody(cf32* z, int n, const Path* p, int np, const float* chips, int first) {
     typedef float V4 __attribute__((vector_size(16)));
-    for (int i = 0; i < n; i += 8) {
-        const int len = n - i < 8 ? n - i : 8;
-        float re[8] = {}, im[8] = {};
-        for (int k = 0; k < len; k++) { re[k] = z[2 * (i + k)]; im[k] = z[2 * (i + k) + 1]; }
-        V4 r0, r1, i0, i1;
-        std::memcpy(&r0, re, 16); std::memcpy(&r1, re + 4, 16); std::memcpy(&i0, im, 16); std::memcpy(&i1, im + 4, 16);
-        const float* c = chips + first + i;
+    float re[kMaxWindow + 16], im[kMaxWindow + 16];
+    for (int i = 0; i < n; i++) { re[i] = z[i].real(); im[i] = z[i].imag(); }
+    for (int i = n; i < n + 16; i++) re[i] = im[i] = 0.f;
+    for (int i = 0; i < n; i += 16) {
+        V4 a[4], b[4];
+        std::memcpy(a, re + i, sizeof a); std::memcpy(b, im + i, sizeof b);
         for (int k = 0; k < np; k++) {
-            V4 c0, c1;
-            std::memcpy(&c0, c - p[k].lag, 16); std::memcpy(&c1, c - p[k].lag + 4, 16);
-            r0 -= c0 * p[k].re; r1 -= c1 * p[k].re;
-            i0 -= c0 * p[k].im; i1 -= c1 * p[k].im;
+            V4 c[4];
+            std::memcpy(c, chips + first + i - p[k].lag, sizeof c);
+            const float gr = p[k].re, gi = p[k].im;
+            a[0] -= c[0] * gr; a[1] -= c[1] * gr; a[2] -= c[2] * gr; a[3] -= c[3] * gr;
+            b[0] -= c[0] * gi; b[1] -= c[1] * gi; b[2] -= c[2] * gi; b[3] -= c[3] * gi;
         }
-        std::memcpy(re, &r0, 16); std::memcpy(re + 4, &r1, 16); std::memcpy(im, &i0, 16); std::memcpy(im + 4, &i1, 16);
-        for (int k = 0; k < len; k++) { z[2 * (i + k)] = re[k]; z[2 * (i + k) + 1] = im[k]; }
+        std::memcpy(re + i, a, sizeof a); std::memcpy(im + i, b, sizeof b);
     }
+    for (int i = 0; i < n; i++) z[i] = cf32(re[i], im[i]);
 }
-DECT2_AVX2_DISPATCH(void, subtractPaths, (float* z, int n, const Path* p, int np, const float* chips, int first), (z, n, p, np, chips, first))
+DECT2_AVX2_DISPATCH(void, subtractPaths, (cf32* z, int n, const Path* p, int np, const float* chips, int first), (z, n, p, np, chips, first))
 } // namespace
 
-// z[t' + pre] for t' = -pre .. N + post - 1: the received samples of the body (r points at t' = 0) with the leakage of the header before it and of
-// the header after it taken out, using the channel estimates of those two headers: a path at lag m puts chip n at t' = n + m - Lh for the header
-// before and at t' = N + n + m for the one after.
-static void removeLeakage(const cf32* r, const Taps& ha, const int8_t* chipsA, const Taps& hb, const int8_t* chipsB, int Lh, double amp, int N, cf32* z) {
+// The two ends of the body, where the headers reach in: `start` gets the samples t' = -pre .. post - 1 and `end` t' = N - pre .. N + post - 1 (r points at
+// t' = 0), with the leakage of the header before and after taken out, using the channel estimates of those two headers: a path at lag m puts
+// chip n at t' = n + m - Lh for the header before and at t' = N + n + m for the one after.
+static void removeLeakage(const cf32* r, const Taps& ha, const int8_t* chipsA, const Taps& hb, const int8_t* chipsB, int Lh, double amp, int N, cf32* start, cf32* end) {
     const int pre = ha.pre, post = ha.post;
-    std::copy(r - pre, r + N + post, z);
     const cf32 pa = cf32((float)amp, (float)amp);
-    float chips[kMaxHeader + 2 * kChipPad];
+    float chips[kMaxHeader + 2 * kChipPad] = {};
     std::vector<Path> paths;
-    // fromHeader: the first sample of the window, counted from the start of the header
-    auto take = [&](const Taps& h, const int8_t* c, int fromHeader, cf32* out) {
+    // from: the first sample of the window, counted from the start of the header
+    auto take = [&](const Taps& h, const int8_t* c, int from, const cf32* in, cf32* out) {
+        std::copy(in, in + pre + post, out);
         paths.clear();
         for (int i = 0; i < (int)h.v.size(); i++) {
             const cf32 g = h.v[(size_t)i];
@@ -237,13 +255,21 @@ static void removeLeakage(const cf32* r, const Taps& ha, const int8_t* chipsA, c
             const cf32 v = g * pa;
             paths.push_back({i - h.pre, v.real(), v.imag()});
         }
-        std::fill(chips, chips + kChipPad, 0.f);
         for (int i = 0; i < Lh; i++) chips[kChipPad + i] = (float)c[i];
-        std::fill(chips + kChipPad + Lh, chips + 2 * kChipPad + Lh, 0.f);
-        subtractPaths(reinterpret_cast<float*>(out), pre + post, paths.data(), (int)paths.size(), chips, kChipPad + fromHeader);
+        subtractPaths(out, pre + post, paths.data(), (int)paths.size(), chips, kChipPad + from);
     };
-    take(ha, chipsA, Lh - pre, z);          // t' = -pre .. post - 1
-    take(hb, chipsB, -pre, z + N);          // t' = N - pre .. N + post - 1
+    take(ha, chipsA, Lh - pre, r - pre, start);
+    take(hb, chipsB, -pre, r + N - pre, end);
+}
+
+// The mean of two channel estimates as an impulse response of length n (lags below 0 at its end), transformed
+static void meanResponse(const Taps& ha, const Taps& hb, MixedFft& fft, std::vector<cf32>& h) {
+    const int n = (int)h.size(), pre = std::max(ha.pre, hb.pre), post = std::max(ha.post, hb.post);
+    std::fill(h.begin(), h.begin() + post, cf32(0, 0));
+    std::fill(h.end() - pre, h.end(), cf32(0, 0));
+    for (const Taps* t : {&ha, &hb})
+        for (int i = 0; i < (int)t->v.size(); i++) { const int m = i - t->pre; h[(size_t)(m < 0 ? m + n : m)] += 0.5f * t->v[(size_t)i]; }
+    fft.forwardEnds(h.data(), post, pre);
 }
 
 // Variance of the error that a channel change between the two headers puts on the body (see BodyEqualizer::run)
@@ -257,32 +283,26 @@ static float headerDifference(const Taps& ha, const Taps& hb) {
 void BodyEqualizer::run(const cf32* r, const Taps& ha, const int8_t* chipsA, const Taps& hb, const int8_t* chipsB, int Lh, double amp, cf32* bins, float* var) {
     const int N = kBody;
     const int pre = ha.pre, post = ha.post;
-    // z[t'] = r - leakage of both headers, for t' = -pre .. N + post - 1 (stored at z[t' + pre])
-    removeLeakage(r, ha, chipsA, hb, chipsB, Lh, amp, N, z_.data());
     // circular convolution: the tail beyond the body wraps to its start, the leakage before it to its end
-    for (int t = 0; t < N; t++) y_[(size_t)t] = z_[(size_t)(t + pre)];
-    for (int t = 0; t < post; t++) y_[(size_t)t] += z_[(size_t)(N + t + pre)];
-    for (int t = N - pre; t < N; t++) y_[(size_t)t] += z_[(size_t)(t - N + pre)];
-    const float norm = 1.f / std::sqrt((float)N);
+    removeLeakage(r, ha, chipsA, hb, chipsB, Lh, amp, N, start_.data(), end_.data());
+    std::copy(r + post, r + N - pre, y_.begin() + post);
+    for (int t = 0; t < post; t++) y_[(size_t)t] = start_[(size_t)(t + pre)] + end_[(size_t)(t + pre)];
+    for (int t = 0; t < pre; t++) y_[(size_t)(N - pre + t)] = end_[(size_t)t] + start_[(size_t)t];
     fft_.forward(y_.data());
-    scaleCf32(y_.data(), norm, N);
     // frequency response: the mean of the two header estimates, unit gain for a single tap at lag 0
-    std::fill(hh_.begin(), hh_.end(), cf32(0, 0));
-    for (int mi = 0; mi < (int)ha.v.size(); mi++) { const int m = mi - ha.pre; hh_[(size_t)((m + N) % N)] += 0.5f * ha.v[(size_t)mi]; }
-    for (int mi = 0; mi < (int)hb.v.size(); mi++) { const int m = mi - hb.pre; hh_[(size_t)((m + N) % N)] += 0.5f * hb.v[(size_t)mi]; }
-    fft_.forward(hh_.data());
+    meanResponse(ha, hb, fft_, hh_);
     // The body is equalised with the mean of the two responses; if the channel (or the level, or the carrier phase) moved between the headers, the
     // difference is an error of the carriers that no noise estimate sees. A body with a level step in the middle would otherwise come out as
     // confidently wrong symbols, and the symbol interleaver spreads those over about 170 frames of codewords. Half the difference is the worst
     // error, a quarter of its energy the variance of a linear change.
     const float diff = headerDifference(ha, hb);
     const float noise = 0.5f * (ha.noise + hb.noise) + 0.25f * diff;
-    equalizeBins(y_.data(), hh_.data(), bins, var, noise, N);
+    equalizeBins(y_.data(), 1.f / std::sqrt((float)N), hh_.data(), bins, var, noise, N);
 }
 
 // ---------------------------------------------------------------- single carrier body
 SingleCarrierEqualizer::SingleCarrierEqualizer() : fft_(kFft) {
-    z_.resize((size_t)kBody + 1024);
+    start_.resize(kMaxWindow); end_.resize(kMaxWindow);
     y_.resize((size_t)kFft);
     hh_.resize((size_t)kFft);
 }
@@ -293,15 +313,16 @@ SingleCarrierEqualizer::SingleCarrierEqualizer() : fft_(kFft) {
 void SingleCarrierEqualizer::run(const cf32* r, const Taps& ha, const int8_t* chipsA, const Taps& hb, const int8_t* chipsB, int Lh, double amp, cf32* sym, float* var) {
     const int N = kBody, P = kFft;
     const int pre = ha.pre, post = ha.post;
-    removeLeakage(r, ha, chipsA, hb, chipsB, Lh, amp, N, z_.data());
     const int span = N + pre + post - 1;
-    std::fill(y_.begin(), y_.end(), cf32(0, 0));
-    for (int i = 0; i < span; i++) y_[(size_t)((i - pre + P) % P)] = z_[(size_t)i];   // sample t' sits at t' mod P
+    // Sample t' sits at t' mod P. Written in the order of time: a window longer than the P - N spare values meets itself, and there the later sample stays
+    removeLeakage(r, ha, chipsA, hb, chipsB, Lh, amp, N, start_.data(), end_.data());
+    std::fill(y_.begin() + N, y_.end(), cf32(0, 0));
+    std::copy(start_.begin(), start_.begin() + pre, y_.end() - pre);
+    std::copy(start_.begin() + pre, start_.begin() + pre + post, y_.begin());
+    std::copy(r + post, r + N - pre, y_.begin() + post);
+    for (int i = 0; i < pre + post - 1; i++) y_[(size_t)((N - pre + i) % P)] = end_[(size_t)i];
     fft_.forward(y_.data());
-    std::fill(hh_.begin(), hh_.end(), cf32(0, 0));
-    for (int mi = 0; mi < (int)ha.v.size(); mi++) { const int m = mi - ha.pre; hh_[(size_t)((m + P) % P)] += 0.5f * ha.v[(size_t)mi]; }
-    for (int mi = 0; mi < (int)hb.v.size(); mi++) { const int m = mi - hb.pre; hh_[(size_t)((m + P) % P)] += 0.5f * hb.v[(size_t)mi]; }
-    fft_.forward(hh_.data());
+    meanResponse(ha, hb, fft_, hh_);
     // noise per sample (header fit, plus what a change of the channel between the headers does), per bin of the symbol energy: lambda
     const float noise = 0.5f * (ha.noise + hb.noise) + 0.25f * headerDifference(ha, hb);
     const float lambda = std::max(noise * (float)span / (float)N, 1e-9f);
@@ -312,7 +333,8 @@ void SingleCarrierEqualizer::run(const cf32* r, const Taps& ha, const int8_t* ch
     const float scale = 1.f / ((float)P * g);
     // unbiased output: the error is the MMSE (1 - g) in units of the biased output, so (1 - g) / g after scaling
     const float v = std::max(1e-9f, (1.f - g) / g);
-    for (int t = 0; t < N; t++) { sym[t] = y_[(size_t)t] * scale; var[t] = v; }
+    for (int t = 0; t < N; t++) sym[t] = y_[(size_t)t] * scale;
+    std::fill(var, var + N, v);
 }
 
 // ---------------------------------------------------------------- system information

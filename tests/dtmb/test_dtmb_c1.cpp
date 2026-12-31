@@ -118,6 +118,14 @@ int main() {
         CHECK(r.mer > c.minMer, "MER %.1f dB below %.1f", r.mer, c.minMer);
         CHECK(r.siBest == siIndex(sc.tx.profile), "system information %d", r.siBest);
     }
+    {   // the widest window of PN945 is longer than the 316 values the transform has to spare: the end of a late echo must survive
+        SignalConfig sc = c1Signal(Mapping::Qam16, Rate::R06, false, 60);
+        sc.tx.header = Header::Pn945;
+        sc.echoes.push_back({3, 265});
+        const Eq r = equalise(sc, 6, 215, 215), n = equalise(sc, 6, 40, 215);
+        printf("  C=1 PN945, echo at 200 symbols: symbol MER %.1f dB with a window of 430, %.1f dB with 255\n", r.mer, n.mer);
+        CHECK(r.mer > 28 && r.mer > n.mer - 6, "MER %.1f dB, %.1f dB with the shorter window", r.mer, n.mer);
+    }
 
     // ---- the receiver: every modulation, bit exact packets, carrier mode reported
     struct Rx { const char* name; Mapping m; Rate r; bool mode2; double snr; double cfo; int echoDb; double echoDelay; };
