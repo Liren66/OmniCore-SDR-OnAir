@@ -79,10 +79,16 @@ std::vector<std::pair<size_t, size_t>> runsOf(const std::vector<float>& p, size_
     const auto s = boxcar(p, std::max<size_t>(1, smooth));
     const double top = quantile(s, 0.95), bot = quantile(s, 0.02);
     if (!(bot < 0.4 * top)) return {{0, n}};
+    // The quiet level is the middle of the quiet samples, not the lowest of them: noise smoothed over a few symbols spreads far above its
+    // least values, and a long gap would pass for a fade.
+    std::vector<float> low;
+    for (float v : s) if (v < 0.25 * top) low.push_back(v);
+    const double quiet = quantile(std::move(low), 0.5), edge = std::max({2.2 * bot, 2.0 * quiet, 0.06 * top});
     size_t between = 0;
-    for (float v : s) between += v > std::max(2.2 * bot, 0.06 * top) && v < 0.5 * top;
+    for (float v : s) between += v > edge && v < 0.5 * top;
     if ((double)between > 0.12 * (double)n) return {{0, n}};
-    const float thr = (float)std::min(0.3 * top, std::sqrt(std::max(bot, 1e-3 * top) * top));
+    // above what noise alone reaches, or blips in a long gap chain up into a burst of their own
+    const float thr = (float)std::min(0.3 * top, std::max(std::sqrt(std::max(bot, 1e-3 * top) * top), 3.0 * quiet));
     std::vector<std::pair<size_t, size_t>> runs, out;
     for (size_t i = 0; i < n;) {
         if (s[i] <= thr) { i++; continue; }
@@ -94,7 +100,12 @@ std::vector<std::pair<size_t, size_t>> runsOf(const std::vector<float>& p, size_
         }
         i = e;
     }
-    for (const auto& r : runs) if (r.second - r.first >= least) out.push_back(r);
+    for (const auto& r : runs) {
+        double sum = 0;
+        for (size_t i = r.first; i < r.second; i++) sum += s[i];
+        // a signal stands well clear of the noise; blips barely above it are not one, however many chain up
+        if (r.second - r.first >= least && sum > (double)(r.second - r.first) * std::min(4.0 * quiet, 0.4 * top)) out.push_back(r);
+    }
     return out;
 }
 

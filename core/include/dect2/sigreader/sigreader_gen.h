@@ -4,6 +4,7 @@
 // Test signals for the unknown signal reader: keyed, shifted and phase-keyed carriers with shaping, voice-like FM and AM, a steady carrier,
 // noise, and a few whole signals to read (TestSignal). Made from the textbook definitions, nothing shared with the code that reads them.
 #pragma once
+#include "dect2/common/stable_random.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -67,7 +68,7 @@ struct Sent { double offset = 0; std::vector<int> sym; };
 
 // the clean signal, mean power 1, n samples; the carrier phase and the timing come from the seed. data: the symbols, over and over
 inline std::vector<cf> modulate(const Mod& m, size_t n, std::mt19937& rng, Sent* sent = nullptr, const std::vector<int>* data = nullptr) {
-    std::uniform_real_distribution<double> u(0, 1);
+    dect2::uniform_real_distribution<double> u(0, 1);
     const double sps = m.fs / m.rate, offset = u(rng), ph0 = 2 * kPi * u(rng);
     const size_t ns = (size_t)((double)n / sps) + 24;
     std::vector<cf> sym(ns);
@@ -108,16 +109,16 @@ inline std::vector<cf> modulate(const Mod& m, size_t n, std::mt19937& rng, Sent*
 }
 
 inline void addNoise(std::vector<cf>& x, double power, std::mt19937& rng) {
-    std::normal_distribution<float> g(0.f, (float)std::sqrt(power / 2));
-    for (cf& v : x) v += cf(g(rng), g(rng));
+    dect2::normal_distribution<float> g(0.f, (float)std::sqrt(power / 2));
+    for (cf& v : x) { const float a = g(rng), b = g(rng); v += cf(a, b); }   // two statements: compilers order arguments differently
 }
 // Es/N0 for a signal of mean power 1
 inline double noisePower(const Mod& m, double esN0Db) { return m.fs / m.rate / std::pow(10.0, esN0Db / 10); }
 
 // speech-like audio, about +-1: noise and a few gliding harmonics, in syllables with pauses
 inline std::vector<float> voice(size_t n, double fs, std::mt19937& rng) {
-    std::uniform_real_distribution<double> u(0, 1);
-    std::normal_distribution<double> g(0, 1);
+    dect2::uniform_real_distribution<double> u(0, 1);
+    dect2::normal_distribution<double> g(0, 1);
     std::vector<float> a(n);
     double lp = 0, hp = 0, env = 0, target = 0, f0 = 120, ph = 0, left = 0;
     const double klp = 1 - std::exp(-2 * kPi * 2500 / fs), khp = 1 - std::exp(-2 * kPi * 250 / fs), ke = 1 - std::exp(-1 / (0.02 * fs));

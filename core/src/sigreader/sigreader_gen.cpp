@@ -87,7 +87,7 @@ double TestSignal::widthHz() const { return p_->w == Frames ? 1.35 * p_->rate : 
 void TestSignal::generate(std::complex<float>* out, size_t n) {
     Impl& m = *p_;
     const long span = m.w == Frames ? Impl::S : 3, len = (long)m.data.size();
-    std::normal_distribution<float> g(0.f, (float)std::sqrt(m.noise / 2));
+    dect2::normal_distribution<float> g(0.f, (float)std::sqrt(m.noise / 2));
     for (size_t j = 0; j < n; j++, m.i++) {
         const double t = (double)m.i / m.sps;
         float re = 0, im = 0;
@@ -106,7 +106,8 @@ void TestSignal::generate(std::complex<float>* out, size_t n) {
             if (m.w == Bursts && std::fmod((double)m.i / m.fs, 0.120) >= 0.050) y = cf(0, 0);
         }
         m.rot = std::fmod(m.rot + 2 * kPi * m.offset / m.fs, 2 * kPi);
-        out[j] = y * cf((float)std::cos(m.rot), (float)std::sin(m.rot)) + cf(g(m.rng), g(m.rng));
+        const float ni = g(m.rng), nq = g(m.rng);   // in this order on every compiler
+        out[j] = y * cf((float)std::cos(m.rot), (float)std::sin(m.rot)) + cf(ni, nq);
     }
 }
 

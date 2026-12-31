@@ -7,6 +7,7 @@
 #include "dect2/common/crc.h"
 #include "dect2/sigreader/sigreader_gen.h"
 #include "../common/cpu_time.h"
+#include "../common/test_long.h"
 #include "../common/test_util.h"
 namespace srgen = dect2::sigreader::gen;
 using namespace srgen;
@@ -71,7 +72,7 @@ static Count count(const Demodulated& d, const Sent& s, int kind, double trueRat
 }
 
 static Mod draw(int kind, double rate, std::mt19937& rng) {
-    std::uniform_real_distribution<double> u(0, 1);
+    dect2::uniform_real_distribution<double> u(0, 1);
     Mod m;
     m.kind = kind; m.rate = rate; m.fs = std::max(8000.0, rate * (8 + 8 * u(rng)));
     m.cfoHz = (2 * u(rng) - 1) * 0.2 * rate;
@@ -82,7 +83,7 @@ static Mod draw(int kind, double rate, std::mt19937& rng) {
 }
 // what measureSignal would say, as far off as it usually is
 static Measurement told(const Mod& m, std::mt19937& rng) {
-    std::uniform_real_distribution<double> u(-1, 1);
+    dect2::uniform_real_distribution<double> u(-1, 1);
     Measurement r;
     r.family = kWant[m.kind];
     r.symbolRate = m.rate * (1 + 2e-4 * u(rng));
@@ -126,7 +127,7 @@ static void faults() {
             printf("  %-15s %6.0f Bd:", name[f], rate);
             for (int k = 0; k < KindCount; k++) {
                 Count all;
-                for (int s = 0; s < 3; s++) {
+                for (int s = 0; s < testLongPick(3, 12); s++) {
                     std::mt19937 rng((unsigned)(31000 + 1000 * f + 100 * k + s + (int)rate));
                     Mod m = draw(k, rate, rng);
                     Measurement r = told(m, rng);
@@ -142,6 +143,8 @@ static void faults() {
                     if (f == Fade) for (size_t i = 0; i < x.size(); i++) x[i] *= (float)std::pow(10.0, -0.25 * (1 - std::cos(4 * kPi * (double)i / (double)x.size())));
                     addNoise(x, noisePower(m, f == Fade ? 25 : 15), rng);
                     const auto d = demodulate(c32(x), x.size(), m.fs, r);
+                    // 1000 symbols of silence are no fade: the burst ends there and another starts (on-off keying is silent anyway)
+                    if (f == Gap && rate == 50000.0 && k != Ook) CHECK(d.bursts.size() == 2, "gap, %s seed %d: %zu bursts", kindName(k), s, d.bursts.size());
                     const double from = f == Gap ? gapEnd + 8 / rate : 0;
                     const Count c = count(d, tx, k, tm.rate, from);
                     all.err += c.err; all.bits += c.bits;
