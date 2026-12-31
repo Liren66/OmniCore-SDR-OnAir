@@ -4,7 +4,7 @@
 // Every answer the app trusts for what to install (the list, a plugin page, a download address with its sha256) is signed with the Ed25519
 // key in the SIGNING_KEY secret: {"signed": "<JSON text>", "sig": "<128 hex>"}. The JSON text names the request it answers and the time, so
 // the app refuses an answer that was changed on the way, swapped for another request's answer or replayed much later.
-import type { D1PreparedStatement, Deps, Env } from "./types.js";
+import type { Deps, Env } from "./types.js";
 import { ed25519PublicHex, ed25519Sign, makeSession, readSession, saltedHash, sameText, sha256Hex, signingKeyValid, type Session } from "./crypto.js";
 import { checkPackage, compareVersions, ManifestError, policyText, validId } from "./manifest.js";
 
@@ -56,9 +56,19 @@ export async function rateHit(env: Env, now: number, key: string, [win, limit]: 
 async function limitOrThrow(env: Env, now: number, key: string, lim: readonly [number, number], what: string) {
   if (!(await rateHit(env, now, key, lim))) throw new HttpError(429, "rate_limited", `Too many ${what} for now. Try again later.`);
 }
+function limitedBody(req: Request, maxBytes: number): Response {
+  let bytes = 0;
+  const limit = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) throw new HttpError(413, "too_large", "The request is too large.");
+      controller.enqueue(chunk);
+    },
+  });
+  return new Response(req.body?.pipeThrough(limit), { headers: req.headers });
+}
 async function readJson(req: Request, max = 8192): Promise<Record<string, unknown>> {
-  const t = await req.text();
-  if (t.length > max) throw new HttpError(413, "too_large", "The request is too large.");
+  const t = await limitedBody(req, max).text();
   if (!t) return {};
   try {
     const v = JSON.parse(t);
@@ -311,7 +321,11 @@ async function readUpload(env: Env, req: Request, requireText: boolean): Promise
   if (cl > max + 65536) throw new HttpError(413, "too_large", `The package is larger than ${Math.round(max / 1048576)} MiB.`);
   if (!(req.headers.get("content-type") || "").toLowerCase().startsWith("multipart/form-data")) throw new HttpError(400, "bad_form", "Send the upload as multipart/form-data.");
   let fd: FormData;
-  try { fd = await req.formData(); } catch { throw new HttpError(400, "bad_form", "The upload form could not be read."); }
+  try { fd = await limitedBody(req, max + 65536).formData(); }
+  catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400, "bad_form", "The upload form could not be read.");
+  }
   const pkg = fd.get("package");
   if (!pkg || typeof pkg === "string") throw new HttpError(400, "no_package", "Choose the .onairplugin file.");
   const file = pkg as unknown as Blob;
@@ -368,20 +382,39 @@ async function upload(env: Env, d: Deps, req: Request, existingId: string | null
   const key = `p/${m.id}/${m.version}/${sha}.onairplugin`;
   await env.FILES.put(key, f.bytes, { httpMetadata: { contentType: "application/zip" }, customMetadata: { uploader: s.login } });
   const plats = "," + checked.platforms.join(",") + ",", perms = m.permissions.join(",");
-  const stmts: D1PreparedStatement[] = [
-    env.DB.prepare("INSERT INTO versions (plugin_id, version, r2_key, size, sha256, min_onair, platforms, permissions, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(m.id, m.version, key, f.bytes.length, sha, m.minOnAir, plats, perms, now),
-  ];
+  const insertVersion = "INSERT INTO versions (plugin_id, version, r2_key, size, sha256, min_onair, platforms, permissions, created_at)";
+  const versionValues = [m.id, m.version, key, f.bytes.length, sha, m.minOnAir, plats, perms, now];
   if (existingId === null) {
-    stmts.push(env.DB.prepare(
-      "INSERT INTO plugins (id, title, description, repo, tags, kind, platforms, permissions, license, author, version, owner_id, owner_login, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).bind(m.id, f.title, f.description, f.repo, tagColumn(f.tags || []), m.kind, plats, perms, m.license, m.author, m.version, s.uid, s.login, now, now));
+    await env.DB.batch([
+      env.DB.prepare(insertVersion + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(...versionValues),
+      env.DB.prepare(
+        "INSERT INTO plugins (id, title, description, repo, tags, kind, platforms, permissions, license, author, version, owner_id, owner_login, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(m.id, f.title, f.description, f.repo, tagColumn(f.tags || []), m.kind, plats, perms, m.license, m.author, m.version, s.uid, s.login, now, now),
+    ]);
   } else {
-    stmts.push(env.DB.prepare(
-      "UPDATE plugins SET version = ?, platforms = ?, permissions = ?, license = ?, author = ?, owner_login = ?, updated_at = ?, title = COALESCE(NULLIF(?, ''), title), description = COALESCE(NULLIF(?, ''), description), repo = CASE WHEN ? THEN ? ELSE repo END, tags = CASE WHEN ? THEN ? ELSE tags END WHERE id = ?",
-    ).bind(m.version, plats, perms, m.license, m.author, s.login, now, f.title, f.description, f.repo ? 1 : 0, f.repo, f.tags ? 1 : 0, tagColumn(f.tags || []), m.id));
+    let current = cur;
+    // Both statements compare the same listing version inside one D1 transaction.
+    // A newer upload can retry after another publisher has advanced the listing.
+    const guard = "id = ? AND owner_id = ? AND status = 'live' AND version = ?";
+    while (current && current.status === "live" && current.owner_id === s.uid && compareVersions(m.version, current.version) > 0) {
+      const expected = [m.id, s.uid, current.version];
+      const [insert] = await env.DB.batch([
+        env.DB.prepare(insertVersion + " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM plugins WHERE " + guard + ")")
+          .bind(...versionValues, ...expected),
+        env.DB.prepare(
+          "UPDATE plugins SET version = ?, platforms = ?, permissions = ?, license = ?, author = ?, owner_login = ?, updated_at = ?, title = COALESCE(NULLIF(?, ''), title), description = COALESCE(NULLIF(?, ''), description), repo = CASE WHEN ? THEN ? ELSE repo END, tags = CASE WHEN ? THEN ? ELSE tags END WHERE " + guard,
+        ).bind(m.version, plats, perms, m.license, m.author, s.login, now, f.title, f.description, f.repo ? 1 : 0, f.repo, f.tags ? 1 : 0, tagColumn(f.tags || []), ...expected),
+      ]);
+      if (insert.meta?.changes) break;
+      current = await pluginRow(env, m.id);
+    }
+    if (!current || current.status !== "live" || current.owner_id !== s.uid || compareVersions(m.version, current.version) <= 0) {
+      // An identical concurrent upload may own the same content-addressed object.
+      const published = await env.DB.prepare("SELECT 1 AS x FROM versions WHERE r2_key = ?").bind(key).first();
+      if (!published) await env.FILES.delete(key);
+      return fail(409, "version", "The listing changed while the package was uploading.");
+    }
   }
-  await env.DB.batch(stmts);
   return json(existingId === null ? 201 : 200, { ok: true, id: m.id, version: m.version, size: f.bytes.length, sha256: sha, platforms: checked.platforms, review: "unreviewed" });
 }
 

@@ -377,6 +377,7 @@ target_sources(dect2core PRIVATE core/src/backup/backup.cpp)   # Backup and rest
   list(APPEND DECT2_MODES auracast)   # Auracast (LE Audio broadcast) metadata receiver core (family 902, engine standard 904): core/src/auracast, tests/auracast
   list(APPEND DECT2_MODES lrfhss)   # LR-FHSS (family 903): core/src/lrfhss, tests/lrfhss
   list(APPEND DECT2_MODES cats)   # CATS balloon packet radio (#643): core/src/cats, tests/cats
+  list(APPEND DECT2_MODES hdzero)   # HDZero digital FPV video, 5.8 GHz: core/src/hdzero, tests/hdzero
   list(APPEND DECT2_MODES thuraya)   # Thuraya GMR-1 satellite phone downlink, 1525 - 1559 MHz (family 911, engine standard 913): core/src/thuraya, app/thuraya, tests/thuraya
   list(APPEND DECT2_MODES dtr)   # Motorola DTR / CLR 900 MHz hop follower (family 912, engine standard 914): core/src/dtr, app/dtr, tests/dtr
   list(APPEND DECT2_MODES p3i)   # PilotAware P3i traffic awareness, 869.525 MHz (family 909, engine standard 911): core/src/p3i, tests/p3i

@@ -85,9 +85,9 @@ int main() {
 #else
     const double room = 5;   // x86 on GitHub: 184, 225 and 15
 #endif
-    // measured on a Mac: 29, 44 and 2
-    CHECK(good.ns / chain < 58 * room, "a sample with a good signal costs %.1f products", good.ns / chain);
-    CHECK(weak.ns / chain < 88 * room, "a sample with a weak signal costs %.1f products", weak.ns / chain);
+    // measured on a Mac: 20, 31 and 2; 32 to 41 and 45 to 51 with a signal before the stages after the resampler worked in vectors
+    CHECK(good.ns / chain < 30 * room, "a sample with a good signal costs %.1f products", good.ns / chain);
+    CHECK(weak.ns / chain < 44 * room, "a sample with a weak signal costs %.1f products", weak.ns / chain);
     CHECK(idle.ns / chain < 5 * room, "a sample of noise costs %.1f products", idle.ns / chain);
     return testSummary("isdbt cost");
 }

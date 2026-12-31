@@ -21,6 +21,7 @@
 #include "dect2/atv/atv_nbtv.h"
 #include "dect2/audio/audioout.h"
 #include "dect2/common/diag.h"
+#include "dect2/common/stage_prof.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -703,6 +704,7 @@ struct AtvReceiver::Impl {
     }
 
     void block(const cf32* x, size_t m) {
+    DECT2_STAGE("atv.block");
         if (active >= 2) { blockNbtv(x, m); return; }
         if (!tv) return;
         if (active == 1) { blockFm(x, m); return; }
@@ -824,6 +826,7 @@ struct AtvReceiver::Impl {
     }
 
     void secondSound(size_t m) {
+    DECT2_STAGE("atv.sound2");
         soundSys = "FM";
         const double sp = carrier.spacingMhz;
         if (sp == 4.5 && sndMode.load() == 0 && !sound.am() && video.lineLocked()) {

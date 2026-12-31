@@ -10,6 +10,7 @@
 #include "dect2/dsp/fftutil.h"
 #include "dect2/dsp/resampler.h"
 #include "dect2/dsp/clock_correct.h"
+#include "dect2/dsp/spin.h"
 #include "dect2/common/mathconst.h"
 #include "dect2/common/stage_prof.h"
 #include <algorithm>
@@ -77,6 +78,75 @@ struct Look {
     cf32 early{1, 0}, late{1, 0}; // the same over the first and over the last half of the symbols: how the carrier drifts (when found)
 };
 
+// The equalised cells of the slice in the order they were sent, with their noise variances
+class CellQueue {
+public:
+    size_t size() const { return z_.size() - head_; }
+    const cf32* cells() const { return z_.data() + head_; }     // valid until the next put()
+    const float* n0() const { return n0_.data() + head_; }
+    void clear() { z_.clear(); n0_.clear(); head_ = 0; }
+    void drop(size_t n) { head_ += std::min(n, size()); }
+    // room for n more cells
+    std::pair<cf32*, float*> put(size_t n) {
+        if (head_ > z_.size() / 2) {
+            z_.erase(z_.begin(), z_.begin() + (ptrdiff_t)head_); n0_.erase(n0_.begin(), n0_.begin() + (ptrdiff_t)head_);
+            head_ = 0;
+        }
+        const size_t at = z_.size();
+        z_.resize(at + n); n0_.resize(at + n);
+        return {z_.data() + at, n0_.data() + at};
+    }
+private:
+    std::vector<cf32> z_;
+    std::vector<float> n0_;
+    size_t head_ = 0;
+};
+
+// Which carriers of a data symbol are what. The scattered pilots and reserved tones repeat every kDy symbols.
+struct SymbolTables {
+    // what they were made for
+    int64_t kBase = 0;
+    SliceCells geom;
+    int depth = 0;
+    bool slice = false;
+    std::vector<int> pilots[kDy];
+    std::vector<int> cells[kDy];         // the bins of the slice's data cells, frequency de-interleaved
+    std::vector<uint32_t> order[kDy];    // time de-interleaver of a block that starts at this symbol: places in its rows laid end to end
+
+    bool madeFor(int64_t kb, const SliceCells& g, int d, bool sl) const {
+        return depth && kb == kBase && d == depth && sl == slice && g.kMin == geom.kMin && g.kMax == geom.kMax && g.gi == geom.gi && g.notches == geom.notches &&
+               g.sysKMin == geom.sysKMin && g.sysKMax == geom.sysKMax && g.reservedTones == geom.reservedTones;
+    }
+    void make(int64_t kb, const SliceCells& g, int d, bool sl) {
+        kBase = kb; geom = g; depth = d; slice = sl;
+        std::vector<int64_t> carriers;
+        std::vector<std::pair<int, int>> written;
+        if (slice) tiWriteOrder(depth, geom.width(), written);
+        for (int ld = 0; ld < kDy; ld++) {
+            pilots[ld].clear(); cells[ld].clear(); order[ld].clear();
+            for (int b = 0; b < kFft; b++) {
+                const int64_t k = kBase + b;
+                if (k >= geom.sysKMin && k <= geom.sysKMax && floorMod(k, 6) == 0 && geom.isPilot(k, ld) && !geom.isNotch(k)) pilots[ld].push_back(b);
+            }
+            if (!slice) continue;
+            geom.dataCarriers(ld, carriers);
+            const auto& Hs = freqInterleaverSeqRef(2, (int)carriers.size(), (ld & 1) != 0);
+            cells[ld].resize(carriers.size());
+            for (size_t q = 0; q < carriers.size(); q++) cells[ld][(size_t)Hs[q]] = (int)(carriers[q] - kBase);
+        }
+        if (!slice) return;
+        const size_t width = (size_t)geom.width();
+        std::vector<int64_t> place((size_t)depth * width);
+        for (int ld = 0; ld < kDy; ld++) {   // (a block of four symbols or more starts at a multiple of four)
+            if (ld % depth) continue;
+            int64_t n = 0;
+            for (int r = 0; r < depth; r++) for (size_t c = 0; c < width; c++) place[(size_t)r * width + c] = geom.isData(geom.kMin + (int64_t)c, ld + r) ? n++ : -1;
+            order[ld].reserve((size_t)n);
+            for (const auto& rc : written) { const int64_t at = place[(size_t)rc.first * width + (size_t)rc.second]; if (at >= 0) order[ld].push_back((uint32_t)at); }
+        }
+    }
+};
+
 // Everything a reception leaves behind. A reset, another frequency or another rate assigns a new one, so nothing of the old one stays.
 struct Reception {
     // ---- front end (64/7 Msample/s)
@@ -123,7 +193,7 @@ struct Reception {
     float guardProfE = 0; int guardProfN = 0;
     double clockAtL1 = 0;         // the clock error when the last preamble decoded
     // window tables (valid with haveKBase)
-    std::vector<uint8_t> wk, pilotBit, cpMask;
+    std::vector<uint8_t> wk, pilotBit;
     std::vector<int> qOf;
     // channel
     std::vector<cf32> havg;       // the averaged channel at the D_X grid (and every 6th bin from the preamble)
@@ -133,15 +203,17 @@ struct Reception {
     std::vector<uint8_t> presentMask;   // bins whose nearest pilot carries signal (the window reaches beyond the system and into notches)
     float sigma2 = 1;             // noise variance per bin (FFT units)
     float sigPower = 1;           // mean |H|^2 of the present pilots
+    std::vector<cf32> eq;         // the window's bins over the channel, and their noise variances
+    std::vector<float> eqN0;
     // the slice being decoded
     bool sliceOk = false;
     int sliceIdx = -1, plpIdx = -1;
     SliceCells geom;
     int tiDepth = 1;
-    std::vector<std::vector<cf32>> tiRows;
-    std::vector<std::vector<float>> tiN0;
-    std::deque<cf32> stream;
-    std::deque<float> streamN0;
+    SymbolTables tables;
+    std::vector<cf32> tiCells;    // the rows of the time interleaving block so far, end to end
+    std::vector<float> tiN0;
+    CellQueue stream;
     uint64_t frameStreamPos = 0;  // cells put into the stream since the frame start (Type 1 alignment)
     bool aligned = false, plpStartValid = false;
     int plpStart = 0;
@@ -548,7 +620,7 @@ struct Dvbc2Receiver::Impl : Reception {
         log("DVB-C2: the signal is gone: searching again");
         if (state != Timing) syncLosses++;
         clockInt = clockAtL1; clockPpm = 0;
-        stream.clear(); streamN0.clear(); aligned = false; plpStartValid = false; headerLocked = false; headerFails = 0;
+        stream.clear(); aligned = false; plpStartValid = false; headerLocked = false; headerFails = 0;
         unpack.lost();
         state = Search;
     }
@@ -647,11 +719,10 @@ struct Dvbc2Receiver::Impl : Reception {
         DECT2_STAGE("dvbc2.symbol");
         const int winOff = gs / 2;   // the window starts in the middle of the guard interval: room for echoes and pre-echoes
         const cf32* x = buf.data() + bufPos + (size_t)winOff;
-        std::vector<cf32> t(x, x + kFft);
+        std::vector<cf32> t((size_t)kFft);
         // the carrier offset: a numerically controlled oscillator with a continuous phase across the symbols (guard intervals included)
         const double dph = -2 * math::kPi * cfoHz / kSampleRate;
-        double ph = ncoPhase + dph * winOff;
-        for (int i = 0; i < kFft; i++) { t[(size_t)i] *= cf32((float)std::cos(ph), (float)std::sin(ph)); ph += dph; }
+        dsp::spin(x, t.data(), kFft, ncoPhase + dph * winOff, dph);
         ncoPhase += dph * ns;
         // clause 10.1: the carriers sit on the absolute grid with their phase reference at each symbol's useful part, so a receiver whose
         // oscillator is at carrier k_LO sees a common phase step of -2 pi k_LO N_s / N per symbol (the fractional part of k_LO is the
@@ -660,8 +731,9 @@ struct Dvbc2Receiver::Impl : Reception {
         if (ncoPhase > 1e6 || ncoPhase < -1e6) ncoPhase = std::fmod(ncoPhase, 2 * math::kPi);
         fft.forward(t.data());
         Y.resize(kFft);
-        for (int i = 0; i < kFft; i++) Y[(size_t)((i + kFft / 2) % kFft)] = t[(size_t)i];
-        if (slopeAcc != 0) for (int b = 0; b < kFft; b++) { const double p = -slopeAcc * (b - kFft / 2); Y[(size_t)b] *= cf32((float)std::cos(p), (float)std::sin(p)); }
+        std::copy(t.begin(), t.begin() + kFft / 2, Y.begin() + kFft / 2);
+        std::copy(t.begin() + kFft / 2, t.end(), Y.begin());
+        if (slopeAcc != 0) dsp::spin(Y.data(), Y.data(), kFft, slopeAcc * (kFft / 2), -slopeAcc);
         advance((size_t)ns);
         // a whole sample of timing offset moves the window instead (slope -2 pi d / N for a delay of d samples)
         const double one = 2 * math::kPi / kFft;
@@ -800,12 +872,11 @@ struct Dvbc2Receiver::Impl : Reception {
     }
     void setKBase(int64_t kb) {
         kBase = kb; haveKBase = true;
-        wk.resize(kFft); pilotBit.resize(kFft); cpMask.resize(kFft); qOf.assign(kFft, -1);
+        wk.resize(kFft); pilotBit.resize(kFft); qOf.assign(kFft, -1);
         ReferenceBlock rb;
         for (int b = 0; b < kFft; b++) {
             const int64_t k = kBase + b;
             wk[(size_t)b] = dataScramble(k);
-            cpMask[(size_t)b] = isContinualPilot(k);
             if (floorMod(k, 6) == 0) { rb.set(floorDiv(k, kL1Carriers)); pilotBit[(size_t)b] = rb.bit(k); }
             else { pilotBit[(size_t)b] = 0; qOf[(size_t)b] = preambleCellIndex((int)floorMod(k, kL1Carriers)); }
         }
@@ -820,7 +891,7 @@ struct Dvbc2Receiver::Impl : Reception {
         std::vector<float> pw;
         for (int n = 0; n < M; n++) { const int b = b0 + S * n; grid[(size_t)n] = hvalid[(size_t)b] ? havg[(size_t)b] : cf32(0, 0); if (hvalid[(size_t)b]) pw.push_back(std::norm(havg[(size_t)b])); }
         if (pw.empty()) { out.assign(kFft, cf32(0, 0)); presentMask.assign(kFft, 0); return; }
-        std::sort(pw.begin(), pw.end());
+        std::nth_element(pw.begin(), pw.begin() + (ptrdiff_t)(pw.size() / 2), pw.end());
         float ref = 0; int cnt = 0;
         for (size_t i = pw.size() / 2; i < pw.size(); i++) { ref += pw[i]; cnt++; }
         ref /= cnt;
@@ -828,8 +899,12 @@ struct Dvbc2Receiver::Impl : Reception {
         // grid points without signal (outside the system, in a notch) take the nearest present value
         std::vector<uint8_t> present((size_t)M, 0);
         for (int n = 0; n < M; n++) present[(size_t)n] = hvalid[(size_t)(b0 + S * n)] && std::norm(grid[(size_t)n]) > 0.1f * ref;
-        presentMask.assign(kFft, 0);
-        for (int b = 0; b < kFft; b++) { const int n = std::clamp((b - b0 + S / 2) / S, 0, M - 1); presentMask[(size_t)b] = present[(size_t)n]; }
+        presentMask.resize(kFft);
+        for (int n = 0, b = 0; n < M; n++) {   // each grid point speaks for the bins nearest to it
+            const int e = n == M - 1 ? kFft : b0 + S * (n + 1) - S / 2;
+            std::fill(presentMask.begin() + b, presentMask.begin() + e, present[(size_t)n]);
+            b = e;
+        }
         int last = -1, first = -1;
         for (int n = 0; n < M; n++) { if (present[(size_t)n]) { last = n; if (first < 0) first = n; } else if (last >= 0) grid[(size_t)n] = grid[(size_t)last]; }
         for (int n = 0; n < first; n++) grid[(size_t)n] = grid[(size_t)first];
@@ -837,9 +912,8 @@ struct Dvbc2Receiver::Impl : Reception {
         // the window starts half a guard interval before the useful part, so the channel sits at a delay of gs / 2 samples: centre the
         // interpolator's delay passband there (its error grows with the distance from tau0)
         interp.run(grid, S, kFft - b0, kFft, (double)(gs - gs / 2), Hs, 0.6);
-        out.assign(kFft, cf32(0, 0));
-        for (int b = b0; b < kFft; b++) out[(size_t)b] = Hs[(size_t)(b - b0)];
-        for (int b = 0; b < b0; b++) out[(size_t)b] = Hs[0];
+        out.assign((size_t)b0, Hs[0]);
+        out.insert(out.end(), Hs.begin(), Hs.begin() + (kFft - b0));
     }
     bool present(int b) const { return presentMask[(size_t)b] != 0; }
     float n0Of(int b) const { const float h2 = std::norm(H[(size_t)b]); return h2 > 1e-12f ? 0.5f * sigma2 / h2 : 1e9f; }
@@ -958,7 +1032,7 @@ struct Dvbc2Receiver::Impl : Reception {
             tiDepth = s.tiDepth == 0 ? 1 : 4 << (s.tiDepth - 1);
             sliceOk = geom.kMin - kBase >= 0 && geom.kMax - kBase < kFft && geom.width() <= kL1Carriers && geom.width() > 0;
             if (!sliceOk) { stage = "the data slice is outside the input window"; log("DVB-C2: data slice " + std::to_string(s.id) + " is not inside the 7.61 MHz window: tune to its tuning position"); return; }
-            stream.clear(); streamN0.clear(); aligned = false; headerLocked = false; headerFails = 0; decodeFails = 0;
+            stream.clear(); aligned = false; headerLocked = false; headerFails = 0; decodeFails = 0;
             unpack = BbUnpacker();
             gse.reset();
             unpack.setSink([this](const uint8_t* p) { pktBatch.insert(pktBatch.end(), p, p + 188); });
@@ -971,24 +1045,33 @@ struct Dvbc2Receiver::Impl : Reception {
         stage = "decoding";
     }
 
+    // the slice's bins divided by the channel
+    void equalise(const std::vector<cf32>& Y) {
+        eq.resize(kFft); eqN0.resize(kFft);
+        const float* y = reinterpret_cast<const float*>(Y.data());
+        const float* h = reinterpret_cast<const float*>(H.data());
+        float* z = reinterpret_cast<float*>(eq.data());
+        float* n0 = eqN0.data();
+        const float half = 0.5f * sigma2;
+        const int first = (int)(geom.kMin - kBase), last = (int)(geom.kMax - kBase);
+        for (int b = first; b <= last; b++) {
+            const float hr = h[2 * b], hi = h[2 * b + 1], yr = y[2 * b], yi = y[2 * b + 1], h2 = hr * hr + hi * hi;
+            const bool good = h2 > 1e-12f;
+            const float w = 1.f / (good ? h2 : 1.f);
+            z[2 * b] = (yr * hr + yi * hi) * w;
+            z[2 * b + 1] = (yi * hr - yr * hi) * w;
+            n0[b] = good ? half * w : 1e9f;
+        }
+    }
+
     // ---------------------------------------------------------------- data symbol ld
     void dataSymbol(std::vector<cf32>& Y, int ld) {
         DECT2_STAGE("dvbc2.data");
         if (!l1Ok) return;
-        const int64_t kmin = l1.kMin(), kmax = l1.kMax();
-        // the pilots of this symbol inside the system
-        std::vector<int> pil;
-        for (int b = 0; b < kFft; b++) {
-            const int64_t k = kBase + b;
-            if (k < kmin || k > kmax) continue;
-            if (floorMod(k, 6) != 0) continue;
-            bool p = cpMask[(size_t)b] || k == kmin || k == kmax || isScatteredPilot(k, ld, gi);
-            if (!p) for (auto& n : geom.notches) if (k == n.first - 1 || k == n.second + 1) p = true;
-            if (!p) continue;
-            bool notch = false;
-            for (auto& n : geom.notches) if (k >= n.first && k <= n.second) notch = true;
-            if (!notch) pil.push_back(b);
-        }
+        SliceCells g = geom;
+        g.gi = gi; g.sysKMin = l1.kMin(); g.sysKMax = l1.kMax();
+        if (!tables.madeFor(kBase, g, tiDepth, sliceOk)) tables.make(kBase, g, tiDepth, sliceOk);
+        const std::vector<int>& pil = tables.pilots[ld % kDy];
         // common phase and timing slope against the averaged channel (weighted least squares on the phase)
         double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
         for (int b : pil) {
@@ -1001,7 +1084,7 @@ struct Dvbc2Receiver::Impl : Reception {
         if (sw > 0) {
             const double det = sw * sxx - sx * sx;
             const double beta = det != 0 ? (sw * sxy - sx * sy) / det : 0, a = (sy - beta * sx) / sw;
-            for (int b = 0; b < kFft; b++) { const double ph = -(a + beta * (b - kFft / 2)); Y[(size_t)b] *= cf32((float)std::cos(ph), (float)std::sin(ph)); }
+            dsp::spin(Y.data(), Y.data(), kFft, beta * (kFft / 2) - a, -beta);
             // the phase and the slope go into the oscillator and the window timing in full, so that the next measurement is the increment
             // (frequency and clock error) and the two integrators below stay first-order loops
             ncoPhase -= a;
@@ -1029,46 +1112,25 @@ struct Dvbc2Receiver::Impl : Reception {
         interpolateGrid(dxv, (int)floorMod(-kBase, dxv), H);
         if (!sliceOk) return;
         // the slice's data cells of this symbol, equalised, in carrier order after the frequency de-interleaver
-        std::vector<int64_t> carriers;
-        geom.dataCarriers(ld, carriers);
-        const int nc = (int)carriers.size();
         const int r = ld % tiDepth;
-        if (r == 0) { tiRows.assign((size_t)tiDepth, {}); tiN0.assign((size_t)tiDepth, {}); }
-        std::vector<cf32> recv((size_t)nc); std::vector<float> rn0((size_t)nc);
-        for (int q = 0; q < nc; q++) {
-            const int b = (int)(carriers[(size_t)q] - kBase);
-            recv[(size_t)q] = Y[(size_t)b] / H[(size_t)b];
-            rn0[(size_t)q] = n0Of(b);
-        }
-        const auto& Hs = freqInterleaverSeqRef(2, nc, (ld & 1) != 0);
-        std::vector<cf32> orig((size_t)nc); std::vector<float> on0((size_t)nc);
-        for (int q = 0; q < nc; q++) { orig[(size_t)Hs[(size_t)q]] = recv[(size_t)q]; on0[(size_t)Hs[(size_t)q]] = rn0[(size_t)q]; }
-        tiRows[(size_t)r] = std::move(orig);
-        tiN0[(size_t)r] = std::move(on0);
-        if (cellPic.size() < 2048) for (int q = 0; q < nc; q += 7) cellPic.push_back(recv[(size_t)q]);
+        if (r == 0) { tiCells.clear(); tiN0.clear(); }
+        const std::vector<int>& bins = tables.cells[ld % kDy];
+        equalise(Y);
+        const size_t nc = bins.size(), at = tiCells.size();
+        tiCells.resize(at + nc); tiN0.resize(at + nc);
+        for (size_t q = 0; q < nc; q++) { tiCells[at + q] = eq[(size_t)bins[q]]; tiN0[at + q] = eqN0[(size_t)bins[q]]; }
+        if (cellPic.size() < 2048) for (size_t q = 0; q < nc; q += 7) cellPic.push_back(tiCells[at + q]);
         if (r != tiDepth - 1) return;
-        // time de-interleaving of the block: the cells go back into the memory row-wise, and come out in the write order
-        const int ld0 = ld - r, width = geom.width();
-        std::vector<std::vector<cf32>> mem((size_t)tiDepth, std::vector<cf32>((size_t)width, cf32(0, 0)));
-        std::vector<std::vector<float>> memN0((size_t)tiDepth, std::vector<float>((size_t)width, 1e9f));
-        std::vector<std::vector<uint8_t>> isData((size_t)tiDepth, std::vector<uint8_t>((size_t)width, 0));
-        for (int rr2 = 0; rr2 < tiDepth; rr2++) {
-            size_t i = 0;
-            for (int c = 0; c < width; c++) {
-                if (!geom.isData(geom.kMin + c, ld0 + rr2)) continue;
-                isData[(size_t)rr2][(size_t)c] = 1;
-                if (i < tiRows[(size_t)rr2].size()) { mem[(size_t)rr2][(size_t)c] = tiRows[(size_t)rr2][i]; memN0[(size_t)rr2][(size_t)c] = tiN0[(size_t)rr2][i]; }
-                i++;
-            }
-        }
-        std::vector<std::pair<int, int>> order;
-        tiWriteOrder(tiDepth, width, order);
-        for (auto& rc : order) if (isData[(size_t)rc.first][(size_t)rc.second]) { stream.push_back(mem[(size_t)rc.first][(size_t)rc.second]); streamN0.push_back(memN0[(size_t)rc.first][(size_t)rc.second]); frameStreamPos++; }
+        const int ld0 = ld - r;
+        const std::vector<uint32_t>& order = tables.order[ld0 % kDy];
+        if (order.size() != tiCells.size()) return;
+        const auto to = stream.put(order.size());
+        for (size_t i = 0; i < order.size(); i++) { to.first[i] = tiCells[order[i]]; to.second[i] = tiN0[order[i]]; }
+        frameStreamPos += order.size();
         parseStream(ld0 == 0);
     }
 
     // ---------------------------------------------------------------- Data Slice Packets out of the slice's cell stream
-    void dropCells(size_t n) { n = std::min(n, stream.size()); stream.erase(stream.begin(), stream.begin() + (ptrdiff_t)n); streamN0.erase(streamN0.begin(), streamN0.begin() + (ptrdiff_t)n); }
     void parseStream(bool frameStart) {
         const L1DataSlice& s = l1.slices[(size_t)sliceIdx];
         if (s.type == 0) {
@@ -1077,7 +1139,7 @@ struct Dvbc2Receiver::Impl : Reception {
             if (!aligned) {
                 // the stream was emptied at the frame start, so it holds the frame's cells so far: wait for the pointer, then drop up to it
                 if (!plpStartValid || stream.size() < (size_t)plpStart) return;
-                dropCells((size_t)plpStart);
+                stream.drop((size_t)plpStart);
                 aligned = true; curCells = dims(curFec).cells; curWanted = dims(curFec).ok; curBlocks = 1; curPlpId = s.plps[(size_t)plpIdx].id;
             }
             while ((int)stream.size() >= curCells) decodeOne();
@@ -1089,18 +1151,16 @@ struct Dvbc2Receiver::Impl : Reception {
         for (;;) {
             if (!headerLocked) {
                 if ((int)stream.size() < hc + 1) return;
-                std::vector<cf32> c(stream.begin(), stream.begin() + hc);
-                std::vector<float> n0(streamN0.begin(), streamN0.begin() + hc);
-                if (headerCorrelation(c.data(), hem) < 0.45f) { dropCells(1); continue; }
+                if (headerCorrelation(stream.cells(), hem) < 0.45f) { stream.drop(1); continue; }
                 float metric = 0;
-                const uint16_t v = decodeHeader(c.data(), n0.data(), hem, &metric);
+                const uint16_t v = decodeHeader(stream.cells(), stream.n0(), hem, &metric);
                 FecFrameHeader h = FecFrameHeader::unpack(v);
                 const int len = xfecFrameCells(h.fecType, h.mod);
                 Fec f; f.fecType = h.fecType; f.mod = h.mod; f.cod = h.cod;
                 const bool valid = len > 0 && (h.mod == 0 || modCodValid(f) || (h.mod >= 1 && h.mod <= 5 && h.cod >= 1 && h.cod <= 5));
-                if (metric < kHeaderOk || !valid) { dropCells(1); continue; }
+                if (metric < kHeaderOk || !valid) { stream.drop(1); continue; }
                 lastHeaderMetric = (int)metric;
-                dropCells((size_t)hc);
+                stream.drop((size_t)hc);
                 headerLocked = true; headerFails = 0;
                 curFec = f; curCells = len; curBlocks = h.counter + 1; curPlpId = h.plpId;
                 curWanted = h.mod >= 1 && h.mod <= 5 && h.plpId == s.plps[(size_t)plpIdx].id && dims(f).ok;
@@ -1116,21 +1176,19 @@ struct Dvbc2Receiver::Impl : Reception {
             }
             // the next header
             if ((int)stream.size() < hc) return;
-            std::vector<cf32> c(stream.begin(), stream.begin() + hc);
-            std::vector<float> n0(streamN0.begin(), streamN0.begin() + hc);
             float metric = 0;
-            const uint16_t v = decodeHeader(c.data(), n0.data(), hem, &metric);
+            const uint16_t v = decodeHeader(stream.cells(), stream.n0(), hem, &metric);
             FecFrameHeader h = FecFrameHeader::unpack(v);
             const int len = xfecFrameCells(h.fecType, h.mod);
             Fec f; f.fecType = h.fecType; f.mod = h.mod; f.cod = h.cod;
             if (metric < kHeaderOk || len <= 0) {
                 if (++headerFails >= 2) { headerLocked = false; syncLosses++; }
-                else dropCells((size_t)hc);
+                else stream.drop((size_t)hc);
                 continue;
             }
             lastHeaderMetric = (int)metric;
             headerFails = 0;
-            dropCells((size_t)hc);
+            stream.drop((size_t)hc);
             curFec = f; curCells = len; curBlocks = h.counter + 1; curPlpId = h.plpId;
             curWanted = h.mod >= 1 && h.mod <= 5 && h.plpId == s.plps[(size_t)plpIdx].id && dims(f).ok;
             auto it = rows.find({s.id, h.plpId});
@@ -1139,16 +1197,16 @@ struct Dvbc2Receiver::Impl : Reception {
     }
     void decodeOne() {
         DECT2_STAGE("dvbc2.block");
-        std::vector<cf32> c(stream.begin(), stream.begin() + curCells);
-        std::vector<float> n0(streamN0.begin(), streamN0.begin() + curCells);
-        dropCells((size_t)curCells);
+        const cf32* c = stream.cells();
+        const float* n0 = stream.n0();
+        stream.drop((size_t)curCells);   // (they stay where they are until the next symbol)
         if (!curWanted) return;
         std::vector<uint8_t> bb;
-        BlockResult r = decodeBlock(curFec, c.data(), n0.data(), bb);
+        BlockResult r = decodeBlock(curFec, c, n0, bb);
         if (!r.ok) {
             blocksBad++; decodeFails++;
             unpack.lost();
-            if (l1.slices[(size_t)sliceIdx].type == 0 && decodeFails >= 8) { aligned = false; plpStartValid = false; stream.clear(); streamN0.clear(); decodeFails = 0; syncLosses++; }
+            if (l1.slices[(size_t)sliceIdx].type == 0 && decodeFails >= 8) { aligned = false; plpStartValid = false; stream.clear(); decodeFails = 0; syncLosses++; }
             return;
         }
         decodeFails = 0;
@@ -1156,19 +1214,14 @@ struct Dvbc2Receiver::Impl : Reception {
         preBerSum += r.preBer; preBerN++;
         // MER against the nearest constellation points of a few cells
         {
-            PlpFec t; t.mod = curFec.mod;
             const int step = std::max(1, curCells / 200);
+            // per axis: the nearest level (the constellations are square and separable)
+            const float top = axisLevel(curFec.mod + 1, 0), norm = cellPoint(curFec.mod, 0).real() / top;
+            const auto off = [&](float v) { const float u = v / norm, l = std::clamp(2 * std::floor(u / 2) + 1, -top, top); return (u - l) * norm; };
             double sp = 0, ep = 0;
             for (int i = 0; i < curCells; i += step) {
-                const cf32 z = c[(size_t)i];
-                float bd = 1e30f;
-                // per axis: the nearest level (the constellations are square and separable)
-                const int nb = curFec.mod + 1;
-                const float norm = std::abs(cellPoint(curFec.mod, 0)) / std::abs(cf32(axisLevel(nb, 0), axisLevel(nb, 0)));
-                float br = 1e30f, bi = 1e30f;
-                for (unsigned l = 0; l < (1u << nb); l++) { const float v = axisLevel(nb, l) * norm; br = std::min(br, (z.real() - v) * (z.real() - v)); bi = std::min(bi, (z.imag() - v) * (z.imag() - v)); }
-                bd = br + bi;
-                sp += 1.0; ep += bd;
+                const float dr = off(c[i].real()), di = off(c[i].imag());
+                sp += 1.0; ep += dr * dr + di * di;
             }
             if (ep > 0) { merSum += 10 * std::log10(sp / ep); merN++; }
         }
@@ -1258,7 +1311,7 @@ struct Dvbc2Receiver::Impl : Reception {
         L1DecodeResult r = decodeL1(hdr, l1Rows, l1N0, nl);
         if (!r.ok) {
             l1Bad++;
-            if (l1Ok) { state = Data; symIndex = preambleSyms; frameStreamPos = 0; plpStartValid = false; if (!aligned) { stream.clear(); streamN0.clear(); } return; }   // keep the old L1 (Type 1 alignment waits for a good one)
+            if (l1Ok) { state = Data; symIndex = preambleSyms; frameStreamPos = 0; plpStartValid = false; if (!aligned) { stream.clear(); } return; }   // keep the old L1 (Type 1 alignment waits for a good one)
             state = Timing; prevPreambleLike = true; stage = "looking for the preamble (L1 did not decode)";
             return;
         }
@@ -1268,7 +1321,7 @@ struct Dvbc2Receiver::Impl : Reception {
         state = Data;
         symIndex = preambleSyms;
         frameStreamPos = 0;
-        if (l1.slices.size() > (size_t)sliceIdx && sliceIdx >= 0 && l1.slices[(size_t)sliceIdx].type == 0 && !aligned) { stream.clear(); streamN0.clear(); }
+        if (l1.slices.size() > (size_t)sliceIdx && sliceIdx >= 0 && l1.slices[(size_t)sliceIdx].type == 0 && !aligned) { stream.clear(); }
     }
 
     // ---------------------------------------------------------------- telemetry

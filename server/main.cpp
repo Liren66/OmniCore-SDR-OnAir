@@ -403,6 +403,7 @@ int main(int argc, char** argv) {
     if (cfg.flag("app", true) || limitedByModule) {
         webCfg.on = true;
         onair_app::AppOptions ao;
+        ao.configPath = path;
         ao.root = cfg.get("app_root");
         if (ao.root.empty()) {
             std::error_code ec;
@@ -414,7 +415,7 @@ int main(int argc, char** argv) {
         ao.name = webCfg.name;
         ao.version = ONAIR_SERVER_VERSION;
         ao.tlsAvailable = !webCfg.server.tlsCert.empty();
-        app.reset(new onair_app::WebApp(host, cfg, ao));
+        app.reset(new onair_app::WebApp(host, ao));
         webCfg.server.app = app.get();
         webCfg.server.appHome = cfg.flag("app_home", true);
     }
