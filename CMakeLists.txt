@@ -2893,6 +2893,10 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_hdzero_mode PRIVATE dect2core)
     target_compile_definitions(test_hdzero_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME hdzero_mode COMMAND test_hdzero_mode)
+    add_executable(test_sigreader_mode tests/app/test_sigreader_mode.cpp)   # Unknown signal reader: tuning, engine and screen wiring
+    target_link_libraries(test_sigreader_mode PRIVATE dect2core)
+    target_compile_definitions(test_sigreader_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
+    add_test(NAME sigreader_mode COMMAND test_sigreader_mode)
     add_executable(test_dtr_mode tests/app/test_dtr_mode.cpp)   # Motorola DTR: tuning, engine wiring
     target_link_libraries(test_dtr_mode PRIVATE dect2core)
     target_compile_definitions(test_dtr_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
