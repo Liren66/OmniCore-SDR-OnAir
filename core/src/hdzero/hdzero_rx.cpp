@@ -119,7 +119,7 @@ void Receiver::lose() {
     tracking_ = false;
     hold_.clear();
     fails_ = 0;
-    open_ = false; sync_ = -1; rows_.clear(); rowCells_.clear(); lostAbs_.clear(); gapAt_ = -1;
+    open_ = false; sync_ = -1; rows_.clear(); rowCells_.clear(); rowRel_.clear(); lostAbs_.clear(); gapAt_ = -1;
     t_.state = Telemetry::State::Searching;
 }
 
@@ -259,7 +259,7 @@ void Receiver::start(int band, const Found& f) {
     std::memset(seen_, 0, sizeof seen_);
     viterbi_.reset(); deframer_.reset(); soft_.clear();
     open_ = startLost_ = pendingLost_ = false; sync_ = -1; lastSync_ = abs_; fillRun_ = 0; gapAt_ = -1;
-    rows_.clear(); rowCells_.clear(); lostAbs_.clear();
+    rows_.clear(); rowCells_.clear(); rowRel_.clear(); lostAbs_.clear();
     t_.narrow = band == 1; t_.swapped = f.swap; t_.mode = ModeId::Unknown;
     wideSeen_ = 0;
     tracking_ = true;
@@ -401,6 +401,7 @@ void Receiver::interpolate() {
     }
     float sum = 0;
     for (int c = 0; c < kCarriers; c++) sum += iw_[c] = hr_[c] * hr_[c] + hi_[c] * hi_[c];
+    h2_ = sum / kCarriers + 1e-30f;
     const float least = 1e-4f * sum / kCarriers + 1e-30f;
     for (int c = 0; c < kCarriers; c++) iw_[c] = 1 / std::max(iw_[c], least);
 }
@@ -443,6 +444,7 @@ Receiver::Kind Receiver::symbol() {
         return Kind::Lost;
     }
     badRun_ = 0;
+    noise_ = std::max({bad, err_, 1e-5f});
     err_ += 0.05f * (bad - err_);
     power_ += 0.1f * (power - power_);
     turnSplit(yr_, yi_, kCarriers, -f.turn + f.delay * kTau / kFft * -kEdge, f.delay * kTau / kFft);
@@ -541,7 +543,7 @@ void Receiver::link(bool good) {
 void Receiver::openFrame(int64_t sync) {
     open_ = true; startLost_ = pendingLost_ = false;
     sync_ = sync; lastSync_ = abs_;
-    rows_.clear(); rowCells_.clear(); lostAbs_.clear();
+    rows_.clear(); rowCells_.clear(); rowRel_.clear(); lostAbs_.clear();
     gapAt_ = -1;
     number_++;
 }
@@ -571,11 +573,22 @@ void Receiver::frame(Kind k) {
         uint8_t q[kCarriers + 7];
         for (int c = 0; c < kCarriers; c++)
             q[c] = (uint8_t)((xr_[c] > 0) | (xi_[c] > 0) << 1 | (std::fabs(xr_[c]) > mid) << 2 | (std::fabs(xi_[c]) > mid) << 3);
+        // each carrier's SNR: pilots are 16/9 of the cell power. log2 from the float's own bits is within 0.3 dB
+        uint8_t w[kCarriers];
+        const float share = 9 / (16 * noise_ * h2_);
+        for (int c = 0; c < kCarriers; c++) {
+            const float v = (hr_[c] * hr_[c] + hi_[c] * hi_[c]) * share + 1e-20f;
+            int32_t bits;
+            std::memcpy(&bits, &v, 4);
+            w[c] = (uint8_t)std::clamp(30.103f * ((float)bits * 0x1p-23f - 126.94f) - 24, 32.f, 255.f);   // never below 32: a received cell is not a lost one
+        }
         const size_t at = rowCells_.size();
         rowCells_.resize(at + kMaxCells);
         uint8_t* o = &rowCells_[at];
         const auto& list = p.cells[ph];
         for (size_t n = 0; n < list.size(); n++) o[n] = q[list[n]] ^ p.scramble[n];
+        rowRel_.resize(at + kMaxCells);
+        for (size_t n = 0; n < list.size(); n++) rowRel_[at + n] = w[list[n]];
         rows_.push_back({abs_, ph});
         break;
     }
@@ -645,6 +658,7 @@ void Receiver::closeFrame(bool bySync) {
     const bool certain = inner == 0 || (bySync && !tailLost && count == need && (need == needCut || count != needCut));
 
     picture_.assign((size_t)total, 0);
+    rel_.assign((size_t)total, 0);   // stays 0 where nothing is put
     Picture p;
     p.mode = m; p.number = number_;
     int64_t at = 0;
@@ -657,17 +671,19 @@ void Receiver::closeFrame(bool bySync) {
         if (at > from && from < total) p.lost.push_back({(int)from, (int)std::min<int64_t>(at, total)});
         const int n = rows_[i].phase == 3 ? 824 : 823;
         if (at < total) std::memcpy(&picture_[(size_t)at], &rowCells_[i * kMaxCells], (size_t)std::min<int64_t>(n, total - at));
+        if (at < total) std::memcpy(&rel_[(size_t)at], &rowRel_[i * kMaxCells], (size_t)std::min<int64_t>(n, total - at));
         at += n;
         filled = (int)std::min<int64_t>(at, total);
     }
     p.sent = filled < total && filled >= cut && lostAbs_.empty() ? cut : total;   // 540p60: the end of the last row was not sent
     if (filled < p.sent) p.lost.push_back({filled, p.sent});
-    else if (p.sent < total) std::fill(picture_.begin() + p.sent, picture_.end(), (uint8_t)0);
+    else if (p.sent < total) { std::fill(picture_.begin() + p.sent, picture_.end(), (uint8_t)0); std::fill(rel_.begin() + p.sent, rel_.end(), (uint8_t)0); }
     p.valid = p.sent;
     for (const auto& s : p.lost) p.valid -= s.second - s.first;
     const int rows = (int)rows_.size();
     p.whole = p.lost.empty() && lostAbs_.empty() && period > 0 && (rows == need || (need != needCut && rows >= needCut && rows <= need));
     p.cells = picture_.data();
+    p.reliability = rel_.data();
     t_.pictures++;
     if (p.whole) t_.wholePictures++;
     if (onPicture) onPicture(p);

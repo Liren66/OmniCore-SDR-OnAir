@@ -16,6 +16,7 @@ namespace dect2::hdzero {
 struct Picture {
     const Mode* mode = nullptr;
     const uint8_t* cells = nullptr;   // mode->cells() values in filling order, 0 where lost; good until the callback returns
+    const uint8_t* reliability = nullptr;   // one for each cell: 10 x its carrier's SNR in dB - 24 but at least 32, 0 where lost; same life as cells
     int sent = 0;                     // cells the transmitter sent (540p60 cuts most pictures short)
     int valid = 0;                    // of these, how many were received
     std::vector<std::pair<int, int>> lost;   // stretches [from, to) that were not received
@@ -90,6 +91,7 @@ private:
     std::vector<std::pair<int64_t, int64_t>> damage_;   // stretches of zeros in the input, in resampled samples
     int boot_ = 0, lostRun_ = 0, badRun_ = 0, sinceMeasure_ = 0;
     bool measured_ = false, clockGap_ = false;
+    float noise_ = 1, h2_ = 1;   // noise share of the pilots in the last symbol and the mean channel power
     float power_ = 0, err_ = 0, e2_ = 0, e3_ = 0;
     alignas(32) float re_[kFft], im_[kFft], yr_[kCarriers], yi_[kCarriers], hr_[kCarriers], hi_[kCarriers], iw_[kCarriers], xr_[kCarriers], xi_[kCarriers], pilR_[kCarriers], pilI_[kCarriers];
     uint8_t seen_[kCarriers];
@@ -107,7 +109,7 @@ private:
     int fillRun_ = 0;
     int64_t gapAt_ = -1;       // the first symbol after a gap of unknown length (known only modulo 4)
     std::vector<Row> rows_;
-    std::vector<uint8_t> rowCells_, picture_;
+    std::vector<uint8_t> rowCells_, picture_, rowRel_, rel_;
     std::vector<int64_t> lostAbs_;
     uint64_t number_ = 0;
 };
