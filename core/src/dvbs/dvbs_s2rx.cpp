@@ -1452,19 +1452,36 @@ struct S2Rx::Impl {
         return true;
     }
 
+    // A symbol further out than the outermost point and its noise is an impulse: the demapper would be very sure of the bits it guesses from it, and a
+    // few dozen such symbols spoil a frame. It becomes zero, as those the symbol clock took out, and forgetImpulses() clears its bits: for an APSK the
+    // demapper would take a zero for a clear sign of the inner ring.
+    static void dropImpulses(Job& j) {
+        float outer = 0.f;
+        const cf32* c = s2Constellation(j.mod, j.rate);
+        for (int k = 0; k < s2ConstellationSize(j.mod); k++) outer = std::max(outer, std::abs(c[k]));
+        const float r = outer + 4.5f * std::sqrt(std::max(j.sigma2, 1e-3f)), r2 = r * r;
+        for (cf32& x : j.syms) if (std::norm(x) > r2) x = cf32(0.f, 0.f);
+    }
+    static void forgetImpulses(const Job& j, int bits, float* llr) {
+        for (size_t k = 0; k < j.syms.size(); k++)
+            if (j.syms[k] == cf32(0.f, 0.f)) std::fill_n(llr + k * (size_t)bits, bits, 0.f);
+    }
+
     // The front half of a frame's work: per-frame RMS normalization (APSK), phase refinement, demapper, bit deinterleaver. dl receives the LDPC input (nldpc values).
     bool prepareFrame(Job& j, const S2Dims& d, std::vector<float>& llr, float* dl) {
         if ((int)j.syms.size() != d.xfecSymbols) return false;
         const float gain = frameGain(j, d);
         if (gain != 1.f) for (int k = 0; k < d.xfecSymbols; k++) j.syms[(size_t)k] *= gain;
+        dropImpulses(j);
         llr.resize((size_t)d.xfecSymbols * (size_t)d.bitsPerSym);
         {
             // the phase error the carrier loop left, measured in blocks against decisions (block length from the noise level)
             const float es = 1.f / (2.f * std::max(j.sigma2, 1e-3f));
             const int W = std::max(8, std::min(512, (int)(83.f / es)));
-            s2RefinePhase(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, W, std::vector<PhaseMark>());
+            s2RefinePhase(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, W);
         }
         s2Demap(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, llr.data());
+        forgetImpulses(j, d.bitsPerSym, llr.data());
         s2BitDeinterleaveLlr(llr.data(), d.nldpc, j.mod, j.rate, dl);
         return true;
     }
