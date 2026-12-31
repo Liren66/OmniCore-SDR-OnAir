@@ -113,6 +113,12 @@ inline int radioDecimation(const TuneSettings& s) {
     const int d = (int)radioNumber(s, "decim", 1);
     return d == 2 || d == 4 || d == 8 || d == 16 ? d : 1;
 }
+// The largest part of it a radio with this highest rate can run (0 = not known): 2 Msps times 8 is more than an RSPdx has, times 4 is not (#1133)
+inline int fittingDecimation(const TuneSettings& s, double rateHz, double maxRateHz) {
+    int d = radioDecimation(s);
+    while (d > 1 && maxRateHz > 0 && rateHz * d > maxRateHz * 1.0001) d /= 2;
+    return d;
+}
 inline double radioPpm(const TuneSettings& s) { const double p = radioNumber(s, "ppm", 0); return p > -1000 && p < 1000 ? p : 0; }
 // The frequency to ask a radio for so that it really receives hz, for radios whose library has no correction of its own: a clock that runs
 // fast by ppm tunes every frequency that much too high
