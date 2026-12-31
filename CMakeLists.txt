@@ -481,6 +481,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   set_source_files_properties(core/src/t2/rx_telemetry.cpp PROPERTIES COMPILE_OPTIONS "-O1" SKIP_PRECOMPILE_HEADERS ON)
   # the tables of about 800 result structs and the small functions that write and read each type; the loops over them are in web_fields.cpp
   set_source_files_properties(core/src/results/web_schema_gen.cpp PROPERTIES COMPILE_OPTIONS "-O1" SKIP_PRECOMPILE_HEADERS ON)
+  # the loops there give the same frames however the caller cuts the samples: a block's kernel and the plain loop for its rest have to round alike,
+  # and GCC on ARM (and in the AVX2 functions) fuses products and sums in one and not in the other
+  set_source_files_properties(core/src/sd3/sd3_rx.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off" SKIP_PRECOMPILE_HEADERS ON)
 endif()
 # libacars (szpajder/libacars, MIT, third_party/libacars): the asn1c tables, runtime and text formatter of the FANS-1/A CPDLC messages, see THIRD_PARTY.md
 file(GLOB ONAIR_LA_SRC CONFIGURE_DEPENDS third_party/libacars/libacars/*.c third_party/libacars/libacars/asn1/*.c)

@@ -236,12 +236,34 @@ static void unframedFirst() {
     CHECK(used > 0.1 && used < 0.65, "goessd: a signal of %s: %.0f %% demodulated", sd3Profile(1).id, 100 * used);   // tried for a second, left alone for two
 }
 
-// S-band CCSDS, a link of each modulation and code near its threshold: noise costs a fraction of a signal, also with a steady carrier in it or a slope,
+// CPU time of one turn of a phasor. Each needs the one before, so no compiler gets it done faster than another: the yardstick for what noise
+// costs. (Not a signal: noise would look dearer whenever a signal gets cheaper.)
+static double turnSecs() {
+    static const double secs = [] {
+        volatile float sink = 0;
+        double best = 1e9;
+        for (int rep = 0; rep < 3; rep++) {
+            const double t0 = threadCpuSecs();
+            double t = 0, n = 0;
+            do {   // long enough for the steps of 16 ms in which Windows counts
+                float re = 1, im = 0;
+                for (int i = 0; i < 10000000; i++) { const float a = re * 0.8f - im * 0.6f, b = re * 0.6f + im * 0.8f; re = a; im = b; }
+                sink = re + im; n += 1e7;
+            } while ((t = threadCpuSecs() - t0) < 0.4);
+            best = std::min(best, t / n);
+        }
+        (void)sink;
+        return best;
+    }();
+    return secs;
+}
+
+// S-band CCSDS, a link of each modulation and code near its threshold: noise costs little, also with a steady carrier in it or a slope,
 // and a signal after it, 0.2 of its symbol rate off, gives the frames it gives without the noise. Then it fades for longer than a wake lasts.
 static void sbandLinks() {
-    const struct { const char* id; double snr, sec, part; } links[] = {   // part: of the cost of a signal, measured for one link of each modulation
-        {"uvsqsatng_s_dump_5", 2, 0.3, 0.35}, {"aim_dump", 8, 0.3, 0}, {"jason3_link", 9, 0.5, 0}, {"timed_dump", 9, 0.3, 0.35}, {"mats_dump", 11, 0.4, 0.35},
-        {"uvsqsatng_s_dump_oqpsk3125", 8, 0.4, 0}, {"cosmos_2558_dump", 11, 0.5, 0.6}, {"xmm_newton_s_link", 5, 1.2, 0}};
+    const struct { const char* id; double snr, sec, part; } links[] = {   // part: the most that noise may cost, of the chain: 0.12 measured, a signal once 0.7 to 2.2
+        {"uvsqsatng_s_dump_5", 2, 0.3, 0.4}, {"aim_dump", 8, 0.3, 0}, {"jason3_link", 9, 0.5, 0}, {"timed_dump", 9, 0.3, 0.4}, {"mats_dump", 11, 0.4, 0.4},
+        {"uvsqsatng_s_dump_oqpsk3125", 8, 0.4, 0}, {"cosmos_2558_dump", 11, 0.5, 0.4}, {"xmm_newton_s_link", 5, 1.2, 0}};
     for (const auto& k : links) {
         int at = -1;
         for (int i = 0; i < sd3LinkCount(kSd3Sband); i++) if (std::string(sd3LinkAt(kSd3Sband, i).id) == k.id) at = i;
@@ -280,9 +302,9 @@ static void sbandLinks() {
             while (n < 3 || (cpuClockCoarse() && c < 1)) { feedAll(rx, w, kBlock); n++; c = threadCpuSecs() - c0; }
             return c / n;
         };
-        const double whole = cost(on, x), part = cost(off, z) / std::max(1e-9, whole);
-        printf("  %-26s noise costs %.2f of a signal\n", k.id, part);
-        CHECK(part < k.part, "%s: noise costs %.2f of a signal", k.id, part);
+        const double whole = cost(on, x), chain = 10 * (double)x.size() * turnSecs(), part = cost(off, z) / chain;
+        printf("  %-26s noise costs %.2f of the chain, a signal %.2f\n", k.id, part, whole / chain);
+        CHECK(part < k.part, "%s: noise costs %.2f of the chain", k.id, part);
     }
 }
 
