@@ -4,7 +4,9 @@
 // Analogue TV NTSC line comb: the delayed line must be the sinusoid one line period later, and on a vertically still colour bar the comb must
 // take out exactly the chrominance (leaving the luminance, cross-colour cancelled), while a diagonal edge must not give NaN or leave the comb's range.
 #include "dect2/atv/atv_comb.h"
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <vector>
 
@@ -64,6 +66,36 @@ int main() {
         if (far) worstFar = std::fmax(worstFar, std::fabs(out[k] - trueC[k]));
     }
     if (!(worstFar < 1e-3)) { std::printf("FAIL diagonal edge: comb off away from the edge, error %g\n", worstFar); bad++; }
+
+    // 4. any length, any place in the ring (its end included) and any width of the window: what the formulas give, sample by sample
+    {
+        const uint64_t mask = 1023;
+        std::vector<float> ring(mask + 1);
+        uint32_t r = 1;
+        for (float& v : ring) { r = r * 1664525u + 1013904223u; v = (float)(r >> 8) / 16777216.f - 0.5f; }
+        double worstD = 0, worstM = 0;
+        for (int t = 0; t < 300; t++) {
+            const size_t len = 1 + (size_t)(t * 37 % 900);
+            const int half = t % 7;
+            const int64_t at = 1000 + t * 91;
+            std::vector<float> d(len + 1, 77.f), a(len), b(len), o(len + 1, 77.f);
+            combPrevLine(ring.data(), mask, (double)at, len, d.data());                  // on a sample: that sample
+            for (size_t k = 0; k < len; k++) worstD = std::fmax(worstD, std::fabs(d[k] - ring[(uint64_t)(at + (int64_t)k) & mask]));
+            for (size_t k = 0; k < len; k++) { a[k] = ring[(k * 3 + (size_t)t) & mask]; b[k] = 0.5f * (a[k] - d[k]) + 0.4f * ring[(k + 5) & mask] * (float)(k / 64 % 3); }
+            ntscCombChroma(a.data(), d.data(), b.data(), o.data(), len, half);
+            for (size_t k = 0; k < len; k++) {
+                double ed = 0, ec = 0, eb = 0;
+                for (int64_t j = std::max<int64_t>(0, (int64_t)k - half); j <= std::min<int64_t>((int64_t)len - 1, (int64_t)k + half); j++) {
+                    const double c = 0.5 * ((double)a[(size_t)j] - d[(size_t)j]), p = b[(size_t)j];
+                    ed += (c - p) * (c - p); ec += c * c; eb += p * p;
+                }
+                const double s = std::fmin(1.0, std::fmax(0.0, (0.5 - ed / (ec + eb + 1e-6)) / 0.25));
+                worstM = std::fmax(worstM, std::fabs(o[k] - (s * 0.5 * ((double)a[k] - d[k]) + (1 - s) * b[k])));
+            }
+            if (d[len] != 77.f || o[len] != 77.f) { std::printf("FAIL length %zu: written past the end\n", len); bad++; }
+        }
+        if (!(worstD < 1e-6) || !(worstM < 5e-6)) { std::printf("FAIL against the formulas: delayed line %g, mix %g\n", worstD, worstM); bad++; }
+    }
 
     std::printf(bad ? "FAIL: %d checks failed\n" : "ok: NTSC line comb: delayed line, still bar and diagonal edge\n", bad);
     return bad ? 1 : 0;
