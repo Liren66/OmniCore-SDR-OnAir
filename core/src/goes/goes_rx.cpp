@@ -11,8 +11,13 @@
 #include "dect2/goes/goes_proto.h"
 #include "dect2/goes/goes_tel.h"
 #include "dect2/meteor/meteor_proto.h"
-#include "dect2/hrpt/hrpt_proto.h"
+#include "dect2/dsp/dsp_compat.h"
+#include "dect2/dsp/fast_sincos.h"
+#include "dect2/dsp/simd.h"
+#include "dect2/dsp/strobe_bank.h"
+#include "dect2/dsp/viterbi27_block.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -31,33 +36,110 @@ constexpr int kSyncFrames = 3;                             // frames the sync se
 
 using dect2::dsp::rrc;
 
-// complex FIR with the history kept twice over, so every output is one contiguous dot product
-struct Fir {
-    std::vector<float> h;
-    std::vector<cf32> buf;
-    size_t pos = 0;
-    void set(std::vector<float> taps) { h = std::move(taps); buf.assign(2 * h.size(), cf32(0, 0)); pos = 0; }
-    void push(cf32 x) { buf[pos] = x; buf[pos + h.size()] = x; if (++pos == h.size()) pos = 0; }   // no modulo per sample (4.1)
-    cf32 out() const {
-        const cf32* b = buf.data() + pos;   // oldest first
-        float re = 0, im = 0;
-        const size_t n = h.size();
-        for (size_t i = 0; i < n; i++) { re += h[n - 1 - i] * b[i].real(); im += h[n - 1 - i] * b[i].imag(); }
-        return cf32(re, im);
-    }
-    void clear() { std::fill(buf.begin(), buf.end(), cf32(0, 0)); pos = 0; }
+// What the clock and the carrier loop know, and the slow averages beside them
+struct Loops {
+    // timing
+    double sps = 0;                       // samples a symbol, nominal
+    double pos = 0, spsEst = 0;           // the next symbol in the samples waiting, and the clock's own samples a symbol
+    float prevRe = 0, prevIm = 0;         // the last symbol, for Gardner's error
+    float agc = 1;
+    double tAlpha = 0, tBeta = 0;
+    // carrier
+    double cPhase = 0, cFreq = 0, cAlpha = 0, cBeta = 0;
+    float lockM = 0, meanAbs = 0.5f, meanIm2 = 0.1f, meanErr2 = 0.1f;
 };
+enum Keying { Bpsk, Qpsk, Oqpsk };
 
-inline cf32 cubic(const cf32* y, double t) {
-    const int i = (int)std::floor(t);
-    const float f = (float)(t - i);
-    const cf32 p0 = y[i - 1], p1 = y[i], p2 = y[i + 1], p3 = y[i + 2];
-    // Catmull-Rom
-    const cf32 a = -0.5f * p0 + 1.5f * p1 - 1.5f * p2 + 0.5f * p3;
-    const cf32 b = p0 - 2.5f * p1 + 2.f * p2 - 0.5f * p3;
-    const cf32 c = -0.5f * p0 + 0.5f * p2;
-    return ((a * f + b) * f + c) * f + p1;
+// Two damaged or suddenly strong samples do not throw the loops off: the errors of a signal in its noise stay below these. Not a number: the lower one
+constexpr float kMostTiming = 8, kMostCarrier = 4;
+DECT2_SIMD_BODY float within(float v, float most) { v = v > -most ? v : -most; return v < most ? v : most; }
+template<int N> DECT2_SIMD_BODY float sum(const float* v) {   // N: 8 or 1. In lanes: they vectorise
+    if constexpr (N == 1) return v[0];
+    else {
+        float s[4];
+        for (int k = 0; k < 4; k++) s[k] = v[k] + v[k + 4];
+        return (s[0] + s[1]) + (s[2] + s[3]);
+    }
 }
+
+// The loops over N symbols whose strobes were taken: m half a symbol before a (m[N]: behind the last one), not yet turned by the carrier
+template<int N, Keying K> DECT2_SIMD_BODY void loopSymbols(Loops& l, float* mr, float* mi, float* ar, float* ai, float* I, float* Q) {
+    const float g = 1.f / std::sqrt(std::max(1e-12f, l.agc));
+    float pw[N];
+    for (int k = 0; k < N; k++) { pw[k] = ar[k] * ar[k] + ai[k] * ai[k]; ar[k] *= g; ai[k] *= g; }
+    for (int k = 0; k < N; k++) { mr[k] *= g; mi[k] *= g; }
+    mr[N] *= g; mi[N] *= g;
+    // the carrier at each symbol
+    float cr[N], ci[N];
+    const FastSinCos& sc = FastSinCos::get();
+    const cf32 base = sc.polar(1.f, -l.cPhase);
+    cr[0] = base.real(); ci[0] = base.imag();
+    for (int have = 1; have < N; have *= 2) {
+        const cf32 s = sc.polar(1.f, -l.cFreq * have);
+        const float sr = s.real(), si = s.imag();
+        for (int k = 0; k < have; k++) { cr[have + k] = cr[k] * sr - ci[k] * si; ci[have + k] = cr[k] * si + ci[k] * sr; }
+    }
+    float et[N], ec[N], lock[N], ab[N], var[N], pr[N + 1], pi[N + 1];
+    pr[0] = l.prevRe; pi[0] = l.prevIm;
+    for (int k = 0; k < N; k++) { I[k] = ar[k] * cr[k] - ai[k] * ci[k]; Q[k] = ar[k] * ci[k] + ai[k] * cr[k]; }
+    if constexpr (K == Oqpsk) {
+        // Gardner on each rail in the carrier's frame. I has its symbols at a (the middle at m), Q half a symbol later (its middle at a)
+        const cf32 h = sc.polar(1.f, -0.5 * l.cFreq);
+        float re[N], im[N], hi[N];
+        for (int k = 0; k < N; k++) {
+            re[k] = mr[k] * cr[k] - mi[k] * ci[k];
+            im[k] = mr[k + 1] * ci[k] + mi[k + 1] * cr[k];
+            hi[k] = (mr[k + 1] * cr[k] - mi[k + 1] * ci[k]) * h.imag() + im[k] * h.real();
+        }
+        for (int k = 0; k < N; k++) { pr[k + 1] = I[k]; pi[k + 1] = im[k]; }
+        for (int k = 0; k < N; k++) et[k] = within((pr[k] - pr[k + 1]) * re[k] + (pi[k] - pi[k + 1]) * Q[k], kMostTiming);
+        for (int k = 0; k < N; k++) Q[k] = hi[k];
+    } else {
+        for (int k = 0; k < N; k++) { pr[k + 1] = ar[k]; pi[k + 1] = ai[k]; }
+        for (int k = 0; k < N; k++) et[k] = within((pr[k] - pr[k + 1]) * mr[k] + (pi[k] - pi[k + 1]) * mi[k], kMostTiming);
+    }
+    l.prevRe = pr[N]; l.prevIm = pi[N];
+    // BPSK: the quadrature part against the sign of I; QPSK: decision directed with the points on the diagonals
+    if constexpr (K == Bpsk) for (int k = 0; k < N; k++) {
+        const float p = I[k] * I[k] + Q[k] * Q[k] + 1e-12f;
+        ec[k] = within(I[k] >= 0 ? Q[k] : -Q[k], kMostCarrier);
+        lock[k] = (I[k] * I[k] - Q[k] * Q[k]) / p;
+        ab[k] = std::fabs(I[k]);
+        var[k] = Q[k] * Q[k];
+    } else for (int k = 0; k < N; k++) {
+        const float p = I[k] * I[k] + Q[k] * Q[k] + 1e-12f, r2 = I[k] * I[k] - Q[k] * Q[k], i2 = 2 * I[k] * Q[k];
+        const float ar1 = std::fabs(I[k]), ai1 = std::fabs(Q[k]), er = ar1 - l.meanAbs, ei = ai1 - l.meanAbs;
+        ec[k] = within(0.70710678f * ((I[k] >= 0 ? Q[k] : -Q[k]) - (Q[k] >= 0 ? I[k] : -I[k])), kMostCarrier);
+        lock[k] = -(r2 * r2 - i2 * i2) / (p * p);                // -Re(z^4) / |z|^4
+        ab[k] = 0.5f * (ar1 + ai1);
+        var[k] = er * er + ei * ei;
+    }
+    const double e = sum<N>(et), c = sum<N>(ec);
+    l.agc += 0.001f * (sum<N>(pw) - N * l.agc);
+    l.lockM += 0.002f * (sum<N>(lock) - N * l.lockM);
+    l.meanAbs += 0.002f * (sum<N>(ab) - N * l.meanAbs);
+    float& v = K == Bpsk ? l.meanIm2 : l.meanErr2;
+    v += 0.002f * (sum<N>(var) - N * v);
+    l.cPhase = std::remainder(l.cPhase + N * l.cFreq + l.cAlpha * c, 2 * kPi);
+    l.cFreq += l.cBeta * c;
+    l.spsEst = std::max(l.sps * 0.995, std::min(l.sps * 1.005, l.spsEst + l.tBeta * e));
+    l.pos += N * l.spsEst + l.tAlpha * e * l.sps;   // kMostTiming: always forward
+}
+
+// N symbols. Their strobes are taken with the clock and the carrier known at the start, the loops then get the sum of the errors: eight symbols
+// are short against both loops, and nothing in a block waits for the symbol before it.
+template<int N> DECT2_SIMD_BODY void symbols(Keying keying, Loops& l, const dsp::StrobeBank& bank, const cf32* y, float* I, float* Q) {
+    float mr[N + 1], mi[N + 1], ar[N], ai[N];
+    const double half = l.spsEst / 2, p0 = (l.pos - half) * dsp::StrobeBank::kPhases + 0.5, ps = half * dsp::StrobeBank::kPhases;
+    for (int k = 0; k < N; k++) bank.at2(y, (int64_t)(p0 + 2 * k * ps), (int64_t)(p0 + (2 * k + 1) * ps), &mr[k], &mi[k], &ar[k], &ai[k]);
+    mr[N] = mi[N] = 0;
+    if (keying == Oqpsk) bank.at(y, (int64_t)(p0 + 2 * N * ps), mr[N], mi[N]);
+    if (keying == Bpsk) loopSymbols<N, Bpsk>(l, mr, mi, ar, ai, I, Q);
+    else if (keying == Qpsk) loopSymbols<N, Qpsk>(l, mr, mi, ar, ai, I, Q);
+    else loopSymbols<N, Oqpsk>(l, mr, mi, ar, ai, I, Q);
+}
+DECT2_SIMD_BODY void eightSymbolsBody(Keying keying, Loops& l, const dsp::StrobeBank& bank, const cf32* y, float* I, float* Q) { symbols<8>(keying, l, bank, y, I, Q); }
+DECT2_AVX2_DISPATCH(void, eightSymbols, (Keying keying, Loops& l, const dsp::StrobeBank& bank, const cf32* y, float* I, float* Q), (keying, l, bank, y, I, Q))
 
 void loopGains(double bnT, double zeta, double& alpha, double& beta) {
     const double th = bnT / (zeta + 1 / (4 * zeta)), d = 1 + 2 * zeta * th + th * th;
@@ -66,7 +148,7 @@ void loopGains(double bnT, double zeta, double& alpha, double& beta) {
 }
 } // namespace
 
-struct GoesReceiver::Impl {
+struct GoesReceiver::Impl : Loops {
     std::mutex mu;
     GoesTelemetry pub;
     std::function<void(const std::string&)> logCb;
@@ -83,22 +165,16 @@ struct GoesReceiver::Impl {
     double symbolRate = kGoesSymbolRate;
 
     // front end
-    double rate = 0, fs2 = 0, sps = 0;
+    double rate = 0, fs2 = 0;
     int D = 1, decPhase = 0;
-    Fir lpf, mf;
+    std::vector<float> lpf;               // D > 1: the filter before the decimation
+    std::vector<float> decRe, decIm;      // its input: the last lpf.size() - 1 samples, then the new ones
+    std::vector<cf32> mixed;
+    dsp::StrobeBank bank;                 // the matched filter
+    dsp::BlockMixer mixer;
     double appliedOffset = 0;
     double cfo = 0;                       // coarse carrier offset (Hz) the mixer takes out
-    std::complex<double> nco{1, 0}, rot{1, 0};
-    int ncoCount = 0;
-    // timing
-    std::vector<cf32> y;
-    double pos = 0, spsEst = 0;
-    cf32 yprev{0, 0};
-    float agc = 1;
-    double tAlpha = 0, tBeta = 0;
-    // carrier
-    double cPhase = 0, cFreq = 0, cAlpha = 0, cBeta = 0;
-    float lockM = 0, meanAbs = 0.5f, meanIm2 = 0.1f;
+    std::vector<cf32> y;                  // mixed and decimated, waiting for the clock
     bool acq = true, carrierLock = false;
     int64_t sinceAcq = 0, lowLock = 0;
     uint64_t okAtAcq = 0;
@@ -122,17 +198,19 @@ struct GoesReceiver::Impl {
     int64_t nextSearch = 0;
     bool firstSync = true;                // no frame start found yet since the loops started
     bool symSync = false, g2inv = true;
-    int alignParity = 0;
+    bool havePair = false;                // the first of a pair waits for the second
     float firstOfPair = 0;
-    hrpt::Viterbi vit;                    // fast 16 bit butterflies: 3 Msym/s QPSK (GK-2A HRIT) needs it
+    static constexpr size_t kVitPairs = 32;   // the decoder's steps between two words are a multiple of this: no bit comes later for it
+    dsp::BlockViterbi27 vit;
+    std::array<int8_t, 2 * kVitPairs> soft{};
+    size_t softPairs = 0;
+    std::vector<uint64_t> decided;
     satweak::CaduRetry retry{1};         // second chance for failed frames: passes earned a frame
     int64_t vitBits = 0;                 // decoder output bits since its reset
     bool oqpsk = false;                   // Elektro HRIT 1.15 Msym/s: the Q rail starts half a symbol later (SatDump pipeline elektro_hrit); Q is taken half a symbol after I, after the carrier loop (timing())
     bool qpsk = false;                    // GK-2A HRIT: QPSK, G1 on I and G2 on Q; the receiver turns the serial order and polarity up in the sync search
     bool swapIQ = false;
-    std::vector<float> syncBuf2;          // the same symbols with I and Q swapped (QPSK: a quarter turn swaps them)
-    float lastIm = 0;                     // offset QPSK: the Q of the last symbol
-    float meanErr2 = 0.1f;
+    float lastQ = 0;                      // the Q of the last symbol
     std::string tag = "GOES HRIT";
     int dialect = 0;
     uint64_t asmPattern = 0, asmPatternNrz = 0;   // the sync word through the convolutional encoder, as sent plainly / NRZ-M coded
@@ -152,7 +230,9 @@ struct GoesReceiver::Impl {
     double nextReport = 0;
     double levelAcc = 0;
     int64_t levelN = 0;
-    std::deque<cf32> constel;
+    static constexpr size_t kConstel = 512;
+    std::array<cf32, kConstel> constel{};  // the last points
+    size_t constelN = 0;                  // points since the start
     std::deque<float> snrH, errH, rateH;
     uint64_t lastOk = 0, lastCorr = 0, lastFrames = 0;
     std::deque<std::string> logLines;
@@ -203,14 +283,10 @@ struct GoesReceiver::Impl {
                 sum += h[(size_t)i];
             }
             for (auto& v : h) v = (float)(v / sum);
-            lpf.set(h);
+            lpf = std::move(h);
         }
-        const int half = (int)std::ceil(6 * sps);
-        std::vector<float> h((size_t)(2 * half + 1));
-        double e = 0;
-        for (int i = -half; i <= half; i++) { h[(size_t)(i + half)] = (float)rrc(i / sps, kRolloff); e += h[(size_t)(i + half)] * h[(size_t)(i + half)]; }
-        for (auto& v : h) v = (float)(v / std::sqrt(e));
-        mf.set(h);
+        // four symbols to each side; an even number of samples
+        bank.design(((int)std::ceil(4 * sps) + 1) & ~1, [&](double t) { return rrc(t / sps, kRolloff); });
         // a capture much wider than the signal: it may be anywhere in it
         looker.configure(r, symbolRate, qpsk ? 4 : 2, D, r > 3.0 * symbolRate);
         lookLen = looker.lookLen();
@@ -220,30 +296,31 @@ struct GoesReceiver::Impl {
     }
 
     void setRot() {
-        const double w = -2 * kPi * (appliedOffset + cfo) / rate;
-        rot = std::complex<double>(std::cos(w), std::sin(w));
+        mixer.set(-2 * kPi * (appliedOffset + cfo) / rate);
     }
 
     void resetCarrier() { cPhase = 0; cFreq = 0; lockM = 0; double a, b; loopGains(0.01, 0.707, a, b); cAlpha = a; cBeta = b; }
 
+    void resetVit() { vit.reset(); retry.reset(); vitBits = 0; softPairs = 0; havePair = false; }
+
     void resetFec() {
-        symSync = false; vit.reset(); vit.out().clear();
+        symSync = false; resetVit();
         fstate = 0; reg = 0; regBits = 0; collected = 0; misses = 0;
-        syncBuf.clear(); syncBuf2.clear(); syncBase = symIdx; nextSearch = symIdx + 2 * (int64_t)kFrameSyms + 64; firstSync = true;
+        syncBuf.clear(); syncBase = symIdx; nextSearch = symIdx + 2 * (int64_t)kFrameSyms + 64; firstSync = true;
     }
 
     // no signal: only keep the samples and look now and then
     void rest() {
         acq = true; carrierLock = false; keep.clear(); keepNeed = lookLen; tried.clear();
         cfo = 0; startLoops();
-        constel.clear();
+        constelN = 0;
         resetFec();
     }
 
     void startLoops() {
-        setRot(); nco = 1;
-        lpf.clear(); mf.clear(); decPhase = 0;
-        y.clear(); pos = 2 + sps; spsEst = sps; yprev = 0; agc = 1;
+        setRot(); mixer.ph = 0;
+        decPhase = 0; decRe.assign(D > 1 ? lpf.size() - 1 : 0, 0.f); decIm = decRe;
+        y.clear(); pos = bank.half + 2 + sps; spsEst = sps; prevRe = prevIm = 0; agc = 1;
         resetCarrier();
         sinceAcq = 0; lowLock = 0; okAtAcq = ok; check = None; lostHere = 0;
         meanAbs = 0.5f; meanIm2 = 0.1f; meanErr2 = 0.1f; swapIQ = false;
@@ -279,6 +356,7 @@ struct GoesReceiver::Impl {
     void flush() {
         goes::CarrierLook::Line l;
         if (acq && findLine(l)) { restIn -= (int64_t)keep.size(); start(l); }
+        if (!acq) drain();
         report();
     }
 
@@ -308,7 +386,7 @@ struct GoesReceiver::Impl {
         cfo = l.hz;
         startLoops();
         acq = false;
-        front(keep.data(), keep.size());
+        front(keep.data(), keep.size(), true);
         y.erase(y.begin(), y.begin() + (std::ptrdiff_t)signalStart(lookLen / (size_t)D));
         keep.clear();
         timing();
@@ -317,13 +395,15 @@ struct GoesReceiver::Impl {
     // Where in y the signal just found begins: the loops wander on the noise before it and then take longer. The carrier line is followed back
     // in short pieces; the start is where the sum of what they have above a quarter of the line is largest. Not clear: everything.
     size_t signalStart(size_t inLook) const {
+        std::vector<cf32> f(y.size());
+        for (size_t i = (size_t)bank.half; i + (size_t)bank.half < y.size(); i++) { float re, im; bank.at(y.data(), (int64_t)i * dsp::StrobeBank::kPhases, re, im); f[i] = cf32(re, im); }
         const size_t piece = qpsk ? 2048 : 512, pieces = y.size() / piece, tail = std::min(pieces, inLook / piece);
         if (tail == 0) return 0;
         std::vector<double> m(pieces);
         for (size_t p = 0; p < pieces; p++) {
             cf32 sum(0, 0);
             for (size_t i = p * piece; i < (p + 1) * piece; i++) {
-                cf32 v = y[i] / std::sqrt(std::norm(y[i]) + 1e-30f);
+                cf32 v = f[i] / std::sqrt(std::norm(f[i]) + 1e-30f);
                 v *= v;
                 sum += qpsk ? v * v : v;
             }
@@ -338,38 +418,18 @@ struct GoesReceiver::Impl {
         return from == pieces || from < 2 ? 0 : (from - 1) * piece;   // a piece early
     }
 
-    // ---- a symbol out of the timing loop
-    // vq (offset QPSK): the sample half a symbol later, where the Q rail has its symbol; z takes I from v and Q from vq, each turned back by its own carrier phase
-    void symbol(cf32 v, const cf32* vq = nullptr) {
-        cf32 z = v * cf32((float)std::cos(-cPhase), (float)std::sin(-cPhase));
-        if (vq) z = cf32(z.real(), (*vq * cf32((float)std::cos(-(cPhase + 0.5 * cFreq)), (float)std::sin(-(cPhase + 0.5 * cFreq)))).imag());
-        const float re = z.real(), im = z.imag();
-        // carrier loop (BPSK: the quadrature part against the sign of I; QPSK: decision directed with the points on the diagonals)
-        float e, lockNow;
-        const float p = re * re + im * im + 1e-12f;
-        if (!qpsk) {
-            e = (re >= 0 ? im : -im);
-            lockNow = (re * re - im * im) / p;
-            meanAbs += 0.002f * (std::fabs(re) - meanAbs);
-            meanIm2 += 0.002f * (im * im - meanIm2);
-        } else {
-            e = 0.70710678f * ((re >= 0 ? im : -im) - (im >= 0 ? re : -re));
-            const float r2 = re * re - im * im, i2 = 2 * re * im;
-            lockNow = -(r2 * r2 - i2 * i2) / (p * p);                // -Re(z^4) / |z|^4
-            const float ma = 0.5f * (std::fabs(re) + std::fabs(im));
-            meanAbs += 0.002f * (ma - meanAbs);
-            const float er = std::fabs(re) - meanAbs, ei = std::fabs(im) - meanAbs;
-            meanErr2 += 0.002f * (er * er + ei * ei - meanErr2);
-        }
-        cPhase += cAlpha * e + cFreq;
-        cFreq += cBeta * e;
-        if (cPhase > kPi) cPhase -= 2 * kPi; else if (cPhase < -kPi) cPhase += 2 * kPi;
-        lockM += 0.002f * (lockNow - lockM);
-        constel.push_back(z);
-        if (constel.size() > 512) constel.pop_front();
+    // ---- N symbols out of the loops
+    template<int N> void block() {
+        float I[N], Q[N];
+        const Keying keying = !qpsk ? Bpsk : oqpsk ? Oqpsk : Qpsk;
+        if constexpr (N == 8) eightSymbols(keying, *this, bank, y.data(), I, Q);
+        else symbols<N>(keying, *this, bank, y.data(), I, Q);
+        for (int k = 0; k < N; k++) constel[(constelN + (size_t)k) % kConstel] = cf32(I[k], Q[k]);
+        constelN += N;
         if (!acq) {
-            sinceAcq++;
-            if (sinceAcq == 20000) { double a, b; loopGains(qpsk ? 0.004 : 0.008, 0.707, a, b); cAlpha = a; cBeta = b; }
+            const int64_t was = sinceAcq;
+            sinceAcq += N;
+            if (was < 20000 && sinceAcq >= 20000) { double a, b; loopGains(qpsk ? 0.004 : 0.008, 0.707, a, b); cAlpha = a; cBeta = b; }
             if (sinceAcq > 30000) {
                 const float onT = qpsk ? 0.2f : 0.35f, offT = qpsk ? 0.1f : 0.2f;
                 const bool l = lockM > onT;
@@ -377,41 +437,54 @@ struct GoesReceiver::Impl {
                     carrierLock = l;
                     if (l && !carrierReported) { carrierReported = true; char b[96]; snprintf(b, sizeof b, "%s: carrier locked, offset %.1f kHz", tag.c_str(), carrierHz() / 1000); addLog(b, true); }
                 }
-                lowLock = lockM < offT ? lowLock + 1 : 0;
+                lowLock = lockM < offT ? lowLock + N : 0;
                 if (lowLock > 60000 && check == None) { lowLock = 0; check = Lost; }
                 // never locked to this one: try another line
                 if (!carrierLock && ok == okAtAcq && sinceAcq > 120000 && check == None) { sinceAcq = 30001; check = NoLock; }
             }
         }
         // soft code bits: BPSK +1 is code bit 0; QPSK sends G1 on I and G2 on Q
-        if (!qpsk) codeSym(-re, 0);
-        else {
-            // locked a quarter turn off, offset QPSK has its rails a symbol apart too: the first of the pair is then the Q of the symbol before
-            codeSym(-re, oqpsk ? -lastIm : -im); codeSym(-im, -re);
-            lastIm = im;
+        constexpr int kMostCode = 2 * N;
+        const int n = qpsk ? 2 * N : N;
+        float s[kMostCode], swapped[kMostCode];
+        if (!qpsk) for (int k = 0; k < N; k++) s[k] = -I[k];
+        else for (int k = 0; k < N; k++) { s[2 * k] = -I[k]; s[2 * k + 1] = -Q[k]; }
+        syncBuf.insert(syncBuf.end(), s, s + n);
+        symIdx += n;
+        if (symSync) {
+            if (swapIQ) { swapRails(s, n, lastQ, swapped); code(swapped, (size_t)n); }
+            else code(s, (size_t)n);
         }
+        lastQ = Q[N - 1];
         if (symIdx >= nextSearch) syncSearch();
     }
 
-    // one soft code symbol; `other` is what the I/Q-swapped stream has at this place (QPSK)
-    void codeSym(float s, float other) {
-        syncBuf.push_back(s);
-        if (qpsk) syncBuf2.push_back(other);
-        const int64_t k = symIdx++;
-        if (symSync) {
-            const float live = swapIQ ? other : s;
-            if (((k - alignParity) & 1) == 0) firstOfPair = live;
-            else {
-                const float sc = 40.f / std::max(0.05f, meanAbs);
-                const int a = (int)std::max(-127.f, std::min(127.f, firstOfPair * sc));
-                int b = (int)std::max(-127.f, std::min(127.f, live * sc));
-                if (g2inv) b = -b;
-                vit.push(a, b);
-                retry.push(a, b);
-                auto& o = vit.out();
-                if (!o.empty()) { for (uint8_t bit : o) frameBit(bit); o.clear(); }
-            }
-        }
+    // The pairs (I, Q) as they are when the carrier loop is locked a quarter turn off. Offset QPSK has its rails a symbol apart then: the first of
+    // the pair is the Q of the symbol before
+    void swapRails(const float* s, int n, float q, float* out) const {
+        for (int k = 0; k + 1 < n; k += 2) { out[k] = !oqpsk ? s[k + 1] : k ? s[k - 1] : -q; out[k + 1] = s[k]; }
+    }
+
+    // soft code symbols, in the order of the encoder, from the start of a pair on
+    void code(const float* s, size_t n) {
+        const float sc = 40.f / std::max(0.05f, meanAbs);
+        size_t i = 0;
+        if (havePair && n > 0) { pair(firstOfPair, s[i++], sc); havePair = false; }
+        for (; i + 1 < n; i += 2) pair(s[i], s[i + 1], sc);
+        if (i < n) { firstOfPair = s[i]; havePair = true; }
+    }
+    // the block decoder takes five bits, the second try seven
+    inline __attribute__((always_inline)) void pair(float a, float b, float sc) {
+        constexpr float kFive = 14.f / 40.f, kTop = (float)dsp::BlockViterbi27::kMax;
+        a *= sc; b *= g2inv ? -sc : sc;
+        retry.push((int)within(a, 127.f), (int)within(b, 127.f));
+        soft[2 * softPairs] = (int8_t)((int)(within(a * kFive, kTop) + 64.5f) - 64);
+        soft[2 * softPairs + 1] = (int8_t)((int)(within(b * kFive, kTop) + 64.5f) - 64);
+        if (++softPairs < kVitPairs) return;
+        softPairs = 0;
+        decided.clear();
+        vit.push(soft.data(), kVitPairs, decided);
+        for (uint64_t w : decided) frameBits(w);
     }
 
     // the symbols' time passed, also at rest
@@ -425,13 +498,14 @@ struct GoesReceiver::Impl {
         const int64_t need = (int64_t)kSyncFrames * kFrameSyms + 64;
         if ((int64_t)syncBuf.size() > need) {
             syncBuf.erase(syncBuf.begin(), syncBuf.end() - need);
-            if (qpsk) syncBuf2.erase(syncBuf2.begin(), syncBuf2.end() - need);
             syncBase = symIdx - need;
         }
         // right after a start two sync words do, when they fit well: a signal that has just begun is decoded from its first frames on
         const int words = (int)std::min<int64_t>(kSyncFrames, ((int64_t)syncBuf.size() - 64) / kFrameSyms);
         nextSearch = symIdx + (int64_t)kFrameSyms * (words < kSyncFrames ? 1 : fstate == 0 ? 2 : 4);
         if (fstate != 0 || words < 2 || acq) return;
+        std::vector<float> syncBuf2;
+        if (qpsk) { syncBuf2.resize(syncBuf.size()); swapRails(syncBuf.data(), (int)syncBuf.size(), 0, syncBuf2.data()); }
         // the 52 code bits of the sync word that do not depend on the encoder state, as +-1, plain and NRZ-M coded (a differentially
         // coded stream only differs by a sign, which the search ignores)
         float pat[2][64];
@@ -467,43 +541,36 @@ struct GoesReceiver::Impl {
         g2inv = (bg & 1) == 1;
         if (nrzm != (bg >= 2)) { nrzm = bg >= 2; addLog(nrzm ? (tag + ": differential (NRZ-M) coded frames") : (tag + ": frames coded without NRZ-M"), true); }
         nrzPrev = 0;
-        alignParity = (int)(start & 1);
-        vit.reset(); vit.out().clear(); retry.reset(); vitBits = 0;
+        resetVit();
         fstate = 0; reg = 0; regBits = 0;
         // run the Viterbi decoder over what is buffered from a little before the newest sync word on (after a start: the first one), so
         // this frame is not lost
         const int64_t from = std::max(syncBase, start + (int64_t)(firstSync ? 0 : words - 1) * kFrameSyms - 256);
-        const float sc = 40.f / std::max(0.05f, meanAbs);
-        int64_t k = from;
-        if (((k - alignParity) & 1) != 0) k++;
-        for (; k + 1 < symIdx; k += 2) {
-            const float a = sb[(size_t)(k - syncBase)], b = sb[(size_t)(k + 1 - syncBase)];
-            int ia = (int)std::max(-127.f, std::min(127.f, a * sc)), ib = (int)std::max(-127.f, std::min(127.f, b * sc));
-            if (g2inv) ib = -ib;
-            vit.push(ia, ib);
-            retry.push(ia, ib);
-        }
-        if (k < symIdx) firstOfPair = sb[(size_t)(k - syncBase)];
-        auto& o = vit.out();
-        for (uint8_t bit : o) frameBit(bit);
-        o.clear();
+        const int64_t k = from + ((from - start) & 1);
+        code(sb.data() + (k - syncBase), (size_t)(symIdx - k));
         firstSync = false;
     }
 
     // ---- decoded bits: the sync word and the 1020 bytes behind it
-    void frameBit(uint8_t bit) {
+    void frameBits(uint64_t w) {   // the oldest at the top
+        if (nrzm) { const uint64_t d = w ^ (w >> 1 | (uint64_t)nrzPrev << 63); nrzPrev = (uint8_t)(w & 1); w = d; }
+        for (int n = 64; n > 0;) {
+            if (fstate != 1) { frameBit((uint8_t)(w >> 63)); w <<= 1; n--; continue; }
+            // inside a frame: up to the end of its next byte
+            const int at = collected & 7, m = std::min(8 - at, n);
+            const uint64_t v = invBits ? ~w : w;
+            frame[collected >> 3] |= (uint8_t)((uint8_t)(v >> 56 & (0xFF00 >> m & 0xFF)) >> at);
+            w <<= m; n -= m; collected += m; vitBits += m;
+            if (collected == meteor::kCodedBytes * 8) { doFrame(); fstate = 2; reg = 0; regBits = 0; }
+        }
+    }
+    void frameBit(uint8_t bit) {   // the search for the sync word, and the check of the next one
         vitBits++;
-        if (nrzm) { const uint8_t d = (uint8_t)(bit ^ nrzPrev); nrzPrev = bit; bit = d; }
         if (fstate == 0) {
             reg = reg << 1 | bit;
             if (++regBits < 32) return;
             const int e = ::dect2::bits::popcount((uint32_t)(reg ^ meteor::kAsm)), ei = ::dect2::bits::popcount((uint32_t)(reg ^ ~meteor::kAsm));
             if (e <= 3 || ei <= 3) { invBits = ei < e; fstate = 1; collected = 0; misses = 0; memset(frame, 0, sizeof frame); }
-            return;
-        }
-        if (fstate == 1) {
-            if (bit ^ (invBits ? 1 : 0)) frame[collected >> 3] |= (uint8_t)(0x80 >> (collected & 7));
-            if (++collected == meteor::kCodedBytes * 8) { doFrame(); fstate = 2; reg = 0; regBits = 0; }
             return;
         }
         reg = reg << 1 | bit;
@@ -591,39 +658,22 @@ struct GoesReceiver::Impl {
 
     // ---- input
     void timing() {
-        // symbols at pos (fractional index into y), Gardner's error from the sample half a symbol earlier
-        const double half = spsEst / 2;
-        while (pos + (oqpsk ? half : 0) + 3 < (double)y.size()) {
-            if (pos - half - 2 < 0) { pos += 1; continue; }
-            const cf32 yk = cubic(y.data(), pos), ym = cubic(y.data(), pos - half);
-            agc += 0.001f * (std::norm(yk) - agc);
-            const float g = 1.f / std::sqrt(std::max(1e-12f, agc));
-            const cf32 a = yk * g, m = ym * g;
-            float e;
-            cf32 q(0, 0);
-            if (oqpsk) {
-                // offset QPSK: Gardner on each rail in the carrier's frame. I has its symbols at pos (the middle at pos - half), Q at pos + half (its middle at pos)
-                q = cubic(y.data(), pos + half) * g;
-                const cf32 r((float)std::cos(-cPhase), (float)std::sin(-cPhase));
-                const cf32 ar = a * r, mr = m * r, qr = q * r;
-                e = (yprev.real() - ar.real()) * mr.real() + (yprev.imag() - qr.imag()) * ar.imag();
-                yprev = cf32(ar.real(), qr.imag());
-            } else {
-                e = ((yprev - a) * std::conj(m)).real();
-                yprev = a;
-            }
-            if (std::isfinite(e)) spsEst += tBeta * e;
-            spsEst = std::max(sps * 0.995, std::min(sps * 1.005, spsEst));
-            // a burst after silence (the AGC still tiny) or a damaged sample gives a wild error: the step stays between half a symbol and
-            // two, so the loop always moves forward (a negative step hung it) and never jumps past the buffer (fuzz_engine_modes)
-            const double step = spsEst + tAlpha * (std::isfinite(e) ? e : 0.f) * sps;
-            pos += std::max(0.5 * spsEst, std::min(2.0 * spsEst, step));
-            if (oqpsk) symbol(a, &q); else symbol(a);
-        }
-        if (!(pos >= 0 && pos < 1e12)) pos = (double)y.size();   // never a NaN or a wild index into the cast below (UB) or into y
-        const double dropD = std::floor(pos - spsEst - 4);
-        const int drop = dropD > 0 && dropD < 2e9 ? (int)dropD : 0;
-        if (drop > 0 && drop <= (int)y.size()) { y.erase(y.begin(), y.begin() + drop); pos -= drop; }
+        while (pos + 8 * spsEst + bank.half + 1 < (double)y.size()) block<8>();
+        tidy();
+    }
+    // the input ends: the symbols that wait for a block of eight. More samples may follow
+    void drain() {
+        while (pos + spsEst + bank.half + 1 < (double)y.size()) block<1>();
+        tidy();
+    }
+    void tidy() {
+        const double done = std::floor(pos - spsEst - bank.half - 1);
+        if (done > 0) { y.erase(y.begin(), y.begin() + (std::ptrdiff_t)done); pos -= done; }
+    }
+
+    // a few thousand samples at a time: they stay in the processor's first cache
+    void work(const cf32* x, size_t n, bool clean) {
+        for (size_t i = 0; i < n; i += kWork) { front(x + i, std::min(kWork, n - i), clean); timing(); }
     }
 
     void feed(const cf32* x, size_t n, bool level = true) {
@@ -651,8 +701,7 @@ struct GoesReceiver::Impl {
         // in pieces, so that a signal that ends in a long input goes back to rest soon
         while (n > 0) {
             const size_t k = std::min(kPiece, n);
-            front(x, k);
-            timing();
+            work(x, k, clean);
             if (check != None) {
                 keepSamples(x, k, clean);
                 if (keep.size() >= keepLen) lookAgain();
@@ -661,7 +710,7 @@ struct GoesReceiver::Impl {
             if (acq) { feed(x, n, false); return; }
         }
     }
-    static constexpr size_t kPiece = 1 << 16;
+    static constexpr size_t kPiece = 1 << 16, kWork = 4096;
     static constexpr float kSane = 1e30f;
     static cf32 finite(cf32 v) { return std::norm(v) < kSane ? v : cf32(0, 0); }   // a damaged sample counts as nothing
 
@@ -680,22 +729,27 @@ struct GoesReceiver::Impl {
         }
     }
 
-    void front(const cf32* x, size_t n) {
+    // clean: no sample is damaged
+    void front(const cf32* x, size_t n, bool clean) {
         worked.fetch_add(n, std::memory_order_relaxed);
-        y.reserve(y.size() + n / D + 8);
-        for (size_t i = 0; i < n; i++) {
-            nco *= rot;
-            if (++ncoCount >= 1024) { nco /= std::abs(nco); ncoCount = 0; }
-            cf32 d = finite(x[i]) * cf32((float)nco.real(), (float)nco.imag());
-            if (D > 1) {
-                lpf.push(d);
-                if (++decPhase < D) continue;
-                decPhase = 0;
-                d = lpf.out();
-            }
-            mf.push(d);
-            y.push_back(mf.out());
+        std::vector<cf32> ok;
+        if (!clean) { ok.resize(n); std::transform(x, x + n, ok.begin(), finite); x = ok.data(); }
+        const size_t at = y.size();
+        if (D == 1) { y.resize(at + n); mixer.mix(x, n, y.data() + at); return; }
+        mixed.resize(n);
+        mixer.mix(x, n, mixed.data());
+        const size_t past = lpf.size() - 1, first = (size_t)(D - 1 - decPhase), m = ((size_t)decPhase + n) / (size_t)D;
+        decRe.resize(past + n); decIm.resize(past + n);
+        for (size_t i = 0; i < n; i++) { decRe[past + i] = mixed[i].real(); decIm[past + i] = mixed[i].imag(); }
+        if (m > 0) {
+            std::vector<float> re(m), im(m);
+            dect2::desamp(decRe.data() + first, D, lpf.data(), re.data(), (int)m, (int)lpf.size());
+            dect2::desamp(decIm.data() + first, D, lpf.data(), im.data(), (int)m, (int)lpf.size());
+            y.resize(at + m);
+            for (size_t i = 0; i < m; i++) y[at + i] = cf32(re[i], im[i]);
         }
+        decPhase = (int)(((size_t)decPhase + n) % (size_t)D);
+        decRe.erase(decRe.begin(), decRe.begin() + (std::ptrdiff_t)n); decIm.erase(decIm.begin(), decIm.begin() + (std::ptrdiff_t)n);
     }
 
     void report() {
@@ -727,7 +781,8 @@ struct GoesReceiver::Impl {
         t.vcdus = asmb.vcdus; t.fillVcdus = asmb.fillVcdus; t.vcduGaps = asmb.vcduGaps; t.packets = asmb.packets; t.crcErrors = asmb.crcErrors;
         t.files = asmb.files; t.fileErrors = asmb.fileErrors; t.scid = asmb.scid;
         for (int v = 0; v < 63; v++) if (asmb.perVcid[v]) t.vcids.emplace_back(v, asmb.perVcid[v]);
-        t.constellation.assign(constel.begin(), constel.end());
+        t.constellation.clear();
+        for (size_t i = constelN - std::min(constelN, kConstel); i < constelN; i++) t.constellation.push_back(constel[i % kConstel]);
         auto push = [](std::deque<float>& h, float v) { h.push_back(v); if (h.size() > kGoesHist) h.pop_front(); };
         push(snrH, t.snrDb); push(errH, t.rsByteErrors * 100.f); push(rateH, (float)dok * 4.f);
         lastFrames = frames; lastCorr = corrected; lastOk = ok;
