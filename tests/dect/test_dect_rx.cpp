@@ -11,7 +11,7 @@
 using namespace dect2;
 #include "../common/cpu_time.h"
 #include "../common/test_util.h"
-#include "../../core/src/dsp/gfsk_front.h"
+#include "../common/gfsk_plain_front.h"
 
 static DectTelemetry run(const DectGenConfig& c, double sec) {
     DectGenerator g(c);
@@ -88,18 +88,12 @@ int main() {
         std::vector<cf32> x(5000000);
         g.generate(x.data(), x.size());
         double tRx = 1e9, tFront = 1e9;
-        volatile float sink = 0;
         for (int round = 0; round < 3; round++) {
             DectReceiver rx; rx.configure(c.rate); rx.setSignalOffset(c.dialOffsetHz);
-            double t0 = threadCpuSecs();
+            const double t0 = threadCpuSecs();
             for (size_t i = 0; i < x.size(); i += 50000) rx.feed(x.data() + i, 50000);
             tRx = std::min(tRx, threadCpuSecs() - t0);
-            GfskFront f; f.start(c.rate, c.dialOffsetHz, 4.608e6, 13.0);
-            float sum = 0;
-            t0 = threadCpuSecs();
-            for (const cf32& v : x) { f.input(v.real(), v.imag(), [&sum](std::complex<float> y) { sum += y.real(); }); f.nIn++; }
-            tFront = std::min(tFront, threadCpuSecs() - t0);
-            sink = sink + sum;
+            tFront = std::min(tFront, gfskFrontSecs(x, c.rate, c.dialOffsetHz, 4.608e6, 13.0));
         }
         printf("  noise: %.3f of the time of the plain front end\n", tRx / tFront);
         CHECK(tRx < tFront, "noise costs %.2f of the plain front end", tRx / tFront);
