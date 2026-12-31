@@ -618,7 +618,7 @@ void bitDeinterleaveLp(const float* in, int mod, int words, float* out) {
 }
 
 // llr * scale, rounded to nearest and limited to +-127
-static void quantise(const float* llr, size_t n, float scale, int8_t* q, int limit = 127) {
+void Viterbi::quantise(const float* llr, size_t n, float scale, int8_t* q, int limit) {
     size_t j = 0;
 #if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
     const float32x4_t sc = vdupq_n_f32(scale);
@@ -656,14 +656,20 @@ static void quantise(const float* llr, size_t n, float scale, int8_t* q, int lim
     }
 }
 
+static const int kPat[5][7] = {{3, 0, 0, 0, 0, 0, 0}, {3, 2, 0, 0, 0, 0, 0}, {3, 2, 1, 0, 0, 0, 0}, {3, 2, 1, 2, 1, 0, 0}, {3, 2, 2, 2, 1, 2, 1}};
+static const int kLen[5] = {1, 2, 3, 5, 7};
+
 void Viterbi::depuncture(const float* llr, size_t n, int rate, int phase, std::vector<int8_t>& soft, float scale, int limit) {
-    static const int kPat[5][7] = {{3, 0, 0, 0, 0, 0, 0}, {3, 2, 0, 0, 0, 0, 0}, {3, 2, 1, 0, 0, 0, 0}, {3, 2, 1, 2, 1, 0, 0}, {3, 2, 2, 2, 1, 2, 1}};
-    static const int kLen[5] = {1, 2, 3, 5, 7};
-    const int k = kLen[rate];
     // quantise everything first (a plain loop the compiler vectorises), then spread the values over the two outputs of each step
     static thread_local std::vector<int8_t> q;
     q.resize(n);
     quantise(llr, n, scale, q.data(), limit);
+    soft.resize((n / (size_t)(kLen[rate] + 1) + 1) * (size_t)kLen[rate] * 2 + 16);   // (a period sends one value more than it has steps; 16 bytes of slack: whole registers are stored)
+    soft.resize(spread(q.data(), n, rate, phase, soft.data()));
+}
+
+size_t Viterbi::spread(const int8_t* q, size_t n, int rate, int phase, int8_t* o) {
+    const int k = kLen[rate];
     int ones = 0;
     for (int j = 0; j < k; j++) ones += (kPat[rate][j] & 1) + ((kPat[rate][j] >> 1) & 1);
     // whole puncturing periods: the position in the output period (2k values) of each of the `ones` input values, from this phase
@@ -674,8 +680,6 @@ void Viterbi::depuncture(const float* llr, size_t n, int rate, int phase, std::v
         if (pat & 2) pos[np++] = 2 * j + 1;
     }
     const size_t periods = n / ones;
-    soft.assign((periods + 1) * k * 2 + 16, 0);   // (16 bytes of slack: the vector path below stores whole registers)
-    int8_t* o = soft.data();
     size_t p0 = 0;
 #if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
     // G whole periods per table lookup: 16 input bytes -> 16 output bytes, the punctured positions from index 0xFF (zero). The same bytes as
@@ -688,12 +692,13 @@ void Viterbi::depuncture(const float* llr, size_t n, int rate, int phase, std::v
         const uint8x16_t tb = vld1q_u8(idx);
         // whole groups whose 16-byte load stays inside q
         for (; p0 + (size_t)G <= periods && p0 * (size_t)ones + 16 <= n; p0 += (size_t)G)
-            vst1q_s8(o + p0 * 2 * (size_t)k, vreinterpretq_s8_u8(vqtbl1q_u8(vreinterpretq_u8_s8(vld1q_s8(q.data() + p0 * (size_t)ones)), tb)));
+            vst1q_s8(o + p0 * 2 * (size_t)k, vreinterpretq_s8_u8(vqtbl1q_u8(vreinterpretq_u8_s8(vld1q_s8(q + p0 * (size_t)ones)), tb)));
     }
 #endif
     for (size_t p = p0; p < periods; p++) {
         int8_t* op = o + p * 2 * k;
-        const int8_t* qp = q.data() + p * ones;
+        const int8_t* qp = q + p * ones;
+        for (int j = 0; j < 2 * k; j++) op[j] = 0;
         for (int j = 0; j < ones; j++) op[pos[j]] = qp[j];
     }
     // what is left after the last whole period: the same step by step walk, which also decides what happens to an incomplete last step
@@ -709,7 +714,7 @@ void Viterbi::depuncture(const float* llr, size_t n, int rate, int phase, std::v
         o[out++] = y;
         if (++step == k) step = 0;
     }
-    soft.resize(out);
+    return out;
 }
 
 void Viterbi::decode(const std::vector<int8_t>& soft, std::vector<uint8_t>& out, int threads, long* metric, bool fast8) {

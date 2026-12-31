@@ -34,16 +34,19 @@ int main() {
         std::vector<uint8_t> exact, all, part;
         long mExact = 0, mAll = 0, m = 0;
         Viterbi::decode(soft, exact, 1, &mExact);
-        // in pieces, as the receivers do: each with the L steps before and behind
+        // in pieces, as the receivers do: each with at least the L steps before and behind, from the start of a puncturing period on
+        std::vector<int8_t> sent(llr.size());
+        Viterbi::quantise(llr.data(), llr.size(), 22.f, sent.data());
+        const size_t P = (size_t)CleanViterbi::period(rate);
         CleanViterbi c;
         for (size_t a = 0; a < steps;) {
-            const size_t b = std::min(steps, a + 1 + rng() % 60000), lo = a > L ? a - L : 0, hi = std::min(steps, b + L);
-            const std::vector<int8_t> w(soft.begin() + (ptrdiff_t)(2 * lo), soft.begin() + (ptrdiff_t)(2 * hi));
-            c.decode(w, a - lo, b - lo, rate, part, &m);
-            all.insert(all.end(), part.begin(), part.end());
+            const size_t b = std::min(steps, a + 1 + rng() % 60000), lo = a > L ? (a - L) / P : 0, hi = std::min(steps / P, (b + L + P - 1) / P);
+            c.decode(sent.data() + lo * (P + 1), (hi - lo) * (P + 1), rate, a - lo * P, std::min(b, hi * P) - lo * P, part, &m);
+            for (size_t i = 0; i < std::min(b, hi * P) - a; i++) all.push_back(part[i / 8] >> (7 - i % 8) & 1);
             mAll += m;
             a = b;
         }
+        while (all.size() < steps) all.push_back(exact[all.size()]);   // (the bits do not end with a period: the last steps have no whole one)
         long eExact = 0, eAll = 0, differ = 0;
         for (size_t i = 0; i + 32 < steps; i++) { eExact += exact[i] != bits[i]; eAll += all[i] != bits[i]; differ += exact[i] != all[i]; }
         printf("rate %d noise %.2f: bit errors %ld exact, %ld here, %ld bits differ\n", rate, level[rate][nl], eExact, eAll, differ);
