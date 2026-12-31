@@ -15,9 +15,16 @@
 using namespace dect2;
 #include "../common/test_util.h"
 
+// seconds of one f(). It runs again and again for 0.4 s a round: Windows counts this time in steps of 16 ms, and one f() may need less.
 template <class F> static double best(F f) {
     double b = 1e9;
-    for (int k = 0; k < 5; k++) { const double t = threadCpuSecs(); f(); b = std::min(b, threadCpuSecs() - t); }
+    for (int k = 0; k < 3; k++) {
+        const double t0 = threadCpuSecs();
+        double t = 0;
+        int n = 0;
+        do { f(); n++; } while ((t = threadCpuSecs() - t0) < 0.4);
+        b = std::min(b, t / n);
+    }
     return b;
 }
 
