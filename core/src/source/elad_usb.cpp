@@ -29,7 +29,7 @@ namespace {
 
 constexpr int kCtrlTimeoutMs = 1000;
 constexpr int kTransfers = 16;
-constexpr int kFirstSampleMs = 1000;   // a transfer is full within 8 ms at the slowest rate
+constexpr int kFirstSampleMs = 3000;   // a transfer is full within 8 ms at the slowest rate
 
 // a step the radio can do without: the message goes to the log and, as a note, to the radio panel
 void warn(std::string& note, const std::string& m) {
