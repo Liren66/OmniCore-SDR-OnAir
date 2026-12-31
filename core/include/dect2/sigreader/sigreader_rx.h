@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Unknown signal reader, the live receiver: samples at any rate in; the user says roughly where the signal is (setBand). It measures the
-// signal (sigreader_measure.h), demodulates it (sigreader_demod.h) and reads the bits (sigreader_bits.h). Everything runs inside push().
+// Unknown signal reader, the live receiver: samples at any rate in; the user says roughly where the signal is (setBand). It finds the
+// strongest signal's own band in there, measures it (sigreader_measure.h), demodulates it (sigreader_demod.h) and reads the bits (sigreader_bits.h). Everything runs inside push().
 // A verdict counts once two measurements in a row agree. push() from one thread; setBand, reset, clearResults and telemetry from any.
 #pragma once
 #include "dect2/common/ring.h"
@@ -33,6 +33,8 @@ struct Telemetry {
     enum class State : uint8_t { Listening, Found, Reading } state = State::Listening;
     uint64_t seq = 0;
     double timeSec = 0;                  // signal time since configure
+    // where it looks (Found and Reading): the signal's own band inside setBand's, or all of it
+    double bandOffsetHz = 0, bandWidthHz = 0;   // the offset from setBand's centre
     // of the signal being read (Reading)
     Family family = Family::Unknown;
     double confidence = 0, symbolRate = 0, shiftHz = 0, carrierHz = 0 /* from setBand's centre */, bandwidthHz = 0, snrDb = 0;
