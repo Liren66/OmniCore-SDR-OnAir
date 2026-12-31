@@ -29,6 +29,7 @@ namespace {
 using namespace sd3;
 
 constexpr double kPubSec = 0.1;
+constexpr double kSyncLost = 6;   // seconds without a good frame
 
 // One background thread for the disk writes, so the demodulator never waits.
 class Writer {
@@ -250,9 +251,19 @@ struct Sd3Receiver::Impl {
     // at -5 dB, where no frame comes any more: 34; CDAS at 10 dB: 530, at 7 dB: 92, all at the usual sample rate) or weaker than any we receive.
     static constexpr double kGiveUp = 1, kOurs = 10000;   // Hz around the last signal
     double goodOff = 0;
-    // It is decided at every kPiece-th sample of the input, so the caller's blocks make no difference
+    // It is decided at every kPiece-th sample of the input, so the caller's blocks make no difference. So is whether a coded sync without good
+    // frames is searched for again, every kPubSec.
     static constexpr int64_t kPiece = 1 << 14;
     int64_t lastGoodIn = -1, wokeIn = 0, fedIn = 0;   // fedIn: samples since the last reset
+    static constexpr int kInStep = 3;
+    int64_t nextLost = 0;
+    int64_t lockedIn = -1;                            // the last frame in step (followSync)
+    // Such a frame, or a good one, came since the last piece and the last start of the loops, and where the loops were when it began: a signal that
+    // fades within a frame has its sync word, and the loops may be on another carrier when the frame ends
+    bool seenHere = false;
+    double seenCfo = 0, beginCfo = 0, endCfo[4] = {};
+    int inStep[4] = {};                               // sync words in a row where they should be, of each deframer
+    uint64_t hitsWere[4] = {};
     int64_t pieceAt() const { return nIn - nIn % kPiece; }
     std::atomic<uint64_t> worked{0};
     float levelAcc = 0;
@@ -303,7 +314,11 @@ struct Sd3Receiver::Impl {
         frameBytes = (link.frameBits + 7) / 8;
         simpleQpsk = !link.conv && (link.mod == kSd3Qpsk || link.mod == kSd3Oqpsk) && !link.nrzm;
         auto frameCb = [this](const uint8_t* f) { onFrame(f); };
-        for (auto& d : def) { d.onFrame = frameCb; d.configure(link.sync, 32, link.frameBits, 3, 9); d.hits = 0; }
+        for (int k = 0; k < 4; k++) {
+            def[k].onFrame = [this, k](const uint8_t* f) { followSync(k); onFrame(f); };
+            def[k].configure(link.sync, 32, link.frameBits, 3, 9);
+            inStep[k] = 0; hitsWere[k] = 0;
+        }
         defUse = -1;
         // MDL frames carry no check of their own and a 32 bit word within three errors turns up in noise several times a second: a frame
         // counts only when the next sync word follows it where it should
@@ -352,9 +367,11 @@ struct Sd3Receiver::Impl {
                 dvb->setLogCallback([this](const std::string& s) { say(s); });
             }
         } else if (rate > 0) {
-            dem.canRest = P == kSd3Cdas || P == kSd3GoesSd;
-            dem.onWake = [this]() { wokeIn = pieceAt(); for (auto& d : def) d.reset(); defUse = -1; nrzPrev = 0; };
-            if (dem.canRest) { lastGoodIn = -1; lastGood = 0; fedIn = 0; }   // the state shown does not outlive a reset
+            dem.everyLink = P == kSd3Sband;
+            dem.canRest = P == kSd3Cdas || P == kSd3GoesSd || (dem.everyLink && link.mod != kSd3Fsk);
+            dem.onRestart = [this](double cfo) { seenHere = false; for (int k = 0; k < 4; k++) { endCfo[k] = cfo; def[k].reset(); inStep[k] = 0; hitsWere[k] = 0; } defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; };
+            dem.onWake = [this]() { wokeIn = pieceAt(); };
+            if (dem.canRest) { lastGoodIn = -1; lockedIn = -1; lastGood = 0; fedIn = 0; nextLost = nIn; }   // the state shown does not outlive a reset
             dem.configure(rate, link.sym, toMod(link.mod), link.rrc);
             dem.setOffset(offset);
             if (lucky7) {
@@ -423,7 +440,16 @@ struct Sd3Receiver::Impl {
         while (tel.frames.size() > 64) tel.frames.pop_front();
     }
 
-    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = pieceAt(); }
+    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = pieceAt(); if (link.rsI > 0) { seenHere = true; seenCfo = beginCfo; } }
+
+    // A frame has ended. A sync word turns up in noise now and then, kInStep of them each a frame after the other do not: the loops are on the
+    // signal then, also when its frames have no check, or fail it.
+    void followSync(int k) {
+        inStep[k] = def[k].hits == hitsWere[k] + 1 ? inStep[k] + 1 : 0;
+        hitsWere[k] = def[k].hits;
+        beginCfo = endCfo[k]; endCfo[k] = dem.currentCfo();
+        if (inStep[k] >= kInStep) { lockedIn = pieceAt(); seenHere = true; seenCfo = beginCfo; }
+    }
 
     void onFrame(const uint8_t* f) {
         // GVAR: the 64 bit search is only the fallback for a signal in which the long synchronisation code is not found
@@ -744,7 +770,7 @@ struct Sd3Receiver::Impl {
         }
     }
 
-    // CDAS and GOES SD
+    // CDAS, GOES SD and the S-band links. Of those a line without frames is never left alone: the levels above are not known for each link
     void processResting(const cf32* x, size_t n) {
         while (n > 0) {
             const size_t k = (size_t)std::min<int64_t>((int64_t)n, kPiece - nIn % kPiece);
@@ -755,15 +781,31 @@ struct Sd3Receiver::Impl {
         if (sensor) tel.blocksOk = sdDec.frames();
     }
 
+    void searchAgain() { searchLock = false; soft.clear(); def[0].reset(); }
+
     void pieceDone() {
         if (dem.resting) return;
         if (sensor && sdDec.locked()) markGood();
-        const double since = (double)(nIn - std::max(lastGoodIn, wokeIn)) / rate;
+        if (nIn >= nextLost) {
+            nextLost = nIn + (int64_t)(rate * kPubSec);
+            if (searchLock && (lastGoodIn < 0 || (double)(nIn - lastGoodIn) > kSyncLost * rate)) searchAgain();
+        }
+        // frames without a check are also found in noise, now and then: only those in step keep the demodulator awake
+        const bool checked = !dem.everyLink || link.rsI > 0;
+        const double since = (double)(nIn - std::max({checked ? lastGoodIn : (int64_t)-1, dem.everyLink ? lockedIn : (int64_t)-1, wokeIn})) / rate;
+        // a slow link gives a frame in half a second: between two of them nothing is missing yet
+        const double frame = dem.everyLink ? link.frameBits * (link.conv ? 2.0 : 1.0) / (link.sym * (link.mod == kSd3Qpsk || link.mod == kSd3Oqpsk ? 2 : 1)) : 0;
+        const double late = std::max(kGiveUp / 2, 1.5 * frame), over = std::max(kGiveUp, 2.5 * frame);
         if (lastGoodIn >= 0 && nIn - lastGoodIn <= kPiece) goodOff = dem.currentCfo();
-        dem.watch = since > kGiveUp / 2;
+        if (dem.everyLink) {
+            if (seenHere) dem.seen(seenCfo);
+            seenHere = false;
+            dem.turnSec = std::max(kGiveUp / 2, 0.4 + 4 * frame);
+        }
+        dem.watch = since > late || dem.away() || (!dem.carrierSeen() && std::max(lastGoodIn, lockedIn) < wokeIn);   // or woken by the clock: the carrier is still to be found
         const bool ours = lastGoodIn >= 0 && std::fabs(dem.currentCfo() - goodOff) < kOurs;
-        if (since > kGiveUp && dem.gone >= 2) dem.giveUp(false);
-        else if (since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);
+        if (since > over && dem.gone >= 2) dem.giveUp(false);
+        else if (!dem.everyLink && since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);
     }
 
     void flushKept() {
@@ -791,8 +833,7 @@ struct Sd3Receiver::Impl {
             tel.carrierLock = dem.carrierLock;
             tel.constellation = dem.cons;
             tel.state = (now - lastGood < 3) ? 3 : (dem.resting ? 0 : tel.asmHits > 0 ? 2 : ((dem.acquired && dem.carrierLock > 0.15f) ? 1 : 0));
-            const bool lost = searchLock && now - lastGood > 6;
-            if (lost) { searchLock = false; soft.clear(); def[0].reset(); }
+            if (!dem.canRest && searchLock && now - lastGood > kSyncLost) searchAgain();   // the others: pieceDone()
             if (!dem.canRest && !searchLock && tel.state < 2 && now - lastAcq > 3 && now - statStart > 3) { dem.reacquire(); lastAcq = now; }
         } else {
             int ds = 0;
