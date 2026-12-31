@@ -307,7 +307,7 @@ void mapView(App& a) {
     else if (shape) S.selected = shape;
     dl->PopClipRect();
     if (!on) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see messages on the map"); ImGui::PopTextWrapPos(); }
-    else ImGui::TextDisabled(tr("One ring per NAVAREA / METAREA, at the middle of its sea area (approximate). Red: distress, amber: urgency, blue: safety. Click a ring to read its newest message."));
+    else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("One ring per NAVAREA / METAREA, at the middle of its sea area (approximate). Red: distress, amber: urgency, blue: safety. Click a ring to read its newest message.")); ImGui::PopTextWrapPos(); }
     if (on) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Dots and outlines: the positions and areas read from the message texts. Click one to read its message.")); ImGui::PopTextWrapPos(); }
     ImGui::BeginChild("##inmmapdet", ImVec2(0, 0));
     readingPane(a, on ? findMsg(t, S.selected) : nullptr);
