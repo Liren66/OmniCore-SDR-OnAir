@@ -51,6 +51,9 @@ private:
 
 // Channels of `want` that fit into a capture centred on `centreHz` with `rateHz` of bandwidth (a margin is kept at the edges).
 std::vector<double> dscInCapture(const std::vector<double>& want, double centreHz, double rateHz);
+// The capture centre at which the most of `channels` fit, on the same usable span (rate / 2 - 8 kHz each side). Of equally good places the
+// one with the channels closest together, then the lowest. 0 when there is none.
+double dscBestCentre(const std::vector<double>& channels, double rateHz);
 
 } // namespace marine
 } // namespace dect2
