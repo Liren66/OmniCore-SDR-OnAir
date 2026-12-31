@@ -242,7 +242,8 @@ public:
         const hdzero::Mode& m = *hdzero::modeOf(g.mode);
         shape_ = {m.unitsX, m.unitsY, m.cellsPerUnit};
         base_ = hdzero::testPicture(shape_.width(), shape_.height(), 7);
-        for (int i = 0; i < kSteps; i++) cells_.push_back(encode(i));
+        const std::vector<uint8_t> still = hdzero::encodePicture(shape_, base_);
+        for (int i = 0; i < kSteps; i++) cells_.push_back(encode(i, still));
         gen_ = std::make_unique<hdzero::Generator>(g, [this](uint64_t n, std::vector<uint8_t>& out) {
             out = cells_[(size_t)(n / 4) % kSteps];
             if (n % 16 == 0) sendPackets();
@@ -273,11 +274,12 @@ private:
         for (size_t i = 0; i < text.size() && i < 50; i++) r.chars[i] = (unsigned char)text[i];
         gen_->queue(hdzero::textPacket(r));
     }
-    std::vector<uint8_t> encode(int step) const {   // the picture with a white bar that moves across it
+    std::vector<uint8_t> encode(int step, std::vector<uint8_t> cells) const {   // the picture with a white bar that moves across it: only the blocks under it change
         hdzero::PicturePlanes p = base_;
         const int w = p.width, x0 = step * w / kSteps;
         for (int y = p.height / 3; y < p.height * 2 / 3; y++) std::fill_n(p.y.begin() + (ptrdiff_t)y * w + x0, w / 16, (uint8_t)235);
-        return hdzero::encodePicture(shape_, p);
+        hdzero::encodeArea(shape_, p, x0, p.height / 3, x0 + w / 16, p.height * 2 / 3, cells);
+        return cells;
     }
     double rate_;
     hdzero::PictureShape shape_;
