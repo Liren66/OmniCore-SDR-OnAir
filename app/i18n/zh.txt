@@ -17155,14 +17155,3 @@ A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its
 About NetSDR	关于 NetSDR
 An RFspace NetSDR, or a receiver that speaks its protocol (SDR-IP, CloudIQ), on your network, port 50000. The samples come over UDP: allow OnAir SDR in the firewall. The receiver serves one program at a time. Receive only. This is new and has not been tried on a real receiver yet.	网络上的 RFspace NetSDR，或使用其协议的接收机（SDR-IP、CloudIQ），端口 50000。采样通过 UDP 传来：请在防火墙中允许 OnAir SDR。接收机一次只服务一个程序。仅接收。此功能是新的，尚未在真实接收机上试过。
 RFspace NetSDR, SDR-IP or CloudIQ: a receiver on the network. Receive only.	RFspace NetSDR、SDR-IP 或 CloudIQ：网络上的接收机。仅接收。
-Sample size	采样位数
-Auto: 24-bit samples up to 1.333 Msps, 16-bit samples above. 16 bit needs less of the network.	自动：1.333 Msps 及以下使用 24 位采样，以上使用 16 位。16 位占用的网络带宽较少。
-24 bit	24 位
-16 bit	16 位
-Packet size	数据包大小
-Small packets can help when the receiver is reached over the internet.	通过互联网连接接收机时，小数据包可能有帮助。
-A/D dither	A/D 抖动
-Adds a little noise at the converter, which lowers false signals when the band is quiet.	在转换器处加入少量噪声，在频段安静时可减少虚假信号。
-A/D gain	A/D 增益
-1.5 gives the converter a little more signal; it overloads sooner.	1.5 使转换器得到稍强的信号，但更早过载。
-The gain control is the receiver's RF attenuator, in steps of 10 dB: 0 dB is full sensitivity, -30 dB the most attenuation.	增益控制是接收机的射频衰减器，步进 10 dB：0 dB 为最高灵敏度，-30 dB 为最大衰减。

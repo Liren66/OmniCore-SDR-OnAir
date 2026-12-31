@@ -4621,14 +4621,3 @@ A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its
 About NetSDR
 An RFspace NetSDR, or a receiver that speaks its protocol (SDR-IP, CloudIQ), on your network, port 50000. The samples come over UDP: allow OnAir SDR in the firewall. The receiver serves one program at a time. Receive only. This is new and has not been tried on a real receiver yet.
 RFspace NetSDR, SDR-IP or CloudIQ: a receiver on the network. Receive only.
-Sample size
-Auto: 24-bit samples up to 1.333 Msps, 16-bit samples above. 16 bit needs less of the network.
-24 bit
-16 bit
-Packet size
-Small packets can help when the receiver is reached over the internet.
-A/D dither
-Adds a little noise at the converter, which lowers false signals when the band is quiet.
-A/D gain
-1.5 gives the converter a little more signal; it overloads sooner.
-The gain control is the receiver's RF attenuator, in steps of 10 dB: 0 dB is full sensitivity, -30 dB the most attenuation.
