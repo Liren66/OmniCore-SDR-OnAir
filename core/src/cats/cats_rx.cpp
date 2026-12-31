@@ -4,6 +4,7 @@
 // CATS receiver and test signal (see cats_rx.h). The packet format is in cats.h.
 #include "dect2/cats/cats_rx.h"
 #include "dect2/common/timecompat.h"
+#include "dect2/net/cats_report.h"
 #include "dect2/net/felinet.h"
 #include "dect2/cats/cats.h"
 #include "dect2/cats/cats_tel.h"
@@ -31,6 +32,7 @@ struct CatsReceiver::Impl {
     double rate = 0, offsetHz = 0;
     CatsTelemetry pub;
     std::atomic<bool> resetReq{true}, offsetReq{false}, clearReq{false};
+    std::atomic<bool> live{false};
     double curRate = 0;
     bool running = false;
     // front end: mix by -offset, average down to kFs
@@ -109,6 +111,7 @@ struct CatsReceiver::Impl {
             if (packets.size() > kCatsPacketsMax) packets.pop_back();
             okTotal++;
             felinet::submit(p.raw);
+            if (live) catsreport::submit(p);
             char b[256];
             if (p.hasGps) snprintf(b, sizeof b, "packet from %s-%d: %.5f, %.5f, %.0f m", p.callsign.c_str(), p.ssid, p.lat, p.lon, p.altM);
             else snprintf(b, sizeof b, "packet from %s-%d (%d whiskers)", p.callsign.c_str(), p.ssid, p.whiskers);
@@ -138,6 +141,7 @@ CatsReceiver::~CatsReceiver() = default;
 
 void CatsReceiver::configure(double r) { std::lock_guard<std::mutex> lk(p_->mu); p_->rate = r; p_->resetReq = true; }
 void CatsReceiver::setSignalOffset(double hz) { std::lock_guard<std::mutex> lk(p_->mu); p_->offsetHz = hz; p_->offsetReq = true; }
+void CatsReceiver::setLive(bool on) { p_->live = on; }
 bool CatsReceiver::ready() const { std::lock_guard<std::mutex> lk(p_->mu); return p_->rate >= catsTuning().minSampleRate - 1; }
 void CatsReceiver::reset() { p_->resetReq = true; }
 

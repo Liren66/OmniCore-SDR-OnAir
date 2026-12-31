@@ -17145,3 +17145,8 @@ Only the channel at the dial is decoded. Click to turn this off.	目前只解码
 Show messages	显示提示信息
 Hide messages	隐藏提示信息
 reduce the gain (strong FM stations nearby)	请降低增益（附近有强 FM 电台）
+Report balloons to SondeHub (amateur.sondehub.org)	向 SondeHub 报告气球（amateur.sondehub.org）
+Sends the callsign, position, altitude and speed of each CATS balloon you receive to sondehub.org. Your callsign and station position go with it as the receiving station, and all of it is shown on a public map. Turn it off while you use a radio at another place.	将您收到的每个 CATS 气球的呼号、位置、高度和速度发送到 sondehub.org。您的呼号和台站位置会作为接收台一并发送，所有这些内容都会显示在公开地图上。使用位于其他地点的无线电设备时，请将其关闭。
+SondeHub reports	SondeHub 报告
+%llu sent, %llu not sent%s%s	已发送 %llu，未发送 %llu%s%s
+%llu packets kept back (last: %s)	%llu 个数据包未上报（最近原因：%s）

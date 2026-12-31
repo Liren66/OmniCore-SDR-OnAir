@@ -277,6 +277,7 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
     if (wants(rxAdsb_)) rxAdsb_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxGnss_)) rxGnss_.configure(rate_);
     if (wants(rxGnss_)) rxGnss_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxCats_.setLive(dev.isRadio() && dev.board != "simtx");   // also for a later change to CATS while running
     if (wants(rxGnss_)) rxGnss_.setClockCompare(dev.isRadio());   // the satellites' UTC against the computer's clock: a radio only (a file or the simulator keeps its own date)
     if (wants(rxA3_)) rxA3_.setPaced(true);
     if (wants(rxA3_)) rxA3_.configure(rate_);

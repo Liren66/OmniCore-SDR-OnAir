@@ -131,6 +131,9 @@ public:
     // The powers of the n points re + j im (which are overwritten): bin k is pw[at(k)]
     void run(float* re, float* im, float* pw) const { lanes(re, im, m_, w_.data()); join(re, im, tw_.data(), pw, m_); }
     int at(int k) const { return at_[(size_t)k]; }
+    // Only the lanes' transforms, in place, for who needs a few bins: bin k is the sum over the lanes l of row(k)[l] e^(-j 2 pi k l / n), row(k) the 8 values from there on
+    void lanesOnly(float* re, float* im) const { lanes(re, im, m_, w_.data()); }
+    size_t row(int k) const { const int a = at_[(size_t)(k % m_)]; return 8 * (size_t)((a >> 6) * 8 + (a & 7)); }
 private:
     int m_ = 0;
     std::vector<float> w_, tw_;

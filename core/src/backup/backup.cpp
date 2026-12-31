@@ -200,7 +200,7 @@ static const char* const kRestoreSafe[] = {
 static const char* const kRestoreConfirm[] = {
     "mapTileUrl",   // 4.0: where the map tiles are fetched from (a network address)
     "adsbGpsJam", "aleNets", "antAnyNet", "apiLan", "apiOn", "apiPort", "apiToken", "astroTsys", "automationAllowRun", "backup.auto", "backup.keep",
-    "backup.last", "clockSyncSource", "displayServer", "feedAcarsHost", "feedAcarsPort", "feedAisHost", "feedAisPort", "feedAprsCall",
+    "backup.last", "catsHubOn", "clockSyncSource", "displayServer", "feedAcarsHost", "feedAcarsPort", "feedAisHost", "feedAisPort", "feedAprsCall",
     "feedAprsPass", "feedAprsServer", "feedAprsServerPort", "feedBeastPort", "feedBleHost", "feedBlePort", "feedGnssHost", "feedGnssPort",
     "feedKissPort", "feedLan", "feedLoraHost", "feedLoraPort", "feedSbsPort", "feedStationId", "feedTgtCount", "feedVdl2Host", "feedVdl2Port",
     "ham.up.auto", "ham.up.club", "ham.up.clubApi", "ham.up.clubEmail", "ham.up.clubPw", "ham.up.eqsl", "ham.up.eqslPw", "ham.up.eqslUser",
