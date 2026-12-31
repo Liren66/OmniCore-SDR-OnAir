@@ -9,10 +9,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace dect2 {
 namespace rclink {
+
+namespace burstvec { struct Plan; }
 
 struct Burst {
     int64_t start = 0, end = 0;  // sample numbers of the input, pre- and post-roll included
@@ -25,7 +28,8 @@ class BurstFinder {
 public:
     void configure(double rate, double thresholdDb = 9, double maxSec = 0.08);
     void reset();
-    // appends samples and reports the bursts that ended; `samples(start)` of the callback stays valid during the call
+    void keepBack(int64_t n) { back_ = n; }   // samples that stay stored from before the newest frame and before each open burst
+    // appends samples and reports the bursts that ended (the spectra are computed eight at a time, flush() does the rest); `samples(start)` of the callback stays valid during the call
     void feed(const cf32* x, size_t n, const std::function<void(const Burst&)>& onBurst);
     void flush(const std::function<void(const Burst&)>& onBurst);   // closes what is open (tests, end of a file)
     // the input samples [b.start, b.end) that are still stored
@@ -37,17 +41,15 @@ public:
     int frameHop() const { return hop_; }
 private:
     struct Open { int lo, hi, lastFrame; int64_t startFrame; double e, ef, peak; int frames; double width; };   // lo..hi: the bins of the last frame
-    void frame(const cf32* w, const std::function<void(const Burst&)>& cb);
+    void frames(const cf32* w, int count, const std::function<void(const Burst&)>& cb);
+    void frame(const float* smooth, const std::function<void(const Burst&)>& cb);
     void close(const Open& o, const std::function<void(const Burst&)>& cb);
     double fs_ = 0, thr_ = 8, maxSec_ = 0.08;
     int N_ = 256, hop_ = 128;
-    int64_t frames_ = 0, base_ = 0, next_ = 0;
+    int64_t frames_ = 0, base_ = 0, next_ = 0, back_ = 0;
     std::vector<cf32> hist_;
-    std::vector<float> win_, floor_, power_, smooth_;
-    std::vector<cf32> fft_;
-    std::vector<std::array<int, 2>> swaps_;   // the bit-reversal swaps of the FFT
-    std::vector<cf32> tw_;                    // the twiddles of every stage, one after the other (len / 2 for stage len)
-    std::vector<int> shifted_;                // bin i of the shifted spectrum -> FFT bin, its neighbours below and above
+    std::shared_ptr<burstvec::Plan> plan_;    // window, turns and work space of the spectra
+    std::vector<float> floor_, rows_;         // the noise floor; the smoothed spectra of eight frames
     std::vector<std::array<int, 2>> segs_;    // the lit runs of one frame
     std::vector<Open> open_;
     bool floorSet_ = false;
@@ -65,6 +67,10 @@ struct SyncHit {
     double offset = 0;           // discriminator value of the middle (the carrier offset), radians per sample
 };
 SyncHit findSync(const std::vector<float>& d, double sps, const std::vector<uint8_t>& pattern, int maxErrors, bool invertedOk = false);
+// The start of a DSM packet: one of the 40 SOP codes followed by its complement, at most maxErrors wrong chips. What findSync() finds with the pattern
+// of each code in turn (the code with the fewest errors, its best place), but the places where the 64 chips are not followed by their complement are
+// left out by one look for all codes. The code is row, col (rc_proto.h).
+SyncHit findDsmSop(const std::vector<float>& d, double sps, int maxErrors, int* row, int* col);
 std::vector<uint8_t> sliceBytes(const std::vector<float>& d, double sps, const SyncHit& hit, size_t nBytes, bool msbFirst);
 
 std::vector<uint8_t> bitsOfBytes(const std::vector<uint8_t>& bytes, bool msbFirst = true);   // for sync patterns

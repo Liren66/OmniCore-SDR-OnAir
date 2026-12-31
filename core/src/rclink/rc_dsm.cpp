@@ -10,6 +10,9 @@
 // The CRC over the air is not published anywhere we could find (gr-dsmx-rc did not match it either), so it is NOT checked: a packet is taken when
 // all 19 symbols despread within the error limit and the channel words pass a strict format check. See docs/RCLINK-3.9.md.
 #include "dect2/rclink/rc_proto.h"
+#include "dect2/rclink/rc_fsk.h"
+#include "burst_vec.h"
+#include <cmath>
 #include <cstdio>
 
 namespace dect2 {
@@ -106,6 +109,67 @@ uint16_t dsmCrc(const uint8_t* p, size_t n, uint16_t seed) {
         for (int k = 0; k < 8; k++) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x8005) : (uint16_t)(c << 1);
     }
     return c;
+}
+
+SyncHit findDsmSop(const std::vector<float>& d, double sps, int maxErrors, int* row, int* col) {
+    SyncHit best;
+    constexpr int L = 128, kCodes = 40, kPlaces = 256;
+    static const std::vector<uint64_t> sops = [] {
+        std::vector<uint64_t> v;
+        for (int c = 0; c < kCodes; c++) v.push_back(dsmCodes(c / 8, c % 8).sop);
+        return v;
+    }();
+    if (d.size() < (size_t)(L * sps) + 2) return best;
+    std::vector<double> run(d.size() + 1, 0.0);
+    for (size_t i = 0; i < d.size(); i++) run[i + 1] = run[i] + d[i];
+    const int w = std::max(1, (int)std::lround(sps)), span = (int)std::lround(L * sps);
+    const int stepPts = std::max(1, (int)(sps / 8));
+    const int64_t last = (int64_t)d.size() - (int64_t)((L + 2) * sps) - w;
+    if (last < 0) return best;
+    int32_t at[L];
+    for (int i = 0; i < L; i++) at[i] = (int32_t)std::lround(i * sps);
+    // The code and its complement have as many ones as zeros, so the middle between the two frequencies is the mean over both, whichever code it is.
+    // In 16 bit numbers: 8192 for one radian a sample (the steps are within pi).
+    const size_t np = ((size_t)last / kPlaces + 1) * kPlaces;
+    std::vector<int16_t> chip(np + (size_t)at[L - 1] + 1, 0), mid(np, 0);
+    const double kc = 8192.0 / w, km = 8192.0 / span;
+    const int64_t nChip = std::min<int64_t>((int64_t)chip.size(), (int64_t)d.size() - w + 1);
+    for (int64_t p = 0; p < nChip; p++) chip[(size_t)p] = (int16_t)((run[(size_t)(p + w)] - run[(size_t)p]) * kc);
+    const int64_t nMid = std::min<int64_t>((int64_t)np, (int64_t)d.size() - span + 1);
+    for (int64_t p = 0; p < nMid; p++) mid[(size_t)p] = (int16_t)((run[(size_t)(p + span)] - run[(size_t)p]) * km);
+    // A chip that differs from the code and one that differs from the complement are one error each, so at most maxErrors of the 64 pairs may be equal.
+    // A few more are let through here, for chips that lie on the middle; the exact count follows.
+    constexpr int kSpare = 4;
+    SyncHit hit[kCodes];
+    double score[kCodes];
+    for (double& v : score) v = -1;
+    int16_t differ[kPlaces];
+    double vals[L];
+    for (int64_t p0 = 0; p0 <= last; p0 += kPlaces) {
+        burstvec::complement(&chip[(size_t)p0], &mid[(size_t)p0], at, differ, kPlaces);
+        for (int64_t p = p0; p < p0 + kPlaces && p <= last; p++) {
+            if (differ[p - p0] < 64 - maxErrors - kSpare || p % stepPts) continue;
+            double mean = 0;
+            for (int i = 0; i < L; i++) { const double* r = &run[(size_t)(p + at[i])]; vals[i] = (r[w] - r[0]) / w; mean += vals[i]; }
+            mean /= L;
+            uint64_t a = 0, b = 0;
+            for (int i = 0; i < 64; i++) { a |= (uint64_t)(vals[i] > mean) << i; b |= (uint64_t)(vals[i + 64] > mean) << i; }
+            for (int c = 0; c < kCodes; c++) {
+                const uint64_t s = sops[(size_t)c];
+                const int err = __builtin_popcountll(a ^ s) + __builtin_popcountll(b ^ ~s);
+                if (err > maxErrors) continue;
+                double one = 0, zero = 0;
+                for (int i = 0; i < 64; i++) { if (s >> i & 1) { one += vals[i]; zero += vals[i + 64]; } else { zero += vals[i]; one += vals[i + 64]; } }
+                const double sep = (one - zero) / 64, sc = sep * (L - err);
+                if (sep < 1e-6 || sc <= score[c]) continue;
+                score[c] = sc;
+                hit[c].found = true; hit[c].errors = err; hit[c].position = (double)p + L * sps; hit[c].offset = mean;
+            }
+        }
+    }
+    for (int c = 0; c < kCodes; c++)
+        if (hit[c].found && (!best.found || hit[c].errors < best.errors)) { best = hit[c]; if (row) *row = c / 8; if (col) *col = c % 8; }
+    return best;
 }
 
 int dsmSopColumn(const uint8_t id[4]) { return (id[0] + id[1] + id[2] + 2) & 7; }
