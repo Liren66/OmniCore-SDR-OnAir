@@ -464,7 +464,11 @@ static void sbandFades() {
     t.frames(1.5, 1, 1.5f);
     const uint64_t first = t.frames(0.5, 1, 1.5f);
     Sd3Generator other(Two::with(t.r, t.r.link, -400000, 55));
-    t.frames(2, 1, 1.5f, &other);
+    // the place of the signal that left, and the stronger one, get their turns first, and frames that noise makes there prolong them: 1.6 s on Linux,
+    // more than 2 s on Windows (run 53044892114)
+    double wait = 0;
+    while (wait < 6 && t.frames(0.1, 1, 1.5f, &other) < 10) wait += 0.1;
+    printf("  another signal of paz_s_tlm: found after %.1f s\n", wait);
     const uint64_t moved = t.frames(0.5, 1, 1.5f, &other);
     printf("  paz_s_tlm, the stronger signal there first: %llu frames in half a second, of another signal %llu\n", (unsigned long long)first, (unsigned long long)moved);
     CHECK((double)first > 0.4 * t.fps() && (double)moved > 0.4 * t.fps(), "paz_s_tlm next to a stronger signal: %llu frames, of another signal %llu", (unsigned long long)first, (unsigned long long)moved);
