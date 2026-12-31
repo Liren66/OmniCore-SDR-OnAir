@@ -174,7 +174,7 @@ static const char* const kRestoreSafe[] = {
     "mapKeepTiles", "mapMbMode", "mapZoom", "marineIoc", "marineLpm", "marineSaveNavtex", "marineScanDwell", "marineScanSets", "marineService",
     "mbMaskHi", "mbMaskLo", "mbOn", "memDesc", "memGrouped", "memSort", "memTab", "meshCorePreset", "meshMtPreset", "meshMtRegion", "meshPresets",
     "meshRegion", "meshView", "meshZoom", "meteorAutoSave", "meteorEnh", "meteorMod", "meteorView", "monDemod", "monDev", "monDev2", "monLatency",
-    "monOut2", "monVol", "monVol2", "monWav", "monYield", "mt63Bandwidth", "mt63Interleave", "mt63Listen", "navChime", "navNight", "navZoom",
+    "monOut2", "monVol", "monVol2", "monWav", "monYield", "msgAreaOpen", "mt63Bandwidth", "mt63Interleave", "mt63Listen", "navChime", "navNight", "navZoom",
     "ndbListen", "ndbTone", "orbcommMaxCh", "orbcommZoom", "pagerDecodedOnly", "passCubes", "passDopMeasure", "passMinEl", "passNotifyMin",
     "passResv", "passResvFrom", "passResvTo", "passSched", "passTleAuto", "passTleOk", "passTleTry", "passUseDerived", "pocsagBaud", "pocsagRead",
     "pocsagReadAddr", "popH", "popW", "popX", "popY", "prIll", "prLock", "prMhz", "prNlms", "prSrc", "prTaps", "prTxLat", "prTxLon", "prTxSet",
