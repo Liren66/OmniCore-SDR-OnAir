@@ -24,9 +24,10 @@ constexpr int kGiveUp = 2600;      // lost symbols in a row until the search sta
 constexpr size_t kChunk = 2048;
 constexpr double kBandRate[2] = {kWideRate, kNarrowRate}, kBandWidth[2] = {kOccupiedWide, kOccupiedNarrow};
 // The resampler's length: 16 taps for the wide band from a rate close to it, else 24 (the narrow band loses at the threshold with 16, so does the
-// wide one from 40 Msps). half() is in input samples.
+// wide one from 40 Msps), the full length where a neighbour fits in. half() is in input samples.
 int lobes(int band, double in) {
     const double down = std::min(1.0, kBandRate[band] / in);
+    if (!band && in > 45e6) return 16;   // room for a second pilot 37 MHz away: a short filter lets that one in when it is stronger
     return (int)((band || down < 0.8 ? 12 : 8) * down);
 }
 int half(int band, double in) { return (int)std::ceil(lobes(band, in) / std::min(1.0, kBandRate[band] / in)); }
