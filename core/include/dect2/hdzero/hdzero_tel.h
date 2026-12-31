@@ -19,14 +19,16 @@ struct HdzeroTelemetry {
     float snrDb = 0;             // MER of the data cells
     float levelDb = -200;        // dBFS of the capture
     bool dataValid = false;      // a picture has been decoded in the last second
-    uint64_t blocksOk = 0, blocksBad = 0;   // pictures received whole / with something missing
+    uint64_t blocksOk = 0;       // pictures received whole
+    uint64_t blocksBad = 0;      // pictures with something missing
 
     double inputRate = 0, clockPpm = 0;
     bool narrow = false, swapped = false;
     std::string mode;            // "720p60", or "" while unknown
     int levelRatio = 2;
     uint64_t symbols = 0, lostSymbols = 0, badPackets = 0, pictures = 0, wholePictures = 0;
-    uint64_t decoded = 0, dropped = 0;   // pictures turned into video; thrown away because decoding was behind
+    uint64_t decoded = 0;        // pictures turned into video
+    uint64_t dropped = 0;        // pictures thrown away because decoding was behind
     std::vector<cf32> constellation;
     bool haveStatus = false;
     hdzero::Status status;

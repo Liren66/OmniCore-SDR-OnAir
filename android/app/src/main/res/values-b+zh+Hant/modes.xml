@@ -536,6 +536,7 @@
         <item>Thuraya</item>
         <item>Motorola DTR（900 MHz FHSS）</item>
         <item>GOES SD</item>
+        <item>HDZero（數位 FPV）</item>
     </string-array>
     <string-array name="mode_blurbs">
         <item>DVB-T2 / DVB-T，自動檢測</item>
@@ -1034,6 +1035,7 @@
         <item>Thuraya (GMR-1) 衛星電話下行鏈路，1525 - 1559 MHz：一次捕獲的每個 31.25 kHz 載波。點波束的廣播載波給出網路、衛星和波束位置、相鄰波束、載波清單和計時器；尋呼（僅計數）、頻道分配、拒絕和小區廣播文本被解碼；業務載波顯示每個時隙的呼叫和資料，以及以明文發送的呼叫設定。僅接收：絕不接收語音、短信或身份資訊；加密塊被計數，而不是解碼。</item>
         <item>摩托羅拉 DTR / CLR 免許可商用無線電，902 - 928 MHz 跳頻（10 個跳頻組中 500 個頻道，每組 50 個）。寬捕獲被切入 50 kHz 網格通道；螢幕顯示 10 個跳躍組中的哪一個處于活動狀態、它們的駐留和跳躍速率、看到的頻道、收聽它們的順序以及相對于頻道的時間跳躍圖，并區分同步無線電。僅接收：不會解碼任何內容，也不會解碼語音。只有通道網格是公開的，因此其他所有內容都會被測量，并且僅在模擬信號上進行測試：請發送 IQ 記錄。</item>
         <item>1676 MHz 上的 GOES 成像儀傳感器資料，EWS-G2（以前的 GOES-15，印度洋上空）發送的 GOES-13 至 15 代的原始儀器流：BPSK 2.621 Msym/s，逐次掃描可見光和四個紅外通道。需要一個盤、一個 LNA 和 6 Msps。僅在模擬信號上進行測試：請發送 IQ 記錄</item>
+        <item>5.8 GHz 上的 HDZero 數位 FPV 影片：即時畫面、狀態封包和螢幕疊加文字，並附競速頻道清單</item>
     </string-array>
     <string-array name="mode_subs">
         <item>T2 與 T，自動識別</item>
@@ -1532,6 +1534,7 @@
         <item>衛星電話，1.5 GHz</item>
         <item>跳頻電臺，902–928 MHz</item>
         <item>GOES 傳感器資料，1.7 GHz</item>
+        <item>數位 FPV 影片，5.8 GHz</item>
     </string-array>
     <string-array name="mode_keys">
         <item>T2 與 T，自動識別</item>
@@ -2030,5 +2033,6 @@
         <item>thuraya gmr-1 gmr1 satellite phone satphone l-band 1525 1559 1.5 ghz spot beam bcch fcch paging cell broadcast immediate assignment 衛星電話，1.5 GHz</item>
         <item>motorola dtr clr 900 mhz 902 928 fhss frequency hopping hopset business radio license free ism spread spectrum hop map 跳頻電臺，902–928 MHz</item>
         <item>goes sd sensor data imager raw 1676 ews-g ewsg goes-15 goes-n indian ocean GOES 傳感器資料，1.7 GHz</item>
+        <item>hdzero hd zero digital fpv video drone first person view vtx race raceband 5.8 5.8ghz goggles osd 數位 FPV 影片，5.8 GHz</item>
     </string-array>
 </resources>

@@ -81,7 +81,12 @@ struct Status {
 };
 bool parseStatus(const Packet& p, Status& s);
 
-struct TextRow { int row = 0, gridKind = 0, columns = 0; std::vector<int> chars; };   // chars: columns values, -1 empty, bit 8: second font page
+struct TextRow {
+    int row = 0;
+    int gridKind = 0;
+    int columns = 0;
+    std::vector<int> chars;   // columns values, -1 empty, bit 8: second font page
+};
 // Which grid (30, 50 or 53 columns) a grid kind means is not known, so it is worked out from the length: only one layout fits most rows
 bool parseTextRow(const Packet& p, TextRow& r);
 Packet statusPacket(const Status& s);
