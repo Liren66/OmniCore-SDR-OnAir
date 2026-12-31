@@ -10,6 +10,7 @@
 #include "dect2/dvbc/j83b.h"
 #include "dect2/dvbc/docsis_down.h"
 #include "dect2/dvbc/dvbc.h"
+#include "dvbc_dsp.h"
 #include "dect2/dvbt/dvbt.h"
 #include "dect2/dsp/fftutil.h"
 #include "dect2/engine/mode_synth.h"
@@ -30,26 +31,17 @@ namespace dect2 {
 
 namespace {
 using dect2::math::kPi;
-#if defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__linux__) && __GNUC__ >= 12
-// the loops that set the CPU load: use AVX2 and FMA where the CPU has them. "arch=x86-64-v3" is picked by the CPU's features; "arch=haswell"
-// (before 4.1) is picked by the CPU model, so only Haswell itself ran it: AMD and later Intel processors ran the baseline copy
-#define DVBC_HOT __attribute__((target_clones("arch=x86-64-v3", "default")))
-#elif defined(__GNUC__) && !defined(__clang__) && defined(__x86_64__) && defined(__linux__)
-#define DVBC_HOT __attribute__((target_clones("arch=haswell", "default")))
-#else
-#define DVBC_HOT
-#endif
 // the equaliser, half-symbol spacing: 14 symbols, 4 of them before the main tap. A cable with later or earlier reflections than that gets a second
 // try with 48 symbols, 14 before the main tap (at 6.9 Msym/s: echoes up to 4.8 us late and 2 us early)
 constexpr int kTaps = 28, kMain = kTaps - 1 - 8;
 constexpr int kTapsWide = 96, kMainWide = kTapsWide - 1 - 28;
-constexpr int kPhases = 256;
 constexpr size_t kAcqN = 65536, kAcqBlocks = 4;
 constexpr uint64_t kCmaSyms = 400000, kDdSyms = 60000;
 constexpr size_t kSyncBlocks = 20;
 constexpr int kResyncBad = 12;   // consecutive uncorrectable blocks that start a byte re-alignment (a slipped symbol clock or a gap in the samples shifts the bytes, the carrier is still fine)
-constexpr size_t kPhBlock = 1024, kPhMargin = 16;   // phase smoothing: symbols per block, and the overlap on each side
-constexpr int kPhHalf = 5;
+constexpr size_t kPhBlock = dvbcdsp::kBlock, kPhMargin = dvbcdsp::kMargin;   // phase smoothing: symbols per block, and the overlap on each side
+constexpr size_t kLoopSyms = 512;                    // symbols of one run of the loops
+constexpr size_t kDelay = 204 * 11;                  // the de-interleaver's longest branch, in bytes
 
 const std::vector<uint8_t>& prbsKeys() {
     static const std::vector<uint8_t> ks = [] {
@@ -128,31 +120,21 @@ struct DvbcReceiver::Impl {
     std::string note;
     std::vector<float> psd;
     // front end
-    double ncoPh = 0, ncoStep = 0;
-    std::complex<double> dcI{0, 0};      // the radio's DC offset (a HackRF's LO leak sits in the middle of a centred channel)
-    static constexpr double dcA = 1e-4;   // a one-pole DC blocker: 320 Hz at 20 Msps, well inside the carrier's flat top
-    std::vector<cf32> hb;                  // mixed input history
-    double tau = 0;                        // next output time, in hb samples
-    double sps = 1.44;
+    dvbcdsp::Mixer mixer;                  // also takes the radio's DC offset out (a HackRF's LO leak sits in the middle of a centred channel)
+    double ncoStep = 0;
+    static constexpr double dcA = 1e-4;    // a one-pole DC blocker: 320 Hz at 20 Msps, well inside the carrier's flat top
+    std::vector<float> hbR, hbI;           // mixed input history, hbN samples (the vectors are longer)
+    size_t hbN = 0;
     const dvbc::Constellation* cnP = nullptr; int cnQam = -1;
     const dvbc::Constellation& cn() { if (cnQam != qam) { cnP = &dvbc::constellation(qam); cnQam = qam; } return *cnP; }   // the constellation of the order in use, looked up once
-    int K = 12;
-    std::vector<float> taps;
-    double tnu = 0;                        // timing loop: relative rate correction
-    bool strobe = true;
-    cf32 prevStrobe{0, 0}, mid{0, 0};
-    double agcP = 0; uint64_t agcN = 0;
-    float lastTed = 0; double tedAvg = 0;
-    // equaliser
-    cf32 u[2 * kTapsWide];
-    int upos = 0, adaptTick = 0;
-    cf32 w[kTapsWide], wCma[kTapsWide];
-    int nTaps = kTaps, mainTap = kMain;    // in use
+    dvbcdsp::Loop lp;                      // matched filter, timing loop, equaliser, carrier loop
+    float zR[kLoopSyms], zI[kLoopSyms];    // their output
+    float wCma[2][kTapsWide];              // the taps after the blind stage
+    int mainTap = kMain;
     bool wideTried = false;                // the wide one had its turn on a signal that locked but came out damaged
     uint64_t okAtLock = 0, failAtLock = 0;
-    double tnuCma = 0;                      // the timing loop after the blind stage
+    double tnuCma = 0;                     // the timing loop after the blind stage
     uint64_t syms = 0, stageSyms = 0;
-    double theta = 0, nu = 0;              // carrier loop (radians, radians per symbol)
     double nu0 = 0, theta0 = 0;
     std::vector<cf32> zbuf;                // CMA outputs for the frequency estimate
     int qam = 2;
@@ -165,11 +147,11 @@ struct DvbcReceiver::Impl {
     std::deque<float> merHist;
     std::vector<cf32> cells; size_t cellPos = 0;
     // outer decoder
-    std::vector<uint8_t> bits, after;
-    dvbt::ConvInterleaver deint{true};
+    dvbcdsp::BytePacker packer;
+    std::vector<uint8_t> bytes;            // as received; the first kDelay were used up by the de-interleaver, which reads back into them
     int warm = 0, groupIdx = 0, consecBad = 0;
     bool resync = false;                   // looking for the 204-byte frame again in the bits that follow
-    std::vector<uint8_t> rsBits;
+    std::vector<uint8_t> rsBytes;
     std::atomic<uint64_t> resyncs{0};
     bool haveGroup = false;
     uint64_t rsClean = 0, rsCorr = 0, rsFail = 0, packets = 0, packetsBad = 0, reacq = 0;
@@ -183,10 +165,9 @@ struct DvbcReceiver::Impl {
     void hardReset() {
         backStop(); lostFlag = false;
         std::lock_guard<std::mutex> bl(bmu);
-        resync = false; rsBits.clear();
-        stage = Acq; acq.clear(); hb.clear(); tau = 0; tnu = 0; strobe = true; agcP = 0; agcN = 0;
-        dcI = {0, 0}; ncoPh = ncoStep = 0; prevStrobe = mid = cf32(0, 0); tedAvg = 0; cfoCoarse = 0; theta = nu = 0;   // nothing numeric survives a reset (a NaN here would poison every later lock)
-        syms = stageSyms = 0; zbuf.clear(); bits.clear(); after.clear(); out.clear(); failCycles = 0; usedManual = false; note.clear();
+        resync = false; rsBytes.clear();
+        stage = Acq; acq.clear(); hbN = 0; hbR.clear(); hbI.clear(); lp = dvbcdsp::Loop(); mixer = dvbcdsp::Mixer(); ncoStep = 0; cfoCoarse = 0;   // nothing numeric survives a reset (a NaN here would poison every later lock)
+        syms = stageSyms = 0; zbuf.clear(); dropPh(); restartBytes(); out.clear(); failCycles = 0; usedManual = false; note.clear();
         rsClean = rsCorr = rsFail = packets = packetsBad = 0; wideTried = false; cells.clear(); merHist.clear(); errP = 0;
         tb[0].clear(); tb[1].clear();
     }
@@ -198,9 +179,11 @@ struct DvbcReceiver::Impl {
         Fft f(N);
         std::vector<double> p((size_t)N, 0);
         std::vector<cf32> b((size_t)N);
+        std::vector<float> wnd((size_t)N);
+        for (int i = 0; i < N; i++) wnd[(size_t)i] = 0.5f - 0.5f * std::cos(2 * (float)kPi * i / N);
         const size_t nb = acq.size() / N;
         for (size_t k = 0; k < nb; k++) {
-            for (int i = 0; i < N; i++) { const float wnd = 0.5f - 0.5f * std::cos(2 * (float)kPi * i / N); b[(size_t)i] = acq[k * N + (size_t)i] * wnd; }
+            for (int i = 0; i < N; i++) b[(size_t)i] = acq[k * N + (size_t)i] * wnd[(size_t)i];
             f.forward(b.data());
             for (int i = 0; i < N; i++) p[(size_t)((i + N / 2) % N)] += std::norm(b[(size_t)i]);
         }
@@ -320,151 +303,113 @@ struct DvbcReceiver::Impl {
 
     void startFront() {
         const double beta = annexB.load() ? (qam == 4 ? j83b::kRollOff256 : j83b::kRollOff64) : annexC.load() ? 0.13 : 0.15;
-        sps = fs / rs;
-        K = (int)std::ceil(8 * sps);
-        taps.assign((size_t)kPhases * 2 * (size_t)K, 0);
-        for (int p = 0; p < kPhases; p++) for (int j = 0; j < 2 * K; j++) taps[(size_t)p * 2 * (size_t)K + (size_t)j] = (float)dvbc::rrc(((double)p / kPhases + K - 1 - j) / sps, beta);
+        lp.setFilter(fs / rs, beta);
         ncoStep = -2 * kPi * cfoCoarse / fs;
-        hb.clear(); tau = K; tnu = 0; strobe = true; agcP = 0; agcN = 0; tedAvg = 0;
+        hbN = 0; lp.tau = lp.K; lp.tnu = 0; lp.agcP = 0; lp.agcN = 0;
         startEqualiser(false);
         syms = 0;
     }
     void startEqualiser(bool wide) {
-        nTaps = wide ? kTapsWide : kTaps; mainTap = wide ? kMainWide : kMain;
-        for (auto& x : u) x = 0;
-        upos = 0;
-        for (auto& x : w) x = 0;
-        w[mainTap] = 1;
-        zbuf.clear(); phBuf.clear();
-        theta = nu = 0;
+        lp.nTaps = wide ? kTapsWide : kTaps; mainTap = wide ? kMainWide : kMain;
+        for (int j = 0; j < kTapsWide; j++) lp.ur[j] = lp.ur[j + kTapsWide] = lp.ui[j] = lp.ui[j + kTapsWide] = lp.wr[j] = lp.wi[j] = 0;
+        lp.upos = 0;
+        lp.wr[mainTap] = 1;
+        zbuf.clear(); dropPh();
+        lp.theta = lp.nu = 0;
     }
     // No QAM order fitted: once more with the wide equaliser, then a new measurement
     void trialsFailed() {
         // (not when the timing loop ran away all the time: the symbol rate was wrong)
-        if (nTaps == kTaps && std::fabs(tnu - tnuCma) < 5e-6) { log("trying again with the wide equaliser, for late or early echoes"); startEqualiser(true); stage = Cma; stageSyms = 0; return; }
+        if (lp.nTaps == kTaps && std::fabs(lp.tnu - tnuCma) < 5e-6) { log("trying again with the wide equaliser, for late or early echoes"); startEqualiser(true); stage = Cma; stageSyms = 0; return; }
         failCycles++; reacq++;
-        stage = Acq; acq.clear(); phBuf.clear();
+        stage = Acq; acq.clear(); dropPh();
     }
 
-    // ---------------------------------------------------------------- per symbol
-    DVBC_HOT
-    void onSymbol() {
-        const cf32* win = &u[upos];
-        float zr_[2] = {0, 0}, zi_[2] = {0, 0};
-        for (int j = 0; j < nTaps; j += 2)
-            for (int q = 0; q < 2; q++) { zr_[q] += w[j + q].real() * win[j + q].real() - w[j + q].imag() * win[j + q].imag(); zi_[q] += w[j + q].real() * win[j + q].imag() + w[j + q].imag() * win[j + q].real(); }
-        const cf32 z(zr_[0] + zr_[1], zi_[0] + zi_[1]);
-        syms++; stageSyms++;
-        // (the wide one has more taps, each with its own noise: longer, and down to a smaller step)
-        const bool wide = nTaps != kTaps;
-        const float mu = stageSyms < (wide ? 200000u : 120000u) ? 4e-4f : stageSyms < (wide ? 400000u : 250000u) ? 1e-4f : !wide || stageSyms < 700000 ? 3e-5f : 1e-5f;
-        if (stage == Cma || stage == Freq) {
-            const float r2 = 1.36f;
-            const cf32 e = z * (std::norm(z) - r2);
-            if (stage == Cma) for (int j = 0; j < nTaps; j++) w[j] -= mu * e * std::conj(win[j]);   // frozen while the frequency is measured: CMA lets the phase wander
-            if (stage == Cma && stageSyms >= (wide ? 3 : 1) * kCmaSyms) { stage = Freq; stageSyms = 0; zbuf.clear(); }
-            else if (stage == Freq) {
-                zbuf.push_back(z);
-                if (zbuf.size() == 4 * 16384) estimateFreq();
-            }
-            return;
+    // ---------------------------------------------------------------- symbols
+    // Runs the loops over what is in the history: up to the end of a stage, a change of the equaliser's step or a full block, whichever comes first.
+    // False when there is not enough input for another symbol.
+    bool runSymbols() {
+        using dvbcdsp::Adapt;
+        const bool wide = lp.nTaps != kTaps;
+        size_t want = kLoopSyms;
+        float mu = 0;
+        Adapt how = Adapt::Hold;
+        const dvbcdsp::Grid* g = nullptr;
+        if (stage == Cma) {   // (the wide one has more taps, each with its own noise: longer, and down to a smaller step)
+            how = Adapt::Blind;
+            const uint64_t s = stageSyms + 1, a = wide ? 200000 : 120000, b = wide ? 400000 : 250000, c = wide ? 700000 : UINT64_MAX;
+            mu = s < a ? 4e-4f : s < b ? 1e-4f : s < c ? 3e-5f : 1e-5f;
+            const uint64_t last = std::min(s < a ? a - 1 : s < b ? b - 1 : s < c ? c - 1 : UINT64_MAX, (wide ? 3 : 1) * kCmaSyms);
+            want = (size_t)std::min<uint64_t>(want, last > stageSyms ? last - stageSyms : 1);
+        } else if (stage == Freq) want = std::min<size_t>(want, 4 * 16384 - zbuf.size());   // frozen while the frequency is measured: CMA lets the phase wander
+        else {
+            how = stage == Locked ? Adapt::Locked : Adapt::Trial;
+            mu = 3e-4f;
+            g = &dvbcdsp::grid(qam);
+            want = std::min(want, (size_t)dvbcdsp::kSpan - phN);
         }
-        // decision directed
-        const cf32 rot(std::cos((float)theta), -std::sin((float)theta));
-        const cf32 zr = z * rot;
-        const dvbc::Constellation& c = cn();
-        const int sym = c.decide(zr);
-        const cf32 d = c.pts[(size_t)sym];
-        const cf32 err = zr - d;
-        const float mud = stage == Locked ? 1.5e-4f : 3e-4f;
-        const cf32 eb = err * std::conj(rot);
-        if (stage != Locked || (adaptTick ^= 1)) {   // locked: the equaliser has converged, so adapt every second symbol with twice the step
-            const cf32 step = (stage == Locked ? 2 * mud : mud) * eb;
-            for (int j = 0; j < nTaps; j++) w[j] -= step * std::conj(win[j]);
+        const int n = dvbcdsp::runLoop(lp, how, g, mu, hbR.data(), hbI.data(), hbN, (int)want, zR, zI);
+        if (n < 0) { log("the signal overflowed the loops (numbers out of range): starting again"); hardReset(); return false; }
+        syms += (uint64_t)n; stageSyms += (uint64_t)n;
+        if (stage == Cma) {
+            if (stageSyms >= (wide ? 3 : 1) * kCmaSyms) { stage = Freq; stageSyms = 0; zbuf.clear(); }
+        } else if (stage == Freq) {
+            for (int i = 0; i < n; i++) zbuf.push_back(cf32(zR[i], zI[i]));
+            if (zbuf.size() == 4 * 16384) estimateFreq();
+        } else {
+            memcpy(phR + phN, zR, (size_t)n * sizeof(float)); memcpy(phI + phN, zI, (size_t)n * sizeof(float));
+            phN += (size_t)n;
+            if (phN == (size_t)dvbcdsp::kSpan) { if (stage == Locked) offload(); else smoothPhase(); }
         }
-        const double ph = (double)(zr * std::conj(d)).imag() / (std::norm(d) + 1e-9);
-        theta += nu + 0.01 * ph;
-        nu += 1e-5 * ph;
-        if (theta > kPi) theta -= 2 * kPi; else if (theta < -kPi) theta += 2 * kPi;
-        phBuf.push_back(zr);
-        if (phBuf.size() >= kPhBlock + 2 * kPhMargin) { if (stage == Locked) offload(); else smoothPhase(); }
+        return (size_t)n == want;
     }
 
     // The loop above follows the carrier only as fast as its decisions allow; a HackRF's synthesiser leaves phase noise out to a few hundred kHz
     // (a bump near 100 kHz), which on 256-QAM costs 2 dB of MER. Here the phase of every symbol is measured again from its neighbours'
     // decisions (both sides, the symbol itself left out), a few times over, before the symbols are decided for the outer decoder.
-    std::vector<cf32> phBuf;
-    struct Smooth { std::vector<cf32> phOut; std::vector<float> pR, pI, gR, gI, oR, oI; std::vector<int> cell; };
-    Smooth smM;   // the receiver thread's scratch; the outer-decoder thread has its own
-    DVBC_HOT
-    void smooth(Smooth& sm, const std::vector<cf32>& in, const dvbc::Constellation& c) {
-        auto& pR = sm.pR; auto& pI = sm.pI; auto& gR = sm.gR; auto& gI = sm.gI; auto& oR = sm.oR; auto& oI = sm.oI; auto& phOut = sm.phOut;
-        const size_t n = in.size();
-        // separate real / imaginary arrays: the FIR and the rotation below then vectorise
-        for (auto* v : {&pR, &pI, &gR, &gI, &oR, &oI}) v->resize(n);
-        sm.cell.resize(n);
-        int* __restrict cell = sm.cell.data();
-        float* __restrict PR = pR.data(); float* __restrict PI = pI.data();
-        float* __restrict GR = gR.data(); float* __restrict GI = gI.data();
-        float* __restrict OR = oR.data(); float* __restrict OI = oI.data();
-        for (size_t i = 0; i < n; i++) { PR[i] = OR[i] = in[i].real(); PI[i] = OI[i] = in[i].imag(); }
-        static const float kw[kPhHalf] = {0.97f, 0.88f, 0.75f, 0.59f, 0.41f};   // a Hann window, the centre left out
-        const size_t H = kPhHalf;
-        for (int it = 0; it < 3; it++) {
-            for (size_t i = 0; i < n; i++) cell[i] = c.cellOf(OR[i], OI[i]);   // the decision's arithmetic in a loop of its own: that part vectorises
-            for (size_t i = 0; i < n; i++) { const cf32 d = c.pts[(size_t)c.lut[(size_t)cell[i]]]; GR[i] = PR[i] * d.real() + PI[i] * d.imag(); GI[i] = PI[i] * d.real() - PR[i] * d.imag(); }
-            auto rotate = [&](size_t i, float ar, float ai) {
-                const float a2 = ar * ar + ai * ai;
-                const float g = a2 > 0 ? 1.f / std::sqrt(a2) : 0.f;
-                OR[i] = a2 > 0 ? (PR[i] * ar + PI[i] * ai) * g : PR[i];
-                OI[i] = a2 > 0 ? (PI[i] * ar - PR[i] * ai) * g : PI[i];
-            };
-            for (size_t i = 0; i < n && i < H; i++) {   // the edges, with bounds checks
-                float ar = 0, ai = 0;
-                for (size_t k = 1; k <= H; k++) { if (i >= k) { ar += kw[k - 1] * GR[i - k]; ai += kw[k - 1] * GI[i - k]; } if (i + k < n) { ar += kw[k - 1] * GR[i + k]; ai += kw[k - 1] * GI[i + k]; } }
-                rotate(i, ar, ai);
-            }
-            for (size_t i = n > H ? std::max(H, n - H) : n; i < n; i++) {
-                float ar = 0, ai = 0;
-                for (size_t k = 1; k <= H; k++) { if (i >= k) { ar += kw[k - 1] * GR[i - k]; ai += kw[k - 1] * GI[i - k]; } if (i + k < n) { ar += kw[k - 1] * GR[i + k]; ai += kw[k - 1] * GI[i + k]; } }
-                rotate(i, ar, ai);
-            }
-            for (size_t i = H; i + H < n; i++) {   // the middle: no bounds checks
-                float ar = 0, ai = 0;
-                for (size_t k = 1; k <= H; k++) { ar += kw[k - 1] * (GR[i - k] + GR[i + k]); ai += kw[k - 1] * (GI[i - k] + GI[i + k]); }
-                rotate(i, ar, ai);
-            }
-        }
-        phOut.resize(n);
-        for (size_t i = 0; i < n; i++) phOut[i] = cf32(OR[i], OI[i]);
+    float phR[dvbcdsp::kSpan], phI[dvbcdsp::kSpan];
+    size_t phN = 0;
+    void dropPh() { phN = 0; }
+    void nextPh() {   // the block is done: its end is the margin in front of the next one
+        memmove(phR, phR + kPhBlock, 2 * kPhMargin * sizeof(float)); memmove(phI, phI + kPhBlock, 2 * kPhMargin * sizeof(float));
+        phN = 2 * kPhMargin;
     }
+    dvbcdsp::Smoother smM;   // the receiver thread's; the outer-decoder thread has its own
 
     void smoothPhase() {
-        smooth(smM, phBuf, cn());
-        for (size_t i = kPhMargin; i < kPhMargin + kPhBlock; i++) decided(smM.phOut[i]);
-        if (stage == Acq || phBuf.empty()) return;   // decided() may have restarted the trial
-        phBuf.erase(phBuf.begin(), phBuf.begin() + (std::ptrdiff_t)kPhBlock);
+        smM.run(phR, phI, dvbcdsp::grid(qam));
+        size_t from = kPhBlock;   // the symbols after the one that brought the lock are the first of the outer decoder's
+        for (size_t i = 0; i < kPhBlock; i++) {
+            const bool was = stage == Locked;
+            decided(cf32(smM.outR[kPhMargin + i], smM.outI[kPhMargin + i]));
+            if (!was && stage == Locked) from = i + 1;
+        }
+        if (from < kPhBlock && !annexB.load()) packer.push(dvbcdsp::grid(qam), smM.cell + from, (int)(kPhBlock - from), inv, bytes);
+        if (stage == Acq || !phN) return;   // decided() may have restarted the trial
+        nextPh();
     }
 
     // ---------------------------------------------------------------- second thread: smoothing, decisions and the outer decoder once locked
     // The receiver thread (equaliser, carrier and timing loops) hands blocks of equalised symbols over; this thread smooths their phase, decides
-    // them and runs the Reed-Solomon decoder. It owns bits, after, deint, the counters, errP / sigP and the constellation cells while locked;
+    // them and runs the Reed-Solomon decoder. It owns packer, bytes, the counters, errP / sigP and the constellation cells while locked;
     // the receiver thread touches those only after backStop(), or with bmu held (publish).
-    struct Job { std::vector<cf32> blk; const dvbc::Constellation* c; double blockSecs; uint64_t gen; };   // blockSecs: the time the block's symbols span
+    struct Job { float r[dvbcdsp::kSpan], i[dvbcdsp::kSpan]; const dvbcdsp::Grid* g; double blockSecs; uint64_t gen; };   // blockSecs: the time the block's symbols span
     std::thread bth;
     std::mutex jmu, bmu;
     std::condition_variable jcv, jidle;
-    std::deque<Job> jobs;
+    std::deque<std::unique_ptr<Job>> jobs;
     bool bstop = false, bbusy = false;
     std::atomic<uint64_t> gen{0};
     std::atomic<bool> lostFlag{false};
-    Smooth smB;
+    dvbcdsp::Smoother smB;
     uint64_t resyncsLogged = 0;
     double pendSecs = 0;   // stream time handed over since the last packet callback: the callback is told how long the packets span, not when they are
 
     void offload() {
-        Job j{phBuf, &cn(), (double)kPhBlock * (1 + tnu) / rs, gen.load()};
-        phBuf.erase(phBuf.begin(), phBuf.begin() + (std::ptrdiff_t)kPhBlock);
+        auto j = std::make_unique<Job>();
+        memcpy(j->r, phR, sizeof phR); memcpy(j->i, phI, sizeof phI);
+        j->g = &dvbcdsp::grid(qam); j->blockSecs = (double)kPhBlock * (1 + lp.tnu) / rs; j->gen = gen.load();
+        nextPh();
         std::unique_lock<std::mutex> lk(jmu);
         jcv.wait(lk, [&] { return jobs.size() < 48 || bstop; });   // the outer thread is far lighter than this one: this never waits for long
         jobs.push_back(std::move(j));
@@ -480,17 +425,18 @@ struct DvbcReceiver::Impl {
         std::unique_lock<std::mutex> lk(jmu);
         jidle.wait(lk, [&] { return (jobs.empty() && !bbusy) || bstop; });
     }
-    void lockedDecided(cf32 zr, const dvbc::Constellation& c, int cell) {   // cell: c.cellOf(zr), computed for the whole block in one vectorised loop
-        const int sym = c.lut[(size_t)cell];
-        const cf32 d = c.pts[(size_t)sym];
-        errP = 0.999 * errP + 0.001 * std::norm(zr - d);
-        sigP = 0.999 * sigP + 0.001 * std::norm(d);
-        if (cells.size() < 2048) cells.push_back(zr); else { cells[cellPos] = zr; cellPos = (cellPos + 1) % 2048; }
-        dm[0].push(inv ? c.decide(std::conj(zr)) : sym, bits);
+    void lockedDecided(const dvbcdsp::Grid& g) {   // the block in smB
+        static const double keep = std::pow(0.999, 16);
+        for (size_t i = 0; i < kPhBlock / 16; i++) { errP = keep * errP + (1 - keep) / 16 * smB.err[i]; sigP = keep * sigP + (1 - keep) / 16 * smB.sig[i]; }
+        for (size_t i = kPhMargin; i < kPhMargin + kPhBlock; i++) {
+            const cf32 z(smB.outR[i], smB.outI[i]);
+            if (cells.size() < 2048) cells.push_back(z); else { cells[cellPos] = z; cellPos = (cellPos + 1) % 2048; }
+        }
+        if (!annexB.load()) packer.push(g, smB.cell, (int)kPhBlock, inv, bytes);
     }
     void backRun() {
         for (;;) {
-            Job j;
+            std::unique_ptr<Job> j;
             {
                 std::unique_lock<std::mutex> lk(jmu);
                 jcv.wait(lk, [&] { return bstop || !jobs.empty(); });
@@ -499,19 +445,18 @@ struct DvbcReceiver::Impl {
                 bbusy = true;
                 jcv.notify_all();
             }
-            if (j.gen == gen.load()) {
+            if (j->gen == gen.load()) {
                 std::vector<uint8_t> pk;
                 {
                     std::lock_guard<std::mutex> bl(bmu);
                     DECT2_STAGE_VAR(sm, "dvbc.phase-smooth");
-                    smooth(smB, j.blk, *j.c);
+                    smB.run(j->r, j->i, *j->g);
                     sm.stop();
                     DECT2_STAGE("dvbc.decide+rs");
-                    for (size_t i = kPhMargin; i < kPhMargin + kPhBlock; i++) smB.cell[i] = j.c->cellOf(smB.phOut[i].real(), smB.phOut[i].imag());
-                    for (size_t i = kPhMargin; i < kPhMargin + kPhBlock; i++) lockedDecided(smB.phOut[i], *j.c, smB.cell[i]);
+                    lockedDecided(*j->g);
                     if (annexB.load()) {
                         j83Block.resize(kPhBlock);
-                        for (size_t i = 0; i < kPhBlock; i++) { const cf32 z = smB.phOut[i + kPhMargin]; j83Block[i] = inv ? std::conj(z) : z; }
+                        for (size_t i = 0; i < kPhBlock; i++) { const cf32 z(smB.outR[i + kPhMargin], smB.outI[i + kPhMargin]); j83Block[i] = inv ? std::conj(z) : z; }
                         if (!j83Sync) j83Sync = j83[0]->trial(j83Block.data(), j83Block.size());   // the symbols before the lock are gone: the first frame is found again here
                         else j83[0]->feed(j83Block.data(), j83Block.size());
                         const j83b::DecStats& js = j83[0]->stats();
@@ -522,7 +467,7 @@ struct DvbcReceiver::Impl {
                     } else outer();
                     pk.swap(out);
                 }
-                pendSecs += j.blockSecs;
+                pendSecs += j->blockSecs;
                 if (!pk.empty() && annexB.load()) { std::lock_guard<std::mutex> bl2(docMu); docsis.feed(pk.data(), pk.size() / 188); }
                 if (!pk.empty() && pktCb) { const double dt = pendSecs; pendSecs = 0; pktCb(pk.data(), pk.size() / 188, dt); }
             }
@@ -547,7 +492,7 @@ struct DvbcReceiver::Impl {
             j83Trial.clear(); j83BadSeen = 0; j83FramesSeen = 0; j83Sync = false;
             stage = Locked; okAtLock = rsClean + rsCorr; failAtLock = rsFail; lockedAt = processed; failCycles = 0; pendSecs = 0; consecBad = 0;
             char m[160];
-            snprintf(m, sizeof m, "annex B %s locked, %.4f Msym/s, MER %.1f dB%s", dvbc::qamName(qam), rs / (1 + tnu) / 1e6, mer(), inv ? ", spectrum inverted" : "");
+            snprintf(m, sizeof m, "annex B %s locked, %.4f Msym/s, MER %.1f dB%s", dvbc::qamName(qam), rs / (1 + lp.tnu) / 1e6, mer(), inv ? ", spectrum inverted" : "");
             log(m);
             return;
         }
@@ -561,26 +506,26 @@ struct DvbcReceiver::Impl {
         backStop();
         log("lost the stream, searching again");
         reacq++;
-        { std::lock_guard<std::mutex> bl(bmu); bits.clear(); after.clear(); haveGroup = false; resync = false; rsBits.clear(); }
+        { std::lock_guard<std::mutex> bl(bmu); restartBytes(); haveGroup = false; resync = false; rsBytes.clear(); }
         lostFlag = false; pendSecs = 0;
         // more blocks were damaged than good since the lock: echoes past the short equaliser leave just enough to find the sync again and again
-        if (nTaps == kTaps && rsFail - failAtLock > rsClean + rsCorr - okAtLock) { log("trying again with the wide equaliser, for late or early echoes"); startEqualiser(true); }
-        stage = Cma; stageSyms = 0; phBuf.clear();
+        if (lp.nTaps == kTaps && rsFail - failAtLock > rsClean + rsCorr - okAtLock) { log("trying again with the wide equaliser, for late or early echoes"); startEqualiser(true); }
+        stage = Cma; stageSyms = 0; dropPh();
     }
     // Locked, but a tenth of the blocks or more is damaged from the start: the wide equaliser gets one turn
     void checkDamaged() {
-        if (wideTried || nTaps != kTaps || annexB.load()) return;
+        if (wideTried || lp.nTaps != kTaps || annexB.load()) return;
         uint64_t ok, fail;
         { std::lock_guard<std::mutex> bl(bmu); ok = rsClean + rsCorr - okAtLock; fail = rsFail - failAtLock; }
         if (ok + fail < 3000) return;
         if (fail * 10 < ok + fail) { wideTried = true; return; }   // it works: never touched again
         wideTried = true;
         handleLost();
-        if (nTaps == kTaps) startEqualiser(true);
+        if (lp.nTaps == kTaps) startEqualiser(true);
     }
 
     void decided(cf32 zr) {
-        if (phBuf.empty()) return;   // a stage change dropped the block
+        if (!phN) return;   // a stage change dropped the block
         const dvbc::Constellation& c = cn();
         const int sym = c.decide(zr);
         const cf32 d = c.pts[(size_t)sym];
@@ -601,7 +546,6 @@ struct DvbcReceiver::Impl {
             }
             return;
         }
-        if (stage == Locked) dm[0].push(inv ? c.decide(std::conj(zr)) : sym, bits);
     }
 
     void estimateFreq() {
@@ -625,23 +569,22 @@ struct DvbcReceiver::Impl {
         const size_t o = (size_t)(B - 1) * N;
         for (int i = 0; i < N; i++) { const cf32 a2 = zbuf[o + (size_t)i] * zbuf[o + (size_t)i]; acc += a2 * a2 * std::polar(1.f, (float)(-4 * nu0 * i)); }
         theta0 = (std::arg(acc) - kPi) / 4 + nu0 * N;
-        if (!std::isfinite(nu0) || !std::isfinite(theta0)) { failCycles++; reacq++; stage = Acq; acq.clear(); phBuf.clear(); zbuf.clear(); return; }   // the equaliser blew up: measure again
+        if (!std::isfinite(nu0) || !std::isfinite(theta0)) { failCycles++; reacq++; stage = Acq; acq.clear(); dropPh(); zbuf.clear(); return; }   // the equaliser blew up: measure again
 
         // move the estimate into the mixer, so that the loops start on a carrier near zero (an echo pulls the spectrum centroid off by tens of kHz).
         // The samples already mixed but not yet filtered get the change too.
         {
-            const double dHz = nu0 * rs / (1 + tnu) / (2 * kPi);
+            const double dHz = nu0 * rs / (1 + lp.tnu) / (2 * kPi);
             const double dw = -2 * kPi * dHz / fs;
-            const size_t n0 = (size_t)std::max(0.0, std::floor(tau));
-            for (size_t k = n0; k < hb.size(); k++) hb[k] *= std::polar(1.f, (float)(dw * (double)(k - n0)));
-            ncoPh += dw * (double)(hb.size() - n0);
-            ncoPh = std::remainder(ncoPh, 2 * kPi);
+            const size_t n0 = (size_t)std::max(0.0, std::floor(lp.tau));
+            for (size_t k = n0; k < hbN; k++) { const cf32 v = cf32(hbR[k], hbI[k]) * std::polar(1.f, (float)(dw * (double)(k - n0))); hbR[k] = v.real(); hbI[k] = v.imag(); }
+            mixer.ph = std::remainder(mixer.ph + dw * (double)(hbN > n0 ? hbN - n0 : 0), 2 * kPi);
             cfoCoarse += dHz;
             ncoStep = -2 * kPi * cfoCoarse / fs;
             nu0 = 0;
         }
-        memcpy(wCma, w, sizeof w);
-        tnuCma = tnu;
+        memcpy(wCma[0], lp.wr, sizeof lp.wr); memcpy(wCma[1], lp.wi, sizeof lp.wi);
+        tnuCma = lp.tnu;
         zbuf.clear();
         trialOrders.clear();
         if (qamSet.load() >= 0) trialOrders.push_back(qamSet.load());
@@ -653,11 +596,11 @@ struct DvbcReceiver::Impl {
 
     void startTrial() {
         qam = trialOrders[trialIdx];
-        memcpy(w, wCma, sizeof w);
-        theta = theta0; nu = nu0;
+        memcpy(lp.wr, wCma[0], sizeof lp.wr); memcpy(lp.wi, wCma[1], sizeof lp.wi);
+        lp.theta = theta0; lp.nu = nu0;
         dm[0].setQam(qam); dm[1].setQam(qam);
         tb[0].clear(); tb[1].clear(); j83Trial.clear();
-        errP = 0; sigP = 1; phBuf.clear();
+        errP = 0; sigP = 1; dropPh();
         stage = Trial; stageSyms = 0;
     }
 
@@ -666,18 +609,17 @@ struct DvbcReceiver::Impl {
             const long off = findSync(tb[v]);
             if (off < 0) continue;
             inv = v == 1;
-            bits.assign(tb[v].begin() + off, tb[v].end());
+            startBytes(tb[v], (size_t)off);
+            packer.m = dm[v].bits(); packer.prevQuad = dm[v].quad();
             tb[0].clear(); tb[1].clear();
-            dm[0] = dm[v];
-            deint = dvbt::ConvInterleaver(true);
-            warm = 12; haveGroup = false; after.clear(); consecBad = 0; resync = false; rsBits.clear();
+            warm = 12; haveGroup = false; consecBad = 0; resync = false; rsBytes.clear();
             stage = Locked; okAtLock = rsClean + rsCorr; failAtLock = rsFail; lockedAt = processed; failCycles = 0; pendSecs = 0;
             char m[160];
-            snprintf(m, sizeof m, "%s locked%s, %.4f Msym/s, MER %.1f dB", dvbc::qamName(qam), inv ? " (spectrum inverted)" : "", rs / (1 + tnu) / 1e6, mer());
+            snprintf(m, sizeof m, "%s locked%s, %.4f Msym/s, MER %.1f dB", dvbc::qamName(qam), inv ? " (spectrum inverted)" : "", rs / (1 + lp.tnu) / 1e6, mer());
             log(m);
             return;
         }
-        { char m[160]; snprintf(m, sizeof m, "no sync as %s: MER %.1f dB, clock %+.0f ppm, carrier %+.0f Hz", dvbc::qamName(qam), mer(), -tnu * 1e6, nu * rs / (2 * kPi)); log(m); }
+        { char m[160]; snprintf(m, sizeof m, "no sync as %s: MER %.1f dB, clock %+.0f ppm, carrier %+.0f Hz", dvbc::qamName(qam), mer(), -lp.tnu * 1e6, lp.nu * rs / (2 * kPi)); log(m); }
         if (++trialIdx < trialOrders.size()) { startTrial(); return; }
         trialsFailed();
     }
@@ -685,65 +627,67 @@ struct DvbcReceiver::Impl {
     float mer() const { return errP > 0 ? (float)(10 * std::log10(sigP / errP)) : 0.f; }
 
     // ---------------------------------------------------------------- outer decoder
+    void restartBytes() { bytes.assign(kDelay, 0); packer.acc = 0; packer.have = 0; }
+    // from bit `off` on, one bit per byte: whole bytes go to the de-interleaver, which starts empty, the bits left over wait in the packer
+    void startBytes(const std::vector<uint8_t>& b, size_t off) {
+        restartBytes();
+        for (; off + 8 <= b.size(); off += 8) { int v = 0; for (size_t k = 0; k < 8; k++) v = (v << 1) | b[off + k]; bytes.push_back((uint8_t)v); }
+        for (; off < b.size(); off++) { packer.acc = packer.acc << 1 | b[off]; packer.have++; }
+    }
     void outer() {
-        if (resync) {   // collect enough bits to find the frame start again, then carry on from there; failing that, search from scratch
-            rsBits.insert(rsBits.end(), bits.begin(), bits.end());
-            bits.clear();
-            if (rsBits.size() < 8 * 204 * (kSyncBlocks + 4)) return;
-            const long off = findSync(rsBits);
+        if (resync) {   // collect enough bytes to find the frame start again, then carry on from there; failing that, search from scratch
+            rsBytes.insert(rsBytes.end(), bytes.begin() + (std::ptrdiff_t)kDelay, bytes.end());
+            bytes.resize(kDelay);
+            if (rsBytes.size() < 204 * (kSyncBlocks + 4)) return;
+            std::vector<uint8_t> b;
+            for (uint8_t v : rsBytes) for (int k = 7; k >= 0; k--) b.push_back((v >> k) & 1);
+            for (int k = packer.have - 1; k >= 0; k--) b.push_back((packer.acc >> k) & 1);
+            rsBytes.clear();
+            const long off = findSync(b);
             resync = false;
-            if (off < 0) { rsBits.clear(); lostFlag = true; return; }
-            bits.assign(rsBits.begin() + off, rsBits.end());
-            rsBits.clear();
-            deint = dvbt::ConvInterleaver(true);
-            warm = 12; haveGroup = false; after.clear(); consecBad = 0;
+            if (off < 0) { lostFlag = true; return; }
+            startBytes(b, (size_t)off);
+            warm = 12; haveGroup = false; consecBad = 0;
             resyncs++;
         }
-        const size_t nb = bits.size() / 8 / 12 * 12;
-        if (!nb) return;
-        std::vector<uint8_t> by(nb), di(nb);
-        for (size_t i = 0; i < nb; i++) { int v = 0; for (int b = 0; b < 8; b++) v = (v << 1) | bits[8 * i + (size_t)b]; by[i] = (uint8_t)v; }
-        bits.erase(bits.begin(), bits.begin() + (std::ptrdiff_t)(nb * 8));
-        deint.process(by.data(), di.data(), nb);
-        after.insert(after.end(), di.begin(), di.end());
         const auto& ks = prbsKeys();
         size_t pos = 0;
         uint64_t fixed = 0, blocksNow = 0;
-        while (after.size() - pos >= 204) {
-            uint8_t* blk = &after[pos];
-            pos += 204;
+        for (; bytes.size() - pos >= kDelay + 204; pos += 204) {
             if (warm > 0) { warm--; continue; }
-            const int r = dvbt::rsDecode(blk);
+            // the de-interleaver: byte j of every twelve was sent 204 (11 - j) bytes before the last one's place
+            uint8_t blk[204];
+            for (size_t j = 0; j < 12; j++) { const uint8_t* s = &bytes[pos + 204 * j + j]; for (size_t k = 0; k < 17; k++) blk[12 * k + j] = s[12 * k]; }
+            const int r = dvbcdsp::rsWordClean(blk) ? 0 : dvbt::rsDecode(blk);
             blocksNow++;
-            uint8_t pkt[188];
-            memcpy(pkt, blk, 188);
             if (r < 0) { rsFail++; consecBad++; } else { consecBad = 0; if (r == 0) rsClean++; else { rsCorr++; fixed += (uint64_t)r; } }
-            if (r >= 0 && pkt[0] == 0xB8) { groupIdx = 0; haveGroup = true; }
+            if (r >= 0 && blk[0] == 0xB8) { groupIdx = 0; haveGroup = true; }
             else if (haveGroup) groupIdx = (groupIdx + 1) % 8;
             if (haveGroup && consecBad < 8) {
                 const uint8_t* key = &ks[(size_t)groupIdx * 188];
+                const size_t at = out.size();
+                out.resize(at + 188);
+                uint8_t* pkt = &out[at];
+                for (int j = 0; j < 188; j++) pkt[j] = blk[j] ^ key[j];
                 pkt[0] = 0x47;
-                for (int j = 1; j < 188; j++) pkt[j] ^= key[j];
                 if (r < 0) { pkt[1] |= 0x80; packetsBad++; }
                 packets++;
-                out.insert(out.end(), pkt, pkt + 188);
             }
             if (consecBad >= kResyncBad && !resync) {   // the frame position has probably moved: look for it before giving the lock up
-                resync = true; rsBits.clear(); bits.clear(); after.clear(); haveGroup = false;
+                resync = true; rsBytes.clear(); restartBytes(); haveGroup = false;
                 return;
             }
             if (consecBad >= 48) {
                 lostFlag = true;   // the receiver thread restarts the search
-                bits.clear(); after.clear(); haveGroup = false;
+                restartBytes(); haveGroup = false;
                 return;
             }
         }
-        after.erase(after.begin(), after.begin() + (std::ptrdiff_t)pos);
+        bytes.erase(bytes.begin(), bytes.begin() + (std::ptrdiff_t)pos);
         if (blocksNow) byteErr = 0.9 * byteErr + 0.1 * ((double)fixed / (double)(blocksNow * 204));
     }
 
     // ---------------------------------------------------------------- input
-    DVBC_HOT
     void process(const cf32* x, size_t n) {
         size_t i = 0;
         while (i < n) {
@@ -759,63 +703,20 @@ struct DvbcReceiver::Impl {
             if (const uint64_t r = resyncs.load(); r != resyncsLogged) { resyncsLogged = r; log("bytes re-aligned without losing the lock"); }
             // mix and filter a chunk
             DECT2_STAGE_VAR(mixStage, "dvbc.dc+mix");
-            const size_t take = std::min<size_t>(n - i, 16384);
-            // the mixer is a rotating phasor (renormalised every 256 samples), not a sin/cos per sample
-            double pr = std::cos(ncoPh), pi_ = std::sin(ncoPh);
-            const double sr = std::cos(ncoStep), si = std::sin(ncoStep);
-            const size_t h0 = hb.size();
-            hb.resize(h0 + take);   // one resize per chunk, then plain stores: a push_back per sample re-checks the capacity every time
-            cf32* __restrict hbOut = hb.data() + h0;
-            for (size_t k = 0; k < take; k++) {
-                const std::complex<double> xi(x[i + k].real(), x[i + k].imag());
-                dcI += dcA * (xi - dcI);
-                const std::complex<double> xd = xi - dcI;
-                hbOut[k] = cf32((float)xd.real(), (float)xd.imag()) * cf32((float)pr, (float)pi_);
-                const double nr = pr * sr - pi_ * si;
-                pi_ = pr * si + pi_ * sr; pr = nr;
-                if ((k & 255) == 255) { const double g = 1.0 / std::sqrt(pr * pr + pi_ * pi_); pr *= g; pi_ *= g; }
+            const size_t take = std::min<size_t>(n - i, 8192);
+            const size_t drop = (size_t)std::max(0.0, std::floor(lp.tau) - lp.K - 4);
+            if (drop > 8192 && drop <= hbN) {   // used up (before the new samples, so that the level always has enough to measure)
+                memmove(hbR.data(), hbR.data() + drop, (hbN - drop) * sizeof(float)); memmove(hbI.data(), hbI.data() + drop, (hbN - drop) * sizeof(float));
+                hbN -= drop; lp.tau -= (double)drop;
             }
-            ncoPh = std::atan2(pi_, pr);
+            if (const size_t room = hbN + take + dvbcdsp::Loop::reserveBeyond(); hbR.size() < room) { hbR.resize(room, 0.f); hbI.resize(room, 0.f); }
+            mixer.run(x + i, hbR.data() + hbN, hbI.data() + hbN, take, ncoStep, dcA);
+            hbN += take;
             i += take; processed += take;
             mixStage.stop();
-            DECT2_STAGE("dvbc.timing+equaliser");   // the matched filter / interpolator, timing loop, equaliser and carrier loop, symbol by symbol
-            const int L = 2 * K;
-            while (stage != Acq && tau + K + 1 < (double)hb.size()) {
-                const double fl = std::floor(tau);
-                const int p = std::min(kPhases - 1, (int)((tau - fl) * kPhases));
-                const float* h = &taps[(size_t)p * (size_t)L];
-                const cf32* s = &hb[(size_t)fl - (size_t)K + 1];
-                float re[4] = {0, 0, 0, 0}, im[4] = {0, 0, 0, 0};   // independent sums: no dependency chain, so the loop vectorises
-                int j = 0;
-                for (; j + 4 <= L; j += 4)
-                    for (int q = 0; q < 4; q++) { re[q] += h[j + q] * s[j + q].real(); im[q] += h[j + q] * s[j + q].imag(); }
-                for (; j < L; j++) { re[0] += h[j] * s[j].real(); im[0] += h[j] * s[j].imag(); }
-                cf32 y((re[0] + re[1]) + (re[2] + re[3]), (im[0] + im[1]) + (im[2] + im[3]));
-                const double pw = std::norm(y);
-                agcN++;
-                agcP = agcN < 1000 ? agcP + (pw - agcP) / (double)agcN : agcP + 2e-5 * (pw - agcP);
-                y *= (float)(1.0 / std::sqrt(agcP + 1e-20));
-                // equaliser input
-                u[upos] = u[upos + nTaps] = y;
-                upos = (upos + 1) % nTaps;
-                double adv = sps / 2 * (1 + tnu);
-                if (strobe) {
-                    const float e = ((y - prevStrobe) * std::conj(mid)).real();
-                    if (!std::isfinite(e) || !std::isfinite(agcP)) { log("the signal overflowed the loops (numbers out of range): starting again"); hardReset(); break; }
-                    prevStrobe = y;
-                    tedAvg = 0.999 * tedAvg + 0.001 * e;
-                    adv -= 0.01 * e * sps / 2;
-                    tnu -= 3e-7 * e;
-                    tnu = std::clamp(tnu, -3e-3, 3e-3);
-                    onSymbol();
-                } else mid = y;
-                strobe = !strobe;
-                tau += adv;
-                if (stage == Acq) break;
-            }
-            if (stage == Acq) { hb.clear(); continue; }
-            const size_t drop = (size_t)std::max(0.0, std::floor(tau) - K - 4);
-            if (drop > 32768) { hb.erase(hb.begin(), hb.begin() + (std::ptrdiff_t)drop); tau -= (double)drop; }
+            DECT2_STAGE("dvbc.timing+equaliser");   // the matched filter / interpolator, timing loop, equaliser and carrier loop
+            while (stage != Acq && runSymbols()) {}
+            if (stage == Acq) hbN = 0;
         }
         if (processed >= nextTel) { nextTel = processed + (uint64_t)(fs / 4); publish(); }
     }
@@ -824,8 +725,8 @@ struct DvbcReceiver::Impl {
         std::lock_guard<std::mutex> bl(bmu);   // the outer-decoder thread's counters and cells
         DvbcTelemetry t;
         t.state = stage == Locked ? 2 : stage == Acq ? 0 : 1;
-        const double rsNow = rs / (1 + tnu);
-        t.cfoHz = cfoCoarse + (stage >= Trial ? nu * rsNow / (2 * kPi) : 0);
+        const double rsNow = rs / (1 + lp.tnu);
+        t.cfoHz = cfoCoarse + (stage >= Trial ? lp.nu * rsNow / (2 * kPi) : 0);
         t.merDb = stage >= Trial ? mer() : 0;
         t.snrDb = t.merDb;
         t.qam = stage >= Trial ? qam : -1;
@@ -855,15 +756,15 @@ struct DvbcReceiver::Impl {
         t.reacquisitions = reacq;
         t.dropped = dropped.load();
         double lv = 0; size_t c = 0;
-        for (size_t k = hb.size() > 4096 ? hb.size() - 4096 : 0; k < hb.size(); k++, c++) lv += std::norm(hb[k]);
+        for (size_t k = hbN > 4096 ? hbN - 4096 : 0; k < hbN; k++, c++) lv += (double)(hbR[k] * hbR[k] + hbI[k] * hbI[k]);
         t.levelDbfs = c ? (float)(10 * std::log10(lv / c + 1e-20)) : -120.f;
         if (stage >= Trial) { merHist.push_back(t.merDb); if (merHist.size() > 240) merHist.pop_front(); }
         t.merHistory.assign(merHist.begin(), merHist.end());
         if (stage >= Trial) t.cells = cells;
         t.psdDb = psd; t.psdSpanHz = fs;
         float mx = 1e-20f;
-        for (int j = 0; j < nTaps; j++) mx = std::max(mx, std::abs(w[j]));
-        for (int j = 0; j < nTaps; j++) t.eqDb.push_back(20 * std::log10(std::abs(w[j]) / mx + 1e-6f));
+        for (int j = 0; j < lp.nTaps; j++) mx = std::max(mx, std::abs(cf32(lp.wr[j], lp.wi[j])));
+        for (int j = 0; j < lp.nTaps; j++) t.eqDb.push_back(20 * std::log10(std::abs(cf32(lp.wr[j], lp.wi[j])) / mx + 1e-6f));
         t.eqCentre = mainTap;
         std::lock_guard<std::mutex> lk(tmu);
         t.seq = ++seq;
