@@ -390,11 +390,11 @@ void s2MapBits(const uint8_t* bits, int nbits, int mod, int rate, cf32* out) {
     }
 }
 
+// ============================================================================ soft demapper
+// 4, 8 or 16 symbols at a time. The LLRs of a label bit go straight into the column of the bit interleaver it was read from, so there is no second
+// pass to put them into code word order.
+#define DEMAP_BODY inline __attribute__((always_inline))
 namespace {
-// Max-log LLRs, eight symbols at a time (the loops over the eight lanes become vector instructions): the squared distance to every point, and
-// for each bit the smallest distance among the points with that bit 1 minus the smallest among those with it 0. The same arithmetic as the
-// one-symbol-at-a-time loop it replaced, so the same values (a minimum does not depend on the order), at a fraction of the cost: 32APSK was the
-// largest part of a DVB-S2 receiver.
 #if defined(DECT2_X86_DISPATCH)
 static bool cpuHasAvx512f() {
     static const bool has = []() {
@@ -405,142 +405,243 @@ static bool cpuHasAvx512f() {
 }
 #endif
 
-template <int M, int B = 8>
-inline __attribute__((always_inline)) void demapApskBody(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) {
-    constexpr int P = 1 << M;
-    for (int i0 = 0; i0 < n; i0 += B) {
-        const int cnt = std::min(B, n - i0);
-        float yr[B], yi[B];
-        for (int l = 0; l < B; l++) { const cf32 v = sym[i0 + (l < cnt ? l : 0)]; yr[l] = v.real(); yi[l] = v.imag(); }
-        float m0[M][B], m1[M][B];
-        for (int b = 0; b < M; b++) for (int l = 0; l < B; l++) { m0[b][l] = 1e30f; m1[b][l] = 1e30f; }
-        for (int p = 0; p < P; p++) {
-            float d[B];
-            for (int l = 0; l < B; l++) { const float a = yr[l] - cr[p], b = yi[l] - ci[p]; d[l] = a * a + b * b; }
-            for (int b = 0; b < M; b++) {
-                if ((p >> (M - 1 - b)) & 1) { for (int l = 0; l < B; l++) m1[b][l] = std::min(m1[b][l], d[l]); }
-                else { for (int l = 0; l < B; l++) m0[b][l] = std::min(m0[b][l], d[l]); }
-            }
-        }
-        for (int l = 0; l < cnt; l++) for (int b = 0; b < M; b++) llr[(size_t)(i0 + l) * M + b] = (m1[b][l] - m0[b][l]) * w;
+struct DemapPoints { float re[256], im[256], w; };       // the constellation and 1 / (2 sigma^2)
+struct DemapColumns { float* at[8]; int rows[8]; };      // where the LLRs of label bit j go, and how many of them there are
+
+// The vectors, and N symbols split into the two axes. (Vectors go into functions by reference: how they are passed by value depends on the processor.)
+struct Demap4 {
+    static constexpr int N = 4;
+    typedef float V __attribute__((vector_size(16)));
+    static DEMAP_BODY void load(const float* p, V& re, V& im) {
+        V a, b;
+        std::memcpy(&a, p, sizeof a); std::memcpy(&b, p + N, sizeof b);
+        re = __builtin_shufflevector(a, b, 0, 2, 4, 6); im = __builtin_shufflevector(a, b, 1, 3, 5, 7);
     }
+};
+#if defined(DECT2_X86_DISPATCH)
+struct Demap8 {
+    static constexpr int N = 8;
+    typedef float V __attribute__((vector_size(32)));
+    static DEMAP_BODY void load(const float* p, V& re, V& im) {
+        V a, b;
+        std::memcpy(&a, p, sizeof a); std::memcpy(&b, p + N, sizeof b);
+        re = __builtin_shufflevector(a, b, 0, 2, 4, 6, 8, 10, 12, 14); im = __builtin_shufflevector(a, b, 1, 3, 5, 7, 9, 11, 13, 15);
+    }
+};
+struct Demap16 {
+    static constexpr int N = 16;
+    typedef float V __attribute__((vector_size(64)));
+    static DEMAP_BODY void load(const float* p, V& re, V& im) {
+        V a, b;
+        std::memcpy(&a, p, sizeof a); std::memcpy(&b, p + N, sizeof b);
+        re = __builtin_shufflevector(a, b, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
+        im = __builtin_shufflevector(a, b, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31);
+    }
+};
+#endif
+template <class V> DEMAP_BODY void least(V& o, const V& a, const V& b) { o = b < a ? b : a; }
+template <class V> DEMAP_BODY void most(V& o, const V& a, const V& b) { o = a < b ? b : a; }
+template <class V> DEMAP_BODY void distance(V& o, const V& yr, const V& yi, const DemapPoints& c, int p) {
+    const V a = yr - c.re[p], b = yi - c.im[p];
+    o = a * a + b * b;
 }
 
-#if defined(DECT2_X86_DISPATCH)
-// the same body compiled for AVX2 / AVX-512F without FMA (a fused multiply-add would round a * a + b * b differently): 8 or 16 lanes in one register, same values
-template <int M>
-__attribute__((target("avx2"))) void demapApskAvx2(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demapApskBody<M, 8>(sym, n, cr, ci, w, llr); }
-template <int M>
-__attribute__((target("avx512f,avx512vl"))) void demapApskAvx512(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demapApskBody<M, 16>(sym, n, cr, ci, w, llr); }
-#endif
-template <int M>
-void demapApsk(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) {
-#if defined(DECT2_X86_DISPATCH)
-    if (cpuHasAvx512f()) { demapApskAvx512<M>(sym, n, cr, ci, w, llr); return; }
-    if (::dect2::cpuHasAvx2()) { demapApskAvx2<M>(sym, n, cr, ci, w, llr); return; }
-#endif
-    demapApskBody<M, 8>(sym, n, cr, ci, w, llr);
-}
+// 8PSK, max-log. All points are equally far out, so the difference of two squared distances is twice the difference of two projections of the symbol
+// on the points, and the eight projections are p, q, r, t and their negatives. The points with bit 1 clear are at 45, 0, 90 and -45 degrees, those
+// with it set opposite to them: the largest projection of the one half plus the smallest one is the difference between the halves. Bit 2 likewise.
+struct Demap8psk {
+    static constexpr int kBits = 3;
+    template <class V>
+    static DEMAP_BODY void sides(V& o, const V& a, const V& b, const V& c, const V& d, float w) {
+        V m0, m1, l0, l1;
+        most(m0, a, b); most(m1, c, d); most(m0, m0, m1);
+        least(l0, a, b); least(l1, c, d); least(l0, l0, l1);
+        o = (m0 + l0) * w;
+    }
+    template <class V>
+    static DEMAP_BODY void block(const V& p, const V& q, const DemapPoints& c, V* llr) {
+        const float w = 2.f * c.w;
+        const V r = (p + q) * dect2::math::k1OverSqrt2f, t = (p - q) * dect2::math::k1OverSqrt2f, np = -p, nt = -t;
+        V ap, ar, aq, at;
+        most(ap, p, np); most(ar, r, V(-r)); most(aq, q, V(-q)); most(at, t, nt);
+        most(ap, ap, ar); most(aq, aq, at);
+        llr[0] = (ap - aq) * w;
+        sides(llr[1], p, q, r, t, w);
+        sides(llr[2], np, q, r, nt, w);
+    }
+};
 
-// 2-minimum Jacobian Log-MAP for 16APSK, vectorized 8 (AVX2) or 16 (AVX-512) symbols at a time.
+// Any constellation, max-log: for each bit the smallest squared distance among the points with that bit 1 minus the smallest among those with it 0.
+// The label is cut in two halves. A point counts towards the smallest distance of its upper half and of its lower half, and each bit then looks only
+// at the values of the half it is in. A minimum does not depend on the order, so the values are those of the plain loop over all points per bit.
+template <int M>
+struct DemapMaxLog {
+    static constexpr int kBits = M;
+    template <int K, class V>          // K bits, the smallest distance for each of their values
+    static DEMAP_BODY void bits(const V* d, float w, V* llr) {
+        for (int b = 0; b < K; b++) {
+            V m[2] = {V{} + 1e30f, V{} + 1e30f};
+            for (int v = 0; v < 1 << K; v++) { V& o = m[(v >> (K - 1 - b)) & 1]; least(o, o, d[v]); }
+            llr[b] = (m[1] - m[0]) * w;
+        }
+    }
+    template <class V>
+    static DEMAP_BODY void block(const V& yr, const V& yi, const DemapPoints& c, V* llr) {
+        constexpr int H = M / 2, L = M - H;
+        V up[1 << H], lo[1 << L];
+        for (V& v : lo) v = V{} + 1e30f;
+        for (int u = 0; u < 1 << H; u++) {
+            V m = V{} + 1e30f;
+            for (int l = 0; l < 1 << L; l++) {
+                V d;
+                distance(d, yr, yi, c, u << L | l);
+                least(m, m, d);
+                least(lo[l], lo[l], d);
+            }
+            up[u] = m;
+        }
+        bits<H>(up, c.w, llr);
+        bits<L>(lo, c.w, llr + H);
+    }
+};
+
+// 2-minimum Jacobian Log-MAP for 16APSK: the two smallest distances of each half instead of the smallest one alone.
 // Eliminates the 4-inner vs 12-outer Max-Log bias at full SIMD speed (zero exp/log/div).
-template <int B = 8>
-inline __attribute__((always_inline)) void demap16ApskLogMapBody(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) {
-    auto jac = [](float x) -> float {
+// The label is cut in two halves of two bits, as above: the two smallest of a set are the two smallest among those of its parts.
+struct Demap16LogMap {
+    static constexpr int kBits = 4;
+    template <class V> struct Two { V a, b; };     // a <= b
+    template <class V>
+    static DEMAP_BODY void merge(Two<V>& o, const Two<V>& x, const Two<V>& y) {
+        V m, l;
+        most(m, x.a, y.a); least(l, x.b, y.b);
+        least(o.a, x.a, y.a); least(o.b, m, l);
+    }
+    template <class V>
+    static DEMAP_BODY void four(Two<V>& o, const V& d0, const V& d1, const V& d2, const V& d3) {
+        Two<V> x, y;
+        least(x.a, d0, d1); most(x.b, d0, d1);
+        least(y.a, d2, d3); most(y.b, d2, d3);
+        merge(o, x, y);
+    }
+    template <class V>
+    static DEMAP_BODY void jac(V& o, const V& x) {
         // Piecewise-linear convex envelope of log(1 + exp(-x)) for x >= 0 (max err < 0.018)
-        const float a = 0.693147f - 0.41f * x;
-        const float b = 0.465f - 0.175f * x;
-        const float c = 0.195f - 0.048f * x;
-        return std::max(0.f, std::max(a, std::max(b, c)));
-    };
-    for (int i0 = 0; i0 < n; i0 += B) {
-        const int cnt = std::min(B, n - i0);
-        float yr[B], yi[B];
-        for (int l = 0; l < B; l++) { const cf32 v = sym[i0 + (l < cnt ? l : 0)]; yr[l] = v.real(); yi[l] = v.imag(); }
-        float m0[4][B], s0[4][B], m1[4][B], s1[4][B];
-        for (int b = 0; b < 4; b++)
-            for (int l = 0; l < B; l++) { m0[b][l] = 1e30f; s0[b][l] = 1e30f; m1[b][l] = 1e30f; s1[b][l] = 1e30f; }
-        for (int p = 0; p < 16; p++) {
-            float d[B];
-            for (int l = 0; l < B; l++) { const float a = yr[l] - cr[p], b = yi[l] - ci[p]; d[l] = a * a + b * b; }
-            for (int b = 0; b < 4; b++) {
-                if ((p >> (3 - b)) & 1) {
-                    for (int l = 0; l < B; l++) {
-                        const float dp = d[l];
-                        const float cur = m1[b][l];
-                        m1[b][l] = std::min(cur, dp);
-                        s1[b][l] = std::min(s1[b][l], std::max(cur, dp));
-                    }
-                } else {
-                    for (int l = 0; l < B; l++) {
-                        const float dp = d[l];
-                        const float cur = m0[b][l];
-                        m0[b][l] = std::min(cur, dp);
-                        s0[b][l] = std::min(s0[b][l], std::max(cur, dp));
-                    }
-                }
-            }
+        const V a = 0.693147f - 0.41f * x;
+        const V b = 0.465f - 0.175f * x;
+        const V c = 0.195f - 0.048f * x;
+        most(o, b, c); most(o, a, o); most(o, V{}, o);
+    }
+    template <class V>
+    static DEMAP_BODY void bit(V& llr, const Two<V>& z0, const Two<V>& z1, const Two<V>& o0, const Two<V>& o1, float w) {
+        Two<V> m0, m1;
+        merge(m0, z0, z1);
+        merge(m1, o0, o1);
+        V c0, c1;
+        jac(c0, V((m0.b - m0.a) * w));
+        jac(c1, V((m1.b - m1.a) * w));
+        llr = (m1.a - m0.a) * w + (c0 - c1);
+    }
+    template <class V>
+    static DEMAP_BODY void block(const V& yr, const V& yi, const DemapPoints& c, V* llr) {
+        V d[16];
+        for (int p = 0; p < 16; p++) distance(d[p], yr, yi, c, p);
+        Two<V> up[4], lo[4];
+        for (int v = 0; v < 4; v++) {
+            four(up[v], d[4 * v], d[4 * v + 1], d[4 * v + 2], d[4 * v + 3]);
+            four(lo[v], d[v], d[v + 4], d[v + 8], d[v + 12]);
         }
-        for (int l = 0; l < cnt; l++) {
-            for (int b = 0; b < 4; b++) {
-                const float c0 = jac((s0[b][l] - m0[b][l]) * w);
-                const float c1 = jac((s1[b][l] - m1[b][l]) * w);
-                llr[(size_t)(i0 + l) * 4 + b] = (m1[b][l] - m0[b][l]) * w + (c0 - c1);
-            }
+        bit(llr[0], up[0], up[1], up[2], up[3], c.w);
+        bit(llr[1], up[0], up[2], up[1], up[3], c.w);
+        bit(llr[2], lo[0], lo[1], lo[2], lo[3], c.w);
+        bit(llr[3], lo[0], lo[2], lo[1], lo[3], c.w);
+    }
+};
+
+template <class K, class S>
+DEMAP_BODY void demapBody(const cf32* sym, int n, const DemapPoints& c, const DemapColumns& out) {
+    constexpr int N = S::N;
+    typedef typename S::V V;
+    cf32 last[N];
+    for (int i = 0; i < n; i += N) {
+        const cf32* x = sym + i;
+        if (i + N > n) { for (int l = 0; l < N; l++) last[l] = sym[std::min(i + l, n - 1)]; x = last; }
+        V yr, yi, llr[K::kBits];
+        S::load(reinterpret_cast<const float*>(x), yr, yi);
+        K::block(yr, yi, c, llr);
+        const auto out0 = (yr == 0.f) & (yi == 0.f);        // taken out: nothing is known about its bits
+        for (int b = 0; b < K::kBits; b++) {
+            const V v = out0 ? V{} : llr[b];
+            const int left = out.rows[b] - i;
+            if (left >= N) std::memcpy(out.at[b] + i, &v, sizeof v);
+            else if (left > 0) std::memcpy(out.at[b] + i, &v, sizeof(float) * (size_t)left);
         }
     }
 }
-
 #if defined(DECT2_X86_DISPATCH)
-__attribute__((target("avx2"))) void demap16ApskLogMapAvx2(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demap16ApskLogMapBody<8>(sym, n, cr, ci, w, llr); }
-__attribute__((target("avx512f,avx512vl"))) void demap16ApskLogMapAvx512(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) { demap16ApskLogMapBody<16>(sym, n, cr, ci, w, llr); }
+// the same body compiled for AVX2 / AVX-512F
+template <class K>
+__attribute__((target("avx2"))) void demapAvx2(const cf32* sym, int n, const DemapPoints& c, const DemapColumns& out) { demapBody<K, Demap8>(sym, n, c, out); }
+template <class K>
+__attribute__((target("avx512f,avx512vl"))) void demapAvx512(const cf32* sym, int n, const DemapPoints& c, const DemapColumns& out) { demapBody<K, Demap16>(sym, n, c, out); }
 #endif
-
-void demap16ApskLogMap(const cf32* sym, int n, const float* cr, const float* ci, float w, float* llr) {
+template <class K>
+void demapWith(const cf32* sym, int n, const DemapPoints& c, const DemapColumns& out) {
 #if defined(DECT2_X86_DISPATCH)
-    if (cpuHasAvx512f()) { demap16ApskLogMapAvx512(sym, n, cr, ci, w, llr); return; }
-    if (::dect2::cpuHasAvx2()) { demap16ApskLogMapAvx2(sym, n, cr, ci, w, llr); return; }
+    if (cpuHasAvx512f()) { demapAvx512<K>(sym, n, c, out); return; }
+    if (::dect2::cpuHasAvx2()) { demapAvx2<K>(sym, n, c, out); return; }
 #endif
-    demap16ApskLogMapBody<8>(sym, n, cr, ci, w, llr);
+    demapBody<K, Demap4>(sym, n, c, out);
 }
-} // namespace
 
-void s2Demap(const cf32* sym, int n, int mod, int rate, float sigma2, float* llr) {
-    const int m = mod + 2;
-    const float w = 1.f / (2.f * std::max(sigma2, 1e-6f));
-    if (mod == kQpsk) {
-        const float k = 4.f * dect2::math::k1OverSqrt2f * w;   // (|y-s1|^2 - |y-s0|^2) / (2 sigma^2) = 4 a y w with a = 1/sqrt(2)
-        for (int i = 0; i < n; i++) { llr[2 * i] = k * sym[i].real(); llr[2 * i + 1] = k * sym[i].imag(); }
+void demapQpsk(const cf32* sym, int n, float w, float* llr) {
+    const float k = 4.f * dect2::math::k1OverSqrt2f * w;   // (|y-s1|^2 - |y-s0|^2) / (2 sigma^2) = 4 a y w with a = 1/sqrt(2)
+    for (int i = 0; i < n; i++) { llr[2 * i] = k * sym[i].real(); llr[2 * i + 1] = k * sym[i].imag(); }
+}
+
+// all but QPSK
+void demapColumns(const cf32* sym, int n, int mod, int rate, float w, const DemapColumns& out) {
+    const cf32* c = s2Constellation(mod, rate);
+    DemapPoints pt;
+    pt.w = w;
+    for (int p = 0; p < s2ConstellationSize(mod); p++) { pt.re[p] = c[p].real(); pt.im[p] = c[p].imag(); }
+    switch (mod) {
+    case k8psk: {
+        const S2xModcod* x = s2xModcod(rate);
+        if (x && x->shape != kShS2) demapWith<DemapMaxLog<3>>(sym, n, pt, out);     // 8APSK
+        else demapWith<Demap8psk>(sym, n, pt, out);
         return;
     }
-    const cf32* c = s2Constellation(mod, rate);
-    const int P = 1 << m;
-    float cr[256], ci[256];
-    for (int p = 0; p < P; p++) { cr[p] = c[p].real(); ci[p] = c[p].imag(); }
-    switch (m) {
-    case 3: demapApsk<3>(sym, n, cr, ci, w, llr); return;
-    case 4: demap16ApskLogMap(sym, n, cr, ci, w, llr); return;
-    case 5: demapApsk<5>(sym, n, cr, ci, w, llr); return;
-    case 6: demapApsk<6>(sym, n, cr, ci, w, llr); return;
-    case 7: demapApsk<7>(sym, n, cr, ci, w, llr); return;
-    case 8: demapApsk<8>(sym, n, cr, ci, w, llr); return;
-    default: break;
+    case k16apsk: demapWith<Demap16LogMap>(sym, n, pt, out); return;
+    case k32apsk: demapWith<DemapMaxLog<5>>(sym, n, pt, out); return;
+    case k64apsk: demapWith<DemapMaxLog<6>>(sym, n, pt, out); return;
+    case k128apsk: demapWith<DemapMaxLog<7>>(sym, n, pt, out); return;
+    default: demapWith<DemapMaxLog<8>>(sym, n, pt, out); return;
     }
-    for (int i = 0; i < n; i++) {
-        float d[256];
-        const float yr = sym[i].real(), yi = sym[i].imag();
-        for (int p = 0; p < P; p++) { const float a = yr - cr[p], b = yi - ci[p]; d[p] = a * a + b * b; }
-        for (int b = 0; b < m; b++) {
-            // the points whose bit b is 0 or 1 come in runs of 2^sh labels
-            const int sh = m - 1 - b, run = 1 << sh;
-            float m0 = 1e30f, m1 = 1e30f;
-            for (int base = 0; base < P; base += 2 * run) {
-                for (int p = base; p < base + run; p++) m0 = std::min(m0, d[p]);
-                for (int p = base + run; p < base + 2 * run; p++) m1 = std::min(m1, d[p]);
-            }
-            llr[(size_t)i * m + b] = (m1 - m0) * w;
-        }
-    }
+}
+float demapWeight(float sigma2) { return 1.f / (2.f * std::max(sigma2, 1e-6f)); }
+} // namespace
+#undef DEMAP_BODY
+
+void s2Demap(const cf32* sym, int n, int mod, int rate, float sigma2, float* llr) {
+    if (mod == kQpsk) { demapQpsk(sym, n, demapWeight(sigma2), llr); return; }
+    const int m = mod + 2;
+    std::vector<float> byBit((size_t)n * m);
+    DemapColumns out;
+    for (int j = 0; j < m; j++) { out.at[j] = byBit.data() + (size_t)j * n; out.rows[j] = n; }
+    demapColumns(sym, n, mod, rate, demapWeight(sigma2), out);
+    for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) llr[(size_t)i * m + j] = out.at[j][i];
+}
+
+void s2DemapCodeword(const cf32* sym, int nldpc, int mod, int rate, float sigma2, float* llr) {
+    const int m = mod + 2;
+    if (mod == kQpsk) { demapQpsk(sym, nldpc / m, demapWeight(sigma2), llr); return; }
+    const int rows = (mod == k128apsk ? nldpc + 6 : nldpc) / m;     // 128APSK: 6 bits of padding end the last column, the symbols after the rows carry none
+    int cols[8];
+    s2InterleavePattern(mod, rate, cols);
+    DemapColumns out;
+    for (int j = 0; j < m; j++) { out.at[j] = llr + (size_t)cols[j] * rows; out.rows[j] = std::min(rows, nldpc - cols[j] * rows); }
+    demapColumns(sym, rows, mod, rate, demapWeight(sigma2), out);
 }
 
 // ============================================================================ BBHEADER
