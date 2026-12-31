@@ -96,6 +96,8 @@ public:
     // OnAir Web (server/web): the radio's raw samples go to the hub (nullptr: none); can be set and removed at any time
     void setWebHub(onair_web::WebHub* hub);
     std::string modeId() const;                                     // the chosen mode's id ("fm", "dmr", ...)
+    ConfigFile configSnapshot() const;
+    bool saveConfig(const std::string& path, const std::function<void(ConfigFile&)>& edit, std::string& err);
     void editConfig(const std::function<void(ConfigFile&)>& f);     // changes the settings file (under the lock); supervise() writes it
 
     // Voice codec plug-ins (docs/CODECS.md). The server has no notice dialog: a codec's notice counts as accepted when the settings file has
