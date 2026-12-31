@@ -150,10 +150,13 @@ static void turns(int n, bool base) {
             CHECK(same(out[(size_t)(2 * k)], w.real(), size, 2) && same(out[(size_t)(2 * k + 1)], w.imag(), size, 2), "turnRow kind %d n %d at %d: %g %g, not %g %g", kind, n, k, out[(size_t)(2 * k)], out[(size_t)(2 * k + 1)], w.real(), w.imag());
         }
         CHECK(out[(size_t)(2 * n)] == 77.f, "turnRow n %d writes past its end", n);
-        // the same values, the parts apart
+        // the same product, the parts apart (the two loops may round their last value differently)
         std::vector<float> re((size_t)n + 1, 77.f), im((size_t)n + 1, 77.f);
         if (base) turnApartBody<Vec4>(in.data(), c[0], c[1], tr.data(), ti.data(), re.data(), im.data(), n); else turnApart(in.data(), c[0], c[1], tr.data(), ti.data(), re.data(), im.data(), n);
-        for (int k = 0; k < n; k++) CHECK(re[(size_t)k] == out[(size_t)(2 * k)] && im[(size_t)k] == out[(size_t)(2 * k + 1)], "turnApart kind %d n %d at %d", kind, n, k);
+        for (int k = 0; k < n; k++) {
+            const cd x(in[(size_t)(2 * k)], in[(size_t)(2 * k + 1)]), w = x * cd(c[0], c[1]) * cd(tr[(size_t)k], ti[(size_t)k]); const double size = 4 * std::abs(x) * std::abs(cd(c[0], c[1])) * std::abs(cd(tr[(size_t)k], ti[(size_t)k]));
+            CHECK(same(re[(size_t)k], w.real(), size, 2) && same(im[(size_t)k], w.imag(), size, 2), "turnApart kind %d n %d at %d: %g %g, not %g %g", kind, n, k, re[(size_t)k], im[(size_t)k], w.real(), w.imag());
+        }
         CHECK(re[(size_t)n] == 77.f && im[(size_t)n] == 77.f, "turnApart n %d writes past its end", n);
     }
 }
