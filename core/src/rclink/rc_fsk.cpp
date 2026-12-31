@@ -3,33 +3,14 @@
 
 // Burst finder and FSK slicer of the hopping links; see rc_fsk.h.
 #include "dect2/rclink/rc_fsk.h"
+#include "burst_vec.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <memory>
 
 namespace dect2 {
 namespace rclink {
-
-// The FFT of the frames: radix 2 in place, with the bit-reversal swaps and the twiddles of every stage worked out once in configure() (they were
-// recomputed for every frame, which made this most of a hopping-link receiver's time). The twiddles come from the same recurrence (w *= wl in
-// float, from 1), so every product, and the spectrum, is bit for bit what it was.
-static void fftInPlace(std::vector<cf32>& a, const std::vector<std::array<int, 2>>& swaps, const std::vector<cf32>& tw) {
-    const size_t n = a.size();
-    for (const auto& s : swaps) std::swap(a[(size_t)s[0]], a[(size_t)s[1]]);
-    const cf32* w = tw.data();
-    for (size_t len = 2; len <= n; len <<= 1) {
-        const size_t h = len / 2;
-        for (size_t i = 0; i < n; i += len) {
-            cf32* p = a.data() + i;
-            for (size_t j = 0; j < h; j++) {
-                const cf32 u = p[j], v = p[j + h] * w[j];
-                p[j] = u + v;
-                p[j + h] = u - v;
-            }
-        }
-        w += h;
-    }
-}
 
 void BurstFinder::configure(double rate, double thresholdDb, double maxSec) {
     fs_ = rate;
@@ -39,30 +20,9 @@ void BurstFinder::configure(double rate, double thresholdDb, double maxSec) {
     while (n < 2048 && rate / n > 40e3) n <<= 1;
     N_ = n;
     hop_ = n / 2;
-    win_.resize(n);
-    for (int i = 0; i < n; i++) win_[i] = (float)(0.5 - 0.5 * std::cos(2.0 * M_PI * (i + 0.5) / n));
-    fft_.resize(n);
-    swaps_.clear();
-    for (int i = 1, j = 0; i < n; i++) {
-        int bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) swaps_.push_back({i, j});
-    }
-    tw_.clear();
-    for (int len = 2; len <= n; len <<= 1) {
-        const double ang = -2.0 * M_PI / (double)len;
-        const cf32 wl((float)std::cos(ang), (float)std::sin(ang));
-        cf32 w(1.f, 0.f);
-        for (int j = 0; j < len / 2; j++) { tw_.push_back(w); w *= wl; }
-    }
-    shifted_.resize(3 * (size_t)n);
-    for (int i = 0; i < n; i++) {
-        const int a = (i + n / 2) % n;
-        shifted_[3 * (size_t)i] = (a + n - 1) % n; shifted_[3 * (size_t)i + 1] = a; shifted_[3 * (size_t)i + 2] = (a + 1) % n;
-    }
-    power_.assign(n, 0.f);
-    smooth_.assign(n, 0.f);
+    if (!plan_) plan_ = std::make_shared<burstvec::Plan>();
+    plan_->make(n);
+    rows_.assign((size_t)n * burstvec::kFrames, 0.f);
     floor_.assign(n, 0.f);
     reset();
 }
@@ -89,20 +49,19 @@ void BurstFinder::close(const Open& o, const std::function<void(const Burst&)>& 
     if (b.end > b.start) cb(b);
 }
 
-void BurstFinder::frame(const cf32* w, const std::function<void(const Burst&)>& cb) {
-    for (int i = 0; i < N_; i++) fft_[i] = w[i] * win_[i];
-    fftInPlace(fft_, swaps_, tw_);
-    for (int i = 0; i < N_; i++) power_[i] = std::norm(fft_[i]);
-    // bin k of the shifted spectrum: k - N/2
-    for (int i = 0; i < N_; i++) {
-        const int* q = &shifted_[3 * (size_t)i];
-        smooth_[i] = (power_[q[0]] + 2.f * power_[q[1]] + power_[q[2]]) * 0.25f;
-    }
+// Eight frames at a time, the first at w: their spectra are computed side by side, then looked at one after the other
+void BurstFinder::frames(const cf32* w, int count, const std::function<void(const Burst&)>& cb) {
+    burstvec::Plan& p = *plan_;
+    burstvec::spectra(reinterpret_cast<const float*>(w), hop_, N_, p.win.data(), p.tw.data(), p.pos.data(), p.work.data(), p.pw.data(), rows_.data());
+    for (int k = 0; k < count; k++) frame(rows_.data() + (size_t)k * (size_t)N_, cb);
+}
+
+void BurstFinder::frame(const float* smooth_, const std::function<void(const Burst&)>& cb) {
     if (!floorSet_) {
-        floor_ = smooth_;
+        floor_.assign(smooth_, smooth_ + N_);
         if (frames_ == 0) {
             // the first frame may hold a signal: start from the median of the spectrum for every bin
-            std::vector<float> s = smooth_;
+            std::vector<float> s = floor_;
             std::nth_element(s.begin(), s.begin() + N_ / 2, s.end());
             std::fill(floor_.begin(), floor_.end(), s[N_ / 2]);
         }
@@ -110,7 +69,7 @@ void BurstFinder::frame(const cf32* w, const std::function<void(const Burst&)>& 
     }
     std::vector<std::array<int, 2>>& segs = segs_;
     segs.clear();
-    for (int i = 0; i < N_;) {
+    if (burstvec::anyLit(smooth_, floor_.data(), (float)thr_, N_)) for (int i = 0; i < N_;) {
         if (smooth_[i] > (float)thr_ * floor_[i]) {
             int j = i;
             while (j + 1 < N_ && (smooth_[j + 1] > (float)thr_ * floor_[j + 1] || (j + 2 < N_ && smooth_[j + 2] > (float)thr_ * floor_[j + 2]))) j++;
@@ -118,10 +77,7 @@ void BurstFinder::frame(const cf32* w, const std::function<void(const Burst&)>& 
             i = j + 2;
         } else i++;
     }
-    for (int i = 0; i < N_; i++) {                                 // the noise floor follows slowly, and only where nothing is lit up
-        if (smooth_[i] <= (float)thr_ * floor_[i]) floor_[i] += 0.02f * (smooth_[i] - floor_[i]);
-        else floor_[i] *= 1.002f;                                  // a constant carrier eventually becomes the floor
-    }
+    burstvec::follow(smooth_, floor_.data(), (float)thr_, N_);
     for (const auto& s : segs) {
         const int lo = s[0], hi = s[1];
         double e = 0, ef = 0, pk = 0;
@@ -152,13 +108,14 @@ void BurstFinder::frame(const cf32* w, const std::function<void(const Burst&)>& 
 void BurstFinder::feed(const cf32* x, size_t n, const std::function<void(const Burst&)>& cb) {
     if (fs_ <= 0) return;
     hist_.insert(hist_.end(), x, x + n);
-    while (next_ + N_ <= end()) {
-        frame(at(next_), cb);
-        next_ += hop_;
+    constexpr int K = burstvec::kFrames;
+    while (next_ + (K - 1) * hop_ + N_ <= end()) {
+        frames(at(next_), K, cb);
+        next_ += K * hop_;
     }
     int64_t keep = next_ - N_ * 3;
     for (const Open& o : open_) keep = std::min<int64_t>(keep, o.startFrame * hop_ - 2 * N_);
-    keep = std::max(keep, base_);
+    keep = std::max(keep - back_, base_);
     const size_t drop = (size_t)(keep - base_);
     if (drop > (1u << 18)) {
         hist_.erase(hist_.begin(), hist_.begin() + (std::ptrdiff_t)drop);
@@ -167,6 +124,13 @@ void BurstFinder::feed(const cf32* x, size_t n, const std::function<void(const B
 }
 
 void BurstFinder::flush(const std::function<void(const Burst&)>& cb) {
+    if (fs_ > 0 && next_ + N_ <= end()) {                          // the frames that did not make up eight
+        const int count = (int)((end() - next_ - N_) / hop_) + 1;
+        std::vector<cf32> w(at(next_), at(next_) + (count - 1) * hop_ + N_);
+        w.resize((size_t)((burstvec::kFrames - 1) * hop_ + N_));
+        frames(w.data(), count, cb);
+        next_ += count * hop_;
+    }
     for (const Open& o : open_) close(o, cb);
     open_.clear();
 }
@@ -190,24 +154,26 @@ std::vector<float> discriminate(const BurstFinder& f, const Burst& b, double cut
     }
     for (float& v : h) v = (float)(v / sum);
     const cf32* x = f.at(b.start);
-    std::vector<cf32> mixed((size_t)n);
+    // mixed in blocks: one table of the phase within a block, turned by the phase at the start of each
+    constexpr int kB = 1024;
     const double inc = -2.0 * M_PI * b.freqHz / fs;
-    double ph = 0;
-    for (int64_t i = 0; i < n; i++) {
-        mixed[(size_t)i] = x[i] * cf32((float)std::cos(ph), (float)std::sin(ph));
-        ph += inc;
-        if (ph > M_PI) ph -= 2.0 * M_PI; else if (ph < -M_PI) ph += 2.0 * M_PI;
-    }
-    std::vector<cf32> dec;
-    dec.reserve((size_t)(n / D + 2));
-    for (int64_t i = 0; i + taps <= n; i += D) {
-        float re = 0, im = 0;
-        for (int k = 0; k < taps; k++) { re += mixed[(size_t)(i + k)].real() * h[k]; im += mixed[(size_t)(i + k)].imag() * h[k]; }
-        dec.emplace_back(re, im);
+    std::vector<float> tc((size_t)kB), ts((size_t)kB), re((size_t)n), im((size_t)n);
+    for (int i = 0; i < kB; i++) { tc[(size_t)i] = (float)std::cos(inc * i); ts[(size_t)i] = (float)std::sin(inc * i); }
+    for (int64_t i = 0; i < n; i += kB) {
+        const double ph = std::remainder(inc * (double)i, 2.0 * M_PI);
+        gfskvec::mix(reinterpret_cast<const float*>(x + i), tc.data(), ts.data(), (float)std::cos(ph), (float)std::sin(ph), &re[(size_t)i], &im[(size_t)i], (int)std::min<int64_t>(kB, n - i));
     }
     if (actualRate) *actualRate = fs / D;
-    out.resize(dec.size() > 0 ? dec.size() - 1 : 0);
-    for (size_t i = 1; i < dec.size(); i++) out[i - 1] = std::arg(dec[i] * std::conj(dec[i - 1]));
+    const int m = n >= taps ? (int)((n - taps) / D) + 1 : 0;
+    if (m < 2) return out;
+    constexpr int kRoom = 16;                                      // steps() writes whole vectors
+    std::vector<float> yr((size_t)(m + kRoom)), yi((size_t)(m + kRoom));
+    std::vector<int32_t> idx((size_t)m);
+    for (int i = 0; i < m; i++) idx[(size_t)i] = i * D;
+    gfskvec::firAt(re.data(), im.data(), h.data(), taps, idx.data(), yr.data(), yi.data(), m);
+    out.resize((size_t)(m + kRoom));
+    burstvec::steps(yr.data(), yi.data(), out.data(), m - 1);
+    out.resize((size_t)(m - 1));
     return out;
 }
 
