@@ -3,6 +3,7 @@
 // NOT TESTED ON HARDWARE: the protocol logic is tested in OnAir's loopback test (onair_core.h); this file, the hardware layer, has never run on a chip.
 // Build: Arduino IDE (board "ESP32 Dev Module" / S3 / C3 / C6, Arduino-ESP32 core 3.x) or PlatformIO (platformio.ini next to this folder).
 #include <Arduino.h>
+#include <algorithm>
 #include <SPI.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -131,7 +132,9 @@ static void wifiRx(void* buf, wifi_promiscuous_pkt_type_t type) {
     } else if (ftype == 2) {   // data: the client is the transmitter when it goes to the access point (ToDS)
         kind = 5;
         const uint8_t direction = f[1] & 3;
-        if (direction == 1) { memcpy(bssid, f + 4, 6); memcpy(mac, f + 10, 6); } else if (direction == 2) { memcpy(bssid, f + 10, 6); memcpy(mac, f + 4, 6); } else return;
+        if (direction != 1 && direction != 2) return;
+        std::copy_n(f + (direction == 1 ? 4 : 10), sizeof bssid, bssid);
+        std::copy_n(f + (direction == 1 ? 10 : 4), sizeof mac, mac);
     }
     if (kind == 255) return;
     uint8_t d[4 + 1 + 1 + 1 + 6 + 6 + 2 + 1 + 1 + 32]; size_t n = 0;
