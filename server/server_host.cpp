@@ -436,6 +436,21 @@ std::string ServerHost::modeId() const {
     return modeIdx_ >= 0 && (size_t)modeIdx_ < modes_.size() ? modes_[(size_t)modeIdx_].id : std::string();
 }
 
+ConfigFile ServerHost::configSnapshot() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return cfg_;
+}
+
+bool ServerHost::saveConfig(const std::string& path, const std::function<void(ConfigFile&)>& edit, std::string& err) {
+    std::lock_guard<std::mutex> lk(mu_);
+    ConfigFile next = cfg_;
+    edit(next);
+    if (!next.save(path, err)) return false;
+    cfg_ = std::move(next);
+    dirty_ = false;
+    return true;
+}
+
 void ServerHost::editConfig(const std::function<void(ConfigFile&)>& f) {
     std::lock_guard<std::mutex> lk(mu_);
     f(cfg_);
@@ -461,7 +476,10 @@ void ServerHost::supervise(const std::string& path) {
     if (dirty_.exchange(false)) {
         std::string err;
         std::lock_guard<std::mutex> lk(mu_);
-        if (!cfg_.save(path, err)) fprintf(stderr, "onair-server: %s\n", err.c_str());
+        if (!cfg_.save(path, err)) {
+            dirty_ = true;
+            fprintf(stderr, "onair-server: %s\n", err.c_str());
+        }
     }
 }
 

@@ -106,8 +106,9 @@ int main(int argc, char** argv) {
     hub.setLimits(webCfg.limits); hub.policy().load(cfg); hub.start();
     host.setWebHub(&hub);
     onair_app::AppOptions ao;
+    ao.configPath = cfgPath;
     ao.name = "load"; ao.version = "load";
-    onair_app::WebApp app(host, cfg, ao);
+    onair_app::WebApp app(host, ao);
     webCfg.server.app = &app;
     onair_web::WebServer web(hub);
     if (!web.start(webCfg.server)) { fprintf(stderr, "web: %s\n", web.status().lastError.c_str()); return 1; }
