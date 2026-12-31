@@ -101,6 +101,7 @@ SHOTS=(
   "w-setup|--open setup"
   "w-hamlibadd|--open hamlibAdd"
   "w-tmcmap|env:DECT2_TMCDEMO=1 --pick FM"
+  "w-dscchannels|env:DECT2_DSCDEMO=1 --pick DSC"
   "d-trunk|--trunk-pool"
   "e00-settings-cat0|env:DECT2_SETTINGS=0 --settings"
   "e01-settings-cat1|env:DECT2_SETTINGS=1 --settings"

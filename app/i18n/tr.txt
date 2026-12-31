@@ -2829,8 +2829,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Seçilen MF/HF kanallarını aynı yakalamada çöz
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Radyonun bant genişliği içindeki seçili tüm kanalları aynı anda çözer (bir gruptaki kanallar 0.5 kHz, tehlike kanalları MHz'lerce aralıklıdır). 250 kHz veya üstü örnekleme hızı gerekir.
 scanning:	taranıyor:
-extra channels:	ek kanallar:
-none inside the capture	yakalama içinde yok
 Ship and coast station names	Gemi ve kıyı istasyonu adları
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	girdi; gemi adları, çağrı işaretleri ve türleri AIS'ten (statik veri) öğrenilir ve kendi listeniz içe aktarılabilir.
 Export list	Listeyi dışa aktar

@@ -2874,8 +2874,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Декодировать выбранные каналы MF/HF из того же захвата
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Одновременно декодирует все выбранные каналы, попадающие в полосу приёмника (каналы в группе разнесены на 0,5 кГц, каналы бедствия - на МГц). Нужна частота дискретизации от 250 кГц.
 scanning:	сканирование:
-extra channels:	дополнительные каналы:
-none inside the capture	нет в пределах захвата
 Ship and coast station names	Названия судов и береговых станций
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	записей; названия, позывные и типы судов берутся из AIS (статические данные), можно импортировать и свой список.
 Export list	Экспорт списка

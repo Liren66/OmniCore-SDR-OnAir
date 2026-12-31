@@ -2854,8 +2854,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	在同一采集中解码所选的 MF/HF 频道
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	同时解码电台带宽内所有选定信道（组内信道间隔 0.5 kHz，遇险信道相距数 MHz）。需要 250 kHz 或更高采样率。
 scanning:	扫描中：
-extra channels:	附加信道：
-none inside the capture	采集范围内没有
 Ship and coast station names	船舶与海岸电台名称
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	条；船名、呼号和类型从 AIS（静态数据）学习，也可导入您自己的列表。
 Export list	导出列表
@@ -17154,3 +17152,8 @@ Dots and outlines: the positions and areas read from the message texts. Click on
 Write each call to CSV	每个通话写入 CSV
 Keep calls	保留通话数
 Add every finished call to %s (a new file each day: name-YYYY-MM-DD).\nber_percent: bits repaired out of the protected bits of the call (vocoder, embedded signalling, slot type, data blocks).	将每个结束的通话添加到 %s（每天一个新文件：名称-YYYY-MM-DD）。\nber_percent：通话受保护比特（声码器、嵌入信令、时隙类型、数据块）中被纠正比特的比例。
+outside	带外
+%d of %d channels are inside the span	%d / %d 个信道在带内
+Tune to fit the most	调谐以容纳最多信道
+Tunes the radio so that as many of the chosen channels as possible lie inside its bandwidth.	调谐电台，使尽可能多的所选信道落在其带宽内。
+paused while the scanner runs	扫描器运行时暂停

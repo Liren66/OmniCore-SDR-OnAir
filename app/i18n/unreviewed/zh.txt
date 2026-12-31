@@ -4620,3 +4620,8 @@ Sends the callsign, position, altitude and speed of each CATS balloon you receiv
 SondeHub reports
 %llu sent, %llu not sent%s%s
 %llu packets kept back (last: %s)
+outside
+%d of %d channels are inside the span
+Tune to fit the most
+Tunes the radio so that as many of the chosen channels as possible lie inside its bandwidth.
+paused while the scanner runs
