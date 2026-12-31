@@ -409,7 +409,6 @@ void PulsarFolder::configure(const PulsarConfig& c) {
     for (int i = 0; i < fftN_; i++) win_[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / fftN_));
     cfg_.bins = std::max(8, cfg_.bins);
     blockRows_ = std::max<size_t>(8, (size_t)(1.0 / cfg_.sampleSec));
-    partSec_ = std::max(2.0, 3 * cfg_.periodS);
     const std::vector<double> f = pulsarChannelsMHz(cfg_);
     delay_.resize(f.size());
     for (size_t k = 0; k < f.size(); k++) delay_[k] = pulsarDelaySec(cfg_.dm, f[k], f.back()) / cfg_.periodS;
@@ -420,6 +419,8 @@ void PulsarFolder::reset() {
     fft_.clear(); rowAcc_.assign((size_t)cfg_.channels, 0.0); rowCnt_ = 0; rowsIn_ = 0; block_.clear();
     sum_.assign((size_t)cfg_.channels * (size_t)cfg_.bins, 0.0); cnt_ = sum_; partRows_ = partMid_ = partNoise_ = 0;
     arc_ = PulsarArchive(); arc_.cfg = cfg_;
+    // two blocks of just under a second, so the first search has its parts, and never under 1.5 periods
+    partSec_ = std::max(1.9, 1.5 * cfg_.periodS);
 }
 
 void PulsarFolder::pushRow(const float* p) {
@@ -496,7 +497,7 @@ bool PulsarFolder::closePart(PulsarArchive& a) const {
 
 PulsarArchive PulsarFolder::archive() const {
     PulsarArchive a = arc_;
-    if (partRows_ * cfg_.sampleSec >= 0.5 * partSec_) closePart(a);
+    if (parts() > arc_.rows.size()) closePart(a);
     a.observedSec = observedSec();
     return a;
 }
@@ -548,7 +549,7 @@ PulsarResult PulsarArchive::search() const {
     PulsarResult res;
     res.observedSec = observedSec;
     const size_t S = rows.size(), C = (size_t)cfg.channels, B = (size_t)cfg.bins, K = B / 2 - 1;
-    if (S < 8) return res;
+    if (S < kPulsarMinParts) return res;
     typedef std::complex<float> cf;
     std::vector<cf> turn(B);
     for (size_t b = 0; b < B; b++) turn[b] = cf(std::polar(1.0, -2 * kPi * (double)b / (double)B));

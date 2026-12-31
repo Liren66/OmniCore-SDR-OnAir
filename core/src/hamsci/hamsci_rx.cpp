@@ -363,7 +363,8 @@ void HamsciReceiver::feed(const cf32* x, size_t cnt) {
     case kHsPulsar: {
         s.psr.feed(x, cnt);
         const double obs = s.psr.observedSec();
-        if (obs >= s.psrNext && !s.searching.load()) { s.psrNext = obs + std::max(15.0, obs * 0.3); s.startPulsarSearch(); }
+        // a long period has too few parts at first: the search waits for them
+        if (obs >= s.psrNext && s.psr.parts() >= hamsci::kPulsarMinParts && !s.searching.load()) { s.psrNext = obs + std::max(15.0, obs * 0.3); s.startPulsarSearch(); }
         break;
     }
     case kHsSchumann: case kHsWhistler: case kHsEme: case kHsJove: case kHsCallisto: case kHsAurora: s.feedEvt(x, cnt); break;

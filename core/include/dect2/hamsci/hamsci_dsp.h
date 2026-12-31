@@ -387,6 +387,7 @@ struct PulsarConfig {
     double periodRelSpan = 2e-4;   // trial periods: period * (1 +- span)
     int periodSteps = 21;
 };
+constexpr size_t kPulsarMinParts = 8;   // fewer parts do not show how much a pulse varies from one to the next
 // What a search works on: the record folded at the nominal period and dispersion measure in short parts, one profile for each channel and part. Its size does
 // not depend on how long the observation is: when there are too many parts, neighbours are joined.
 struct PulsarArchive {
@@ -408,6 +409,7 @@ public:
     PulsarArchive archive() const;   // a copy with the unfinished part (the receiver searches on a worker thread)
     double observedSec() const { return (double)rowsIn_ * cfg_.sampleSec; }
     size_t rowsIn() const { return (size_t)rowsIn_; }
+    size_t parts() const { return arc_.rows.size() + (partRows_ * cfg_.sampleSec >= 0.5 * partSec_); }   // as many as archive() has
     const PulsarConfig& config() const { return cfg_; }
     // one spectrum row of channel powers; a row without any power is one of lost samples, which only takes its time
     void pushRow(const float* chPower);
