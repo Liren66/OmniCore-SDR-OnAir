@@ -2,9 +2,10 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The faster portable kernels give the same bits as the plain loops they replaced (docs/PERFORMANCE-CORE.md):
-//  - fftSplit (portable radix-2: the bit reversal as a tiled gather with the first stage, NEON passes of three stages) against the old
+//  - fftSplit (portable radix-2: the bit reversal as a tiled gather with the first stage, NEON passes of three stages, the first of them with the bit reversal on 64-bit ARM) against the old
 //    loop, copied here verbatim, for every size 2 .. 2^20, forward and inverse. With AVX2 and NEON the butterflies' rounding is written out
 //    in the kernel, so there the loop has it written out too, and the error against a double precision transform must not exceed the old loop's;
+//    the same bits again for repeated calls, for arrays at odd addresses, and from two threads that start with no tables built;
 //  - RationalResampler (NEON: interleaved samples, outputs in order) against the split path's arithmetic (the portable desamp's
 //    8 partial sums), for several ratios and random block sizes.
 // Built with the portable kernels (DECT2_PORTABLE) from the sources themselves, so it checks what Windows and Linux run on any machine.
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -111,6 +113,21 @@ double rmsError(const std::vector<float>& a, const std::vector<float>& b, const 
     return std::sqrt(e / p);
 }
 
+// every size and direction in this thread, with im right behind re at an address that is not a multiple of 16 bytes; twice over the same input
+void allSizes(const std::vector<float>& in, std::vector<std::vector<float>>& out, bool& repeats) {
+    for (int lg = 1; lg <= 20; lg++) for (int inv = 0; inv < 2; inv++) {
+        const size_t n = (size_t)1 << lg;
+        std::vector<float> a(2 * n + 1), b;
+        for (int k = 0; k < 2; k++) {
+            std::copy(in.begin(), in.begin() + (std::ptrdiff_t)(2 * n), a.begin() + 1);
+            fftSplit(a.data() + 1, a.data() + 1 + n, lg, inv != 0);
+            if (!k) b = a;
+        }
+        if (std::memcmp(a.data() + 1, b.data() + 1, 2 * n * sizeof(float)) != 0) repeats = false;
+        out.push_back(std::move(a));
+    }
+}
+
 int failures = 0;
 void check(bool ok, const char* what) {
     if (!ok) { std::printf("FAIL: %s\n", what); failures++; }
@@ -121,6 +138,27 @@ void check(bool ok, const char* what) {
 int main() {
     std::mt19937 rng(11);
     std::normal_distribution<float> nd(0.f, 1.f);
+    {   // first of all, while no table exists: two threads build and use them together
+        std::vector<float> in((size_t)2 << 20);
+        for (auto& v : in) v = nd(rng);
+        std::vector<std::vector<float>> out[2];
+        bool repeats[2] = {true, true};
+        std::thread other([&] { allSizes(in, out[1], repeats[1]); });
+        allSizes(in, out[0], repeats[0]);
+        other.join();
+        check(repeats[0] && repeats[1], "repeated calls give the same bits");
+        bool same = true, plain = true;
+        for (int lg = 1; lg <= 20; lg++) for (int inv = 0; inv < 2; inv++) {
+            const size_t n = (size_t)1 << lg, k = (size_t)(2 * (lg - 1) + inv);
+            const float *p = out[0][k].data() + 1, *q = out[1][k].data() + 1;
+            if (std::memcmp(p, q, 2 * n * sizeof(float)) != 0) same = false;
+            std::vector<float> a(in.begin(), in.begin() + (std::ptrdiff_t)n), b(in.begin() + (std::ptrdiff_t)n, in.begin() + (std::ptrdiff_t)(2 * n));
+            fftSplit(a.data(), b.data(), lg, inv != 0);
+            if (std::memcmp(p, a.data(), n * sizeof(float)) != 0 || std::memcmp(p + n, b.data(), n * sizeof(float)) != 0) plain = false;
+        }
+        check(same, "two threads get the same bits");
+        check(plain, "the place of the arrays in memory does not change the bits");
+    }
     for (int lg = 1; lg <= 20; lg++) {
         const int n = 1 << lg;
         std::vector<float> re(n), im(n);

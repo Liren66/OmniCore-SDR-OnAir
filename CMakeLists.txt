@@ -1920,6 +1920,7 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_fft_bits tests/dsp/test_fft_bits.cpp core/src/dsp/dsp_compat.cpp core/src/dsp/resampler.cpp)
   target_include_directories(test_fft_bits PRIVATE core/include)
   target_compile_definitions(test_fft_bits PRIVATE DECT2_PORTABLE)
+  target_link_libraries(test_fft_bits PRIVATE Threads::Threads)
   add_test(NAME fft_bits COMMAND test_fft_bits)
   add_executable(test_viterbi_simd tests/fec/test_viterbi_simd.cpp)   # the vector K = 7 Viterbi against a scalar copy of the trellis
   target_link_libraries(test_viterbi_simd PRIVATE dect2core)
