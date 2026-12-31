@@ -90,7 +90,7 @@ Many other modes need less too, above all while there is only noise.
 - **SDRplay on Android**: models without a driver say so (#1049).
 - **ELAD**: the failed step is named, and a new FDM-S2 rate is applied (#1108).
 - **PlutoSDR**: a refused sample buffer is asked for smaller, and you are told why (#1122).
-- **ANAN**: the antenna and filter relays are switched, so it receives more than its own noise (#939).
+- **ANAN**: the antenna and filter relays are switched now (#939). Not tried on a real one yet: please tell us.
 - **RTL-SDR** moved to another USB port is still the same stick (#1085).
 - **Android**: radios with fixed sample rates offer their own rates (#1098).
 - A radio whose stream stops at once is no longer reopened twice a second (#746).
