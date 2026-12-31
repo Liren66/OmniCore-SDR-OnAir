@@ -4169,10 +4169,16 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(fuzz_engine_modes PRIVATE dect2core)
     set_target_properties(fuzz_engine_modes PROPERTIES ENABLE_EXPORTS ON)   # function names in the trace of a crash
     # 8 shards of the mode list (ONAIR_FUZZ_SHARD=k/N): one test of 2 h and more did not fit a CI runner (docs/CI-FAST.md (4.7))
-    # two children at once: about half of a child's 7 s is waiting (each input is let drain for 300 ms, the lifecycle steps run for set times)
+    # four children on two processors: a child uses under half a processor, the rest of its 2 s is waiting (each input is let drain, the lifecycle
+    # steps run for set times); one part took 33.6 s with two children and 17.9 s with four, 31 s of processor time both ways. Under a
+    # sanitizer a child is bound by the processor, so two there
+    set(FUZZ_ENGINE_JOBS 4)
+    if(DECT2_SANITIZE OR DECT2_SANITIZE_THREAD)
+      set(FUZZ_ENGINE_JOBS 2)
+    endif()
     foreach(k RANGE 1 8)
       add_test(NAME fuzz_engine_modes_${k} COMMAND fuzz_engine_modes)
-      set_tests_properties(fuzz_engine_modes_${k} PROPERTIES LABELS slow TIMEOUT 1800 ENVIRONMENT "DECT2_MUTE=1;DECT2_NOPACE=1;ONAIR_FUZZ_SHARD=${k}/8;ONAIR_FUZZ_JOBS=2" PROCESSORS 2)   # two children: two of ctest's slots
+      set_tests_properties(fuzz_engine_modes_${k} PROPERTIES LABELS slow TIMEOUT 1800 ENVIRONMENT "DECT2_MUTE=1;DECT2_NOPACE=1;ONAIR_FUZZ_SHARD=${k}/8;ONAIR_FUZZ_JOBS=${FUZZ_ENGINE_JOBS}" PROCESSORS 2)   # ctest keeps two slots for it
     endforeach()
   endif()
   add_executable(fuzz_parsers tests/fuzz/fuzz_parsers.cpp)

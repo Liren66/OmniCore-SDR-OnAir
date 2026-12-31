@@ -7,6 +7,7 @@
 #include "dect2/dsp/simd.h"
 #include "isdbs_fec.h"
 #include "isdbs_front.h"
+#include "dect2/common/stage_prof.h"
 #include "dect2/fec/fec_proto.h"
 #include "dect2/common/mathconst.h"
 #include <algorithm>
@@ -547,14 +548,18 @@ struct IsdbsReceiver::Impl {
         { const uint16_t end = firstOf[f] ? kW2 : kW3; for (int i = 0; i < 16; i++) hs = convNext(hs, (end >> (15 - i)) & 1); }
         for (int w = 0; w < nWin; w++) {
             const int a = win[w][0], b = win[w][1];
+            DECT2_STAGE_VAR(costsTime, "isdbs.costs");
             for (size_t g = 0; g < L.groups.size(); g++) {
                 const auto& G = L.groups[g];
                 const int x = std::max(a, G.step0), e = std::min(b, G.step0 + G.steps);
                 if (x < e) groupCosts(L, (int)g, F, x - G.step0, e - G.step0, &costs[(size_t)x], &signs[(size_t)x]);
             }
             if (b == total) headerCosts(F + kFrameSyms, 6, &costs[(size_t)L.totalSteps], &signs[(size_t)L.totalSteps]);
+            costsTime.stop();
+            DECT2_STAGE("isdbs.trellis");
             viterbi16(&costs[(size_t)a], &signs[(size_t)a], b - a, a == kHeaderBits ? (int)hs : -1, b == total ? (int)w1State() : -1, &dibits[(size_t)a]);
         }
+        DECT2_STAGE("isdbs.bytes");
         for (int s = 0; s < kSlots; s++) {
             if (!wanted(s)) continue;
             uint8_t* out = &inter[(size_t)((f * kSlots + s) * kSlotBytes)];
@@ -594,6 +599,7 @@ struct IsdbsReceiver::Impl {
             return t;
         }();
         tsOut.clear();
+        DECT2_STAGE_VAR(packetsTime, "isdbs.packets");
         for (int f = 0; f < kFramesPerSuper; f++)
             for (int s = 0; s < kSlots; s++) {
                 if (!wanted(s)) continue;
@@ -610,6 +616,7 @@ struct IsdbsReceiver::Impl {
                 if (r < 0) blk[1] |= 0x80;   // transport_error_indicator
                 tsOut.insert(tsOut.end(), blk, blk + 188);
             }
+        packetsTime.stop();
         // a few data symbols for the constellation
         consts.clear();
         for (int s = 0; s < kSlots; s++) if (wanted(s)) {
@@ -686,17 +693,17 @@ void IsdbsReceiver::feed(const std::complex<float>* x, size_t n) {
         }
         // always whole blocks of the same size
         if (m.carry.empty() && n >= Front::kIn) {
-            m.front.process(x, Front::kIn, m.sy);
+            { DECT2_STAGE("isdbs.front"); m.front.process(x, Front::kIn, m.sy); }
             x += Front::kIn; n -= Front::kIn;
         } else {
             const size_t k = std::min(n, Front::kIn - m.carry.size());
             m.carry.insert(m.carry.end(), x, x + k);
             x += k; n -= k;
             if (m.carry.size() < Front::kIn) break;
-            m.front.process(m.carry.data(), Front::kIn, m.sy);
+            { DECT2_STAGE("isdbs.front"); m.front.process(m.carry.data(), Front::kIn, m.sy); }
             m.carry.clear();
         }
-        m.run();
+        { DECT2_STAGE("isdbs.decode"); m.run(); }
     }
     // a stream change the interface asked for
     if (m.cfg.valid && m.selRequest != m.active && m.selRequest >= 0 && m.cfg.packetsOf(m.selRequest) > 0) { Tmcc t = m.cfg; m.applyConfig(t); }
