@@ -123,6 +123,8 @@ struct DemodStats {
 
 // Matched filter, Gardner timing loop (cubic interpolation; OQPSK: the Q rail is read half a symbol later), Costas loop (decision directed,
 // M = 2 / 4 / 8) with an FLL assist from the M-th power of the symbols. Emits one normalised symbol per symbol period.
+// On noise (before a signal starts, or in a gap) the frequency stays near the last one that gave a clean carrier, so that the signal is
+// found again at its own carrier and not at a false one a fraction of the symbol rate away.
 class Demod {
 public:
     void configure(const DemodConfig& c);
@@ -132,7 +134,7 @@ public:
                  std::vector<float>* eye = nullptr);   // eye: the I rail, 16 points per symbol (resampled), for the eye diagram
     DemodStats stats() const;
     const DemodConfig& config() const { return c_; }
-    void addFreq(double radPerSample) { freq_ += radPerSample; }   // the channel ahead was retuned: keep the carrier where it is
+    void addFreq(double radPerSample) { freq_ += radPerSample; freqHome_ += radPerSample; }   // the channel ahead was retuned: keep the carrier where it is
 private:
     DemodConfig c_;
     std::vector<float> mf_;
@@ -143,6 +145,8 @@ private:
     double spsAdj_ = 0;          // timing loop integrator
     double tKp_ = 0, tKi_ = 0, cKp_ = 0, cKi_ = 0;
     double phase_ = 0, freq_ = 0, turned_ = 0;
+    double freqHome_ = 0;        // the frequency the loop may not leave: the starting one, then the one of the carrier it holds
+    double held_ = 0, heldFast_ = 0;   // how surely it holds one: the mean cosine of the M-th power's turn per symbol
     double agc_ = 1;
     cf prevSym_{0, 0}, prevM_{0, 0};
     bool havePrev_ = false;
