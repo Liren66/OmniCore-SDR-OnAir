@@ -4392,6 +4392,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_fm_subcarrier tests/fm/test_fm_subcarrier.cpp)   # RDS2 and SCA subcarriers
   target_link_libraries(test_fm_subcarrier PRIVATE dect2core)
   add_test(NAME fm_subcarrier COMMAND test_fm_subcarrier)
+  add_executable(test_fm_subcarrier_cost tests/fm/test_fm_subcarrier_cost.cpp)   # processor time without and with subcarriers, as a ratio inside one run; what resting must not cost
+  target_link_libraries(test_fm_subcarrier_cost PRIVATE dect2core)
+  add_test(NAME fm_subcarrier_cost COMMAND test_fm_subcarrier_cost)
   add_executable(test_fm_rds2_rft tests/fm/test_fm_rds2_rft.cpp)   # RDS2 file transfer (station logo): groups, checksums, and FM sent and received
   target_link_libraries(test_fm_rds2_rft PRIVATE dect2core)
   add_test(NAME fm_rds2_rft COMMAND test_fm_rds2_rft)
@@ -4407,6 +4410,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_fm_rx tests/fm/test_fm_rx.cpp)
   target_link_libraries(test_fm_rx PRIVATE dect2core)
   add_test(NAME fm_rx COMMAND test_fm_rx)
+  add_executable(test_fm_cost tests/fm/test_fm_cost.cpp)   # processor time with a station and on noise, as a ratio inside one run
+  target_link_libraries(test_fm_cost PRIVATE dect2core)
+  add_test(NAME fm_cost COMMAND test_fm_cost)
   add_executable(test_fm_impair tests/fm/test_fm_impair.cpp)
   target_link_libraries(test_fm_impair PRIVATE dect2core)
   add_test(NAME fm_impair COMMAND test_fm_impair)
