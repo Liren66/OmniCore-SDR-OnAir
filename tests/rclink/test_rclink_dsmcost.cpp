@@ -18,7 +18,7 @@ using namespace rctest;
 constexpr double kRate = 8e6, kLeast = 0.4;   // s of processor time in each measurement
 // products an input sample
 #ifdef __APPLE__
-constexpr double kMostNoise = 6.5, kMostSignal = 19;   // measured: 3.2 and 9; one spectrum after the other and 40 searches: 10 and 2300
+constexpr double kMostNoise = 6.5, kMostSignal = 19;   // measured: 3.2 and 9; one spectrum after the other and 40 searches: 8.4 and 2300
 #else
 constexpr double kMostNoise = 26, kMostSignal = 76;    // the other compilers need two to five times more of the same chain
 #endif
