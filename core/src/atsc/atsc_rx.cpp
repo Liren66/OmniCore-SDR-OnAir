@@ -38,10 +38,9 @@ namespace dect2 {
 namespace atsc {
 
 // stage A filter for outputs k0..k1, safe to split across threads
-// Shared-window layout of the taps (PfbPad): every phase's row holds kPfbShift zeros, the 2J taps, then zeros up to its length L, so that output u
-// of a group of four whose window starts s_u samples after the group's first (0 <= s_u <= kPfbShift) reads W taps from offset kPfbShift - s_u.
-constexpr int kPfbShift = 3;
-struct PfbPad { const float* t = nullptr; int L = 0, W = 0; size_t avail = 0; };
+// Shared-window layout of the taps (PfbPad): every phase's row holds `shift` zeros, the 2J taps, then zeros up to its length L, so that output u
+// of a group of four whose window starts s_u samples after the group's first (0 <= s_u <= shift) reads W taps from offset shift - s_u.
+struct PfbPad { const float* t = nullptr; int L = 0, W = 0, shift = 0; size_t avail = 0; };
 #if defined(DECT2_X86_DISPATCH)
 // x86, AVX2 + FMA: the shared-window filter below eight lanes wide (one data vector per eight taps of all four outputs), the four results summed
 // across lanes together with two rounds of hadd. Returns where it stopped (the last few outputs of the block go the usual way).
@@ -69,8 +68,8 @@ DECT2_AVX2_TARGET static size_t pfbPadAvx2(int J, int NPH, const float* re, cons
         const float* tp[4];
         for (int u = 0; u < 4; u++) {
             const int sh = ri[u] - ri[0];
-            fits = fits && sh >= 0 && sh <= kPfbShift;
-            tp[u] = pad.t + (size_t)phi[u] * L + (kPfbShift - std::min(std::max(sh, 0), kPfbShift));
+            fits = fits && sh >= 0 && sh <= pad.shift;
+            tp[u] = pad.t + (size_t)phi[u] * L + (pad.shift - std::min(std::max(sh, 0), pad.shift));
         }
         if (!fits) break;
         const float* pr = re + b;
@@ -99,10 +98,10 @@ DECT2_SIMD_BODY void pfbBlockBody(const float* taps, int J, int NPH, const float
     const int T = 2 * J;
     size_t k = k0;
 #if defined(__GNUC__) && !defined(DECT2_NO_SIMD)
-    // Four outputs that share one window of input samples: the four start within a few samples of each other (the output step is half an input
-    // sample at 8-10 Msps), so with the taps of each placed at its offset in a zero-padded row (pad) the data are loaded once for all four, and
+    // Four outputs that share one window of input samples: the four start within a few samples of each other (the output step is one symbol, 0.74
+    // input samples at 8 Msps), so with the taps of each placed at its offset in a zero-padded row (pad) the data are loaded once for all four, and
     // each tap vector feeds two multiply-adds: half the loads of one window per output (that loop is load-bound: three loads per two multiply-adds)
-    // for 8 % more multiply-adds (W = 2J + 3 rounded up to 8). Two partial sums per row and output: sixteen independent chains.
+    // for a few more multiply-adds (W = 2J + shift rounded up to 8). Two partial sums per row and output: sixteen independent chains.
 #if defined(DECT2_X86_DISPATCH)
     if (pad.t && cpuHasAvx2()) k = pfbPadAvx2(J, NPH, re, im, base, pos0, step, k, k1, outRe, outIm, pad);
 #endif
@@ -123,109 +122,32 @@ DECT2_SIMD_BODY void pfbBlockBody(const float* taps, int J, int NPH, const float
             const float* tp[4];
             for (int u = 0; u < 4; u++) {
                 const int64_t sh = i0[u] - i0[0];
-                fits = fits && sh >= 0 && sh <= kPfbShift;
-                tp[u] = pad.t + (size_t)phi[u] * L + (kPfbShift - (int)std::min<int64_t>(std::max<int64_t>(sh, 0), kPfbShift));
+                fits = fits && sh >= 0 && sh <= pad.shift;
+                tp[u] = pad.t + (size_t)phi[u] * L + (pad.shift - (int)std::min<int64_t>(std::max<int64_t>(sh, 0), pad.shift));
             }
             if (!fits) break;   // the rest (the last few outputs of the block) the usual way
             const float* pr = re + b;
             const float* pi_ = im + b;
-            v4 ar[4] = {}, ai[4] = {}, br[4] = {}, bi[4] = {};
+            // written out: as arrays and a loop over the four outputs, clang keeps the sixteen sums in memory
+            v4 ar0 = {}, ar1 = {}, ar2 = {}, ar3 = {}, ai0 = {}, ai1 = {}, ai2 = {}, ai3 = {}, br0 = {}, br1 = {}, br2 = {}, br3 = {}, bi0 = {}, bi1 = {}, bi2 = {}, bi3 = {};
+            const float *t0 = tp[0], *t1 = tp[1], *t2 = tp[2], *t3 = tp[3];
             for (int j = 0; j < W; j += 8) {
-                const v4 r0 = ld(pr + j), i0v = ld(pi_ + j), r1 = ld(pr + j + 4), i1v = ld(pi_ + j + 4);
-                for (int u = 0; u < 4; u++) {
-                    const v4 t0 = ld(tp[u] + j), t1 = ld(tp[u] + j + 4);
-                    ar[u] += r0 * t0; ai[u] += i0v * t0;
-                    br[u] += r1 * t1; bi[u] += i1v * t1;
-                }
+                const v4 r0 = ld(pr + j), m0 = ld(pi_ + j), r1 = ld(pr + j + 4), m1 = ld(pi_ + j + 4);
+                v4 t = ld(t0 + j); ar0 += r0 * t; ai0 += m0 * t;
+                t = ld(t0 + j + 4); br0 += r1 * t; bi0 += m1 * t;
+                t = ld(t1 + j); ar1 += r0 * t; ai1 += m0 * t;
+                t = ld(t1 + j + 4); br1 += r1 * t; bi1 += m1 * t;
+                t = ld(t2 + j); ar2 += r0 * t; ai2 += m0 * t;
+                t = ld(t2 + j + 4); br2 += r1 * t; bi2 += m1 * t;
+                t = ld(t3 + j); ar3 += r0 * t; ai3 += m0 * t;
+                t = ld(t3 + j + 4); br3 += r1 * t; bi3 += m1 * t;
             }
-            for (int u = 0; u < 4; u++) {
-                const v4 sr = ar[u] + br[u], si = ai[u] + bi[u];
-                outRe[k + (size_t)u] = (sr[0] + sr[1]) + (sr[2] + sr[3]);
-                outIm[k + (size_t)u] = (si[0] + si[1]) + (si[2] + si[3]);
-            }
+            auto put = [&](size_t u, v4 sr, v4 si) { outRe[k + u] = (sr[0] + sr[1]) + (sr[2] + sr[3]); outIm[k + u] = (si[0] + si[1]) + (si[2] + si[3]); };
+            put(0, ar0 + br0, ai0 + bi0); put(1, ar1 + br1, ai1 + bi1); put(2, ar2 + br2, ai2 + bi2); put(3, ar3 + br3, ai3 + bi3);
         }
     }
 #else
     (void)pad;
-#endif
-#if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
-    // Four outputs per pass: sixteen independent chains, and the horizontal sums of the four outputs are folded together with pairwise adds
-    // (one vector of four results per row) instead of a reduction per output. The sums are in a different order than in the loop below, a few ulp.
-    for (; k + 4 <= k1; k += 4) {
-        const float *tp[4], *pr[4], *pi_[4];
-        for (int u = 0; u < 4; u++) {
-            const double pos = pos0 + (double)(k + (size_t)u) * step;
-            int64_t i0 = (int64_t)std::floor(pos);
-            int phi = (int)((pos - (double)i0) * NPH + 0.5);
-            if (phi >= NPH) { phi = 0; i0++; }
-            tp[u] = &taps[(size_t)phi * T];
-            const size_t b0 = (size_t)(i0 - base - J + 1);
-            pr[u] = &re[b0]; pi_[u] = &im[b0];
-        }
-        float32x4_t ar[4], ai[4], br[4], bi[4];
-        for (int u = 0; u < 4; u++) ar[u] = ai[u] = br[u] = bi[u] = vdupq_n_f32(0);
-        int j = 0;
-        for (; j + 8 <= T; j += 8)
-            for (int u = 0; u < 4; u++) {
-                const float32x4_t t4 = vld1q_f32(tp[u] + j), u4 = vld1q_f32(tp[u] + j + 4);
-                ar[u] = vfmaq_f32(ar[u], vld1q_f32(pr[u] + j), t4);
-                ai[u] = vfmaq_f32(ai[u], vld1q_f32(pi_[u] + j), t4);
-                br[u] = vfmaq_f32(br[u], vld1q_f32(pr[u] + j + 4), u4);
-                bi[u] = vfmaq_f32(bi[u], vld1q_f32(pi_[u] + j + 4), u4);
-            }
-        for (; j + 4 <= T; j += 4)
-            for (int u = 0; u < 4; u++) {
-                const float32x4_t t4 = vld1q_f32(tp[u] + j);
-                ar[u] = vfmaq_f32(ar[u], vld1q_f32(pr[u] + j), t4);
-                ai[u] = vfmaq_f32(ai[u], vld1q_f32(pi_[u] + j), t4);
-            }
-        float32x4_t sr[4], si[4];
-        for (int u = 0; u < 4; u++) { sr[u] = vaddq_f32(ar[u], br[u]); si[u] = vaddq_f32(ai[u], bi[u]); }
-        float32x4_t rr = vpaddq_f32(vpaddq_f32(sr[0], sr[1]), vpaddq_f32(sr[2], sr[3]));
-        float32x4_t ri = vpaddq_f32(vpaddq_f32(si[0], si[1]), vpaddq_f32(si[2], si[3]));
-        for (int jj = j; jj < T; jj++) {   // taps left over when 2 * J is not a multiple of four
-            float tr[4], ti[4];
-            for (int u = 0; u < 4; u++) { tr[u] = pr[u][jj] * tp[u][jj]; ti[u] = pi_[u][jj] * tp[u][jj]; }
-            rr = vaddq_f32(rr, vld1q_f32(tr)); ri = vaddq_f32(ri, vld1q_f32(ti));
-        }
-        vst1q_f32(outRe + k, rr); vst1q_f32(outIm + k, ri);
-    }
-    // Two outputs per pass: each is exactly the arithmetic of the loop below, but their eight chains of multiply-adds are independent, so the
-    // four-cycle latency of one output's chain is hidden behind the other's (a single output is latency-bound, not load-bound).
-    for (; k + 2 <= k1; k += 2) {
-        const float *tp[2], *pr[2], *pi_[2];
-        for (int u = 0; u < 2; u++) {
-            const double pos = pos0 + (double)(k + (size_t)u) * step;
-            int64_t i0 = (int64_t)std::floor(pos);
-            int phi = (int)((pos - (double)i0) * NPH + 0.5);
-            if (phi >= NPH) { phi = 0; i0++; }
-            tp[u] = &taps[(size_t)phi * T];
-            const size_t b0 = (size_t)(i0 - base - J + 1);
-            pr[u] = &re[b0]; pi_[u] = &im[b0];
-        }
-        float32x4_t ar[2], ai[2], br[2], bi[2];
-        for (int u = 0; u < 2; u++) ar[u] = ai[u] = br[u] = bi[u] = vdupq_n_f32(0);
-        int j = 0;
-        for (; j + 8 <= T; j += 8)
-            for (int u = 0; u < 2; u++) {
-                const float32x4_t t4 = vld1q_f32(tp[u] + j), u4 = vld1q_f32(tp[u] + j + 4);
-                ar[u] = vfmaq_f32(ar[u], vld1q_f32(pr[u] + j), t4);
-                ai[u] = vfmaq_f32(ai[u], vld1q_f32(pi_[u] + j), t4);
-                br[u] = vfmaq_f32(br[u], vld1q_f32(pr[u] + j + 4), u4);
-                bi[u] = vfmaq_f32(bi[u], vld1q_f32(pi_[u] + j + 4), u4);
-            }
-        for (; j + 4 <= T; j += 4)
-            for (int u = 0; u < 2; u++) {
-                const float32x4_t t4 = vld1q_f32(tp[u] + j);
-                ar[u] = vfmaq_f32(ar[u], vld1q_f32(pr[u] + j), t4);
-                ai[u] = vfmaq_f32(ai[u], vld1q_f32(pi_[u] + j), t4);
-            }
-        for (int u = 0; u < 2; u++) {
-            float sr = vaddvq_f32(vaddq_f32(ar[u], br[u])), si = vaddvq_f32(vaddq_f32(ai[u], bi[u]));
-            for (int jj = j; jj < T; jj++) { sr += pr[u][jj] * tp[u][jj]; si += pi_[u][jj] * tp[u][jj]; }
-            outRe[k + (size_t)u] = sr; outIm[k + (size_t)u] = si;
-        }
-    }
 #endif
     for (; k < k1; k++) {
         const double pos = pos0 + (double)k * step;
@@ -287,8 +209,6 @@ constexpr int kMaxPre = 330;
 constexpr int kMaxPost = 480;
 constexpr int kPostMin = 118;   // nearer post-echoes are the decision feedback equaliser's
 constexpr int kPreTail = kSegSyms;                           // symbols kept after a field (the next field sync segment has completed)
-constexpr int kInterpJ = 8;                             // symbol interpolator half length
-constexpr int kInterpPh = 64;
 
 inline cf32 expj(double a) { return cf32((float)std::cos(a), (float)std::sin(a)); }
 
@@ -445,47 +365,39 @@ struct Core {
     int J = 24;
     int NPH = 128;
     std::vector<float> taps;
-    std::vector<float> tapsPad;      // the same in the shared-window layout (PfbPad), empty where the output step is too long for it
-    int padL = 0, padW = 0;
+    std::vector<float> tapsPad;      // the same in the shared-window layout (PfbPad)
+    int padL = 0, padW = 0, padShift = 0;
     std::vector<float> inRe, inIm;   // input samples, split
-    std::vector<float> pfRe, pfIm;
-    bool splitA = std::thread::hardware_concurrency() >= 2;
-    // The work of the sample thread (with the filter's helper) per second of signal, averaged. The filter is split over two threads only while one
-    // thread would be busy more than about half the time (a slow processor): otherwise the second thread costs more CPU than it saves (a thread
-    // started per block, and on a processor with two threads per core both run slower side by side).
-    double feedLoad = 0;
-    bool splitOn = false;
-    uint64_t helperNs = 0;
     uint64_t inBase = 0;
-    double pos = 0, step = 0;
+    double pos = 0, step = 0;        // the next symbol's place in the input, and input samples per half symbol
     // ---- stage B: pilot loop
     double theta = 0, omega = 0, omega0 = 0;
     cf32 ph{1, 0}, rot{1, 0}, pf{0, 0};
     double pfA = 0, pfAt = 0;
     bool tracking = false;
     int goodRun = 0, badRun = 0;
-    int pllCnt = 0;
     double dc = 0, pw = 0;
     bool dcInit = false;
+    uint64_t levelled = 0;          // symbols since then
+    static constexpr uint64_t kSettle = 500000;
     float pilotRel = 0, pfPow = 0;
     int faded = 0;
     bool pilotLock = false;
     int pilotGood = 0;
     // ---- stage C: symbol clock
-    std::vector<float> d;           // 2 samples/symbol, normalised
-    uint64_t dBase = 0;
-    uint64_t accIdx = 0;            // next sample for the segment sync correlation
-    std::vector<float> acc;         // correlation per sample position modulo 1664
-    uint64_t lastSearch = 0;
+    // The front end works a segment (kSegSyms symbols) at a time, one complex output per symbol on the symbol clock's own instants. That holds the
+    // whole channel (6 MHz in 10.76), so the few half and quarter symbols that are needed come from an eight-tap interpolation (between()).
+    static constexpr int kHist = 16;
+    std::vector<float> yR, yI;      // the filter's output for one segment
+    std::vector<float> zR, zI;      // the same behind the pilot loop, normalised: kHist symbols of the segment before, then the segment
+    std::vector<float> halfs, accE, accO;   // segment sync search: values half a symbol later, correlation averages on and between the symbols
     int lastPeak = -1, peakRun = 0;
     bool seg = false;
-    double tau = 0, rate = 2.0, rr = 0;
-    double tauSync[4] = {};
-    int segPos = 0;
-    std::vector<float> segSyms;
+    double rate = 2.0, rr = 0;      // half symbols (of the nominal clock) per symbol
     int lowQ = 0;
     double syncQ = 0;
-    std::vector<float> interp;      // [kInterpPh][2*kInterpJ]
+    float btw[4][8] = {};           // between(): taps for the real part 1/4, 1/2 and 3/4 symbol after a symbol, on zR ...
+    float btwI[4][8] = {};          // ... and on zI
     // ---- stage D: fields
     std::vector<float> raw;         // unequalised symbols since lock
     uint64_t rawBase = 0;           // absolute symbol index of raw[0]
@@ -527,28 +439,27 @@ struct Core {
                 taps[(size_t)p * 2 * J + (j + J - 1)] = (float)(Rb / fin * rrcValue(x / fin) * (getenv("ATSC_NOWIN") ? 1.0 : win * win));
             }
         }
-        // four outputs span 3 steps plus the rounding of the phase: within kPfbShift input samples while the step is under 2/3 (radios up to 14 Msps)
-        tapsPad.clear();
-        if (3.0 * step + 1.0 <= (double)kPfbShift) {
-            padW = (2 * J + kPfbShift + 7) & ~7;
-            padL = (kPfbShift + padW + 3) & ~3;
-            tapsPad.assign((size_t)NPH * padL, 0.f);
-            for (int p = 0; p < NPH; p++)
-                for (int j = 0; j < 2 * J; j++) tapsPad[(size_t)p * padL + kPfbShift + j] = taps[(size_t)p * 2 * J + j];
-        }
-        interp.assign((size_t)kInterpPh * 2 * kInterpJ, 0.f);
-        for (int p = 0; p < kInterpPh; p++) {
-            const double mu = (double)p / kInterpPh;
-            double sum = 0;
-            for (int j = -kInterpJ + 1; j <= kInterpJ; j++) {
-                const double x = j - mu;
-                const double s = x == 0 ? 1.0 : std::sin(kPi * x * 0.92) / (kPi * x * 0.92);
-                const double wv = 0.5 + 0.5 * std::cos(kPi * x / (kInterpJ + 0.5));
-                const float v = (float)(s * wv);
-                interp[(size_t)p * 2 * kInterpJ + (j + kInterpJ - 1)] = v;
-                sum += v;
+        // four outputs span three symbols (the clock may run 0.5 % fast) plus the rounding of the phase
+        padShift = (int)std::ceil(3.0 * 2.01 * step + 1.0);
+        padW = (2 * J + padShift + 7) & ~7;
+        padL = (padShift + padW + 3) & ~3;
+        tapsPad.assign((size_t)NPH * padL, 0.f);
+        for (int p = 0; p < NPH; p++)
+            for (int j = 0; j < 2 * J; j++) tapsPad[(size_t)p * padL + padShift + j] = taps[(size_t)p * 2 * J + j];
+        // Interpolation between the symbols: a low-pass (Kaiser window) about the middle of the channel, a quarter of the symbol rate above the
+        // pilot. The channel reaches 0.28 of the symbol rate either side of it and its images start at 0.72: 55 dB with eight taps.
+        auto bessel = [](double x) { double sum = 1, term = 1; for (int k = 1; k < 25; k++) { term *= x * x / (4.0 * k * k); sum += term; } return sum; };
+        for (int q = 1; q < 4; q++) {
+            double h[8], sum = 0;
+            for (int j = 0; j < 8; j++) {
+                const double u = q / 4.0 - (j - 3);
+                h[j] = std::sin(kPi * u) / (kPi * u) * bessel(5.1 * std::sqrt(std::max(0.0, 1 - u * u / 16.0)));
+                sum += h[j];
             }
-            for (int j = 0; j < 2 * kInterpJ; j++) interp[(size_t)p * 2 * kInterpJ + j] /= (float)sum;
+            for (int j = 0; j < 8; j++) {
+                const double u = q / 4.0 - (j - 3);
+                btw[q][j] = (float)(h[j] / sum * std::cos(0.5 * kPi * u)); btwI[q][j] = (float)(-h[j] / sum * std::sin(0.5 * kPi * u));
+            }
         }
         resetAcq();
         reset();
@@ -559,24 +470,74 @@ struct Core {
     // The pilot loop only pulls in a few tens of kHz and needs a pilot strong enough for its wide acquisition filter. Before it starts,
     // the pilot line is looked for in an averaged spectrum of the whole sample band: a channel that is not centred (a recording made
     // beside the channel) is then mixed to the centre, and a weak pilot (an echo that notches the band edge) is found to a fraction of a
-    // kHz, so the loop can start narrow. Repeated while nothing locks (a retune, a signal that appears later).
+    // kHz. aimPilot() then measures its frequency to about a hertz and its phase, and the loop starts on it with its narrowest gain: a wider
+    // one needs a tenth of a second to calm down, and the first field sync was often missed or the first field lost, at 40 dB too.
+    // A clear pilot is seen in the first kShort spectra; for a weak one kLong are averaged. Repeated while there is no segment sync (a
+    // retune, a signal that appears later); every second attempt lets the loop pull in by itself, should the measured line mislead it.
     bool acqDone = false, acqPilot = false, mirrorIq = false;
     std::vector<cf32> acqBuf;
     double shiftHz = 0, acqLevel = 0;   // mixer frequency (the channel's offset from the centre), pilot amplitude relative to the signal
     uint64_t mixN = 0, noLockSamples = 0;
     float weakScale = 1.f;
-    void resetAcq() { weakScale = 1.f; acqDone = false; acqPilot = false; mirrorIq = false; acqBuf.clear(); shiftHz = 0; acqLevel = 0; mixN = 0; noLockSamples = 0; }
+    void resetAcq() { weakScale = 1.f; acqDone = false; acqPilot = false; mirrorIq = false; acqBuf.clear(); shiftHz = 0; acqLevel = 0; mixN = 0; noLockSamples = 0; acqStage = 0; acqTries = 0; }
     int acqLog2() const { int lg = 8; while ((double)(1 << lg) < fin / 1000.0) lg++; return lg; }
-    size_t acqNeed() const { return ((size_t)1 << acqLog2()) * 48; }
+    static constexpr int kShort = 12, kLong = 48;
+    int acqStage = 0, acqTries = 0;   // 0: the short look is still to come, 1: it found nothing sure; searches since the last segment sync
+    bool aimed = false;               // the loop started on the measured frequency and phase
+    static constexpr double kSearchEvery = 0.06;   // seconds without a lock before the next look
+    size_t acqNeed() const { return ((size_t)1 << acqLog2()) * (size_t)(acqStage ? kLong : kShort); }
+    // Impulses are limited to three times the median magnitude (the signal's own peaks hardly reach that)
+    float clipLevel() const {
+        std::vector<float> m;
+        const size_t st = std::max<size_t>(1, acqBuf.size() / 4096);
+        for (size_t i = 0; i < acqBuf.size(); i += st) { const float v = std::norm(acqBuf[i]); if (std::isfinite(v)) m.push_back(v); }
+        if (m.empty()) return 0;
+        std::nth_element(m.begin(), m.begin() + (std::ptrdiff_t)(m.size() / 2), m.end());
+        return 9.f * m[m.size() / 2];   // of the squared magnitude
+    }
+    static cf32 clipped(cf32 v, float lim) { const float q = std::norm(v); return q > lim ? v * std::sqrt(lim / q) : v; }
+    // The pilot's line in the buffered samples, known to be near `f` Hz (to half a bin of the search): its frequency, and its phase at sample 0
+    double aimPilot(double f, float lim, bool mirror, double& phase) const {
+        const size_t L = (size_t)(fin / 20e3), n = std::min(acqBuf.size() / L, (size_t)500);   // 50 us sums, 25 ms at most
+        std::vector<std::complex<double>> d(n);
+        const cf32 stepRot = expj(-2.0 * kPi * f / fin);
+        for (size_t b = 0; b < n; b++) {
+            cf32 rt = expj(-std::fmod(2.0 * kPi * f / fin * (double)(b * L), 2.0 * kPi)), sum = 0;
+            for (size_t i = 0; i < L; i++) {
+                const cf32 v = clipped(acqBuf[b * L + i], lim);
+                if (std::isfinite(v.real()) && std::isfinite(v.imag())) sum += (mirror ? std::conj(v) : v) * rt;
+                rt *= stepRot;
+            }
+            d[b] = std::complex<double>(sum);
+        }
+        const double T = (double)L / fin, df = 0.25 / (T * (double)n);
+        auto at = [&](double g, size_t m, bool win) {
+            std::complex<double> a = 0;
+            for (size_t b = 0; b < m; b++) a += d[b] * std::polar(win ? 0.5 - 0.5 * std::cos(2 * kPi * ((double)b + 0.5) / (double)m) : 1.0, -2 * kPi * g * T * ((double)b + 0.5));
+            return a;
+        };
+        const int R = (int)std::ceil(0.6 * fin / (double)(1 << acqLog2()) / df);
+        double best = -1; int bi = 0;
+        std::vector<double> pw2((size_t)(2 * R + 1));
+        for (int i = -R; i <= R; i++) { const double v = std::norm(at(i * df, n, true)); pw2[(size_t)(i + R)] = v; if (v > best) { best = v; bi = i; } }
+        double g = bi * df;
+        if (std::abs(bi) < R && best > 0) {
+            const double a = std::log(std::max(pw2[(size_t)(bi + R - 1)], 1e-300)), b = std::log(best), c = std::log(std::max(pw2[(size_t)(bi + R + 1)], 1e-300)), den = a - 2 * b + c;
+            if (den < 0) g += 0.5 * (a - c) / den * df;
+        }
+        phase = std::arg(at(g, std::min(n, (size_t)40), false));   // from the first 2 ms: the phase wanders
+        return f + g;
+    }
     void acquirePilot() {
         const int lg = acqLog2(), N = 1 << lg, M = (int)(acqBuf.size() / (size_t)N);
+        const float lim = clipLevel();
         std::vector<double> P((size_t)N, 0.0);
         std::vector<float> re((size_t)N), im((size_t)N), win((size_t)N);
         for (int i = 0; i < N; i++) win[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / N));
         for (int m = 0; m < M; m++) {
             bool finite = true;
             for (int i = 0; i < N; i++) {
-                const cf32 v = acqBuf[(size_t)m * N + i];
+                const cf32 v = clipped(acqBuf[(size_t)m * N + i], lim);
                 re[(size_t)i] = v.real() * win[(size_t)i]; im[(size_t)i] = v.imag() * win[(size_t)i];
                 if (!std::isfinite(re[(size_t)i]) || !std::isfinite(im[(size_t)i])) finite = false;
             }
@@ -610,7 +571,7 @@ struct Core {
             const double med = nb[nb.size() / 2];
             if (med <= 0) continue;
             const double score = Q[(size_t)i] / med;
-            if (score < 4.0 || score <= bestScore) continue;
+            if (score < (acqStage ? 4.0 : 16.0) || score <= bestScore) continue;
             // the shape of a VSB channel: data above the pilot, (nearly) nothing just below it
             const double inside = meanP(idx((i - N / 2) * bin + 0.5e6), idx((i - N / 2) * bin + 5.0e6));
             const double below = meanP(idx((i - N / 2) * bin - 0.6e6), idx((i - N / 2) * bin - 0.35e6));
@@ -620,7 +581,9 @@ struct Core {
         }
         if (bestMirror) P.swap(Pm);
         for (int i = 0; i < N; i++) cum[(size_t)i + 1] = cum[(size_t)i] + P[(size_t)i];
-        acqDone = true;
+        if (best < 0 && !acqStage && (acqTries % 8) == 0) { acqStage = 1; return; }   // collect more; in a lasting silence only now and then
+        acqDone = true; acqStage = 0;
+        const bool direct = (acqTries++ & 1) == 0;
         if (best < 0) { if (dbg) fprintf(stderr, "[atsc] pilot search: no pilot line in the band\n"); return; }
         const double a = std::log(P[(size_t)best - 1]), b = std::log(P[(size_t)best]), c = std::log(P[(size_t)best + 1]);
         const double den = a - 2 * b + c, delta = den < 0 ? std::max(-0.5, std::min(0.5, 0.5 * (a - c) / den)) : 0.0;
@@ -631,17 +594,21 @@ struct Core {
         std::nth_element(nb.begin(), nb.begin() + nb.size() / 2, nb.end());
         line -= 5 * nb[nb.size() / 2];
         acqLevel = std::sqrt(std::max(0.0, line) / std::max(cum[(size_t)N], 1e-30));
-        const double newShift = fp - kPilotHz;
+        double phase = 0;
+        const double newShift = aimPilot(fp, lim, bestMirror, phase) - kPilotHz;
         if (dbg) fprintf(stderr, "[atsc] pilot search: line at %.0f Hz (score %.1f, level %.3f), channel offset %.0f Hz\n", fp, bestScore, acqLevel, newShift);
         // a weak pilot has less signal to noise ratio in the loop: the narrow loop is narrowed further, by its power below normal (0.25)
         weakScale = (float)std::max(0.08, std::min(1.0, std::pow(acqLevel / 0.25, 2)));
-        const bool restart = !acqPilot || std::fabs(newShift - shiftHz) > 1000.0 || bestMirror != mirrorIq;
+        // (the loop may have come to the pilot by itself meanwhile: then it stays there)
+        const bool restart = !seg || std::fabs(newShift - shiftHz - (omega - omega0) * fs2 / (2.0 * kPi)) > 1000.0 || bestMirror != mirrorIq;
         if (bestMirror && dbg) fprintf(stderr, "[atsc] pilot search: the spectrum is mirrored (I and Q swapped)\n");
         acqPilot = true;
         if (restart) {
             shiftHz = newShift; mixN = 0; mirrorIq = bestMirror;
             reset();
-            tracking = true;   // the frequency is known to a fraction of a kHz: start with the narrow loop
+            tracking = true;   // the frequency is known: no wide loop
+            aimed = direct;
+            if (direct) ph = expj(-std::fmod(phase + 2.0 * kPi * kPilotHz / fin * pos, 2.0 * kPi));
         }
     }
     // (x conjugated when sgn is -1) * exp(j w n) into the split rows: the phase is exact at the start of every block of 1024 samples, and inside a
@@ -675,10 +642,12 @@ struct Core {
     void reset() {
         inRe.clear(); inIm.clear(); inBase = 0; pos = J;
         omega0 = 2.0 * kPi * kPilotHz / fs2; omega = omega0; theta = 0; ph = cf32(1, 0); rot = expj(-omega); pf = cf32(0, 0);
-        pfA = 1.0 - std::exp(-1.0 / (fs2 * 5e-6)); pfAt = 1.0 - std::exp(-1.0 / (fs2 * 40e-6)); tracking = false; goodRun = badRun = 0;
-        pllCnt = 0; dcInit = false; dc = 0; pw = 0; pilotLock = false; pilotGood = 0; pilotRel = 0; pfPow = 0; faded = 0;
-        d.clear(); dBase = 0; accIdx = 0; acc.assign(kSegSamples, 0.f); lastSearch = 0; lastPeak = -1; peakRun = 0;
-        seg = false; tau = 0; rate = 2.0; rr = 0; segPos = 0; segSyms.clear(); lowQ = 0; syncQ = 0;
+        const double fsym = 0.5 * fs2;
+        pfA = 1.0 - std::exp(-1.0 / (fsym * 5e-6)); pfAt = 1.0 - std::exp(-1.0 / (fsym * 40e-6)); tracking = false; aimed = false; goodRun = badRun = 0;
+        dcInit = false; dc = 0; pw = 0; pilotLock = false; pilotGood = 0; pilotRel = 0; pfPow = 0; faded = 0;
+        yR.assign(kSegSyms, 0.f); yI = yR; zR.assign(kHist + kSegSyms, 0.f); zI = zR; halfs.assign(kSegSyms, 0.f);
+        accE.assign(kSegSyms, 0.f); accO = accE; lastPeak = -1; peakRun = 0;
+        seg = false; rate = 2.0; rr = 0; lowQ = 0; syncQ = 0;
         raw.clear(); rawBase = 0; symAbs = 0; segAbs = 0; gainCorr = 1.0;
         fieldLock = false; fieldStartSeg = -1; fsMisses = 0; lastFsSeg = -1; fsSeen = false; pendingStart = -1;
         workerReset(true);
@@ -709,19 +678,12 @@ struct Core {
             acqBuf.insert(acqBuf.end(), in.begin(), in.end());
             if (acqBuf.size() < acqNeed()) return;
             acquirePilot();
+            if (!acqDone) return;
             in.swap(acqBuf);
             std::vector<cf32>().swap(acqBuf);
         }
-        if (fieldLock || pilotLock) noLockSamples = 0;
-        else if ((noLockSamples += in.size()) > (uint64_t)(0.5 * fin)) { noLockSamples = 0; acqDone = false; }   // look again on the next block
-        struct LoadMeter {
-            Core& c; uint64_t t0; double dur;
-            ~LoadMeter() {
-                const double w = ((double)(prof::threadCpuNs() - t0) + (double)c.helperNs) * 1e-9;
-                c.helperNs = 0;
-                if (dur > 0) c.feedLoad += 0.2 * (std::min(w / dur, 4.0) - c.feedLoad);
-            }
-        } meter{*this, prof::threadCpuNs(), (double)in.size() / fin};
+        if (fieldLock || (pilotLock && seg)) { noLockSamples = 0; acqTries = 0; }
+        else if ((noLockSamples += in.size()) > (uint64_t)((seg ? 0.5 : kSearchEvery) * fin)) { noLockSamples = 0; acqDone = false; }   // look again on the next block
         DECT2_STAGE_VAR(stMix, "atsc.mix");
         {   // split into the two rows: one resize, then plain stores (a push_back per sample re-checks the capacity twice for every sample), with the
             // mirror (conjugate) and the mixer to the channel centre in the same pass
@@ -734,148 +696,8 @@ struct Core {
             else for (size_t i = 0; i < in.size(); i++) { pr[i] = x[2 * i]; pi[i] = sgn * x[2 * i + 1]; }
         }
         stMix.stop();
-        const double tA = now();
-        DECT2_STAGE_VAR(stFilt, "atsc.filter");
-        std::vector<float> dchunk;
-        const double room = (double)(inBase + inRe.size()) - J - 2 - pos;
-        const size_t nOut = room > 0 ? (size_t)std::ceil(room / step) : 0;
-        pfRe.resize(nOut);
-        pfIm.resize(nOut);
-        PfbPad pad;
-        static const bool noPad = getenv("ATSC_NOPAD") != nullptr;   // test: the one-window-per-output filter
-        if (!tapsPad.empty() && !noPad) { pad.t = tapsPad.data(); pad.L = padL; pad.W = padW; pad.avail = inRe.size(); }
-        auto filter = [&](size_t k0, size_t k1) { DECT2_STAGE("atsc.filter"); pfbBlock(taps.data(), J, NPH, inRe.data(), inIm.data(), (int64_t)inBase, pos, step, k0, k1, pfRe.data(), pfIm.data(), pad); };
-        static const int forceSplit = getenv("ATSC_SPLIT") ? atoi(getenv("ATSC_SPLIT")) : -1;   // test: 1 always split, 0 never
-        splitOn = forceSplit >= 0 ? forceSplit > 0 : (splitOn ? feedLoad > 0.45 : feedLoad > 0.6);
-        if (splitA && nOut >= 4096) {   // in two halves (the outputs are grouped from the start of each: the same bits either way below)
-            if (splitOn) {   // across two threads
-                std::thread helper([&] {
-                    dect2::setThreadName("onair-atsc-pf"); setThreadPriority(ThreadPriority::Realtime); DenormalsOff ftz;
-                    const uint64_t h0 = prof::threadCpuNs();
-                    filter(nOut / 2, nOut);
-                    helperNs += prof::threadCpuNs() - h0;
-                });
-                filter(0, nOut / 2);
-                helper.join();
-            } else { filter(0, nOut / 2); filter(nOut / 2, nOut); }
-        } else filter(0, nOut);
-        pos += (double)nOut * step;
-        stFilt.stop();
-        DECT2_STAGE_VAR(stPll, "atsc.pll");
-        dchunk.resize(nOut);
-        // The pilot loop works in blocks of kPllN samples: its bandwidth (a few kHz, up to 30 kHz while acquiring) is far below the
-        // block rate (1.3 MHz), so the phase detector runs once per block with its gains scaled by kPllN / 4 (the loop was written for a
-        // detector every four samples), and the phases of the samples in a block and the pilot filter over them are computed without a chain.
-        constexpr int kPllN = 16;
-        constexpr float kPllScale = kPllN / 4.f;
-        float pfw[kPllN];   // weights of the block's samples in the pilot filter after the block: pfa * pfb^(kPllN - 1 - i)
-        const float pfa = (float)(tracking ? pfAt : pfA), pfb = 1.f - pfa;
-        float pfbN = 1.f;
-        for (int i = kPllN - 1; i >= 0; i--) { pfw[i] = pfa * pfbN; pfbN *= pfb; }
-        auto pllUpdate = [&]() {
-            float e = fastAtan2(pf.imag(), pf.real());
-            pfPow += 0.001f * (std::norm(pf) - pfPow);   // over 0.7 ms
-            e = std::max(-1.2f, std::min(1.2f, e));
-            // tracking gain of the pilot loop: 0.0035, and 0.0015 once the pilot has been steady for about 0.1 s. The phase jitter of the wider
-            // loop leaks the quadrature component into the levels and cost about 0.5 dB at the threshold (15.0 dB: 3.6 % bad packets at 0.0035,
-            // none at 0.0015), and the narrow one also copes better with oscillator phase noise (a 20 Hz Wiener linewidth at 25 dB: 20 % bad
-            // packets against 67 %); the wide one is needed to settle (a -1.5 dB echo at 8 us never locked with the narrow loop from the start)
-            static const float kPa = getenv("ATSC_PA") ? (float)atof(getenv("ATSC_PA")) : 0.0035f;
-            static const float kPaN = getenv("ATSC_PAN") ? (float)atof(getenv("ATSC_PAN")) : 0.0015f;
-            // a pilot weakened by an echo (its phase then carries more of the data's noise): the loop is as much slower as the pilot is weaker
-            // (until the fields are found it goes by the pilot search: a loop whose gain moves before it has settled may never settle)
-            const float fade = !fieldLock ? weakScale : std::max(0.01f, std::min(1.f, 16.f * pfPow / (float)std::max(pw, 1e-12)));
-            const float alpha = tracking ? (goodRun > 600000 ? kPaN : kPa) * fade : 0.035f, beta = alpha * alpha / 4.0f / (tracking ? 1.0f : 4.0f);
-            float xa = kPllScale * alpha * e;       // phase correction, at most about 0.17 rad: a small-angle rotation is exact enough (renormalised below)
-            // a moving echo can turn the pilot through zero: it comes back with another phase, and the loop goes there no faster (60 Hz) than the
-            // equaliser can follow the turn of everything else
-            if (pfPow < 0.0036f * (float)pw) faded = 54000;   // 40 ms
-            if (faded > 0) { faded--; if (fieldLock) xa = std::max(-2.8e-4f, std::min(2.8e-4f, xa)); }
-            ph *= cf32(1.f - 0.5f * xa * xa, -xa);
-            const float xb = kPllScale * beta * e;
-            omega += xb;
-            rot *= cf32(1.f - 0.5f * xb * xb, -xb);
-            if (++renorm >= 16) {
-                renorm = 0; ph /= std::abs(ph);
-                const double lim = 2.0 * kPi * 60e3 / fs2;   // no real carrier offset is larger; keeps the loop from wandering off in noise
-                omega = std::max(omega0 - lim, std::min(omega0 + lim, omega));
-                rot = expj(-omega);
-            }
-            if (dbg && (++dbgCnt % 125000) == 0) fprintf(stderr, "[atsc] pll e=%.3f cfo=%.0f Hz |pf|=%.3f re=%.3f im=%.3f pw=%.3f dc=%.3f\n", e, (omega - omega0) * fs2 / (2 * kPi), std::abs(pf), pf.real(), pf.imag(), pw, dc);
-        };
-        // sample by sample until the phase detector is due (blocks are aligned to it), then a block at a time
-        auto step1 = [&](size_t k) {
-            const float r = pfRe[k], m = pfIm[k], pr = ph.real(), pi = ph.imag();
-            const cf32 z(r * pr - m * pi, r * pi + m * pr);
-            ph = cf32(pr * rot.real() - pi * rot.imag(), pr * rot.imag() + pi * rot.real());
-            pf += pfa * (z - pf);
-            dchunk[k] = z.real();
-            if (++pllCnt >= kPllN) { pllCnt = 0; pllUpdate(); }
-        };
-        size_t k = 0;
-        for (; k < nOut && pllCnt != 0; k++) step1(k);
-        for (; k + kPllN <= nOut; k += kPllN) {
-            float Rr[4], Ri[4], Pr[5], Pi[5];   // rot^b and ph * rot^(4a)
-            Rr[0] = 1; Ri[0] = 0; Rr[1] = rot.real(); Ri[1] = rot.imag();
-            for (int b = 2; b < 4; b++) { Rr[b] = Rr[b - 1] * Rr[1] - Ri[b - 1] * Ri[1]; Ri[b] = Rr[b - 1] * Ri[1] + Ri[b - 1] * Rr[1]; }
-            const float r4r = Rr[2] * Rr[2] - Ri[2] * Ri[2], r4i = 2 * Rr[2] * Ri[2];
-            Pr[0] = ph.real(); Pi[0] = ph.imag();
-            for (int a = 1; a < 5; a++) { Pr[a] = Pr[a - 1] * r4r - Pi[a - 1] * r4i; Pi[a] = Pr[a - 1] * r4i + Pi[a - 1] * r4r; }
-            const float* xr = &pfRe[k];
-            const float* xi = &pfIm[k];
-#if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
-            // the sixteen samples as four vectors (lane b, vector a): same arithmetic as the scalar version, the pilot sums added in a different order
-            float sr, si;
-            {
-                const float32x4_t rr = vld1q_f32(Rr), ri = vld1q_f32(Ri);
-                float32x4_t accR = vdupq_n_f32(0), accI = vdupq_n_f32(0);
-                for (int a = 0; a < 4; a++) {
-                    const float32x4_t pr = vfmsq_f32(vmulq_n_f32(rr, Pr[a]), ri, vdupq_n_f32(Pi[a]));
-                    const float32x4_t pi = vfmaq_f32(vmulq_n_f32(rr, Pi[a]), ri, vdupq_n_f32(Pr[a]));
-                    const float32x4_t x_r = vld1q_f32(xr + 4 * a), x_i = vld1q_f32(xi + 4 * a);
-                    const float32x4_t zr = vfmsq_f32(vmulq_f32(x_r, pr), x_i, pi), zi = vfmaq_f32(vmulq_f32(x_r, pi), x_i, pr);
-                    vst1q_f32(&dchunk[k + 4 * a], zr);
-                    const float32x4_t w = vld1q_f32(pfw + 4 * a);
-                    accR = vfmaq_f32(accR, w, zr); accI = vfmaq_f32(accI, w, zi);
-                }
-                sr = pfbN * pf.real() + vaddvq_f32(accR); si = pfbN * pf.imag() + vaddvq_f32(accI);
-            }
-#elif defined(DECT2_X86_DISPATCH)
-            // x86 (SSE2, the baseline): the NEON arrangement above with separate multiplies and adds; the samples are the scalar version's bits,
-            // the pilot sums are added in the NEON order
-            float sr, si;
-            {
-                const __m128 rr = _mm_loadu_ps(Rr), ri = _mm_loadu_ps(Ri);
-                __m128 accR = _mm_setzero_ps(), accI = _mm_setzero_ps();
-                for (int a = 0; a < 4; a++) {
-                    const __m128 par = _mm_set1_ps(Pr[a]), pai = _mm_set1_ps(Pi[a]);
-                    const __m128 pr = _mm_sub_ps(_mm_mul_ps(par, rr), _mm_mul_ps(pai, ri));
-                    const __m128 pi = _mm_add_ps(_mm_mul_ps(par, ri), _mm_mul_ps(pai, rr));
-                    const __m128 x_r = _mm_loadu_ps(xr + 4 * a), x_i = _mm_loadu_ps(xi + 4 * a);
-                    const __m128 zr = _mm_sub_ps(_mm_mul_ps(x_r, pr), _mm_mul_ps(x_i, pi)), zi = _mm_add_ps(_mm_mul_ps(x_r, pi), _mm_mul_ps(x_i, pr));
-                    _mm_storeu_ps(&dchunk[k + 4 * a], zr);
-                    const __m128 w = _mm_loadu_ps(pfw + 4 * a);
-                    accR = _mm_add_ps(accR, _mm_mul_ps(w, zr)); accI = _mm_add_ps(accI, _mm_mul_ps(w, zi));
-                }
-                auto hsum = [](__m128 v) { const __m128 h = _mm_add_ps(v, _mm_movehl_ps(v, v)); return _mm_cvtss_f32(_mm_add_ss(h, _mm_shuffle_ps(h, h, 1))); };
-                sr = pfbN * pf.real() + hsum(accR); si = pfbN * pf.imag() + hsum(accI);
-            }
-#else
-            float zr[kPllN], zi[kPllN];
-            for (int a = 0; a < 4; a++)
-                for (int b = 0; b < 4; b++) {
-                    const int i = 4 * a + b;
-                    const float pr = Pr[a] * Rr[b] - Pi[a] * Ri[b], pi = Pr[a] * Ri[b] + Pi[a] * Rr[b];
-                    zr[i] = xr[i] * pr - xi[i] * pi; zi[i] = xr[i] * pi + xi[i] * pr;
-                }
-            float sr = pfbN * pf.real(), si = pfbN * pf.imag();
-            for (int i = 0; i < kPllN; i++) { sr += pfw[i] * zr[i]; si += pfw[i] * zi[i]; dchunk[k + i] = zr[i]; }
-#endif
-            pf = cf32(sr, si);
-            ph = cf32(Pr[4], Pi[4]);
-            pllUpdate();
-        }
-        for (; k < nOut; k++) step1(k);
+        size_t done = 0;   // segments
+        while (pos + (kSegSyms - 1) * 2.01 * step + padW + 2 < (double)(inBase + inRe.size())) { segment(); done++; }
         const int64_t keepFrom = ifloor(pos) - J - 1;
         if (keepFrom > (int64_t)inBase) {
             const size_t drop = std::min((size_t)(keepFrom - (int64_t)inBase), inRe.size());
@@ -883,169 +705,244 @@ struct Core {
             inIm.erase(inIm.begin(), inIm.begin() + drop);
             inBase += drop;
         }
-        tPfb += now() - tA;
-        stPll.stop();
-        if (dchunk.empty()) return;
-        DECT2_STAGE_VAR(stAgc, "atsc.agc");
-        // DC (pilot) and gain
-        if (!dcInit) {
-            double m = 0, p = 0;
-            for (float v : dchunk) m += v;
-            m /= dchunk.size();
-            for (float v : dchunk) p += (v - m) * (v - m);
-            p /= dchunk.size();
-            dc = m; pw = p; dcInit = true;
-        }
-        const double a = 4e-7;
-        // dc and power move by a few parts in 10^5 over 64 samples: they are updated once per block of 64 (the gain already was)
-        for (size_t i0 = 0; i0 < dchunk.size(); i0 += 64) {
-            const size_t n = std::min<size_t>(64, dchunk.size() - i0);
-            const float dcf = (float)dc, gf = (float)(4.58 / std::sqrt(std::max(pw, 1e-12)));
-            float* x = &dchunk[i0];
-            float sum = 0, sumsq = 0;
-            for (size_t i = 0; i < n; i++) { const float c = x[i] - dcf; sum += x[i]; sumsq += c * c; x[i] = c * gf; }
-            dc += a * (sum - (double)n * dc);
-            pw += a * (sumsq - (double)n * pw);
-        }
+        if (!done) return;
         // pilot lock: the filtered carrier sits on the real axis and is strong enough; once it has for a while the loop is narrowed
         {
             const double lvl = std::sqrt(std::max(pw, 1e-12));
             pilotRel = (float)(pf.real() / lvl);
             const bool good = std::fabs(pf.imag()) < (tracking ? 0.35 : 0.5) * std::fabs(pf.real()) && pf.real() > 0.06 * std::sqrt(weakScale) * lvl;
-            const int nUpd = (int)(dchunk.size() / 4);
+            const int nUpd = (int)(done * (kSegSamples / 4));
             if (good) { goodRun += nUpd; badRun = 0; } else { badRun += nUpd; goodRun = 0; }
             if (!tracking && goodRun > 60000) { tracking = true; }          // ~11 ms of a steady pilot
             if (tracking && badRun > 120000 && !acqPilot && !fieldLock) { tracking = false; }   // a weak pilot found by the search never locks the wide loop
+            if (badRun > 120000 && !fieldLock) aimed = false;
             pilotLock = tracking && goodRun > 20000;
         }
-        d.insert(d.end(), dchunk.begin(), dchunk.end());
-        stAgc.stop();
-        DECT2_STAGE("atsc.symclock");
+    }
+
+    // One segment's time of input: matched filter at the symbols, pilot loop, gain, then the search for the segment sync or the segment itself
+    void segment() {
+        const double tA = now();
+        const double stepS = rate * step;
+        {
+            DECT2_STAGE("atsc.filter");
+            PfbPad pad;
+            pad.t = tapsPad.data(); pad.L = padL; pad.W = padW; pad.shift = padShift; pad.avail = inRe.size();
+            pfbBlock(taps.data(), J, NPH, inRe.data(), inIm.data(), (int64_t)inBase, pos, stepS, 0, (size_t)kSegSyms, yR.data(), yI.data(), pad);
+        }
+        pos += kSegSyms * stepS;
+        std::copy(zR.end() - kHist, zR.end(), zR.begin());
+        std::copy(zI.end() - kHist, zI.end(), zI.begin());
+        { DECT2_STAGE("atsc.pll"); pilotLoop(yR.data(), yI.data(), &zR[kHist], &zI[kHist]); }
+        { DECT2_STAGE("atsc.agc"); level(&zR[kHist], &zI[kHist]); }
         const double tB = now();
-        stageC();
+        tPfb += tB - tA;
+        DECT2_STAGE("atsc.symclock");
+        if (dbg && (++stageCnt % 1600) == 0) fprintf(stderr, "[atsc] stage C: seg %d rate %.5f segAbs %llu inBase %llu pos %.0f\n", (int)seg, rate, (unsigned long long)segAbs, (unsigned long long)inBase, pos);
+        if (seg) { symAbs += kSegSyms; onSegment(); } else searchSync();
         tCd += now() - tB;
     }
-    int renorm = 0;
+    // the symbol clock moves by `half` half symbols: the pilot turns on meanwhile
+    void moveClock(double half) { pos += half * step; ph *= expj(-omega * half); }
+
+    // The pilot loop works in blocks of kPllN symbols: its bandwidth (a few kHz, up to 30 kHz while acquiring) is far below the block rate
+    // (1.3 MHz), so the phase detector runs once per block with its gains scaled by kPllScale (the loop was written for a detector every two
+    // symbols), and the phases of the symbols in a block and the pilot filter over them are computed without a chain.
+    static constexpr int kPllN = 8;
+    static_assert(kSegSyms % kPllN == 0, "whole blocks in a segment");
+    void pilotLoop(const float* xr, const float* xi, float* zr, float* zi) {
+        constexpr float kPllScale = kPllN / 2.f;
+        float pfw[kPllN];   // weights of the block's symbols in the pilot filter after the block: pfa * pfb^(kPllN - 1 - i)
+        const float pfa = (float)(tracking ? pfAt : pfA), pfb = 1.f - pfa;
+        float pfbN = 1.f;
+        for (int i = kPllN - 1; i >= 0; i--) { pfw[i] = pfa * pfbN; pfbN *= pfb; }
+        float phr = ph.real(), phi = ph.imag(), pfr = pf.real(), pfi = pf.imag();
+        // rot: the phase step per symbol, exact at the start of every segment, with every change of the frequency in it from the next block on; and
+        // from it the phases of the symbols in a block, rot^0 .. rot^3 and rot^4. The changes must not be kept back for a few blocks to save work: the
+        // loop has little phase margin (its two corners and the pilot filter's lie close together until it is narrowed), and a delay of 4 and 16
+        // blocks made its phase a fifth noisier, which cost three times the packets in the first fields after a lock near the threshold.
+        rot = expj(-omega * rate);
+        const double lim = 2.0 * kPi * 60e3 / fs2;   // no real carrier offset is larger; keeps the loop from wandering off in noise
+        alignas(16) float Rr[4], Ri[4];
+        float r4r = 0, r4i = 0;
+        auto powers = [&] {
+            Rr[0] = 1; Ri[0] = 0; Rr[1] = rot.real(); Ri[1] = rot.imag();
+            for (int b = 2; b < 4; b++) { Rr[b] = Rr[b - 1] * Rr[1] - Ri[b - 1] * Ri[1]; Ri[b] = Rr[b - 1] * Ri[1] + Ri[b - 1] * Rr[1]; }
+            r4r = Rr[2] * Rr[2] - Ri[2] * Ri[2]; r4i = 2 * Rr[2] * Ri[2];
+        };
+        // tracking gain of the pilot loop: 0.0035, and 0.0015 once the pilot has been steady for about 0.1 s. The phase jitter of the wider
+        // loop leaks the quadrature component into the levels and cost about 0.5 dB at the threshold (15.0 dB: 3.6 % bad packets at 0.0035,
+        // none at 0.0015), and the narrow one also copes better with oscillator phase noise (a 20 Hz Wiener linewidth at 25 dB: 20 % bad
+        // packets against 67 %); a start on the measured phase needs only that; the wide one is needed to settle (a -1.5 dB echo at 8 us never locked with the narrow loop from the start)
+        const float gain = tracking ? (aimed || goodRun > 600000 ? kPaN : kPa) : 0.035f, power = (float)std::max(pw, 1e-12), perPower = 16.f / power;
+#if defined(__GNUC__) && !defined(DECT2_NO_SIMD)
+        typedef float v4 __attribute__((vector_size(16)));
+        auto ld = [](const float* q) { v4 v; std::memcpy(&v, q, 16); return v; };
+        const v4 w0 = ld(pfw), w1 = ld(pfw + 4);
+#endif
+        for (int k = 0; k < kSegSyms; k += kPllN) {
+            powers();
+#if defined(__GNUC__) && !defined(DECT2_NO_SIMD)
+            const v4 rr4 = ld(Rr), ri4 = ld(Ri);
+#endif
+            const float p1r = phr * r4r - phi * r4i, p1i = phr * r4i + phi * r4r;
+            float sr = pfbN * pfr, si = pfbN * pfi;
+#if defined(__GNUC__) && !defined(DECT2_NO_SIMD)
+            {   // the eight symbols as two vectors
+                const v4 xr0 = ld(xr + k), xi0 = ld(xi + k), xr1 = ld(xr + k + 4), xi1 = ld(xi + k + 4);
+                const v4 a0 = phr * rr4 - phi * ri4, b0 = phr * ri4 + phi * rr4, a1 = p1r * rr4 - p1i * ri4, b1 = p1r * ri4 + p1i * rr4;
+                const v4 zr0 = xr0 * a0 - xi0 * b0, zi0 = xr0 * b0 + xi0 * a0, zr1 = xr1 * a1 - xi1 * b1, zi1 = xr1 * b1 + xi1 * a1;
+                std::memcpy(zr + k, &zr0, 16); std::memcpy(zr + k + 4, &zr1, 16); std::memcpy(zi + k, &zi0, 16); std::memcpy(zi + k + 4, &zi1, 16);
+                const v4 ar = w0 * zr0 + w1 * zr1, ai = w0 * zi0 + w1 * zi1;
+                sr += (ar[0] + ar[1]) + (ar[2] + ar[3]); si += (ai[0] + ai[1]) + (ai[2] + ai[3]);
+            }
+#else
+            for (int i = 0; i < kPllN; i++) {
+                const float ar = i < 4 ? phr : p1r, ai = i < 4 ? phi : p1i;
+                const float pr = ar * Rr[i & 3] - ai * Ri[i & 3], pi = ar * Ri[i & 3] + ai * Rr[i & 3];
+                zr[k + i] = xr[k + i] * pr - xi[k + i] * pi; zi[k + i] = xr[k + i] * pi + xi[k + i] * pr;
+                sr += pfw[i] * zr[k + i]; si += pfw[i] * zi[k + i];
+            }
+#endif
+            pfr = sr; pfi = si;
+            const float e = std::max(-1.2f, std::min(1.2f, fastAtan2(si, sr)));
+            pfPow += 0.001f * (sr * sr + si * si - pfPow);   // over 0.7 ms
+            // a pilot weakened by an echo (its phase then carries more of the data's noise): the loop is as much slower as the pilot is weaker
+            // (until the fields are found it goes by the pilot search: a loop whose gain moves before it has settled may never settle)
+            const float fade = !fieldLock ? weakScale : std::max(0.01f, std::min(1.f, perPower * pfPow));
+            const float alpha = tracking ? gain * fade : gain, beta = alpha * alpha * (tracking ? 0.25f : 0.0625f);
+            float xa = kPllScale * alpha * e;       // phase correction, at most about 0.17 rad: a small-angle rotation is exact enough
+            // a moving echo can turn the pilot through zero: it comes back with another phase, and the loop goes there no faster (60 Hz) than the
+            // equaliser can follow the turn of everything else
+            // (not in the first 46 ms, when the average is still on its way up from nothing)
+            if (levelled >= kSettle && pfPow < 0.0036f * power) faded = 54000;   // 40 ms
+            if (faded > 0) { faded--; if (fieldLock) xa = std::max(-2.8e-4f, std::min(2.8e-4f, xa)); }
+            const float xb = kPllScale * beta * e;   // per half symbol
+            const double om = std::max(omega0 - lim, std::min(omega0 + lim, omega + xb));
+            const float dw = (float)(2.0 * (om - omega));
+            omega = om;
+            rot *= cf32(1.f - 0.5f * dw * dw, -dw);
+            // on to the next block, turned by xa, the length pulled back to 1
+            const float qr = p1r * r4r - p1i * r4i, qi = p1r * r4i + p1i * r4r, len = 1.5f - 0.5f * (qr * qr + qi * qi), c = len * (1.f - 0.5f * xa * xa), t = len * xa;
+            phr = qr * c + qi * t; phi = qi * c - qr * t;
+        }
+        ph = cf32(phr, phi);
+        pf = cf32(pfr, pfi);
+        if (dbg && (++dbgCnt % 1200) == 0) fprintf(stderr, "[atsc] pll cfo=%.0f Hz |pf|=%.3f re=%.3f im=%.3f pw=%.3f dc=%.3f\n", (omega - omega0) * fs2 / (2 * kPi), std::abs(pf), pfr, pfi, pw, dc);
+    }
+
+    // DC (the pilot) out of the real part, and the gain; both move by a few parts in 10^5 over 32 symbols and are updated once per block of those
+    void level(float* zr, float* zi) {
+        if (!dcInit) {
+            double m = 0, p = 0;
+            for (int i = 0; i < kSegSyms; i++) m += zr[i];
+            m /= kSegSyms;
+            for (int i = 0; i < kSegSyms; i++) p += (zr[i] - m) * (zr[i] - m);
+            dc = m; pw = p / kSegSyms; dcInit = true; levelled = 0;
+        }
+        constexpr int kB = 32;
+        static_assert(kSegSyms % kB == 0, "whole blocks in a segment");
+        // quick for the first 46 ms: the pilot loop has not settled in the first segments, and what they put into the average has to
+        // go again (the slow average alone kept it for 0.1 s, over the first fields)
+        levelled += kSegSyms;
+        const double a = levelled < kSettle ? 3.0 / (double)std::max<uint64_t>(levelled, 3 * kSegSyms) : 8e-7;
+        for (int i0 = 0; i0 < kSegSyms; i0 += kB) {
+            const float dcf = (float)dc, gf = (float)(4.58 / std::sqrt(std::max(pw, 1e-12)));
+            float* x = zr + i0;
+            float* y = zi + i0;
+            float s[4] = {}, q[4] = {};
+            for (int i = 0; i < kB; i += 4) for (int l = 0; l < 4; l++) { const float c = x[i + l] - dcf; s[l] += c; q[l] += c * c; x[i + l] = c * gf; y[i + l] *= gf; }
+            const double sum = (s[0] + s[1]) + (s[2] + s[3]);   // about dc
+            dc += a * sum;
+            pw += a * ((q[0] + q[1]) + (q[2] + q[3]) - kB * pw);
+        }
+    }
+    const float kPa = getenv("ATSC_PA") ? (float)atof(getenv("ATSC_PA")) : 0.0035f, kPaN = getenv("ATSC_PAN") ? (float)atof(getenv("ATSC_PAN")) : 0.0015f;   // pilotLoop()
     double kpT = getenv("ATSC_KP") ? atof(getenv("ATSC_KP")) : 0.003, kiT = getenv("ATSC_KI") ? atof(getenv("ATSC_KI")) : 1e-5;
     bool dbg = getenv("ATSC_DBG") != nullptr;
     long dbgCnt = 0, stageCnt = 0;
 
     // ---------------------------------------------------------------- stage C: symbol clock
-    float interpAt(double t) const {
-        const int64_t i0 = ifloor(t);
-        const int ph = std::min(kInterpPh - 1, (int)((t - (double)i0) * kInterpPh));
-        const float* tp = &interp[(size_t)ph * 2 * kInterpJ];
-        const float* base = &d[(size_t)(i0 - (int64_t)dBase - kInterpJ + 1)];
-#if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
-        static_assert(2 * kInterpJ == 16, "four vectors of four taps");
-        float32x4_t p = vmulq_f32(vld1q_f32(base), vld1q_f32(tp)), q = vmulq_f32(vld1q_f32(base + 4), vld1q_f32(tp + 4));
-        p = vfmaq_f32(p, vld1q_f32(base + 8), vld1q_f32(tp + 8));
-        q = vfmaq_f32(q, vld1q_f32(base + 12), vld1q_f32(tp + 12));
-        return vaddvq_f32(vaddq_f32(p, q));
-#elif defined(DECT2_X86_DISPATCH)
-        // SSE2: the scalar version's four partial sums as the four lanes (same products and additions in the same order: the same bits)
-        __m128 s = _mm_mul_ps(_mm_loadu_ps(base), _mm_loadu_ps(tp));
-        for (int j = 4; j < 2 * kInterpJ; j += 4) s = _mm_add_ps(s, _mm_mul_ps(_mm_loadu_ps(base + j), _mm_loadu_ps(tp + j)));
-        const __m128 h = _mm_add_ps(s, _mm_movehl_ps(s, s));   // (s0 + s2), (s1 + s3)
-        return _mm_cvtss_f32(_mm_add_ss(h, _mm_shuffle_ps(h, h, 1)));
-#else
-        float s[4] = {0, 0, 0, 0};   // four independent partial sums: no chain of sixteen dependent additions
-        for (int j = 0; j < 2 * kInterpJ; j += 4) for (int l = 0; l < 4; l++) s[l] += base[j + l] * tp[j + l];
-        return (s[0] + s[2]) + (s[1] + s[3]);
-#endif
+    // the real part q quarters of a symbol after symbol m of the segment (-13 <= m)
+    float between(int m, int q) const {
+        const float* r = &zR[(size_t)(kHist + m - 3)];
+        const float* i = &zI[(size_t)(kHist + m - 3)];
+        float s = 0;
+        for (int j = 0; j < 8; j++) s += btw[q][j] * r[j] + btwI[q][j] * i[j];
+        return s;
     }
-    uint64_t dEnd() const { return dBase + d.size(); }
 
     std::vector<float> searchMags;   // scratch of the segment sync search (kept: no allocation per search)
-    void stageC() {
-        if (dbg && (++stageCnt % 40) == 0) fprintf(stderr, "[atsc] stage C: seg %d tau %.0f dBase %llu dEnd %llu rate %.5f segAbs %llu inBase %llu pos %.0f\n", (int)seg, tau, (unsigned long long)dBase, (unsigned long long)dEnd(), rate, (unsigned long long)segAbs, (unsigned long long)inBase, pos);
-        if (!seg) {
-            // correlate the sync pattern at every sample position, averaged over segments
-            while (accIdx + 8 < dEnd()) {
-                const size_t k = (size_t)(accIdx - dBase);
-                const float c = d[k] - d[k + 2] - d[k + 4] + d[k + 6];
-                float& A = acc[accIdx % kSegSamples];
-                A += (1.f / 12.f) * (c - A);
-                accIdx++;
-                if (accIdx - lastSearch >= (uint64_t)kSegSamples) {
-                    lastSearch = accIdx;
-                    int m = 0;
-                    for (int i = 1; i < kSegSamples; i++) if (acc[i] > acc[m]) m = i;
-                    // noise level of the correlation: the median magnitude away from the peak (a second peak caused by an echo must not count).
-                    // Only needed when the peak passes the absolute test: on noise or an empty channel (13 000 searches a second) the median
-                    // was a fifth of the receiver's cost while it had nothing to lock to.
-                    bool strong = false;
-                    if (acc[m] > 8.0) {
-                        searchMags.clear();
-                        for (int i = 0; i < kSegSamples; i++) {
-                            int dd = std::abs(i - m); dd = std::min(dd, kSegSamples - dd);
-                            if (dd > 8) searchMags.push_back(std::fabs(acc[i]));
-                        }
-                        std::nth_element(searchMags.begin(), searchMags.begin() + searchMags.size() / 2, searchMags.end());
-                        const double rms = 1.4826 * searchMags[searchMags.size() / 2];
-                        strong = acc[m] > 5.0 * rms;
-                    }
-                    if (strong && lastPeak >= 0 && std::min(std::abs(m - lastPeak), kSegSamples - std::abs(m - lastPeak)) <= 1) peakRun++;
-                    else peakRun = strong ? 1 : 0;
-                    lastPeak = strong ? m : -1;
-                    if (peakRun >= 6) {
-                        const float a0 = acc[(m + kSegSamples - 1) % kSegSamples], a1 = acc[m], a2 = acc[(m + 1) % kSegSamples];
-                        const double den = a0 - 2 * a1 + a2;
-                        const double delta = den != 0 ? 0.5 * (a0 - a2) / den : 0.0;
-                        // most recent occurrence of that position, safely inside the buffered samples
-                        uint64_t idx = accIdx - 40;
-                        idx -= (idx % kSegSamples + kSegSamples - m) % kSegSamples;
-                        tau = (double)idx + delta;
-                        rate = 2.0; rr = 0; segPos = 0; segSyms.clear(); lowQ = 0;
-                        if (dbg) fprintf(stderr, "[atsc] segment sync acquired (peak %.1f, bin %d)\n", acc[m], m);
-                        seg = true; segAbs = 0; symAbs = 0; raw.clear(); rawBase = 0;
-                        fieldLock = false; fieldStartSeg = -1; fsMisses = 0; lastFsSeg = -1; pendingStart = -1;
-                        workerReset();
-                        break;
-                    }
-                }
+    static constexpr int kBack = 8;  // the search works on the segment's time shifted back by this many symbols (the interpolation looks ahead)
+    float accAt(int i) const { return (i & 1 ? accO : accE)[(size_t)(i >> 1)]; }
+    void searchSync() {
+        // correlate the sync pattern at every half symbol, averaged over segments
+        {
+            const float* __restrict r = &zR[kHist - kBack - 3];
+            const float* __restrict q = &zI[kHist - kBack - 3];
+            const float *a = btw[2], *b = btwI[2];
+            const float a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5], a6 = a[6], a7 = a[7];
+            const float b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5], b6 = b[6], b7 = b[7];
+            halfs.resize((size_t)kSegSyms + 3);
+            float* __restrict h = halfs.data();
+            for (int m = 0; m < kSegSyms + 3; m++)
+                h[m] = ((a0 * r[m] + a1 * r[m + 1]) + (a2 * r[m + 2] + a3 * r[m + 3])) + ((a4 * r[m + 4] + a5 * r[m + 5]) + (a6 * r[m + 6] + a7 * r[m + 7]))
+                     + ((b0 * q[m] + b1 * q[m + 1]) + (b2 * q[m + 2] + b3 * q[m + 3])) + ((b4 * q[m + 4] + b5 * q[m + 5]) + (b6 * q[m + 6] + b7 * q[m + 7]));
+            const float* __restrict d = r + 3;
+            float* __restrict e = accE.data();
+            float* __restrict o = accO.data();
+            for (int m = 0; m < kSegSyms; m++) e[m] += (1.f / 12.f) * ((d[m] - d[m + 1] - d[m + 2] + d[m + 3]) - e[m]);
+            for (int m = 0; m < kSegSyms; m++) o[m] += (1.f / 12.f) * ((h[m] - h[m + 1] - h[m + 2] + h[m + 3]) - o[m]);
+        }
+        float mx[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+        for (int i = 0; i < kSegSyms; i += 4) for (int l = 0; l < 4; l++) { const float v = accE[(size_t)(i + l)], w = accO[(size_t)(i + l)], u = v > w ? v : w; mx[l] = u > mx[l] ? u : mx[l]; }
+        // Only a peak that passes the absolute test is looked at: on noise or an empty channel there is hardly ever one
+        int m = 0;
+        bool strong = false;
+        if (std::max({mx[0], mx[1], mx[2], mx[3]}) > 8.f) {
+            for (int i = 1; i < kSegSamples; i++) if (accAt(i) > accAt(m)) m = i;
+            // noise level of the correlation: the median magnitude away from the peak (a second peak caused by an echo must not count)
+            searchMags.clear();
+            for (int i = 0; i < kSegSamples; i++) {
+                int dd = std::abs(i - m); dd = std::min(dd, kSegSamples - dd);
+                if (dd > 8) searchMags.push_back(std::fabs(accAt(i)));
             }
-            trimD(accIdx > 12000 ? accIdx - 12000 : 0);
+            std::nth_element(searchMags.begin(), searchMags.begin() + searchMags.size() / 2, searchMags.end());
+            strong = accAt(m) > 5.0 * 1.4826 * searchMags[searchMags.size() / 2];
         }
-        if (seg) {
-            // the buffer's ends as doubles once (nothing in the loop changes them; an unsigned 64-bit conversion is several instructions on x86)
-            const double dE = (double)dEnd(), dB = (double)dBase;
-            while (tau + kInterpJ + 2 < dE && tau - kInterpJ - 1 >= dB) {
-                if (segPos < 4) tauSync[segPos] = tau;
-                segSyms.push_back(interpAt(tau));
-                segPos++;
-                symAbs++;
-                tau += rate;
-                if (segPos == kSegSyms) { onSegment(); segPos = 0; segSyms.clear(); if (!seg) return; }
-            }
-            trimD((uint64_t)std::max(0.0, std::floor(tau) - 1900));   // keep the previous segment's sync symbols for the timing measurement
-            if (tau - kInterpJ - 1 < (double)dBase) { if (dbg) fprintf(stderr, "[atsc] symbol clock fell behind the buffer\n"); seg = false; accIdx = dEnd(); }   // fell behind the buffer: reacquire
-        }
-    }
-
-    void trimD(uint64_t keepFrom) {
-        if (keepFrom > dBase + 8192) {
-            const size_t drop = (size_t)(keepFrom - dBase);
-            d.erase(d.begin(), d.begin() + std::min(drop, d.size()));
-            dBase += drop;
-        }
+        if (strong && lastPeak >= 0 && std::min(std::abs(m - lastPeak), kSegSamples - std::abs(m - lastPeak)) <= 1) peakRun++;
+        else peakRun = strong ? 1 : 0;
+        lastPeak = strong ? m : -1;
+        if (peakRun < 6) return;
+        const float a0 = accAt((m + kSegSamples - 1) % kSegSamples), a1 = accAt(m), a2 = accAt((m + 1) % kSegSamples);
+        const double den = a0 - 2 * a1 + a2;
+        double to = m - 2 * kBack + (den != 0 ? 0.5 * (a0 - a2) / den : 0.0);   // half symbols from here to the next one
+        if (to < 0) to += kSegSamples;
+        moveClock(to);
+        rate = 2.0; rr = 0; lowQ = 0;
+        if (dbg) fprintf(stderr, "[atsc] segment sync acquired (peak %.1f, bin %d)\n", a1, m);
+        seg = true; segAbs = 0; symAbs = 0; raw.clear(); rawBase = 0;
+        fieldLock = false; fieldStartSeg = -1; fsMisses = 0; lastFsSeg = -1; pendingStart = -1;
+        workerReset();
     }
 
     // ---------------------------------------------------------------- segment / field level
     static constexpr int kSyW = 14, kSyN = 2 * kSyW + 7, kSyR = 8;   // half samples kept before the sync pattern, in all, and searched for its best place
     float syT[kSyN] = {};
-    static constexpr int64_t kFastSegs = 300;
+    static constexpr int64_t kFastSegs = 60;   // the wide loop: its jitter costs packets when the first field follows at once
     void onSegment() {
         // The clock starts on the ideal sync pattern: the early-late difference of the correlation with +,-,-,+ in a wide loop. From kFastSegs on the
         // timing error is the shift of this segment's sync waveform against the average of the last ones, whatever shape the channel gives it: with
         // strong echoes and a turned pilot the ideal pattern's early-late difference has its zero elsewhere, or none, and the clock ran away from the
         // sync. The average itself is held near its strongest correlation with the pattern by a slow pull.
         bool lost = false;
-        if (tauSync[0] - kSyW - kInterpJ - 1 >= (double)dBase) {
+        const float* const syms = &zR[kHist];
+        if (segAbs > 0) {   // the symbols before the first segment are not the ones before it on the air: the clock was moved
             const double nSeg = (double)segAbs + 1;
             const bool start = (int64_t)segAbs < kFastSegs;
             float cur[kSyN];
-            for (int k = 0; k < kSyN; k++) cur[k] = interpAt(tauSync[0] + (k - kSyW));
+            static_assert(kSyW % 2 == 0, "even k: on a symbol");
+            for (int k = 0; k < kSyN; k++) cur[k] = k & 1 ? between((k - 1 - kSyW) / 2, 2) : syms[(k - kSyW) / 2];
             // the wide loop, then narrower and narrower: the data symbols next to the sync pattern make each single measurement noisy and a wide loop
             // would turn that into timing jitter
             const double kp = start ? 0.12 : std::max(kpT, 12.0 / nSeg), ki = start ? 0.01 : std::max(kiT, kp * kp / 3), mu = std::max({1.0 / nSeg, start ? 1.0 / 64 : kp / 3, 1.0 / 100});
@@ -1053,7 +950,7 @@ struct Core {
             if (start) {
                 static const float pat[4] = {1, -1, -1, 1};
                 double e = 0, q = 0;
-                for (int j = 0; j < 4; j++) { e += pat[j] * (interpAt(tauSync[j] + 0.5) - interpAt(tauSync[j] - 0.5)); q += pat[j] * segSyms[j]; }
+                for (int j = 0; j < 4; j++) { e += pat[j] * (between(j, 1) - between(j - 1, 3)); q += pat[j] * syms[j]; }
                 err = -e / 16.8;
                 q /= 20.0;
                 syncQ += 0.1 * (q - syncQ);
@@ -1083,7 +980,7 @@ struct Core {
                 if (lost && dbg) fprintf(stderr, "[atsc] sync waveform: match %.2f, energy %.0f, pattern %.1f\n", syncQ, tt, bc);
             }
             const float dtau = (float)(-kp * err);
-            tau += dtau;
+            moveClock(dtau);
             rr -= ki * err / kSegSyms;
             rr = std::max(-0.01, std::min(0.01, rr));
             rate = 2.0 + rr;
@@ -1092,8 +989,8 @@ struct Core {
             for (int k = 0; k < kSyN; k++) sh[k] = syT[k] + (float)mu * (cur[k] - syT[k]);
             for (int k = 0; k < kSyN; k++) syT[k] = sh[k] + dtau * 0.5f * (sh[std::min(k + 1, kSyN - 1)] - sh[std::max(k - 1, 0)]);
         }
-        if (lost) { if (dbg) fprintf(stderr, "[atsc] segment sync lost at segment %llu\n", (unsigned long long)segAbs); seg = false; accIdx = dEnd(); lastSearch = accIdx; std::fill(acc.begin(), acc.end(), 0.f); lastPeak = -1; peakRun = 0; fieldLock = false; workerReset(); t.lockLosses++; return; }
-        raw.insert(raw.end(), segSyms.begin(), segSyms.end());
+        if (lost) { if (dbg) fprintf(stderr, "[atsc] segment sync lost at segment %llu\n", (unsigned long long)segAbs); seg = false; std::fill(accE.begin(), accE.end(), 0.f); std::fill(accO.begin(), accO.end(), 0.f); lastPeak = -1; peakRun = 0; fieldLock = false; workerReset(); t.lockLosses++; return; }
+        raw.insert(raw.end(), syms, syms + kSegSyms);
         segAbs++;
         checkFieldSync();
         publish(false);
@@ -1160,7 +1057,8 @@ struct Core {
 
     void trimRaw() {
         // keep the previous field's tail for the equaliser history plus everything not yet decoded
-        const int64_t keepSeg = (pendingStart >= 0 ? pendingStart : (int64_t)segAbs) - 2;
+        // (before the field lock: from the one field sync seen so far, or the first field would be gone when the second one confirms it)
+        const int64_t keepSeg = (pendingStart >= 0 ? pendingStart : lastFsSeg >= 0 ? lastFsSeg : (int64_t)segAbs) - 2;
         const int64_t dropSegs = keepSeg - (int64_t)(rawBase / kSegSyms);
         if (dropSegs > 40) {
             raw.erase(raw.begin(), raw.begin() + (size_t)dropSegs * kSegSyms);
@@ -1768,6 +1666,8 @@ struct Core {
     // ---- heavy echoes (atsc_echo.h): takes over when the equalisers above lose a tenth of the segments or more, or do not fit at all
     EchoEqualizer echo;
     bool echoOn = false;        // the fields go straight to it
+    static constexpr int kEchoLost = 3;
+    int echoLost = 0;           // fields in a row without a good packet
     int echoMild = 0;           // clean fields in a row on a channel the usual equalisers can do as well
     int echoWait = 0, echoPause = 0;   // fields until the next try, the pause after a try that did not help
     std::vector<float> echoPrev;   // the decided levels of the last field, when that was the one just before
@@ -1818,7 +1718,10 @@ struct Core {
             a = dl;
             if (st.rsFailed == 0) break;
         }
-        const bool good = std::isfinite(bestMse) && (bestSt.rsFailed * 2 < bestSt.segments || bestMse < 0.9);
+        // The trellis finds a path close to anything, so the distance alone would keep a response that fits nothing for ever (one learnt in a lock that did
+        // not last, on another place of the symbol clock): fields without one good packet end it, the third in a row or the first after a gap.
+        echoLost = bestSt.rsFailed >= bestSt.segments ? echoLost + 1 : 0;
+        const bool good = std::isfinite(bestMse) && (bestSt.rsFailed * 2 < bestSt.segments || (bestMse < 0.9 && echoLost < kEchoLost));
         echo.finish(good);
         if (rival ? bestSt.rsFailed >= rival->rsFailed : !good) { echoPrevF0 = kNoField; return false; }
         dec = bestDec;
@@ -1881,7 +1784,7 @@ struct Core {
         for (int i = 0; i < kSegSyms; i++) fsLv[i] = levelOf(fsSym[i]);
         static const bool noEcho = getenv("ATSC_NOECHO") != nullptr || getenv("ATSC_OLDDROP") != nullptr;   // test: without the heavy echo equaliser
         if (echoOn) {
-            if (job.afterGap || gapPending) { gapPending = false; dec.reset(); havePrev = false; cleanFields = 0; }
+            if (job.afterGap || gapPending) { gapPending = false; dec.reset(); havePrev = false; cleanFields = 0; echoLost = kEchoLost - 1; }
             if (runEcho(job, fsLv, dec, nullptr, tD0)) { if (echoMild >= 400) { echoOn = false; echoMild = 0; eqLast.ok = false; } return; }
             echoResult(false); echoWait = 0;
         }
