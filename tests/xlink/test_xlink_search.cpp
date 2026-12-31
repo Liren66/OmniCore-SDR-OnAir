@@ -17,7 +17,7 @@
 using namespace dect2;
 using namespace dect2::xlink::ht;
 
-// Triggers of a search of every sample; it goes on 800 samples behind each (no frame follows the training fields here)
+// Triggers of a search of every sample; it goes on 800 samples behind each, which count for the noise level (no frame follows the training fields here)
 static uint64_t reference(const std::vector<cf32>& x) {
     using cd = std::complex<double>;
     uint64_t count = 0;
@@ -27,9 +27,9 @@ static uint64_t reference(const std::vector<cf32>& x) {
         cd c = 0;
         double p = 0;
         for (size_t i = m - 79; i <= m; i++) { p += (double)std::norm(x[i]); c += cd(x[i - 16]) * std::conj(cd(x[i])); }
-        floorP = std::min(floorP * 1.0001, p);
+        if (p > 1e-12) floorP = std::min(floorP * 1.0001, p);
         run = p > 1e-12 && std::norm(c) > 0.5 * p * p && p > 2.5 * floorP ? run + 1 : 0;
-        if (run == 24) { count++; run = 0; m += 799; }
+        if (run == 24) { count++; run = 0; m += 799; floorP *= std::pow(1.0001, 800); }
     }
     return count;
 }
@@ -92,6 +92,16 @@ int main() {
         printf("  %s: %d bursts, %llu triggers\n", kinds[kind], sent, (unsigned long long)want);
         CHECK(want > 20 && want < (uint64_t)sent, "%s: the bursts are not near the threshold", kinds[kind]);
         for (size_t b : blocks) { const uint64_t got = triggers(x, b); CHECK(got == want, "%s, blocks of %zu: %llu triggers, a search of every sample has %llu", kinds[kind], b, (unsigned long long)got, (unsigned long long)want); }
+    }
+
+    // samples the radio lost come as zeros: they are not the noise level, else a steady carrier would trigger the search for ever after
+    {
+        std::vector<cf32> x(noise.begin(), noise.begin() + 600000);
+        for (size_t i = 100000; i < 100200; i++) x[i] = cf32(0, 0);
+        for (size_t i = 150000; i < x.size(); i++) x[i] += std::polar(3.f, (float)std::fmod(0.9 * (double)i, 2 * 3.14159265358979));
+        const uint64_t got = triggers(x, 4096);
+        printf("  a carrier after lost samples: %llu triggers\n", (unsigned long long)got);
+        CHECK(got < 60, "a steady carrier after lost samples triggers %llu times", (unsigned long long)got);   // about 20 until its level is learnt
     }
 
     // whole frames, the first after 0.8 s of noise, the last up to the end of the samples

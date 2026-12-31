@@ -287,6 +287,9 @@ struct HtRx::Impl {
     const cf32& at(int64_t i) const { return b[(size_t)(i - base)]; }
 
     void reset() { b.clear(); base = n = 0; pos = kFirst; trig = -1; pending = false; floorP = 1e30; rest(); sumsAt = -1; }
+    // The noise level after one more sample. A window of zeros (samples the radio lost) says nothing about it: taken as a level of nothing, it could
+    // never grow again, and every steady carrier would trigger the search over and over.
+    static double learn(double level, double window) { return window > 1e-12 ? std::min(level * kFloorUp, window) : level; }
     void rest() { awake = false; run = 0; bestM = 0; }
     const float* flt(int64_t i) const { return reinterpret_cast<const float*>(b.data() + (i - base)); }
 
@@ -322,7 +325,7 @@ struct HtRx::Impl {
             P -= (double)std::norm(v);
             C -= std::complex<double>(w) * std::conj(std::complex<double>(v));
             const double met = P > 1e-12 ? std::norm(C) / (P * P) : 0;
-            floorP = std::min(floorP * kFloorUp, P);
+            floorP = learn(floorP, P);
             if (met > kThresh && P > kRise * floorP) {
                 if (met > bestM) { bestM = met; bestC = C; }
                 if (++run >= kMinRun) { trig = m; st.triggers++; cfoCoarse = -std::arg(bestC) * kRate / (2 * kPi * kLag); rest(); return; }
@@ -349,7 +352,7 @@ struct HtRx::Impl {
                 if (!((double)least * under > f)) {
                     f = floorP;
                     double p = (double)inner + q[0].power;
-                    for (int64_t i = pos; i < pos + kStep; i++) { p += (double)std::norm(at(i)) - (double)std::norm(at(i - kW)); f = std::min(f * kFloorUp, p); }
+                    for (int64_t i = pos; i < pos + kStep; i++) { p += (double)std::norm(at(i)) - (double)std::norm(at(i - kW)); f = learn(f, p); }
                 }
                 const double p = (double)inner + q[5].power, re = q[1].re + q[2].re + q[3].re + q[4].re + q[5].re, im = q[1].im + q[2].im + q[3].im + q[4].im + q[5].im;
                 if (re * re + im * im > kThresh * under * p * p && p > kRise * under * f) { wake(); return; }
@@ -371,6 +374,7 @@ struct HtRx::Impl {
             } else if (trig >= 0) {
                 if (n < trig + kSyncWait) return;
                 pending = sync();
+                if (!pending) { static const double up = std::pow(kFloorUp, kSyncWait); floorP *= up; }   // no frame: the time counts, else a carrier that comes up holds the search for long
                 pos = trig + kSyncWait;
                 trig = -1;
             } else {
