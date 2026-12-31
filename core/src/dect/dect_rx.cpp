@@ -31,7 +31,7 @@ constexpr int kSearch = 80;                // alignments tried each side of the 
 constexpr int kNeed = (64 + 2) * kSps + 8 + kSearch;   // samples after the sync a candidate waits for (the A-field)
 constexpr int kHist = kNeed + kSearch + kMean + kSps + 8;   // how far back a candidate reads once it is decoded
 constexpr double kLeak = 2e-7;             // the floor follows a higher power this slowly (of the difference, per sample at 4.608 Msps)
-constexpr double kPowerMin = 1e-12;
+constexpr double kPowerRate = 2.3e6;      // the filter passes +-0.65 MHz and is down to nothing at +-0.8 MHz: its power needs no more samples a second
 static_assert(kNeed > kSearch + 65 * kSps);   // every alignment has its whole A-field
 }
 
@@ -44,11 +44,8 @@ struct DectReceiver::Impl {
 
     double rate = 0, offset = 0;
     GfskBlockFront front;
-    std::vector<float> pb;                     // the power after the filter: the last `window` values, then the new ones
-    int window = 1;                            // power values in 32 bits
-    double leak = kLeak;                       // kLeak per power value
-    int64_t looked = 0, skipUntilPkt = 0;
-    double pwSum = 0, noiseFloor = 1e30;
+    GfskPowerWatch watch;                      // the power over 32 bits
+    int64_t skipUntilPkt = 0;
     struct Cand { int64_t at; bool fromBase; };
     std::deque<Cand> cands;
     DectTelemetry tel, pub;
@@ -58,16 +55,12 @@ struct DectReceiver::Impl {
     double nextReport = 0, lastGood = -100;
     double snrAvg = 0, thrAvg = 0;
 
-    double sigSec() const { return rate > 0 ? front.f.nIn / rate : 0; }
+    double sigSec() const { return rate > 0 ? front.nIn / rate : 0; }
 
     void resetDemod() {
-        front.start(rate, offset, kOut, 13.0, kHist);
-        const double outs = front.f.step > 0 ? front.decim / front.f.step : 1;   // output samples per power value
-        window = std::max(1, (int)std::lround(kMean / outs));
-        leak = kLeak * outs;
-        pb.assign((size_t)(window + GfskBlockFront::kBlock), 0.f);
-        looked = 0;
-        pwSum = 0; noiseFloor = 1e30; skipUntilPkt = 0; burstOn = false;
+        front.start(rate, offset, kOut, 13.0, kPowerRate, kHist);
+        watch.start(front, kMean, kLeak);
+        skipUntilPkt = 0; burstOn = false;
         cands.clear();
     }
     void resetState() {
@@ -89,48 +82,20 @@ struct DectReceiver::Impl {
 
     // The output sample at which the power crosses a level that power value q is the first to show: half a value's spacing earlier on average.
     // (Without that, every search window sits a sample late, and weak bursts, noticed last, are lost at its early edge.)
-    int64_t outputOf(int64_t q) const { return (int64_t)std::llround(((double)q - 0.5) * front.decim / front.f.step); }
+    int64_t outputOf(int64_t q) const { return (int64_t)std::llround(((double)q - 0.5) * front.decim / front.step); }
 
-    // One look at the power over the last 32 bits, at power value q. A burst: it rises well above the floor. The S-field ends about 22 bits after
-    // that point (it depends on the signal level), so the decoder tries every alignment within +-20 bits of it, with both sync patterns.
-    void look(int64_t q, double sum) {
-        if (q <= window) return;
-        const double pAvg = std::max(sum / window, kPowerMin);
-        if (pAvg < noiseFloor) noiseFloor = pAvg;
-        else noiseFloor += (pAvg - noiseFloor) * leak;
-        if (!burstOn && pAvg > 6.0 * noiseFloor) { burstOn = true; cands.push_back({outputOf(q) + 22 * kSps, true}); }
-        else if (burstOn && pAvg < 3.0 * noiseFloor) burstOn = false;
-    }
-
-    // n new power values, behind the last `window` ones in pb. The floor changes by its slow rise only, and no burst starts or ends, when the lowest
-    // and the highest average of a stretch say so: then the stretch is done in one step. Otherwise value by value.
-    void detect(int n) {
-        constexpr int kStretch = 128;
-        const float* p = pb.data() + window;
-        for (int at = 0; at < n;) {
-            const int m = std::min({n - at, kStretch, window - (int)(looked % window)});
-            double sum[kStretch], s = pwSum, lo = 1e300, hi = 0, total = 0;
-            for (int j = 0; j < m; j++) {
-                s += (double)p[j] - (double)p[j - window];
-                sum[j] = s;
-                lo = s < lo ? s : lo; hi = s > hi ? s : hi; total += s;
-            }
-            lo /= window; hi /= window;
-            const double top = noiseFloor + m * leak * hi;   // the floor stays below this
-            const bool still = looked > window && lo > kPowerMin && lo > top && (burstOn ? lo > 3.0 * top : hi < 6.0 * noiseFloor);
-            if (still) noiseFloor += (total / window - m * noiseFloor) * leak;
-            else for (int j = 0; j < m; j++) look(looked + j, sum[j]);
-            looked += m; p += m; at += m;
-            pwSum = s;
-            if (looked % window == 0) { double e = 0; for (int j = 1; j <= window; j++) e += p[-j]; pwSum = e; }   // the running sum drifts: after a burst into digital
-                                                                             // silence it went below zero, the floor with it, and every sample then looked like a burst start
-        }
-        std::memmove(pb.data(), pb.data() + n, (size_t)window * sizeof(float));
+    // One look at the average power over the last 32 bits, at power value q. A burst: it rises well above the floor. The S-field ends about 22 bits
+    // after that point (it depends on the signal level), so the decoder tries every alignment within +-20 bits of it, with both sync patterns.
+    void look(int64_t q, double avg) {
+        if (!burstOn && avg > 6.0 * watch.floor) { burstOn = true; cands.push_back({outputOf(q) + 22 * kSps, true}); }
+        else if (burstOn && avg < 3.0 * watch.floor) burstOn = false;
     }
 
     // n input samples, GfskBlockFront::kBlock at most
     void take(const cf32* x, int n) {
-        detect(front.take(x, n, pb.data() + window, power));
+        watch.take(front.take(x, n, watch.fresh(), power),
+                   [this](double lo, double hi, double top) { return burstOn ? lo > 3.0 * top : hi < 6.0 * watch.floor; },
+                   [this](int64_t q, double avg) { look(q, avg); });
         while (!cands.empty() && front.ready(cands.front().at + kNeed)) {
             const Cand c = cands.front();
             cands.pop_front();
@@ -309,16 +274,16 @@ void DectReceiver::feed(const cf32* x, size_t n) {
     if (m.resetReq.exchange(false)) m.resetState();
     if (m.clearReq.exchange(false)) m.clearAll();
     if (m.rate < dectTuning().minSampleRate - 1 || n == 0) {
-        if (m.rate > 0) { m.front.f.nIn += (int64_t)n; if ((double)m.front.f.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); } }
+        if (m.rate > 0) { m.front.nIn += (int64_t)n; if ((double)m.front.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); } }
         return;
     }
     while (n > 0) {
-        const double toReport = std::ceil(m.nextReport - (double)m.front.f.nIn);
+        const double toReport = std::ceil(m.nextReport - (double)m.front.nIn);
         const int c = (int)std::clamp(toReport, 1.0, (double)std::min(n, (size_t)GfskBlockFront::kBlock));
         m.take(x, c);
         m.nPower += c;
         x += c; n -= (size_t)c;
-        if ((double)m.front.f.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); }
+        if ((double)m.front.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); }
     }
 }
 
