@@ -5,6 +5,7 @@
 #include "dect2/common/stage_prof.h"
 #include "dect2/fec/fec_proto.h"
 #include "dect2/dsp/gpu_viterbi.h"
+#include "dvbt_soft.h"
 #include <cstdlib>
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,7 @@ void FecDecoder::configure(const Params& p) {
 
 void FecDecoder::reset() {
     st_ = FecStats();
-    llrQueue_.clear(); blkCells_.clear(); blkN0_.clear(); bits_.clear(); bytes_.clear(); after_.clear(); out_.clear();
+    cells_.clear(); llrQueue_.clear(); blkCells_.clear(); blkN0_.clear(); bits_.clear(); bytes_.clear(); after_.clear(); out_.clear();
     dropCode();
     aligned_ = false;
     deint_ = ConvInterleaver(true);
@@ -52,49 +53,53 @@ void FecDecoder::pushSymbol(const cf32* cells, const float* n0, int symIdx, int 
     // branches I0 and I1 exactly like QPSK, and coded at the HP rate. The LP stream is the other v - 2 bits (branches I2..), at the LP rate.
     const int m = p_.hier ? (lp_ ? v - 2 : 2) : v;
     DECT2_STAGE_VAR(dm, "dvbt.demap");
-    static thread_local std::vector<cf32> c2;
-    static thread_local std::vector<float> n2, llr;
-    c2.resize(N); n2.resize(N); llr.resize((size_t)N * m);
-    blockDeinterleave(p_, odd, cells, n0, c2.data(), n2.data());
-    // the bit de-interleaver writes straight onto the end of the queue (no copy of the symbol's values through a second buffer)
-    const size_t q0 = llrQueue_.size();
-    llrQueue_.resize(q0 + (size_t)N * m);
-    float* dst = llrQueue_.data() + q0;
     if (p_.hier) {
-        static thread_local std::vector<float> full;
-        full.resize((size_t)N * v);
+        static thread_local std::vector<cf32> c2;
+        static thread_local std::vector<float> n2, full, hp;
+        c2.resize(N); n2.resize(N); full.resize((size_t)N * v);
+        blockDeinterleave(p_, odd, cells, n0, c2.data(), n2.data());
         demap(c2.data(), n2.data(), N, p_.mod, p_.hier, full.data());
-        if (lp_) bitDeinterleaveLp(full.data(), p_.mod, N, dst);
+        const size_t q0 = llrQueue_.size();
+        llrQueue_.resize(q0 + (size_t)N * m);
+        if (lp_) bitDeinterleaveLp(full.data(), p_.mod, N, llrQueue_.data() + q0);
         else {
-            for (int i = 0; i < N; i++) { llr[(size_t)i * 2] = full[(size_t)i * v]; llr[(size_t)i * 2 + 1] = full[(size_t)i * v + 1]; }
-            bitDeinterleave(llr.data(), kQpsk, N, dst);
+            hp.resize((size_t)N * 2);
+            for (int i = 0; i < N; i++) { hp[(size_t)i * 2] = full[(size_t)i * v]; hp[(size_t)i * 2 + 1] = full[(size_t)i * v + 1]; }
+            bitDeinterleave(hp.data(), kQpsk, N, llrQueue_.data() + q0);
         }
     } else {
-        demap(c2.data(), n2.data(), N, p_.mod, p_.hier, llr.data());
-        bitDeinterleave(llr.data(), p_.mod, N, dst);
+        static thread_local std::vector<uint64_t> sent;
+        sent.resize(N);
+        soft::packCells(p_.mod, cells, n0, N, sent.data());
+        const size_t q0 = cells_.size();
+        cells_.resize(q0 + N);
+        cellDeinterleave(p_, odd, sent.data(), cells_.data() + q0);
     }
     st_.symbols += (uint64_t)B;
     if (B > 1) { blkCells_.clear(); blkN0_.clear(); }
     dm.stop();
     // decode in blocks of 16 symbols (the carry gives the trellis its history)
-    if (llrQueue_.size() >= (size_t)Ns * m * 16) process(false);
+    if (cells_.size() * m + llrQueue_.size() >= (size_t)Ns * m * 16) process(false);
 }
 
 void FecDecoder::process(bool) {
     const int rate = p_.hier && lp_ ? p_.crLp : p_.crHp;
     const int k = CleanViterbi::period(rate);
-    if (llrQueue_.empty()) return;
+    const size_t count = p_.hier ? llrQueue_.size() : cells_.size() * bitsPerCell(p_.mod);
+    if (!count) return;
+    DECT2_STAGE_VAR(qu, "dvbt.quantise");
     // normalise the soft values: the demapper's LLRs scale with 1/noise, the Viterbi works on small integers
     double mean = 0;
-    {   // eight independent partial sums, which the compiler turns into vector additions
+    if (!p_.hier) mean = soft::meanLlr(p_.mod, cells_.data(), cells_.size());
+    else {   // eight independent partial sums, which the compiler turns into vector additions
         const float* p = llrQueue_.data();
         const size_t n = llrQueue_.size(), n8 = n & ~(size_t)7;
         float acc[8] = {};
         for (size_t i = 0; i < n8; i += 8) for (int j = 0; j < 8; j++) acc[j] += std::fabs(p[i + j]);
         for (int j = 0; j < 8; j++) mean += acc[j];
         for (size_t i = n8; i < n; i++) mean += std::fabs(p[i]);
+        mean /= (double)n;
     }
-    mean /= (double)llrQueue_.size();
     // The 8-bit Viterbi (NEON, AVX2) takes soft values within +-31 scaled to a mean of 14 (at that scale its bit error rate is the 16-bit decoder's,
     // tests/fec/test_viterbi8_ber.cpp); the exact decoder elsewhere keeps the mean of 22 within +-127.
     // the GPU decodes with the exact decoder's arithmetic (its soft values: the 16-bit scaling); the CPU with the 8-bit one where it has it,
@@ -113,13 +118,21 @@ void FecDecoder::process(bool) {
     const float scale = (float)std::min(40.0 * target / 22.0, target / std::max(1e-6, mean));
     const int limit = fast8 ? fecp::kViterbi8Max : 127;
 
-    if (!st_.phaseLocked) {
+    const size_t had = window_.size();
+    window_.resize(had + count + soft::kSlack);
+    if (p_.hier) Viterbi::quantise(llrQueue_.data(), count, scale, window_.data() + had, limit);
+    else soft::softBits(p_.mod, cells_.data(), cells_.size(), scale, limit, window_.data() + had);
+    window_.resize(had + count);
+    cells_.clear(); llrQueue_.clear();
+    qu.stop();
+
+    if (!st_.phaseLocked) {   // (the window was empty)
         // the puncturing pattern's phase relative to the start of the symbol stream is unknown: pick the best of k
         long bestMetric = -1; int bestPhase = 0;
         for (int ph = 0; ph < k; ph++) {
-            std::vector<int8_t> s;
             DECT2_STAGE_VAR(dp, "dvbt.depuncture");
-            Viterbi::depuncture(llrQueue_.data(), llrQueue_.size(), rate, ph, s, scale, limit);
+            std::vector<int8_t> s((count / (size_t)(k + 1) + 1) * (size_t)k * 2 + 16);   // (16 bytes of slack: whole registers are stored)
+            s.resize(Viterbi::spread(window_.data(), count, rate, ph, s.data()));
             dp.stop();
             std::vector<uint8_t> b;
             long metric = 0;
@@ -130,15 +143,10 @@ void FecDecoder::process(bool) {
         st_.punctPhase = bestPhase;
         st_.phaseLocked = true;
     }
-    DECT2_STAGE_VAR(qu, "dvbt.quantise");
     // the stream of sent values begins with a whole puncturing period (each block starts at a symbol boundary and every symbol holds a whole
     // number of periods, so it goes on from block to block without a gap)
-    const size_t per = (size_t)k, skip = window_.empty() && st_.punctPhase ? per + 1 - CleanViterbi::valueOf(rate, (size_t)st_.punctPhase) : 0;
-    const size_t had = window_.size(), fresh = llrQueue_.size() - skip;
-    window_.resize(had + fresh);
-    Viterbi::quantise(llrQueue_.data() + skip, fresh, scale, window_.data() + had, limit);
-    llrQueue_.clear();
-    qu.stop();
+    const size_t per = (size_t)k, skip = !had && st_.punctPhase ? per + 1 - CleanViterbi::valueOf(rate, (size_t)st_.punctPhase) : 0;
+    window_.erase(window_.begin(), window_.begin() + (ptrdiff_t)skip);
     const size_t L = 192, kKeep = 2 * L;                            // steps: the last ones of a block are not reliable yet
     const size_t steps = window_.size() / (per + 1) * per;
     size_t to = std::max(next_, steps > L ? steps - L : 0);
