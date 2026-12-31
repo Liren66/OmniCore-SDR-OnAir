@@ -318,6 +318,11 @@ struct DvbsReceiver::Impl {
     uint64_t huntSinceTry = 0;
     double rsNominal = 0;                       // the rate the spectrum (or the user) gave; hunts that fail try rates a little either side of it
     int huntFails = 0, ditherIdx = 0, huntCycles = 0;     // failed attempts at one rate, the rate in the dither list, complete lists tried
+    // A signal that was received comes back at the symbol rate it had. In noise the clock loop wanders by thousands of ppm, more than the narrow loop of
+    // a locked receiver pulls in: the headers were found again and the frames lost again, for seconds. It starts again from that rate.
+    bool hadFrames = false;                                // frames were decoded since the last lock
+    bool returning = false;                                // the hunt is for a signal that was received
+    bool clockKept = false;                                // ... and the clock still runs on from it: right if the signal never went away
     bool huntSkipped = false;                              // input went by since the last symbols: the hunt buffer starts again
     int keptCycles = 0;                                    // huntCycles of the carrier hunted before the spectrum was measured again
     double keptCenterHz = 0, keptRate = 0;
@@ -624,6 +629,7 @@ struct DvbsReceiver::Impl {
         foundFine = nspec.averaged(); foundFineSegs = nspec.segments();
         spec.setReference({}, 0);
         rose = huntSpectrum = false;
+        hadFrames = returning = clockKept = false;
         sliding = false; awayLooks = 0;
         raw.clear();
         mode = kHunt;
@@ -689,6 +695,7 @@ struct DvbsReceiver::Impl {
                 searchAgain();
                 return;
             }
+            if (clockKept) { huntAt(rsNominal); return; }      // the signal is away
             // The spectrum gives the symbol rate to a percent or two at best, and in noise the timing loop cannot pull in much more than that:
             // after a few attempts the rate is moved a little and the front end starts again
             if (++huntFails >= 3 && huntBuf.size() >= 150000) {
@@ -727,9 +734,21 @@ struct DvbsReceiver::Impl {
         huntBuf.clear(); huntSinceTry = 0;
     }
 
+    // the receiver of either standard lost its frames
+    void huntForLost() {
+        mode = kHunt; huntBuf.clear(); huntSinceTry = 0;
+        if (hadFrames) {
+            hadFrames = false;
+            returning = clockKept = true;
+            rsNominal = rsUsed; rateSure = true;
+            huntFails = ditherIdx = huntCycles = 0;
+        } else if (returning) huntAt(rsNominal);       // headers, but no frames: the clock is wrong
+    }
+
     // the hunt goes on at another symbol rate
     void huntAt(double rate) {
         huntFails = 0;
+        clockKept = false;
         DvbsFront::Config c = front.config();
         c.symbolRate = rate;
         front.configure(c);
@@ -866,7 +885,7 @@ struct DvbsReceiver::Impl {
             s2.stop();
             front.unfreezeEqualizer();
             tsLockFlag = false;
-            mode = kHunt; huntBuf.clear(); huntSinceTry = 0;
+            huntForLost();
         }
     }
 
@@ -938,7 +957,7 @@ struct DvbsReceiver::Impl {
         if (s1Lost.load()) {
             s1th.stop();
             s1Lost = false;
-            mode = kHunt; huntBuf.clear(); huntSinceTry = 0;
+            huntForLost();
         }
     }
 
@@ -1083,7 +1102,10 @@ struct DvbsReceiver::Impl {
         } else {
             spec.push(x, n);
             // received: the spectra it was found in are not a false carrier's. A frame header seen in noise, lost at once, does not count.
-            if (foundSegs + foundFineSegs > 0 && (tsLockFlag.load() || (mode == kS2 && (double)s2Symbols > rsUsed))) forgetCandidate();
+            if (tsLockFlag.load() || (mode == kS2 && (double)s2Symbols > rsUsed)) {
+                hadFrames = true;
+                if (foundSegs + foundFineSegs > 0) forgetCandidate();
+            }
             if (lineWanted) {
                 if (mode == kHunt) findLine(x, n);
                 else { lineWanted = false; std::vector<cf32>().swap(raw); }
