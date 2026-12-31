@@ -332,6 +332,7 @@ static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) 
 #endif
     dect2::exitstop::runAll();   // scans, downloads and checks that panels started end before anything they use goes away
     webshare::stopAll();   // the OnAir Web easy setup's server and tunnel end with the app
+    keepMainWindowPlace(true);
     savePrefsFlush();
     plat::prefs().flush();   // anything set since the last write (a retry of a refused write, a key set without a save)
     layoutSaveNow();
@@ -411,6 +412,7 @@ static void frame(void* p) {
     }
     appResultsSave(app);   // every 30 s: the lists the screens keep themselves (the engine saves its own on a thread)
     layoutTick(app, !app.touchUi && !o.shotPath);   // per-mode window positions (desktop; not in --shot runs)
+    keepMainWindowPlace(false);
     workspaceSessionTick(app);   // every few seconds: the last-session file (crash restore)
 #ifndef __EMSCRIPTEN__
     discordTick(app);
