@@ -23,6 +23,8 @@ struct FakeHost : Host {
     uint64_t bytes = 12345;
     std::vector<PassWindow> passList;
     bool failApply = false;
+    std::string writerError;
+    std::string recordingError() const override { return writerError; }
     RadioState snapshot() override { return state; }
     bool apply(const Action& a, std::string& err) override {
         if (failApply) { err = "no radio"; return false; }
@@ -262,6 +264,16 @@ static void testRun() {
     CHECK(sc.history[0].files.size() == 1 && sc.history[0].bytes() == 12345);
     sc.tick(20000, h);   // a Once job does not come back
     CHECK(!sc.active() && sc.history.size() == 1);
+
+    FakeHost failedWriter;
+    Scheduler failedJob(zoneUtc());
+    failedJob.jobs.push_back(mkJob("audio", o, 600));
+    failedJob.tick(9999, failedWriter);
+    failedJob.tick(10000, failedWriter);
+    failedWriter.writerError = "audio recording write failed";
+    failedJob.tick(10600, failedWriter);
+    CHECK(failedJob.history.size() == 1 && failedJob.history[0].result == Result::Error);
+    CHECK(failedJob.history[0].error == failedWriter.writerError);
 
     // the disk fills during a run
     FakeHost h2; Scheduler s2(zoneUtc());

@@ -37,6 +37,7 @@ public:
     bool apply(const dect2::sched::Action& a, std::string& err) override;
     bool startRecording(const dect2::sched::RecordSpec& r, std::string& err) override;
     std::vector<dect2::sched::FileResult> stopRecording() override;
+    std::string recordingError() const override { return audioError_; }
     void restore(const dect2::sched::RadioState& before) override;
     int64_t freeBytes(const std::string& dir) override;
     std::vector<dect2::sched::PassWindow> passes(const std::string&, double, int64_t, int64_t) override { return {}; }
@@ -57,8 +58,8 @@ private:
     uint64_t panelSeq_ = 0;
     std::thread audioTh_;
     std::atomic<bool> audioQuit_{false};
-    std::atomic<uint64_t> audioBytes_{0};
-    void audioLoop(std::string path);
+    std::string audioError_;   // read after joining the writer
+    void audioLoop(std::FILE* file, int listener);
     void writeResults();
     void save();
     std::string jobsPath() const { return dir_ + "/jobs.json"; }

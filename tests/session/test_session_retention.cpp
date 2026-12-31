@@ -4,6 +4,7 @@
 // Retention (docs/MODE-EXPERIENCE.md, 2.7): audio and IQ files by age and by size, only files the sessions point at and only inside the library
 // folders, starred sessions kept, sidecars with their file, stale links removed, the trash, and the store's own cleanup of sessions.
 #include "dect2/session/retention.h"
+#include "dect2/common/incognito.h"
 #include "dect2/session/session_store.h"
 #include "session_test_util.h"
 #include "../common/test_util.h"
@@ -44,6 +45,22 @@ struct Rig {
         return s.id;
     }
 };
+
+static void testFailedRemoval() {
+    Rig r;
+    const auto file = r.audio + "/sample.wav";
+    touch(file);
+    r.add(LinkType::Audio, file, 1);
+    LibraryRule rule;
+    rule.roots = {r.audio};
+    rule.maxBytes = 1;
+    // An incognito write refusal works on all hosts, including root and Windows.
+    dect2::incognito::detail::gRoot = r.outside;
+    const auto result = cleanLibrary(r.db, LinkType::Audio, rule, 10000);
+    dect2::incognito::detail::gRoot.clear();
+    CHECK(result.filesDeleted == 0 && has(file), "file still on disk");
+    CHECK(r.db.libraryFiles((uint8_t)LinkType::Audio).size() == 1, "file still tracked after removal failed");
+}
 
 static void testAge() {
     Rig r;
@@ -233,6 +250,7 @@ static void testDefaults() {
 }
 
 int main() {
+    testFailedRemoval();
     testAge();
     testSize();
     testIqAndShared();
