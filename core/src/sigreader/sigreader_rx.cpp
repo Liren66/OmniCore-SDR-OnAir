@@ -23,6 +23,9 @@ constexpr size_t kHistMax = 1200000, kMeasureMax = 200000;
 constexpr size_t kTrial = 6000;      // bits a candidate stream gets to show something
 constexpr double kRetrySec = 15;     // and again after this long with nothing
 constexpr size_t kTail = 16384;
+// A 4-FSK out of data that repeats, or out of two signals in one look, has a low confidence (about 0.4): below this a short look is
+// asked too, and such a verdict does not take over from a reading at once.
+constexpr double kClear = 0.5;
 
 struct Candidate {
     std::string name;
@@ -72,8 +75,8 @@ struct SigReaderRx::Impl {
     // measuring
     Measurement cur, pendM;
     bool reading = false;
-    int wins = 0, unknowns = 0;
-    uint64_t nextMeasure = 0, pendFrom = 0;
+    int wins = 0, against = 0, blanks = 0, unknowns = 0;   // for the pending verdict: looks that agree, disagree, show nothing
+    uint64_t nextMeasure = 0, pendFrom = 0, pendAt = 0;
 
     // reading
     uint64_t readFrom = 0, nextDemod = 0, lastReset = 0;
@@ -200,30 +203,42 @@ struct SigReaderRx::Impl {
         from = std::max(from, base);
         if (t - from < std::max<uint64_t>(4096, secs(0.9))) { nextMeasure = t + secs(0.4); return; }
         Measurement m = measureSignal(hist.data() + (from - base), (size_t)(t - from), fs, 0, width);
-        // data that goes round and round turns a long look's spectrum into lines, which reads as nothing: a short look then
+        // data that goes round and round turns a long look's spectrum into lines, which reads as nothing or as levels that are not
+        // there, and so does a look with two signals in it: a short look then
         const uint64_t brief = std::max<uint64_t>(4096, secs(0.5));
-        if (m.family == Family::Unknown && t - from > brief + brief / 2) {   // only of use from 400 baud up: 200 symbols
+        const bool none = m.family == Family::Unknown;
+        if ((none || m.confidence < kClear) && t - from > brief + brief / 2) {   // only of use from 400 baud up: 200 symbols
             const Measurement q = measureSignal(hist.data() + (t - brief - base), (size_t)brief, fs, 0, width);
-            if (q.family != Family::Unknown && q.symbolRate * (double)brief / fs >= 200) { m = q; from = t - brief; }
+            if (q.family != Family::Unknown && (none || q.confidence >= kClear) && q.symbolRate * (double)brief / fs >= 200) {
+                m = q; from = t - brief;
+            }
         }
         const double age = (double)(t - fresh) / fs;
         nextMeasure = t + secs(reading ? 1.6 : age < 5 ? 0.6 : 1.5);
         if (reading && agrees(cur, m)) { cur = m; wins = 0; unknowns = 0; return; }
         if (m.family == Family::Unknown) {
-            wins = 0;
-            if (reading && ++unknowns >= 3) { toList(); drop(); nextMeasure = t + secs(1.5); }
+            if (wins && ++blanks >= 4) wins = 0;   // a look every 0.4 s while one is pending
+            if (wins) nextMeasure = t + secs(0.4);
+            if (reading && !wins && ++unknowns >= 3) { toList(); drop(); nextMeasure = t + secs(1.5); }
             return;
         }
-        if (wins && agrees(pendM, m)) {
+        blanks = 0;
+        nextMeasure = t + secs(0.4);
+        if (!wins || !agrees(pendM, m)) {
+            // one look that says something else does not take the pending verdict's place, two do (a sure one beats an unsure one at once)
+            if (!wins || ++against >= 2 || (m.confidence >= kClear && pendM.confidence < kClear)) { pendM = m; pendFrom = from; pendAt = t; wins = 1; against = 0; }
+            return;
+        }
+        against = 0;
+        ++wins;
+        // two looks that lie almost on each other are one piece of evidence: an unsure verdict has to hold for some seconds
+        if (!reading || std::max(m.confidence, pendM.confidence) >= kClear || t >= pendAt + secs(2.0)) {
             toList();
             const uint64_t first = pendFrom;
             drop();
             cur = m; reading = true;
             readFrom = first; nextDemod = t; lastReset = t;
             nextMeasure = t + secs(1.6);
-        } else {
-            pendM = m; pendFrom = from; wins = 1;
-            nextMeasure = t + secs(0.4);
         }
     }
 

@@ -3,6 +3,7 @@
 
 // Unknown signal reader, the live receiver: four kinds of signal in blocks of 5 to 100 ms, one signal after another, a short gap, nothing
 // out of noise or FM voice, processor time and memory.
+#include "dect2/common/stable_random.h"
 #include "dect2/sigreader/sigreader_rx.h"
 #include "dect2/sigreader/sigreader_gen.h"
 #include "../common/cpu_time.h"
@@ -33,7 +34,7 @@ struct Run {
     Run(double fs_, double centre, double width, unsigned seed) : rng(seed), fs(fs_) { rx.configure(fs); rx.setBand(centre, width); }
     // blocks of 5 to 100 ms; true as soon as ok(t)
     template <class Source, class Ok> bool until(double seconds, Source source, Ok ok) {
-        std::uniform_real_distribution<double> u(0.005, 0.1);
+        dect2::uniform_real_distribution<double> u(0.005, 0.1);
         std::vector<cf32> x;
         for (double done = 0; done < seconds;) {
             const double len = std::min(u(rng), seconds - done);
@@ -56,7 +57,7 @@ static void kinds() {
         int ok = 0;
         double took = 0;
         for (int s = 0; s < seeds; s++) {
-            const double off = 13.0 * s - 60;
+            const double off = 13.0 * (s % 10) - 60;   // the teleprinter's band is 220 Hz wide
             TestSignal sig((TestSignal::Which)w, kFs[w], off, 15, 100u + (unsigned)s);
             Run r(kFs[w], 0, widthFor(w), (unsigned)(7 * s + w));
             const bool good = r.until(6.0, [&](cf32* x, size_t n) { sig.generate(x, n); }, [&](const Telemetry& t) { return right(t, w); });
@@ -74,7 +75,7 @@ static void changes() {
     const double fs = 48000;
     TestSignal a(TestSignal::Frames, fs, 0, 15, 5), b(TestSignal::Bursts, fs, 0, 15, 6);
     std::mt19937 rng(3);
-    std::normal_distribution<float> g(0.f, (float)std::sqrt(10 / std::pow(10.0, 1.5) / 2));
+    dect2::normal_distribution<float> g(0.f, (float)std::sqrt(10 / std::pow(10.0, 1.5) / 2));
     auto noise = [&](cf32* x, size_t n) { for (size_t i = 0; i < n; i++) x[i] = cf32(g(rng), g(rng)); };
     Run r(fs, 0, 9600, 11);
     auto from = [&](TestSignal& s) { return [&](cf32* x, size_t n) { s.generate(x, n); }; };
@@ -102,11 +103,25 @@ static void changes() {
     CHECK(on && r.t.list.size() >= 2, "signal that followed with no gap not read: %s %.0f", familyName(r.t.family), r.t.symbolRate);
 }
 
+// A new signal right after the first was read: for a while the looks hold both, and a frame that repeats can look like four levels
+static void early() {
+    const double fs = 48000;
+    TestSignal a(TestSignal::Bursts, fs, 0, 15, 200), b(TestSignal::Frames, fs, 0, 15, 300);
+    Run r(fs, 0, 9600, 11);
+    CHECK(r.until(6, [&](cf32* x, size_t n) { a.generate(x, n); }, [](const Telemetry& t) { return right(t, TestSignal::Bursts); }), "first signal not read");
+    size_t wrong = 0;
+    const bool got = r.until(6, [&](cf32* x, size_t n) { b.generate(x, n); }, [&](const Telemetry& t) {
+        wrong += t.state == Telemetry::State::Reading && t.family != Family::Fsk2 && t.family != Family::Qpsk;
+        return right(t, TestSignal::Frames);
+    });
+    CHECK(got && wrong == 0, "switch right after the first read: %s, %zu wrong looks", got ? "read" : "not read", wrong);
+}
+
 static void nothing() {
     const double fs = 48000, seconds[2] = {testLongPick(60.0, 600.0), testLongPick(60.0, 300.0)};
     for (int k = 0; k < 2; k++) {
         std::mt19937 rng(21u + (unsigned)k);
-        std::normal_distribution<float> g(0.f, k ? 0.1f : 0.7f);
+        dect2::normal_distribution<float> g(0.f, k ? 0.1f : 0.7f);
         Run r(fs, 0, 12500, 5);
         std::vector<gen::cf> v;
         size_t at = 0, claims = 0;
@@ -129,7 +144,7 @@ static void cost() {
         TestSignal sig(TestSignal::Frames, fs, 1000, 15, 9);
         std::vector<cf32> x((size_t)(0.5 * fs));   // made once: making it is not what is timed
         std::mt19937 rng(4);
-        std::normal_distribution<float> g(0.f, 0.7f);
+        dect2::normal_distribution<float> g(0.f, 0.7f);
         if (k) sig.generate(x.data(), x.size()); else for (cf32& v : x) v = cf32(g(rng), g(rng));
         SigReaderRx rx;
         rx.configure(fs);
@@ -162,6 +177,7 @@ int main() {
     const double t0 = threadCpuSecs();
     kinds();
     changes();
+    early();
     nothing();
     cost();
     printf("CPU %.1f s\n", threadCpuSecs() - t0);
