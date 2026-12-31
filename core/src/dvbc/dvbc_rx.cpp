@@ -658,7 +658,7 @@ struct DvbcReceiver::Impl {
             // the de-interleaver: byte j of every twelve was sent 204 (11 - j) bytes before the last one's place
             uint8_t blk[204];
             for (size_t j = 0; j < 12; j++) { const uint8_t* s = &bytes[pos + 204 * j + j]; for (size_t k = 0; k < 17; k++) blk[12 * k + j] = s[12 * k]; }
-            const int r = dvbcdsp::rsWordClean(blk) ? 0 : dvbt::rsDecode(blk);
+            const int r = dvbt::rsDecode(blk);
             blocksNow++;
             if (r < 0) { rsFail++; consecBad++; } else { consecBad = 0; if (r == 0) rsClean++; else { rsCorr++; fixed += (uint64_t)r; } }
             if (r >= 0 && blk[0] == 0xB8) { groupIdx = 0; haveGroup = true; }
