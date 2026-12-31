@@ -4,6 +4,7 @@
 #include "dvbs_s2rx.h"
 #include "dvbs_vlsnr.h"
 #include "dvbs_s2refine.h"
+#include "dvbs_s2soft.h"
 #include "dvbs_s2hard.h"
 #include "dvbs_carrier.h"
 #include "dvbs_symthread.h"
@@ -314,7 +315,7 @@ struct S2Rx::Impl {
         daErr = 0; daN = 0; hdrFail = 0; lastModcod = -1; vcm = false;
         phErr2 = 0; phN = 0; merEma = 0;
         dryMetric = 0; dryHeaders = 0; dryAbort = false;
-        tail.clear(); tailing = false;
+        tail.clear(); tailing = false; heldN = 0; pilHave = 0;
         vl = false; vlIdx = -1; vlShift = vlShiftHint; vlAcc[0] = vlAcc[1] = cf32(0.f, 0.f);
         lastHeaderL = 0;
         plN = o.plCode_.load() < 0 ? plNDetected : o.plCode_.load();
@@ -794,6 +795,7 @@ struct S2Rx::Impl {
             phaseSnap = phN ? std::sqrt(phErr2 / (double)phN) : 0.0;
             lockSnap = phN > 200 && phaseSnap < 0.6;
         }
+        pilHave = 0;
         if (vl) vlFrameEnd();
         if (dummy || skip || (vl && vlIdx < 0)) {
             { std::lock_guard<std::mutex> lk(statMu); if (dummy) st.framesDummy++; else { st.framesUnsupported++; st.unsupportedCode = vlPlsCode(vlSet); } }
@@ -1177,188 +1179,135 @@ struct S2Rx::Impl {
         return best;
     }
 
-    // The data and pilot symbols of a frame, the common case, taken in one run with the state of the carrier loop in registers (the same work as
-    // step() does for these symbols). Returns the number of symbols taken: it stops before the symbol that ends a pilot block, before the held back
-    // symbols at the end of the frame and before the end of the frame, which the general path handles.
-    size_t fastRun(const cf32* z, size_t n, bool inverted) {
-        if (tailing || dummy || skip || vl || !rn || pos < 90 || L <= 90) return 0;
-        const bool tailLogic = !dry && L > 400 && L < (1 << 20);
-        const int stop = tailLogic ? L - kTailBefore : L - 1;
-        if (pos >= stop) return 0;
-        const size_t cnt = std::min<size_t>(n, (size_t)(stop - pos));
-        const bool pilots = pil;
-        const uint8_t* rnv = rn->data();
+    // ---- the data symbols of a frame in blocks of 16
+    // The phase and the frequency of the loop run on through a block, and the errors of its 16 symbols correct them at its end. The loop is so narrow
+    // (0.008 of the symbol rate at most) that this is the same loop as step() has, which takes every other symbol: headers, pilots, the rest of a run
+    // of data symbols. The blocks start with the first data symbol of the frame and with the first one after each pilot block, wherever the blocks
+    // of the caller end: symbols that do not fill a block wait in `held`.
+    static constexpr int kRun = 16;               // a block waits for the one before: one of 8 takes nearly as long
+    static constexpr double kRunRate = 50e3;      // the lowest symbol rate that was measured
+    static constexpr double kPilotEqRate = 10e6;  // from this symbol rate on the pilots train the equaliser
+    cf32 held[kRun];
+    int heldN = 0;
+
+    // Data symbols from here to the next pilot block or to the symbols that are held back at the end of the frame
+    int runRoom() const {
+        if (tailing || dummy || skip || vl || dry || pos < 90 || L <= 90) return 0;
+        int room = (L > 400 && L < (1 << 20) ? L - kTailBefore : L - 1) - pos;
+        if (pil) room = std::min(room, 1440 - (pos - 90) % 1476);
+        return room;
+    }
+
+    template <class Det>
+    DVBS_INLINE void runBlocks(const cf32* z, int blocks, bool inverted, const Det& det, float errScale, float magScale, bool adapt) {
         const float ig = 1.f / gain;
-        int per = pilots ? (pos - 90) % 1476 : 0;
-        cf32 phl = ph, pacc = pilotAcc;
-        double th = theta, om = omega, dErr = daErr, pe2 = phErr2;
-        int dN = daN;
-        uint64_t pN = phN;
-        int pc = phCount, p = pos;
-        size_t fsLen = frameSyms.size();
-        if (frameSyms.capacity() < fsLen + cnt) frameSyms.reserve(fsLen + cnt);
-        frameSyms.resize(fsLen + cnt);
-        cf32* const fsPtr = frameSyms.data();
-        cf32* const crPtr = cellRing.data();
-        int cPos = cellPos;
-        uint64_t cCnt = cellCount;
-        size_t k = 0;
-        const bool block8Ok = !dry && sg2 < 0.25f;
-        const bool apskPil = pilots && mod != kQpsk;
-#if defined(DVBS_AVX2_DOT)
-        const bool useAvx512 = dvbsCpuHasAvx512f();
-#endif
-        auto apply8 = [&](const cf32* zin8, const uint8_t* rp, cf32 phBase, cf32 r1, cf32 r2, cf32 r4, cf32* out8) {
-            const cf32 p0 = cf32(phBase.real() * ig, phBase.imag() * ig);
-            const cf32 p1 = cmul(p0, r1);
-            const cf32 p2 = cmul(p0, r2), p3 = cmul(p1, r2);
-            const cf32 p4 = cmul(p0, r4), p5 = cmul(p1, r4), p6 = cmul(p2, r4), p7 = cmul(p3, r4);
-            cf32 w[8];
-            w[0] = s2RotateByR(p0, (4 - (int)rp[0]) & 3);
-            w[1] = s2RotateByR(p1, (4 - (int)rp[1]) & 3);
-            w[2] = s2RotateByR(p2, (4 - (int)rp[2]) & 3);
-            w[3] = s2RotateByR(p3, (4 - (int)rp[3]) & 3);
-            w[4] = s2RotateByR(p4, (4 - (int)rp[4]) & 3);
-            w[5] = s2RotateByR(p5, (4 - (int)rp[5]) & 3);
-            w[6] = s2RotateByR(p6, (4 - (int)rp[6]) & 3);
-            w[7] = s2RotateByR(p7, (4 - (int)rp[7]) & 3);
-#if defined(DVBS_AVX2_DOT)
-            if (useAvx512) {
-                cmul8Avx512(reinterpret_cast<const float*>(zin8), reinterpret_cast<const float*>(w), reinterpret_cast<float*>(out8), inverted);
-                return;
+        const V4 g = all4(ig), half = all4(0.5f);
+        const I4 conj = inverted ? kSignBit : I4{0, 0, 0, 0};
+        const uint8_t* r = rn->data() + (pos - 90);
+        const size_t at = frameSyms.size();
+        frameSyms.resize(at + (size_t)blocks * kRun);
+        float* out = reinterpret_cast<float*>(frameSyms.data() + at);
+        const float* in = reinterpret_cast<const float*>(z);
+        cf32 p = ph;
+        for (int b = 0; b < blocks; b++, in += 2 * kRun, out += 2 * kRun, r += kRun) {
+            const cf32 r1 = smallRot((float)omega), r2 = cmul(r1, r1), r3 = cmul(r2, r1), r4 = cmul(r2, r2), r8 = cmul(r4, r4);
+            const V4 tr = {1.f, r1.real(), r2.real(), r3.real()}, ti = {0.f, r1.imag(), r2.imag(), r3.imag()};
+            const cf32 end = cmul(p, r8);              // the phase 8 symbols on
+            const cf32 q[kRun / 4] = {p, cmul(p, r4), end, cmul(end, r4)};
+            V4 sumE = all4(0.f), sumM = sumE;
+            for (int h = 0; h < kRun / 4; h++) {
+                V4 xr, xi, m, e;
+                load4(in + 8 * h, xr, xi);
+                xi = flip4(xi, conj);
+                const V4 pr = (q[h].real() * tr - q[h].imag() * ti) * g, pi = (q[h].real() * ti + q[h].imag() * tr) * g;
+                V4 yr = xr * pr - xi * pi, yi = xr * pi + xi * pr;
+                descramble4(r + 4 * h, yr, yi);
+                store4(out + 8 * h, yr, yi);
+                det(yr, yi, m, e);
+                e *= errScale * kdGain;
+                e = e > half ? half : e;
+                e = e < -half ? -half : e;
+                sumE += e; sumM += m;
             }
-#endif
-            for (int m = 0; m < 8; m++) {
-                cf32 zv = zin8[m];
-                if (inverted) zv = cf32(zv.real(), -zv.imag());
-                out8[m] = cmul(zv, w[m]);
+            const float err = sum4(sumE), kap = kpiD * err;
+            p = cmul(cmul(end, r8), smallRot(kap));
+            theta += (double)kRun * omega + kap;
+            omega += kiD * err;
+            if (adapt) {          // the detector gain, as in ddError()
+                kdEma += (sum4(sumM) * magScale - (float)kRun * kdEma) * (1.f / 512.f);
+                if (((kdN += kRun) & 15) < kRun) kdGain = 1.f / std::max(0.3f, std::min(1.f, kdEma));
             }
-        };
-        while (k < cnt) {
-            if (pilots && per == 1475) break;
-            // Pipelined 8/16-symbol block for data symbols: breaks the per-symbol carrier-PLL serial chain
-            // and runs 8 complex multiplies in a single AVX-512 fmaddsub.
-            const size_t dataAvail = pilots ? (per < 1440 ? (size_t)(1440 - per) : 0) : (cnt - k);
-            if (block8Ok && apskPil && dataAvail >= 16 && (cnt - k) >= 16) {
-                const cf32 r1 = smallRot((float)om);
-                const cf32 r2 = cmul(r1, r1);
-                const cf32 r4 = cmul(r2, r2);
-                const cf32 r8 = cmul(r4, r4);
-                const uint8_t* rp = rnv + (p - 90);
-                cf32* const out16 = fsPtr + fsLen;
-                apply8(z + k, rp, phl, r1, r2, r4, out16);
-                apply8(z + k + 8, rp + 8, cmul(phl, r8), r1, r2, r4, out16 + 8);
-                fsLen += 16;
-                crPtr[cPos] = out16[0]; cPos = (cPos + 1) & 2047; cCnt++;
-                // Piloted 16APSK/32APSK: sample 2 of 16 symbols (8x fewer ddError calls) with 2x weight
-                // (1/4 data-loop gain so loop noise variance is lower than full-rate while 36-symbol pilots hold lock).
-                const float de0 = std::max(-0.5f, std::min(0.5f, ddError(out16[0])));
-                const float de8 = std::max(-0.5f, std::min(0.5f, ddError(out16[8])));
-                const float deSum = 2.0f * (de0 + de8);
-                const float kap = kpiD * deSum;
-                const float tot = 16.0f * (float)om + kap;
-                phl = cmul(phl, smallRot(tot));
-                th += (double)tot;
-                om += (double)(kiD * deSum);
-                pc += 16;
-                if ((pc & 31) < 16) phl /= std::abs(phl);
-                p += 16;
-                per += 16;
-                k += 16;
-                continue;
-            }
-            if (block8Ok && dataAvail >= 8 && (cnt - k) >= 8) {
-                const cf32 r1 = smallRot((float)om);
-                const cf32 r2 = cmul(r1, r1);
-                const cf32 r4 = cmul(r2, r2);
-                const uint8_t* rp = rnv + (p - 90);
-                cf32* const out8 = fsPtr + fsLen;
-                apply8(z + k, rp, phl, r1, r2, r4, out8);
-                fsLen += 8;
-                crPtr[cPos] = out8[0]; cPos = (cPos + 1) & 2047; cCnt++;
-                float deSum = 0.f;
-                if (apskPil) {
-                    deSum = 2.0f * std::max(-0.5f, std::min(0.5f, ddError(out8[0])));
-                } else {
-                    for (int m = 0; m < 8; m++) deSum += std::max(-0.5f, std::min(0.5f, ddError(out8[m])));
-                }
-                const float kap = kpiD * deSum;
-                const float tot = 8.0f * (float)om + kap;
-                phl = cmul(phl, smallRot(tot));
-                th += (double)tot;
-                om += (double)(kiD * deSum);
-                pc += 8;
-                if ((pc & 31) < 8) phl /= std::abs(phl);
-                p += 8;
-                if (pilots) per += 8;
-                k += 8;
-                continue;
-            }
-            cf32 zin = z[k];
-            if (inverted) zin = cf32(zin.real(), -zin.imag());
-            const cf32 zs = s2RotateByR(cf32(zin.real() * ig, zin.imag() * ig), (4 - (int)rnv[p - 90]) & 3);
-            const cf32 P = cmul(phl, smallRot((float)om));
-            const cf32 x = cmul(zs, phl);
-            float err;
-            if (pilots && per >= 1440) {
-                err = x.imag() * kPilot.real() - x.real() * kPilot.imag();
-                const float dr = x.real() - kPilot.real(), di = x.imag() - kPilot.imag();
-                dErr += (double)(dr * dr + di * di); dN++;
-                pacc = cf32(pacc.real() + (x.real() * kPilot.real() + x.imag() * kPilot.imag()), pacc.imag() + (x.imag() * kPilot.real() - x.real() * kPilot.imag()));
-                pe2 += (double)err * err; pN++;
-                if (!dry && mod >= k8psk && pilEqCooldown == 0 && k >= (size_t)kEqHalf && k + (size_t)kEqHalf < cnt) {
-                    const cf32 d = s2RotateByR(kPilot, (int)rnv[p - 90] & 3);
-                    const cf32 gph(phl.real() * ig, phl.imag() * ig);
-                    std::complex<double> xv[kEqTaps];
-                    for (int m = 0; m < kEqTaps; m++) {
-                        cf32 zm = z[k + (size_t)m - (size_t)kEqHalf];
-                        if (inverted) zm = cf32(zm.real(), -zm.imag());
-                        const cf32 u = cmul(zm, gph);
-                        xv[m] = {(double)u.real(), (double)u.imag()};
-                    }
-                    const std::complex<double> dc((double)d.real(), (double)d.imag());
-                    for (int m = 0; m < kEqTaps; m++) {
-                        const std::complex<double> xc = std::conj(xv[m]);
-                        pilRxy[m] += xc * dc;
-                        for (int l = 0; l < kEqTaps; l++) pilRxx[m][l] += xc * xv[l];
-                    }
-                    pilEqCount++;
-                }
-            } else {
-                err = ddError(x);
-                fsPtr[fsLen++] = x;
-                if ((fsLen & 7) == 0) { crPtr[cPos] = x; cPos = (cPos + 1) & 2047; cCnt++; }
-            }
-            const float de = std::max(-0.5f, std::min(0.5f, err));
-            const float kap = kpiD * de, k2 = kap * kap;
-            phl = cmul(P, cf32(1.f - k2 * 0.5f, -(kap * (1.f - k2 * (1.f / 6.f)))));
-            th += (float)om + kap;
-            om += kiD * de;
-            if ((++pc & 31) == 0) phl /= std::abs(phl);
-            p++;
-            if (pilots) per++;
-            k++;
+            if (((phCount += kRun) & 31) < kRun) p /= std::abs(p);
+            for (int k = 7; k < kRun; k += 8) { cellRing[cellPos] = cf32(out[2 * k], out[2 * k + 1]); cellPos = (cellPos + 1) & 2047; cellCount++; }
         }
-        frameSyms.resize(fsLen);
-        cellPos = cPos; cellCount = cCnt;
-        ph = phl; pilotAcc = pacc; theta = th; omega = om; daErr = dErr; phErr2 = pe2;
-        daN = dN; phN = pN; phCount = pc; pos = p;
-        return k;
+        ph = p;
+    }
+
+    void runData(const cf32* z, int blocks, bool inverted) {
+        if (pilHave) pilotEqAfter(z, inverted);
+        // without the soft detector the decisions are the nearest points: the same detectors with next to no noise, and no gain to correct
+        const float invS = soft ? invSg2 : 1e9f, a = dect2::math::k1OverSqrt2f;
+        const float keep = kdGain;
+        if (!soft) kdGain = 1.f;
+        if (mod == kQpsk) runBlocks(z, blocks, inverted, QpskSoft(invS), a, a, soft);
+        else if (mod == k8psk) runBlocks(z, blocks, inverted, Psk8Soft(invS), 1.f, 1.f, soft);
+        else if (soft) runBlocks(z, blocks, inverted, PairSoft(*nearest, invS), 1.f, 1.f, true);
+        else runBlocks(z, blocks, inverted, RingHard(*nearest), 1.f, 1.f, false);
+        if (!soft) kdGain = keep;
+        pos += blocks * kRun;
+        if (pil && o.symbolRate_ >= kPilotEqRate && mod >= k8psk && pilEqCooldown == 0 && (pos - 90) % 1476 == 1440) {
+            for (int k = 0; k < kEqHalf; k++) { const cf32 v = z[blocks * kRun - kEqHalf + k]; pilZ[k] = inverted ? std::conj(v) : v; }
+            pilHave = kEqHalf;
+        }
+    }
+
+    // The pilot equaliser learns from the 36 symbols of a pilot block with the 4 symbols before and after it: kept here until the last of them is in
+    static constexpr int kPilots = 36;
+    cf32 pilZ[kPilots + 2 * kEqHalf], pilPh[kPilots];
+    int pilHave = 0;                       // symbols in pilZ, 0: this pilot block is not used
+    void pilotEqAfter(const cf32* z, bool inverted) {
+        const bool whole = pilHave == kEqHalf + kPilots;
+        pilHave = 0;
+        if (!whole) return;
+        for (int k = 0; k < kEqHalf; k++) pilZ[kEqHalf + kPilots + k] = inverted ? std::conj(z[k]) : z[k];
+        const uint8_t* r = rn->data() + (pos - 90 - kPilots);
+        for (int k = 0; k < kPilots; k++) {
+            const cf32 d = s2RotateByR(kPilot, (int)r[k] & 3);
+            const std::complex<double> dc((double)d.real(), (double)d.imag());
+            std::complex<double> xv[kEqTaps];
+            for (int m = 0; m < kEqTaps; m++) { const cf32 u = cmul(pilZ[k + m], pilPh[k]); xv[m] = {(double)u.real(), (double)u.imag()}; }
+            for (int m = 0; m < kEqTaps; m++) {
+                const std::complex<double> xc = std::conj(xv[m]);
+                pilRxy[m] += xc * dc;
+                for (int l = 0; l < kEqTaps; l++) pilRxx[m][l] += xc * xv[l];
+            }
+            pilEqCount++;
+        }
     }
 
     void feedBlock(const cf32* z, size_t n) {
         if (awaiting) { awaitFrames(z, n); return; }
         const bool inv = o.inverted_.load();
-        // Only engage the thinned block carrier loop on high-rate carriers (>=10 Msym/s);
-        // fastRun itself also requires good SNR (sg2 < 0.25, ~3 dB Es/N0).
-        const bool allowFast = o.symbolRate_ >= 10e6;
+        const bool runs = o.symbolRate_ >= kRunRate;
         size_t i = 0;
         while (i < n && o.tracking_.load()) {
-            if (allowFast) {
-                const size_t used = fastRun(z + i, n - i, inv);
-                if (used) { i += used; continue; }
+            const int room = runs ? runRoom() : 0;
+            if (room >= kRun) {
+                if (heldN || n - i < (size_t)kRun) {
+                    while (heldN < kRun && i < n) held[heldN++] = z[i++];
+                    if (heldN < kRun) return;
+                    heldN = 0;
+                    runData(held, 1, inv);
+                } else {
+                    const int blocks = (int)std::min<size_t>((size_t)room, n - i) / kRun;
+                    runData(z + i, blocks, inv);
+                    i += (size_t)blocks * kRun;
+                }
+                continue;
             }
-            feedSymbol(inv ? std::conj(z[i]) : z[i]);
+            const cf32 v = inv ? std::conj(z[i]) : z[i];
+            if (pilHave >= kEqHalf && pilHave < kEqHalf + kPilots) { pilPh[pilHave - kEqHalf] = ph * (1.f / gain); pilZ[pilHave++] = v; }
+            feedSymbol(v);
             i++;
         }
     }
