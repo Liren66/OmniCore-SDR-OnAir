@@ -81,13 +81,13 @@ int main() {
     CHECK(weak.good + weak.bad > 20000, "15 dB: %ld good packets and %ld bad ones", weak.good, weak.bad);
     CHECK(idle.good + idle.bad == 0, "%ld packets out of noise", idle.good + idle.bad);
 #ifdef __APPLE__
-    const double room = 1;
+    const double room = 1, quiet = 1.5;
 #else
-    const double room = 5;   // x86 on GitHub: 184, 225 and 15
+    const double room = 5, quiet = 25;   // x86 on GitHub: 184, 225 and 15
 #endif
-    // measured on a Mac: 20, 31 and 2; 32 to 41 and 45 to 51 with a signal before the stages after the resampler worked in vectors
+    // measured on a Mac: 20, 31 and 0.9 (noise 1.9 before a look took every fourth sample first); 32 to 41 and 45 to 51 with a signal before the stages after the resampler worked in vectors
     CHECK(good.ns / chain < 30 * room, "a sample with a good signal costs %.1f products", good.ns / chain);
     CHECK(weak.ns / chain < 44 * room, "a sample with a weak signal costs %.1f products", weak.ns / chain);
-    CHECK(idle.ns / chain < 5 * room, "a sample of noise costs %.1f products", idle.ns / chain);
+    CHECK(idle.ns / chain < quiet, "a sample of noise costs %.1f products", idle.ns / chain);
     return testSummary("isdbt cost");
 }

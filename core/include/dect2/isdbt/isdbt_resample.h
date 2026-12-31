@@ -7,6 +7,7 @@
 #pragma once
 #include "dect2/dsp/exact_resampler.h"
 #include "dect2/dsp/gen_util.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/common/ring.h"
 #include <algorithm>
 #include <cmath>
@@ -89,6 +90,43 @@ private:
     std::vector<float> bank_, re_, im_;
 };
 
+// 32 outputs that share one row of taps: o[j] = sum over t of h[t] x[j + t]. V: a vector of floats; K sums of them run side by side.
+template <class V, int K>
+DECT2_SIMD_BODY void sameRow(const float* x, const float* h, int taps, float* o) {
+    constexpr int W = (int)(sizeof(V) / sizeof(float));
+    for (int j = 0; j < 32; j += K * W) {
+        V a[K];
+        for (int k = 0; k < K; k++) a[k] = V{};
+        for (int t = 0; t < taps; t++) {
+            const float* q = x + j + t;
+            for (int k = 0; k < K; k++) { V v; std::memcpy(&v, q + k * W, sizeof v); a[k] += v * h[t]; }
+        }
+        std::memcpy(o + j, a, sizeof a);
+    }
+}
+typedef float Vec4 __attribute__((vector_size(16)));
+DECT2_SIMD_BODY void sameRows(const float* re, const float* im, const float* h, int taps, float* a, float* b) {
+#if defined(__ARM_NEON)
+    sameRow<Vec4, 8>(re, h, taps, a); sameRow<Vec4, 8>(im, h, taps, b);
+#else
+    sameRow<Vec4, 4>(re, h, taps, a); sameRow<Vec4, 4>(im, h, taps, b);
+#endif
+}
+#ifdef DECT2_X86_DISPATCH
+DECT2_AVX2_TARGET inline void sameRowsAvx2(const float* re, const float* im, const float* h, int taps, float* a, float* b) {
+    sameRow<Vec8f, 4>(re, h, taps, a); sameRow<Vec8f, 4>(im, h, taps, b);
+}
+#endif
+inline void share32(const float* re, const float* im, const float* h, int taps, cf32* o) {
+    float a[32], b[32];
+#ifdef DECT2_X86_DISPATCH
+    if (cpuHasAvx2()) sameRowsAvx2(re, im, h, taps, a, b); else
+#endif
+    sameRows(re, im, h, taps, a, b);
+    float* f = reinterpret_cast<float*>(o);
+    for (int j = 0; j < 32; j++) { f[2 * j] = a[j]; f[2 * j + 1] = b[j]; }
+}
+
 // The general resampler of the ISDB-T receiver: the same filter bank and the same position tracking as ExactResampler (so the output is the
 // same to float rounding), with planar buffers, a vector dot product and no per-sample vector growth. The step can be scaled while running
 // (clock tracking), which the rational one above cannot.
@@ -102,6 +140,7 @@ public:
         if (inRate <= 0 || outRate <= 0 || outRate > 4 * inRate) return false;
         const double ratio = outRate / inRate;
         step_ = inRate / outRate;
+        share_ = wideEdge;
         pass_ = allowPass && std::fabs(ratio - 1.0) < 1e-12;
         if (pass_) { reset(); return true; }
         const double down = std::min(1.0, ratio);
@@ -136,7 +175,8 @@ public:
     }
     void scaleStep(double factor) { step_ *= factor; }
     double step() const { return step_; }
-    void process(const cf32* in, size_t n, std::vector<cf32>& out) {
+    // thin: only every thin-th output, for a look at the signal
+    void process(const cf32* in, size_t n, std::vector<cf32>& out, int thin = 1) {
         if (!n) return;
         if (pass_) { out.insert(out.end(), in, in + n); return; }
         const size_t old = re_.size();
@@ -145,9 +185,24 @@ public:
         for (size_t i = 0; i < n; i++) { re_[old + i] = in[i].real(); im_[old + i] = in[i].imag(); }
         const long avail = (long)re_.size();
         const double endPos = (double)(avail - stride_ + half_);   // outputs are made while pos < endPos: the dot product still fits in the input
+        const double step = step_ * thin;
         const size_t first = out.size();
-        out.resize(first + (size_t)std::max(0.0, std::ceil((endPos - pos_) / step_)) + 2);
-        const size_t produced = resampleLoop(re_.data(), im_.data(), bank_.data(), stride_, phases_, half_ - 1, avail, pos_, step_, out.data() + first);
+        out.resize(first + (size_t)std::max(0.0, std::ceil((endPos - pos_) / step)) + 2);
+        size_t produced = 0;
+        // At the signal's own rate only a clock error moves the phase, so 32 outputs take the taps of their middle: at the edge of the channel
+        // the error is 58 dB down at 40 ppm and 51 dB at 100 ppm. A larger clock error takes taps for each output
+        if (share_ && std::fabs(step - 1.0) <= 1.05e-4) {
+            for (;;) {
+                const long i0 = (long)pos_, from = i0 - (half_ - 1);
+                if (from + 32 + stride_ > avail) break;
+                const double mid = std::max(0.0, pos_ - (double)i0 + 15.5 * (step - 1.0));
+                const int p = (int)(mid * phases_ + 0.5), over = p / phases_;   // over: the middle lies one input sample on
+                share32(&re_[(size_t)(from + over)], &im_[(size_t)(from + over)], &bank_[(size_t)(p - over * phases_) * (size_t)stride_], taps_, out.data() + first + produced);
+                produced += 32;
+                pos_ += 32 * step;
+            }
+        }
+        produced += resampleLoop(re_.data(), im_.data(), bank_.data(), stride_, phases_, half_ - 1, avail, pos_, step, out.data() + first + produced);
         out.resize(first + produced);
         const long keepFrom = (long)std::floor(pos_) - (half_ - 1);
         if (keepFrom > 4096) {
@@ -157,7 +212,7 @@ public:
         }
     }
 private:
-    bool pass_ = true;
+    bool pass_ = true, share_ = false;
     double step_ = 1.0;
     int half_ = 16, taps_ = 32, stride_ = 32, phases_ = 2048;
     std::vector<float> bank_, re_, im_;

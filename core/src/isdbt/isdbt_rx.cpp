@@ -40,6 +40,8 @@ constexpr double kLookSeconds = 0.064;   // from one look to the next. The short
 constexpr double kLookMost = 1 << 21;    // ... in input samples at most, which bounds what is kept at the high rates
 constexpr double kLookLevel = 0.1;       // correlation that answers (1 = no noise; acquire() wants 0.12)
 constexpr double kLookPower = 14;        // ... and its power above the mean of the positions away from the peak (acquire(): 3 times the mean, of fewer symbols)
+constexpr int kThin = 4;                 // a look takes every fourth sample first
+constexpr double kLookPowerThin = 12;    // ... and all of them where these answer this well: one look at noise in fifty
 constexpr double kLookPowerTsb = 18;     // ISDB-TSB: guards of 8 samples give many more independent positions, and a signal that can be read reaches 60
 constexpr double kReadable = 0.64;       // agreement of the TMCC carriers from symbol to symbol at 0 dB: below it no layer can be read (QPSK 1/2 needs 2 dB)
 constexpr double kPauseLeast = 0.1, kPauseMost = 0.8;   // seconds from a failed search for the TMCC to the next look, doubled at every failure
@@ -79,7 +81,7 @@ struct IsdbtReceiver::Impl {
     double occupied(int w) const { return tsb ? occupiedHz(tsb, w) : 5.572e6 * w / 6.0; }
     TrackingResampler resampler;
     bool decimate = false, rateOk = true;
-    std::vector<cf32> rsOut, buf;
+    std::vector<cf32> buf;
     int64_t base = 0;
     int64_t end() const { return base + (int64_t)buf.size(); }
     const cf32& at(int64_t i) const {
@@ -96,8 +98,7 @@ struct IsdbtReceiver::Impl {
     bool mirror = false;
     size_t candIdx = 0;
     double mixHz = 0;
-    cd mixRot{1, 0}, mixStep{1, 0};
-    uint64_t mixN = 0;
+    double mixPhase = 0, mixStep = 0;
     bool estDone = false;
     std::vector<cf32> estBuf;
     std::vector<double> estPow;
@@ -165,9 +166,8 @@ struct IsdbtReceiver::Impl {
 
     // ------------------------------------------------------------------ the channel's place in the input band
     void setMix(double hz) {
-        mixHz = hz; mixN = 0; mixRot = cd(1, 0);
-        const double w = -2.0 * M_PI * hz / std::max(1.0, inRate);
-        mixStep = cd(std::cos(w), std::sin(w));
+        mixHz = hz; mixPhase = 0;
+        mixStep = -2.0 * M_PI * hz / std::max(1.0, inRate);
     }
     // a new guess: everything received so far was mixed with the old one
     void takeCandidate(size_t i) {
@@ -294,25 +294,22 @@ struct IsdbtReceiver::Impl {
     }
 
     // input conditioning: the guess of the channel's place, the resampler, and I and Q the right way round
-    void condition(const cf32* x, size_t n) {
+    // thin: only every thin-th sample of the resampled signal, for a look
+    void condition(const cf32* x, size_t n, int thin = 1) {
         DECT2_STAGE("isdbt.resample");
         const cf32* src = x;
         if (mixHz != 0) {
             pre.resize(n);
-            for (size_t i = 0; i < n; i++) {
-                const cd v = cd(x[i].real(), x[i].imag()) * mixRot;
-                pre[i] = cf32((float)v.real(), (float)v.imag());
-                mixRot *= mixStep;
-                if ((++mixN & 1023) == 0) mixRot /= std::abs(mixRot);
-            }
+            dsp::spin(x, pre.data(), n, mixPhase, mixStep);
+            mixPhase = std::remainder(mixPhase + mixStep * (double)n, 2.0 * M_PI);
             src = pre.data();
         }
-        rsOut.clear(); resampler.process(src, n, rsOut);
-        if (mirror) swapIq(rsOut);
-        buf.insert(buf.end(), rsOut.begin(), rsOut.end());
+        const size_t old = buf.size();
+        resampler.process(src, n, buf, thin);
+        if (mirror) swapIq(buf, old);
     }
 
-    static void swapIq(std::vector<cf32>& x) { for (cf32& v : x) v = cf32(v.imag(), v.real()); }
+    static void swapIq(std::vector<cf32>& x, size_t from = 0) { for (size_t i = from; i < x.size(); i++) x[i] = cf32(x[i].imag(), x[i].real()); }
     // the signal turned out to be the other way round: what is resampled already and the carrier offset change with it
     void turnOver() { mirror = !mirror; swapIq(buf); epsFrac = -epsFrac; cfoPhase = -cfoPhase; }
 
@@ -320,8 +317,11 @@ struct IsdbtReceiver::Impl {
     // NaN or infinite samples (a broken file or driver) would poison the filters and the loops for good: they become silence
     void take(const cf32* x, size_t n) {
         const size_t old = raw.size();
-        raw.resize(old + n);
         const float* a = reinterpret_cast<const float*>(x);
+        raw.insert(raw.end(), x, x + n);
+        int broken = 0;
+        for (size_t i = 0; i < 2 * n; i++) broken |= (int)!(std::fabs(a[i]) <= kMaxIn);
+        if (!broken) return;
         float* b = reinterpret_cast<float*>(raw.data() + old);
         for (size_t i = 0; i < n; i++) {
             const float re = a[2 * i], im = a[2 * i + 1];
@@ -394,10 +394,13 @@ struct IsdbtReceiver::Impl {
         agreeCount = 0;
     }
     void frontStart() { buf.clear(); base = 0; resampler.reset(); setMix(mixHz); }
-    bool look(int64_t at) {
+    bool look(int64_t at) { return (tsb || lookOnce(at, kThin)) && lookOnce(at, 1); }   // (the guards of ISDB-TSB are too short to thin)
+    // With every fourth sample first: a guard interval repeats sample by sample, whatever folds onto it, and at 0 dB, below all that can be
+    // read, the shortest guards still answer nine times as strongly as needed. Noise answers so few samples now and then; all of them settle it.
+    bool lookOnce(int64_t at, int thin) {
         frontStart();
-        condition(raw.data() + (at - rawBase), lookWindow());
-        const bool r = guardAnswers(buf.data(), std::min(buf.size(), searchSamples()));
+        condition(raw.data() + (at - rawBase), lookWindow(), thin);
+        const bool r = guardAnswers(buf.data(), std::min(buf.size(), searchSamples() / (size_t)thin), nullptr, (size_t)thin);
         buf.clear();
         return r;
     }
@@ -405,9 +408,10 @@ struct IsdbtReceiver::Impl {
     // (the carrier offset turns all of them alike), so the noise averages away faster than in acquire(), which settles the rest.
     // best: the clearest answer of all modes and guard intervals, not only whether there is one.
     struct Answer { double over = 0; int m = -1, g = -1; size_t at = 0; cd corr{0, 0}; };   // at: where a guard interval begins
-    bool guardAnswers(const cf32* all, size_t given, Answer* best = nullptr) {
+    // thin: only every thin-th sample is there.
+    bool guardAnswers(const cf32* all, size_t given, Answer* best = nullptr, size_t thin = 1) {
         for (int m = 1; m <= 3; m++) {
-            const size_t n = (size_t)(isdbt::fftN(m) / dec());
+            const size_t n = (size_t)(isdbt::fftN(m) / dec()) / thin;
             // ISDB-TSB: the last 64 symbols are plenty, and a clock error does not smear the short guards of mode 1 over them
             const size_t have = tsb ? std::min(given, 64 * (n + n / 4) + n) : given;
             const cf32* x = all + (given - have);
@@ -422,17 +426,18 @@ struct IsdbtReceiver::Impl {
                 lagEn[i] = 0.5f * (ar * ar + ai * ai + br * br + bi * bi);
             }
             for (int g = 0; g < 4; g++) {
-                const size_t G_ = (size_t)(isdbt::guardSamples(m, g) / dec()), P = n + G_;
+                const size_t G_ = (size_t)(isdbt::guardSamples(m, g) / dec()) / thin, P = n + G_;
                 if (len < 3 * P + G_) continue;
                 Answer a;
-                if (!foldAnswers(P, G_, (len - G_) / P, a)) continue;
+                if (!foldAnswers(P, G_, (len - G_) / P, a, thin)) continue;
                 if (!best) return true;
                 if (a.over > best->over) { *best = a; best->m = m; best->g = g; best->at = given - have + a.at; }
             }
         }
         return best && best->m > 0;
     }
-    bool foldAnswers(size_t P, size_t G_, size_t symbols_, Answer& out) {
+    bool foldAnswers(size_t P, size_t G_, size_t symbols_, Answer& out, size_t thin) {
+        const bool longGuard = G_ * thin >= 256;
         foldRe.assign(P + G_, 0.f); foldIm.assign(P + G_, 0.f); foldEn.assign(P + G_, 0.f);
         for (size_t j = 0; j < symbols_; j++) {
             const float *r = &lagRe[j * P], *i = &lagIm[j * P], *e = &lagEn[j * P];
@@ -453,12 +458,12 @@ struct IsdbtReceiver::Impl {
             if (!(en > 1e-12)) continue;
             const double v = (dr * dr + di * di) / (en * en);
             if (v > best) { best = v; top = k; }
-            if (G_ >= 256) flatMean += std::sqrt((double)sumRe[k] * sumRe[k] + (double)sumIm[k] * sumIm[k]) / en;
+            if (longGuard) flatMean += std::sqrt((double)sumRe[k] * sumRe[k] + (double)sumIm[k] * sumIm[k]) / en;
         }
         if (!(best > 0)) return false;
         // two strong paths a long guard interval apart: a peak of three guard intervals (as in acquire())
         const double E = sumEn[top], whole = std::hypot((double)sumRe[top], (double)sumIm[top]) / E;
-        if (!tsb && G_ >= 256 && whole > 0.2 && whole > 1.8 * flatMean / (double)P) return true;
+        if (!tsb && longGuard && whole > 0.2 && whole > 1.8 * flatMean / (double)P) return true;
         // a steady carrier correlates at every position alike: what the positions away from the peak have in common is taken off
         const size_t skip = G_ + G_ / 4, count = P - 2 * skip;
         double cr = 0, ci = 0, rest = 0;
@@ -468,7 +473,7 @@ struct IsdbtReceiver::Impl {
         rest /= (double)count;
         const double pr = sumRe[top] - cr, pi = sumIm[top] - ci, power = pr * pr + pi * pi, ref = std::max(E - std::hypot(cr, ci), 0.02 * E);
         out.over = power / std::max(rest, 1e-30); out.at = top; out.corr = cd(pr, pi);
-        return power > kLookLevel * kLookLevel * ref * ref && out.over > (tsb ? kLookPowerTsb : kLookPower);
+        return power > kLookLevel * kLookLevel * ref * ref && out.over > (tsb ? kLookPowerTsb : thin > 1 ? kLookPowerThin : kLookPower);
     }
     // the resampled samples: acquisition, then symbol by symbol
     void symbolLoop() {
