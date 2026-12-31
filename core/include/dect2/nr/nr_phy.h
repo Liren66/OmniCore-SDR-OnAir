@@ -9,6 +9,7 @@
 #include "dect2/common/ring.h"
 #include <cstdint>
 #include <string>
+#include <memory>
 #include <vector>
 
 namespace dect2::nr {
@@ -141,6 +142,21 @@ struct CellResult {
     Sib1Info sib1;               // filled by sib1FindDci
 };
 struct SearchOpts { double maxCfoHz = 30000; int scsKhz = 30; float minPssDb = 10.0f; int maxCells = 6; };
+// A block of samples searched at several candidates: the spectrum it is searched in is worked out once for each subcarrier spacing. The samples
+// must stay where they are while the object is used.
+class SearchBlock {
+public:
+    SearchBlock(const cf32* x, size_t n, double fs);
+    ~SearchBlock();
+    std::vector<CellResult> search(double offsetHz, const SearchOpts& o);   // the candidate SS_REF at offsetHz from 0 Hz
+    struct Spectrum;
+private:
+    const Spectrum& spectrum(int scsKhz);
+    const cf32* x_;
+    size_t n_;
+    double fs_;
+    std::unique_ptr<Spectrum> spec_[2];   // 15 and 30 kHz
+};
 // Search a block (rate fs, the candidate SS_REF at offsetHz from 0 Hz) for SSBs of one subcarrier spacing and decode their PBCH
 std::vector<CellResult> searchDecode(const cf32* x, size_t n, double fs, double offsetHz, const SearchOpts& o);
 
