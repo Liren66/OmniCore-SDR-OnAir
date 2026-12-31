@@ -44,6 +44,7 @@ constexpr int kStrikeMax = 4;              // steps that such a rise may last to
 constexpr int kReadMax = 32;               // channels read at the same time at most (all 400 kHz channels of the ANZ band): a wide signal of another system does not stop the receiver
 constexpr int64_t kLasting = 5000;        // steps (0.5 s): longer than any frame
 constexpr float kFloorMin = 1e-9f;        // -90 dBFS: no radio is this quiet; a noiseless input (tests) does not make every sidelobe a burst
+constexpr int kShare = 2;                 // from this many channels read at the same time on they are taken out of one shared transform
 constexpr int kPhases = 8;                // sample phases the start-of-frame search tries
 constexpr int kSearchBits = 512;          // how far into a burst the start of frame is looked for (bits)
 
@@ -95,6 +96,14 @@ struct WisunReceiver::Impl {
     double outRate = 0;                   // a channel's rate
     std::vector<float> proto;
     int reading = 0;                      // channels in Search or Frame
+    // The channel filter by fast convolution: spectra of the input from every hop-th sample on, each worked out once and kept for all the channels, of which
+    // a channel takes the points around its centre and transforms them back at its own rate. nBig 0: a rate this is not for
+    int nBig = 0, hop = 0, nBack = 0, fromBlock = 0;   // points; samples from block to block; points of the way back; a channel's samples from a block
+    dtr::PowerFft big, back;
+    struct Block { int64_t no = -1; std::vector<float> re, im; };
+    std::vector<Block> blocks;
+    std::vector<size_t> backRow;
+    std::vector<float> backC, ya, yb, ta, tb;
     int struck = 0;                       // steps in a row up to the last one that an impulse covered
     std::vector<float> now, floors;       // the channels' powers in this step; room for the median of the floors
 
@@ -133,6 +142,9 @@ struct WisunReceiver::Impl {
         std::vector<const Rate*> defs;
         std::vector<std::pair<int, float>> meas;   // spectrum positions and weights that make its power
         std::vector<float> hc, hs;        // the channel filter turned to its centre (made at its first burst)
+        std::vector<int> toPoint;         // the shared transform: the point of the way back each of its points belongs to, where it stands, its factors
+        std::vector<size_t> bigRow;
+        std::vector<float> bigC, turnC, turnS;   // (and the turn of its samples down to 0 Hz inside a block)
         int wait = 1;                     // steps a burst has to last
         // running
         State st = Idle;
@@ -221,6 +233,17 @@ struct WisunReceiver::Impl {
                 sum += h[(size_t)i];
             }
             for (int i = 0; i < N1; i++) proto[(size_t)i] = (float)(h[(size_t)i] / sum);
+        }
+        nBig = 0;
+        if (D1 >= 8 && (D1 & (D1 - 1)) == 0) {
+            nBig = 64 * D1;
+            while (nBig < 4 * taps) nBig *= 2;
+            nBack = nBig / D1; fromBlock = (nBig - taps) / D1 + 1; hop = fromBlock * D1;
+            big.init(nBig); back.init(nBack);
+            blocks.assign(32, Block{});         // back to the start of the longest wait, 27 of them
+            backRow.clear(); backC.clear();
+            for (int k = 0; k < fromBlock; k++) { backRow.push_back(back.row(k)); factors(backC, {1.0, 0.0}, k, nBack); }
+            ta.resize((size_t)nBack); tb = ya = yb = ta;
         }
         // the band plan (the one asked for, else the one for this frequency) and all its channel centres
         const double c = centreAbs;
@@ -446,6 +469,47 @@ struct WisunReceiver::Impl {
     }
     static void busyFromNow(Chan& c, float pf) { c.st = Busy; c.level = pf; }
 
+    // The 8 lanes' factors g e^(-j 2 pi k l / n), real parts first
+    static void factors(std::vector<float>& to, std::complex<double> g, int k, int n) {
+        std::complex<double> w[8];
+        for (int l = 0; l < 8; l++) w[l] = g * std::polar(1.0, -2 * kPi * ((int64_t)k * l % n) / n);
+        for (const auto& v : w) to.push_back((float)v.real());
+        for (const auto& v : w) to.push_back((float)v.imag());
+    }
+    void sharedFactors(Chan& c) {
+        const double c0 = (N1 - 1) / 2.0, stop = 1.05 * (outRate - std::min(kPass, 0.4 * outRate)) / rate, at = c.offHz / rate;
+        for (int k = (int)std::ceil((at - stop) * nBig); k <= (int)std::floor((at + stop) * nBig); k++) {
+            const double nu = (double)k / nBig - at;
+            double g = proto[(size_t)(N1 / 2)];
+            for (int i = 0; i < N1 / 2; i++) g += 2 * proto[(size_t)i] * std::cos(2 * kPi * nu * (i - c0));
+            const int f = ((k % nBig) + nBig) % nBig;
+            c.toPoint.push_back(f % nBack); c.bigRow.push_back(big.row(f));
+            factors(c.bigC, g / nBig * std::polar(1.0, 2 * kPi * nu * c0), f, nBig);   // (g may be negative)
+        }
+        for (int k = 0; k < fromBlock; k++) {
+            const double a = -2 * kPi * std::remainder(c.offHz / outRate * k, 1.0);
+            c.turnC.push_back((float)std::cos(a)); c.turnS.push_back((float)std::sin(a));
+        }
+    }
+    // The channel's samples from number k0 of block no on into a, b; the block is there in full
+    void fromShared(Chan& c, int64_t no, int k0, int cnt, float* a, float* b) {
+        Block& s = blocks[(size_t)(no % (int64_t)blocks.size())];
+        if (s.no != no) {
+            const auto o = (ptrdiff_t)(no * hop - xBase);
+            s.re.assign(xr.begin() + o, xr.begin() + o + nBig); s.im.assign(xi.begin() + o, xi.begin() + o + nBig);
+            big.lanesOnly(s.re.data(), s.im.data());
+            s.no = no;
+        }
+        if (c.toPoint.empty()) sharedFactors(c);
+        const int n = (int)c.toPoint.size();
+        if (ta.size() < (size_t)n) { ta.resize((size_t)n); tb.resize((size_t)n); }
+        wisun::points(s.re.data(), s.im.data(), c.bigRow.data(), c.bigC.data(), ta.data(), tb.data(), n);
+        std::fill(ya.begin(), ya.end(), 0.f); std::fill(yb.begin(), yb.end(), 0.f);
+        for (int i = 0; i < n; i++) { ya[(size_t)c.toPoint[(size_t)i]] += ta[(size_t)i]; yb[(size_t)c.toPoint[(size_t)i]] += tb[(size_t)i]; }
+        back.lanesOnly(yb.data(), ya.data());      // real and imaginary parts swapped, before and after: the inverse
+        wisun::points(yb.data(), ya.data(), backRow.data() + k0, backC.data() + 16 * k0, b, a, cnt);
+    }
+
     void begin(Chan& c) {
         if (c.hc.empty()) {
             c.hc.assign((size_t)taps, 0.f); c.hs = c.hc;
@@ -457,6 +521,7 @@ struct WisunReceiver::Impl {
         c.st = Search; c.quiet = 0; reading++;
         tel.bursts++;
         c.start = std::max({(int64_t)0, (c.trig - kBack) * H, c.notBefore > 0 ? c.start + (int64_t)c.need * D1 : 0, xBase});
+        if (nBig) c.start = (c.start + D1 - 1) / D1 * D1;          // where the blocks have a sample of the channel
         c.need = 0; c.notBefore = 0;
         c.zr.assign(kPadZ, 0.f); c.zi = c.zr;
         c.dem.clear();
@@ -467,11 +532,24 @@ struct WisunReceiver::Impl {
         return d;
     }
 
-    // Takes the channel out of the input up to sample `end` and goes on with what it is at. last: the burst is over
-    void read(Chan& c, int64_t end, bool last) {
-        const size_t have = c.zr.size() - kPadZ;
+    // Takes the channel out of the input up to sample `end` (out of the shared transform: as far as its blocks are complete, unless all) and goes on with
+    // what it is at. last: the burst is over
+    void read(Chan& c, int64_t end, bool last, bool all = false) {
+        size_t have = c.zr.size() - kPadZ;
+        while (nBig && reading >= kShare) {
+            const int64_t s = c.start + (int64_t)have * D1, no = s / hop;
+            if (no * hop < xBase || no * hop + nBig > end) break;
+            const int k0 = (int)((s - no * hop) / D1), cnt = fromBlock - k0;
+            c.zr.resize(kPadZ + have + (size_t)cnt); c.zi.resize(c.zr.size());
+            float* a = c.zr.data() + kPadZ + have; float* b = c.zi.data() + kPadZ + have;
+            fromShared(c, no, k0, cnt, a, b);
+            const double at0 = -2 * kPi * std::remainder(c.offHz / outRate * (double)((int64_t)have - k0), 1.0);
+            wisun::turnBy(a, b, c.turnC.data() + k0, c.turnS.data() + k0, (float)std::cos(at0), (float)std::sin(at0), cnt);
+            have += (size_t)cnt;
+        }
+        if (nBig && reading >= kShare && !last && !all && (c.start + (int64_t)have * D1) / hop * hop >= xBase) end = 0;   // the rest with the next block
         const int64_t room = end - taps - c.start;
-        const size_t to = room < 0 ? 0 : (size_t)(room / D1) + 1;
+        const size_t to = std::max(have, room < 0 ? 0 : (size_t)(room / D1) + 1);
         if (to > have) {
             const size_t cnt = to - have;
             c.zr.resize(kPadZ + to); c.zi.resize(kPadZ + to);
@@ -745,7 +823,7 @@ struct WisunReceiver::Impl {
     }
     // The end of a recording: the frames that are complete in what is there (the detector stays where it is)
     void finish() {
-        for (Chan& c : chans) if (c.st == Search || c.st == Read) { read(c, xBase + (int64_t)xHave, false); }
+        for (Chan& c : chans) if (c.st == Search || c.st == Read) { read(c, xBase + (int64_t)xHave, false, true); }
     }
 
     // ---------------------------------------------------------------- tables

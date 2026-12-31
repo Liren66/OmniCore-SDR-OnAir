@@ -44,6 +44,25 @@ DECT2_SIMD_BODY void takeBody(const float* hc, const float* hs, int n, const flo
 }
 DECT2_AVX2_DISPATCH(inline void, take, (const float* hc, const float* hs, int n, const float* a, const float* b, int D, float* oa, float* ob, int cnt), (hc, hs, n, a, b, D, oa, ob, cnt))
 
+// Points of a transform out of its eight lanes' (dtr::PowerFft::lanesOnly): point i from the rows at row[i] with the 8 complex factors at c + 16 i
+DECT2_SIMD_BODY void pointsBody(const float* re, const float* im, const size_t* row, const float* c, float* oa, float* ob, int cnt) {
+    for (int i = 0; i < cnt; i++, c += 16) {
+        Vec8f x, y, p, q;
+        DECT2_VEC_LOAD(x, re + row[i]); DECT2_VEC_LOAD(y, im + row[i]); DECT2_VEC_LOAD(p, c); DECT2_VEC_LOAD(q, c + 8);
+        oa[i] = ble::hsum8(x * p - y * q); ob[i] = ble::hsum8(x * q + y * p);
+    }
+}
+DECT2_AVX2_DISPATCH(inline void, points, (const float* re, const float* im, const size_t* row, const float* c, float* oa, float* ob, int cnt), (re, im, row, c, oa, ob, cnt))
+
+// a + j b times the table tc + j ts and the phase (c, s)
+DECT2_SIMD_BODY void turnByBody(float* __restrict a, float* __restrict b, const float* __restrict tc, const float* __restrict ts, float c, float s, int n) {
+    for (int j = 0; j < n; j++) {
+        const float u = tc[j] * c - ts[j] * s, v = tc[j] * s + ts[j] * c, x = a[j], y = b[j];
+        a[j] = x * u - y * v; b[j] = x * v + y * u;
+    }
+}
+DECT2_AVX2_DISPATCH(inline void, turnBy, (float* __restrict a, float* __restrict b, const float* __restrict tc, const float* __restrict ts, float c, float s, int n), (a, b, tc, ts, c, s, n))
+
 // The phase change from the sample before (which is read at a[-1], b[-1]), radians
 DECT2_SIMD_BODY void phaseStepBody(const float* __restrict a, const float* __restrict b, float* __restrict f, int n) {
     for (int j = 0; j < n; j++) {
