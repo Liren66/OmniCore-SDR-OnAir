@@ -77,6 +77,7 @@ public:
 private:
     double fs_ = 10e6;
     int n_ = 4096, log2n_ = 12;
+    const cf32* withoutImpulses(const cf32* seg);   // seg, or a copy of it in part_
     std::vector<double> acc_, ref_, start_;
     int refSegs_ = 0, startSegs_ = 0;
     std::pair<int, int> bins(double loHz, double hiHz) const;   // first and last bin of a band

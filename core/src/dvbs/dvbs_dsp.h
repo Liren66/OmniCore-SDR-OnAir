@@ -138,6 +138,7 @@ private:
     double corr_ = 0;
     float errRms_ = 0, errMs_ = 0;
     uint64_t count_ = 0;
+    int impulse_ = 0;                // symbols in a row far above the mean power
     double kd_ = 1;
 };
 
