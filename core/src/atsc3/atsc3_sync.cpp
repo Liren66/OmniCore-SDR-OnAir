@@ -368,7 +368,7 @@ BootstrapFind findBootstrap(const cf32* x, size_t n, double maxCfo, double cente
     }
     BootstrapFind res;
     const int L = kBootstrapSymbolLen;
-    if (n < (size_t)5 * L) return res;
+    if (n < (size_t)(4 * L + 100)) return res;
     // 1. autocorrelation at lag 2048 over 520 samples: the part C repeats the end of part A, whatever the carrier offset is
     const int lag = 2048, win = 520;
     const size_t m = n - lag;
@@ -601,6 +601,7 @@ void Atsc3Sync::skip(size_t n) {
 }
 
 namespace {
+constexpr double kTrackReach = 400.0;   // how far from its predicted place a bootstrap is looked for first, in samples at kBootstrapRate: 65 us
 double secondsToNext(const Bootstrap& b) { return minTimeToNextMs(b.minTimeToNext) / 1000.0; }
 }
 
@@ -620,16 +621,32 @@ bool Atsc3Sync::search() {
     st_.searches++;
     // one attempt on m samples from place lo of the look: the expected offset is removed at the radio's rate, before the band is cut to the
     // bootstrap's (a channel recorded off centre would otherwise lose an edge in the resampler), and the bootstrap searched within `range` of it
-    auto attempt = [&](int64_t lo, int64_t m, double pre, double range) {
+    auto attempt = [&](int64_t lo, int64_t m, double pre, double range, int version = -1, double part = 0.0) {
         std::vector<cf32> y;
-        resampleExactRot(look + lo, (size_t)m, rate, kBootstrapRate, y, pre, (double)(from + lo));
-        BootstrapFind r = findBootstrap(y.data(), y.size(), range);
+        resampleExactRot(look + lo, (size_t)m, rate, kBootstrapRate, y, pre, (double)(from + lo), part);
+        BootstrapFind r = findBootstrap(y.data(), y.size(), range, 0.0, version);
         r.cfoHz += pre;   // the reported offset includes what was removed
         return r;
     };
     BootstrapFind bf;
     int64_t bfFrom = from;   // stream index of the first sample of the attempt that found it
-    if (haveHint_) {
+    // The frame before says where this bootstrap begins, its version, its number of symbols and its offset: that one is looked for there, and
+    // only when it is not there (another version, a jump in time or frequency, a fade) does the search below run over all of it.
+    if (haveHint_ && predNext_ > 0) {
+        const double toRadio = rate / kBootstrapRate;
+        // on the grid of samples the wide search from here has: one tied to the prediction would round every start to it, and a small error of
+        // the clock or of the first start would never show
+        const double at = std::floor((predNext_ - (double)from) / toRadio - kTrackReach) * toRadio;
+        const int64_t lo = (int64_t)std::floor(at);
+        const int64_t m = (int64_t)std::ceil((2 * kTrackReach + bs_.numSymbols * kBootstrapSymbolLen + 160) * toRadio);
+        if (lo >= 0 && lo + m <= avail) {
+            bf = attempt(lo, m, cfo_, 0.0, bs_.minorVersion, at - (double)lo);
+            if (bf.found && bf.det.valid) { bfFrom = from + lo; bf.start += (at - (double)lo) / toRadio; }
+            else bf = BootstrapFind();
+        }
+    }
+    if (bf.found) {
+    } else if (haveHint_) {
         bf = attempt(0, take, cfo_, 2500.0);
     } else {
         // Without a hint a cheap look over everything names the places, and only there the full search runs.
