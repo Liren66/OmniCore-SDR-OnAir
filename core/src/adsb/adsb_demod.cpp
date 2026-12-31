@@ -490,6 +490,21 @@ bool AdsbDemod::tryFrame(int64_t bin) {
         r.levelDbfs = levelDbfs; r.snrDb = snrDb;
         r.timeSec = ((double)smpBase_ + x) / rate_ - delaySec_;
     };
+    // A message has a pulse in every bit. When 14 of its first 56 bits in a row hold less than an eighth of the energy that the pulses of the preamble
+    // promise, and less than half of what the weakest message worth a retry has (one that fades may still be read there), it is no message (a Mode A / C
+    // reply, 20 us long, can look like a preamble with a few bits): it is sliced once and counted, without the passes that follow a failure. Only
+    // well above the noise, where the energy is certain.
+    bool hollow = false;
+    if (!legacy && pulse > 5.0 * nz) {
+        const double weakest = 0.25 * std::pow(10.0, 0.1 * kWorthDb_) * nz * std::max(1e-3, (double)cv_ * cv_);
+        const double least = std::min(0.0625 * (pulse - nz), weakest);
+        double f0 = F(x0 + 8.0 * spus_);
+        for (int k = 1; k <= 4 && !hollow; k++) {
+            const double f1 = F(x0 + (8.0 + 14.0 * k) * spus_);
+            hollow = (f1 - f0) / (14.0 * spus_) - nz < least;
+            f0 = f1;
+        }
+    }
     double xUsed = x0;                                                 // the timing of the slice handed on last (for the cancellation)
     auto attempt = [&](double x, double w, bool last, double tie = 0.0) {
         slice(raw, x, w, tie);
@@ -499,9 +514,9 @@ bool AdsbDemod::tryFrame(int64_t bin) {
 
     // effort (setEffort): 2 every pass for every candidate; 1 the coherent pass and the retries only for candidates that pass the stricter test of
     // before 3.0; 0 no coherent pass, retries only for those (about the cost of before 3.0)
-    const bool retries = worth && (effort_ >= 2 || countable);
-    const bool useCoh = coherent_ && (effort_ >= 2 || (effort_ == 1 && countable));
-    const bool more = suspect;                                         // the separation slicers come last: no failure is counted before them
+    const bool retries = !hollow && worth && (effort_ >= 2 || countable);
+    const bool useCoh = !hollow && coherent_ && (effort_ >= 2 || (effort_ == 1 && countable));
+    const bool more = suspect && !hollow;                              // the separation slicers come last: no failure is counted before them
     bool good = coherentFirst_ ? (slice(raw, x0, hw, 0.0), false) : attempt(x0, hw, !retries && !useCoh && !more);
     // the coherent slicer, guided by the bits just sliced: helps most near the threshold, where the power slicer loses about 1.5 dB
     if (!good && useCoh) {
@@ -586,7 +601,7 @@ bool AdsbDemod::tryFrame(int64_t bin) {
                 retrying_ = false;
             }
         } else skipUntil_ = std::max(skipUntil_, end - 4);
-    } else if (overlap_ && !retrying_ && effort_ >= 1) {
+    } else if (overlap_ && !retrying_ && !hollow && effort_ >= 1) {
         failed_.erase(std::remove_if(failed_.begin(), failed_.end(), [&](int64_t f) { return f < bin - kFrameBins; }), failed_.end());
         if (failed_.size() < 16) failed_.push_back(bin);
     }
@@ -630,16 +645,19 @@ bool AdsbDemod::sliceCoherent(AdsbRaw& r, double x, double w, const AdsbRaw& gui
     // derotate and integrate (the same straight-line model between samples as the power integral)
     ly_.resize(L); lc_.resize(L);
     {
-        const std::complex<double> st = std::polar(1.0, -om);
-        std::complex<double> ph(1, 0);
+        const double cr = std::cos(om), ci = -std::sin(om);
+        double a = 1, b = 0, sr = 0, si = 0;
+        cf32 before(0, 0);
         for (size_t n = 0; n < L; n++) {
-            const std::complex<double> v = std::complex<double>(z[n].real(), z[n].imag()) * ph;
-            ly_[n] = cf32((float)v.real(), (float)v.imag());
-            ph *= st;
-            if ((n & 255) == 255) ph /= std::abs(ph);
+            const double re = z[n].real(), im = z[n].imag();
+            const cf32 y((float)(re * a - im * b), (float)(re * b + im * a));
+            if (n > 0) { sr += 0.5 * ((double)before.real() + (double)y.real()); si += 0.5 * ((double)before.imag() + (double)y.imag()); }
+            ly_[n] = before = y;
+            lc_[n] = std::complex<double>(sr, si);
+            const double t = a * cr - b * ci;
+            b = a * ci + b * cr; a = t;
+            if ((n & 255) == 255) { const double m = 1.0 / std::sqrt(a * a + b * b); a *= m; b *= m; }
         }
-        lc_[0] = 0;
-        for (size_t n = 0; n + 1 < L; n++) lc_[n + 1] = lc_[n] + 0.5 * (std::complex<double>(ly_[n].real(), ly_[n].imag()) + std::complex<double>(ly_[n + 1].real(), ly_[n + 1].imag()));
     }
     auto Fc = [&](double xl) {
         if (xl < 0) xl = 0;
@@ -663,25 +681,18 @@ bool AdsbDemod::sliceCoherent(AdsbRaw& r, double x, double w, const AdsbRaw& gui
     // frame). The fine offset: the turn per microsecond that lines up the pulses of the whole frame (the preamble and the guide's pulses), searched
     // over +-1.2 rad/us (+-190 kHz) and refined on a parabola; the halves are then turned back by it at their centres.
     {
-        double tc[4 + 112];
+        // the pulse centres lie on a grid of 0.5 us: half bit h of the frame
+        static const int preAt[4] = {0, 2, 7, 9};
+        int at2[4 + 112];
         std::complex<double> Q[4 + 112];
-        for (int i = 0; i < 4; i++) { Q[i] = P[i]; tc[i] = (x + pre[i] * spus_ + 0.5 * hw - (double)s0) / spus_; }
-        for (int k = 0; k < nb; k++) { Q[4 + k] = bits[k] ? A1[k] : A0[k]; tc[4 + k] = (x + (8.0 + k + (bits[k] ? 0.25 : 0.75)) * spus_ - (double)s0) / spus_; }
-        const double t0 = tc[0];
-        auto power = [&](double d) {
-            std::complex<double> s(0, 0);
-            for (int i = 0; i < 4 + nb; i++) s += Q[i] * std::polar(1.0, -d * (tc[i] - t0));
-            return std::norm(s);
-        };
-        // the pulse centres lie on a grid of 0.25 us: one FFT of the pulses placed on that grid gives the whole search at once
-        const int N = 2048;
+        for (int i = 0; i < 4; i++) { Q[i] = P[i]; at2[i] = preAt[i]; }
+        for (int k = 0; k < nb; k++) { Q[4 + k] = bits[k] ? A1[k] : A0[k]; at2[4 + k] = 16 + 2 * k + (bits[k] ? 0 : 1); }
+        // one FFT of the pulses placed on that grid gives the whole search at once
+        const int N = 1024;
         fftBuf_.assign(N, cf32(0, 0));
-        for (int i = 0; i < 4 + nb; i++) {
-            const int m = (int)std::lround(4.0 * (tc[i] - t0));
-            if (m >= 0 && m < N) fftBuf_[(size_t)m] += cf32((float)Q[i].real(), (float)Q[i].imag());
-        }
+        for (int i = 0; i < 4 + nb; i++) fftBuf_[(size_t)at2[i]] = cf32((float)Q[i].real(), (float)Q[i].imag());
         fft_.forward(fftBuf_.data());
-        const int K = 98;                                    // +-1.2 rad/us: d = 8 pi k / N rad/us for bin k
+        const int K = 98;                                    // +-1.2 rad/us: d = 4 pi k / N rad/us for bin k
         double best = -1; int bi = 0;
         auto at = [&](int k) { return (double)std::norm(fftBuf_[(size_t)((k + N) % N)]); };
         for (int k = -K; k <= K; k++) { const double v = at(k); if (v > best) { best = v; bi = k; } }
@@ -690,13 +701,25 @@ bool AdsbDemod::sliceCoherent(AdsbRaw& r, double x, double w, const AdsbRaw& gui
             const double y0 = at(bi - 1), y1 = at(bi), y2 = at(bi + 1), den = y0 - 2 * y1 + y2;
             if (den < 0) kf += 0.5 * (y0 - y2) / den;
         }
-        double d = 8.0 * M_PI * kf / N;
-        if (power(-d) > power(d)) d = -d;                    // whichever sign convention the FFT has
-        for (int i = 0; i < 4; i++) P[i] *= std::polar(1.0, -d * (tc[i] - t0));
-        for (int k = 0; k < 112; k++) {
-            A1[k] *= std::polar(1.0, -d * ((x + (8.0 + k + 0.25) * spus_ - (double)s0) / spus_ - t0));
-            A0[k] *= std::polar(1.0, -d * ((x + (8.0 + k + 0.75) * spus_ - (double)s0) / spus_ - t0));
+        const double d = 4.0 * M_PI * kf / N;
+        double tr[16 + 224], ti[16 + 224];                   // e^(-i d h / 2)
+        const double cr = std::cos(0.5 * d), ci = -std::sin(0.5 * d);
+        tr[0] = 1; ti[0] = 0;
+        for (int h = 1; h < 16 + 224; h++) { tr[h] = tr[h - 1] * cr - ti[h - 1] * ci; ti[h] = tr[h - 1] * ci + ti[h - 1] * cr; }
+        double rr = 0, ii = 0, ri = 0, ir = 0;
+        for (int i = 0; i < 4 + nb; i++) {
+            const double c = tr[at2[i]], e = ti[at2[i]];
+            rr += Q[i].real() * c; ii += Q[i].imag() * e; ri += Q[i].real() * e; ir += Q[i].imag() * c;
         }
+        // whichever sign convention the FFT has: the turn that lines the pulses up better
+        const auto sq2 = [](double a, double b) { return a * a + b * b; };
+        const double sign = sq2(rr + ii, ir - ri) > sq2(rr - ii, ir + ri) ? -1.0 : 1.0;
+        const auto turned = [&](const std::complex<double>& v, int h) {
+            const double c = tr[h], e = sign * ti[h];
+            return std::complex<double>(v.real() * c - v.imag() * e, v.real() * e + v.imag() * c);
+        };
+        for (int i = 0; i < 4; i++) P[i] = turned(P[i], preAt[i]);
+        for (int k = 0; k < 112; k++) { A1[k] = turned(A1[k], 16 + 2 * k); A0[k] = turned(A0[k], 17 + 2 * k); }
     }
     std::complex<double> refs[112];
     // two passes: the reference from the guide's decisions, then from the coherent decisions
@@ -893,10 +916,10 @@ bool AdsbDemod::cancelFrame(double x, const AdsbRaw& r) {
     turn(om);
     phasors();
     {
-        // the fine offset: the pulse centres lie on a grid of 0.25 us (half bit j at 2 j + 1), one FFT gives the turn per microsecond that lines them up
-        const int N = 2048;
+        // the fine offset: the pulse centres lie on a grid of 0.5 us, one FFT gives the turn per microsecond that lines them up
+        const int N = 1024;
         fftBuf_.assign(N, cf32(0, 0));
-        for (int j = 0; j < nh; j++) if (q[j]) fftBuf_[(size_t)(2 * j + 1)] += cf32((float)P[j].real(), (float)P[j].imag());
+        for (int j = 0; j < nh; j++) if (q[j]) fftBuf_[(size_t)j] = cf32((float)P[j].real(), (float)P[j].imag());
         fft_.forward(fftBuf_.data());
         const int K = 98;
         auto at = [&](int k) { return (double)std::norm(fftBuf_[(size_t)((k + N) % N)]); };
@@ -905,7 +928,7 @@ bool AdsbDemod::cancelFrame(double x, const AdsbRaw& r) {
         double kf = bi;
         const double y0 = at(bi - 1), y1 = at(bi), y2 = at(bi + 1), den = y0 - 2 * y1 + y2;
         if (den < 0) kf += 0.5 * (y0 - y2) / den;
-        double d = 8.0 * M_PI * kf / N;                           // radians per microsecond
+        double d = 4.0 * M_PI * kf / N;                           // radians per microsecond
         auto power = [&](double dd) {
             std::complex<double> s(0, 0);
             for (int j = 0; j < nh; j++) if (q[j]) s += P[j] * std::polar(1.0, -dd * (0.5 * j));
