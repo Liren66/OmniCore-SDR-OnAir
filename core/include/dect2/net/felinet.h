@@ -25,6 +25,9 @@ std::vector<uint8_t> grpcMessage(const std::vector<uint8_t>& msg);
 // false when the route cannot take it (already passed us, too many hops, no room): that packet is not uploaded.
 bool igateForm(const std::vector<uint8_t>& whiskers, const std::string& call, int ssid, std::vector<uint8_t>& out);
 
+// true when the packet's route has no internet hop: it was heard on the air and did not come out of the network
+bool heardOnAirOnly(const std::vector<uint8_t>& whiskers);
+
 struct Config {
     bool enabled = false;
     std::string call;                 // the I-Gate callsign (without SSID), from the station setting
