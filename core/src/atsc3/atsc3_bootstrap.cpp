@@ -140,12 +140,12 @@ struct SeedRef {
     double energy = 0;
 };
 
-constexpr int kBlockSmall = 32768, kBlockLarge = 65536;
+constexpr int kBlockTrack = 4096, kBlockSmall = 32768, kBlockLarge = 65536;
 
-// built on first use and kept: eight seeds, two block sizes
+// built on first use and kept: eight seeds, three block sizes
 const SeedRef& seedRef(int seed, int block) {
-    static SeedRef cache[8][2];
-    SeedRef& r = cache[seed][block == kBlockLarge ? 1 : 0];
+    static SeedRef cache[8][3];
+    SeedRef& r = cache[seed][block == kBlockLarge ? 1 : block == kBlockSmall ? 0 : 2];
     std::call_once(r.once, [&] {
         std::vector<cf32> X;
         freqSymbol(pnBits(kSeeds[seed], (kMaxSymbols + 1) * kNh), 0, X);
@@ -169,8 +169,9 @@ Detection detectBootstrap(const cf32* x, size_t n, int seedOnly) {
     if (n < (size_t)4 * L) return d;
     Fft fft(kN);
     const int s0 = seedOnly >= 0 && seedOnly < 8 ? seedOnly : 0, s1 = seedOnly >= 0 && seedOnly < 8 ? seedOnly + 1 : 8;
-    // correlation by overlap and save, with a smaller block for a short input
-    const int F = n <= (size_t)kBlockSmall ? kBlockSmall : kBlockLarge;
+    // correlation by overlap and save, with a smaller block for a short input; one of 4096 when the bootstrap can only begin at the first
+    // 1025 places (a tracked one)
+    const int F = n - (size_t)4 * L <= (size_t)(kBlockTrack - L) ? kBlockTrack : n <= (size_t)kBlockSmall ? kBlockSmall : kBlockLarge;
     Fft big(F);
     const SeedRef* refs[8] = {};
     for (int s = s0; s < s1; s++) refs[s] = &seedRef(s, F);

@@ -8,8 +8,10 @@
 #include "i18n/i18n.h"
 #include "dect2/cats/cats_rx.h"
 #include "dect2/cats/cats_tel.h"
+#include "dect2/net/cats_report.h"
 #include "dect2/net/felinet.h"
 #include "../adsb/adsb_map.h"
+#include "state/receivers.h"
 #include "ui/kit/theme_tokens.h"
 #include "ui/ui_common.h"
 #include <algorithm>
@@ -164,6 +166,29 @@ void list(App& a) {
     if (ev.empty()) ImGui::TextDisabled("%s", tr("nothing heard yet"));
 }
 
+// CATS balloons to the amateur SondeHub map with this station as the receiver (#1042). RX 1 owns the upload settings.
+template <class Kv> void catsHubRow(Kv&& kv) {
+    App* own = receiverById(1);
+    if (!own) return;
+    dect2::FeedConfig& fc = own->feeds;
+    const bool ok = dect2::catsreport::available();
+    if (!ok) ImGui::BeginDisabled();
+    bool on = fc.catsHubOn && ok;
+    if (ImGui::Checkbox(tr("Report balloons to SondeHub (amateur.sondehub.org)"), &on)) { fc.catsHubOn = on; applyCatsHub(fc); saveFeedPrefs(*own); }
+    if (!ok) ImGui::EndDisabled();
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("%s", tr("Sends the callsign, position, altitude and speed of each CATS balloon you receive to sondehub.org. Your callsign and station position go with it as the receiving station, and all of it is shown on a public map. Turn it off while you use a radio at another place."));
+    if (!ok) ImGui::TextDisabled("%s", tr("This build has no TLS, so the upload is not available."));
+    else if (fc.catsHubOn) {
+        if (fc.aprsCall.empty()) ImGui::TextColored(pal::warnAmber(), "%s", tr("Set your callsign in Settings > Station first."));
+        if (!receiverLocationSet()) ImGui::TextColored(pal::warnAmber(), "%s", tr("No location set yet."));
+        const dect2::catsreport::Status st = dect2::catsreport::status();
+        kv(N_("SondeHub reports"), N_("%llu sent, %llu not sent%s%s"), (unsigned long long)st.sent, (unsigned long long)st.dropped, st.lastError.empty() ? "" : ", ", st.lastError.c_str());
+        if (st.skipped) ImGui::TextDisabled(tr("%llu packets kept back (last: %s)"), (unsigned long long)st.skipped, st.skipWhy.c_str());
+    }
+    ImGui::PopTextWrapPos();
+}
+
 void receiver(App& a) {
     if (!live(a)) { ImGui::TextDisabled("%s", a.engine.running() ? tr("starting") : tr("stopped")); return; }
     const dect2::CatsTelemetry& t = a.rx.cats;
@@ -184,6 +209,7 @@ void receiver(App& a) {
         if (fc.aprsCall.empty()) ImGui::TextColored(pal::warnAmber(), "%s", tr("Set your callsign in Settings > Station first."));
         kv(tr("FELiNET"), N_("%s, %llu sent%s%s"), st.connected ? tr("connected") : tr("not connected"), (unsigned long long)st.sent, st.lastError.empty() ? "" : ", ", st.lastError.c_str());
     }
+    catsHubRow(kv);
 }
 
 void status(App& a) {

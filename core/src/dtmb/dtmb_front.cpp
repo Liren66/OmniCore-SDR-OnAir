@@ -20,6 +20,20 @@ constexpr int kSpan = 20;      // symbols on each side of the pulse
 constexpr double kBeta = 5.0;  // Kaiser window of the truncated pulse
 double besselI0(double x) { return dect2::window::besselI0(x, 50, 0.0); }
 
+// Adds the sums of n samples (a few thousand: summed in single precision)
+DECT2_SIMD_BODY void sumBlockBody(const float* x, size_t n, double& sr, double& si) {
+    typedef float Vec4 __attribute__((vector_size(16)));
+    Vec4 a[4] = {};
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8)
+        for (int k = 0; k < 4; k++) { Vec4 v; std::memcpy(&v, x + 2 * i + 4 * k, sizeof v); a[k] += v; }
+    const Vec4 s = (a[0] + a[1]) + (a[2] + a[3]);
+    float re = s[0] + s[2], im = s[1] + s[3];
+    for (; i < n; i++) { re += x[2 * i]; im += x[2 * i + 1]; }
+    sr += re; si += im;
+}
+DECT2_AVX2_DISPATCH(void, sumBlock, (const float* x, size_t n, double& sr, double& si), (x, n, sr, si))
+
 }
 
 bool SrrcResampler::configure(double inRate, double symRate) {
@@ -60,7 +74,7 @@ void SrrcResampler::push(const cf32* in, size_t n) {
     if (!n || taps_ == 0) return;
     // DC offset of the radio: a slow average (time constant 25 ms), a plain average at first so that it settles quickly; updated per block
     double sr = 0, si = 0;
-    for (size_t i = 0; i < n; i++) { sr += in[i].real(); si += in[i].imag(); }
+    for (size_t i = 0; i < n; i += 4096) sumBlock(reinterpret_cast<const float*>(in + i), std::min<size_t>(4096, n - i), sr, si);
     const double alpha = std::max((double)n / (inRate_ * 0.025), (double)n / ((double)dcCount_ + (double)n));
     dc_re_ += std::min(1.0, alpha) * (sr / (double)n - dc_re_);
     dc_im_ += std::min(1.0, alpha) * (si / (double)n - dc_im_);
@@ -163,7 +177,20 @@ size_t SrrcResampler::pull(std::vector<cf32>& out, size_t maxOut) {
     out.resize(at + n);
     cf32* o = out.data() + at;
     filterLoop(re_.data(), im_.data(), bank_.data(), stride_, half_, pos_, step_, n, o);
-    // drop what is no longer needed
+    dropUsed();
+    return n;
+}
+
+size_t SrrcResampler::skip(size_t maxOut) {
+    if (taps_ == 0) return 0;
+    const size_t n = std::min(available(), maxOut);
+    pos_ += (int64_t)n * step_;
+    dropUsed();
+    return n;
+}
+
+// drops the input that is no longer needed
+void SrrcResampler::dropUsed() {
     const long keepFrom = (long)(pos_ >> 32) - (half_ - 1) - 1 - kHistory;
     if (keepFrom > 16384) {
         const size_t d = (size_t)keepFrom;
@@ -172,7 +199,6 @@ size_t SrrcResampler::pull(std::vector<cf32>& out, size_t maxOut) {
         fill_ -= d;
         pos_ -= (int64_t)d << 32;
     }
-    return n;
 }
 
 } // namespace dect2::dtmb

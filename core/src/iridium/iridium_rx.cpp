@@ -16,6 +16,7 @@
 #include "dect2/iridium/iridium_acars.h"
 #include "dect2/automation/engine.h"
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
@@ -69,6 +70,7 @@ struct IridiumReceiver::Impl {
     std::condition_variable qcv, idleCv;
     std::deque<Job> q;
     bool stop = false, busy = false;
+    uint64_t busyFrom = 0;                    // where the burst in work starts
     std::atomic<uint64_t> gen{0};
     std::thread worker;
 
@@ -157,7 +159,7 @@ struct IridiumReceiver::Impl {
                 qcv.wait(lk, [&] { return stop || !q.empty(); });
                 if (stop) return;
                 j = q.front(); q.pop_front();
-                busy = true;
+                busy = true; busyFrom = j.b.start;
             }
             {
                 std::lock_guard<std::mutex> wl(wmu);
@@ -459,6 +461,14 @@ struct IridiumReceiver::Impl {
         std::unique_lock<std::mutex> lk(qmu);
         idleCv.wait(lk, [&] { return stop || (q.empty() && !busy); });
     }
+    // DECT2_NOPACE (tests, benchmarks) plays the signal as fast as it is taken: there it waits for the decoder. A radio does not wait, and a
+    // burst the decoder is too late for is counted as dropped.
+    void keepUp() {
+        std::unique_lock<std::mutex> lk(qmu);
+        const uint64_t w = written.load();
+        const auto late = [&](uint64_t from) { return w - from > ringSize / 2; };
+        idleCv.wait(lk, [&] { return stop || (q.size() < kQueueCap / 2 && !(busy && late(busyFrom)) && (q.empty() || !late(q.front().b.start))); });
+    }
     void report() {
         std::lock_guard<std::mutex> lk(mu);
         IridiumTelemetry& t = tel;
@@ -676,7 +686,9 @@ void IridiumReceiver::feed(const cf32* x, size_t n) {
         for (const auto& b : P.found) P.waiting.push_back(b);
         std::sort(P.waiting.begin(), P.waiting.end(), [](const DetectedBurst& a, const DetectedBurst& b) { return a.end < b.end; });
         P.pushReady(false);
+        static const bool bench = getenv("DECT2_NOPACE") != nullptr;
         if (P.offline) P.waitIdle();
+        else if (bench) P.keepUp();
         x += m; n -= m;
         P.sinceReport += (double)m;
         const double per = 0.25 * rate;

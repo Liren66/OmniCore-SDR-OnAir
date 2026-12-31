@@ -7,6 +7,7 @@
 // Every time here is taken from the number a packet carries, so the speed of the machine does not matter.
 #include "dect2/dvbc2/dvbc2_gen.h"
 #include "dect2/dvbc2/dvbc2_rx.h"
+#include "../common/cpu_time.h"   // windows.h for TerminateProcess
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -364,13 +365,20 @@ static void testBroken(const Signal& s) {
 
 // ---------------------------------------------------------------- configure() while other threads feed and wait
 // ends the program when what it guards has not finished in time (a call that never returns cannot be joined)
+[[noreturn]] static void endNow() {
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(), 1);   // on GitHub the hang was reported, but _Exit() did not end the program: it ran into the limit of 1500 s
+#endif
+    std::_Exit(1);
+}
 struct Watchdog {
     std::atomic<bool> done{false};
+    std::atomic<int> step{0};          // how far the test got, for the report
     std::thread th;
     Watchdog(const char* what, int secs) : th([this, what, secs] {
         const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(secs);
         while (!done) {
-            if (std::chrono::steady_clock::now() > end) { printf("FAIL %s: hangs\n", what); fflush(stdout); std::_Exit(1); }
+            if (std::chrono::steady_clock::now() > end) { printf("FAIL %s: hangs at step %d\n", what, step.load()); fflush(stdout); endNow(); }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
     }) {}
@@ -416,7 +424,9 @@ static void testWaiting() {
         });
         for (int i = 0; i < 300; i++) {
             const int seen = calls;
+            dog.step = 2 * i;                             // even: within configure()
             rx.configure(i % 50 == 49 ? 1e6 : kRate);     // now and then one that cannot be received
+            dog.step = 2 * i + 1;                         // odd: flush() does not return
             while (feeding == 0 && calls == seen) std::this_thread::yield();
         }
         stop = true;

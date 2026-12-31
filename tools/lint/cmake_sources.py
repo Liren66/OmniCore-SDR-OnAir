@@ -45,7 +45,12 @@ for f in tests:
     bad.append(f)
 if len(tests) < 1000:
     sys.exit("cmake_sources: could not read the list of tests")
+# The other way round: a mode's test that is also listed by hand is defined twice, and CMake stops there
+twice = [m.group(2) for m in re.finditer(r"add_executable\(\s*(test_\w+)\s+(tests/(\w+)/(test_\3_\w+)\.cpp)", text)
+         if m.group(1) == m.group(4) and m.group(3) in modes and not re.fullmatch(r"test_([a-z0-9]+_proto_rs|dmr_(key|basic))", m.group(4))]
 for f in bad:
     print(f"{f}: not in CMakeLists.txt")
+for f in twice:
+    print(f"{f}: listed by hand in CMakeLists.txt, but a mode's tests/<mode>/test_<mode>_*.cpp are found by themselves: remove the lines")
 print(f"cmake sources: {len(files)} files and {len(tests)} tests, {len(bad)} left out")
-sys.exit(1 if bad else 0)
+sys.exit(1 if bad or twice else 0)

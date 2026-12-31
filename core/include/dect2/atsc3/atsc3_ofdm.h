@@ -6,6 +6,7 @@
 #pragma once
 #include "dect2/common/ring.h"
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace dect2 {
@@ -38,13 +39,25 @@ std::vector<int> preambleDataCarriers(const PreambleParams& p, int cred);
 
 // Frequency interleaver of A/322 7.3: the sequence H_l(p) for a symbol with `nData` data cells; l is the symbol number counted from the first Preamble symbol.
 std::vector<int> frequencyInterleaverSequence(int fftSize, int nData, int symbolIndex);
+std::shared_ptr<const std::vector<int>> frequencyInterleaverShared(int fftSize, int nData, int symbolIndex);   // the same without a copy
+
+// The part of a channel's impulse response that rises over the noise: tap j is the delay j - pre in samples, on the scale of the channel, zero
+// where nothing but noise was found.
+struct CirTaps {
+    int pre = 0;
+    std::vector<cf32> c;
+};
+// From the estimates hv[0..M) at the carriers c0 + D i (counted from the middle one); those without `have` are filled in from their neighbours.
+// False: too few pilots or no usable echo profile.
+bool cirTaps(int N, int D, int c0, cf32* hv, const uint8_t* have, int M, CirTaps& t);
+void tapsToCarriers(int N, int noc, const CirTaps& t, std::vector<cf32>& hch);
 
 // Channel estimate of every carrier from the pilots of a regular comb (carrier k0 + D m; est[k] valid where ok[k]): impulse response over one comb
 // period, taps under the noise dropped (atsc3_ofdm.cpp). False when the comb is too sparse or the response is not sparse enough: use interpolation.
 bool cirDenoiseChannel(int N, int noc, int D, int k0, const std::vector<cf32>& est, const std::vector<uint8_t>& ok, std::vector<cf32>& hch);
-// Share (0..0.999) of the power of the comb pilots k0 + D m that is noise, read from the impulse response outside its strong taps; -1 when it
+// Share (0..0.999) of the power of M comb pilots, D carriers apart, that is noise, read from the impulse response outside its strong taps; -1 when it
 // cannot be measured. Unlike differences of neighbouring pilots it is not raised by echoes.
-float cirNoiseShare(int N, int noc, int D, int k0, const std::vector<cf32>& est, const std::vector<uint8_t>& ok);
+float cirNoiseShare(int N, int D, const cf32* est, const uint8_t* ok, int M);
 
 // One Preamble symbol in the time domain: `cells` (unit-power constellation points, preamble data cells before interleaving) are
 // interleaved, pilots are added, and the symbol is made with IFFT and guard interval: guard + fftSize samples of unit mean power.

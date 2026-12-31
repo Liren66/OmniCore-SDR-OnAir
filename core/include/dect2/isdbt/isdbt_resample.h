@@ -95,16 +95,19 @@ private:
 class TrackingResampler {
 public:
     // allowPass: at equal rates the samples go straight through, and the step can then not be scaled; false keeps the filter, so that a
-    // clock error can be followed at the native rate as well
-    bool configure(double inRate, double outRate, bool allowPass = true) {
+    // clock error can be followed at the native rate as well.
+    // wideEdge: for a receiver of the channel in the middle. The signal ends at 0.343 of the output rate, so what folds back onto it lies
+    // beyond 0.657: the filter falls from there to there, with half the taps of one that also keeps the empty band beside the signal clean.
+    bool configure(double inRate, double outRate, bool allowPass = true, bool wideEdge = false) {
         if (inRate <= 0 || outRate <= 0 || outRate > 4 * inRate) return false;
         const double ratio = outRate / inRate;
         step_ = inRate / outRate;
         pass_ = allowPass && std::fabs(ratio - 1.0) < 1e-12;
         if (pass_) { reset(); return true; }
         const double down = std::min(1.0, ratio);
-        const double fc = 0.5 * down * 0.97;
-        half_ = (int)std::ceil((down < 1.0 ? 16.0 : 8.0) / down);   // decimating needs the long kernel against aliasing from beside the channel; at or above the input rate the 69 % wide channel leaves a wide transition band
+        const bool shorter = wideEdge && down < 1.0;
+        const double fc = 0.5 * down * (shorter ? 1.0 : 0.97);
+        half_ = (int)std::ceil((down < 1.0 && !shorter ? 16.0 : 8.0) / down);   // decimating needs the long kernel against aliasing from beside the channel; at or above the input rate the 69 % wide channel leaves a wide transition band
         taps_ = 2 * half_;
         stride_ = (taps_ + 7) & ~7;   // a multiple of the vector width of the shared loop
         bank_.assign((size_t)(phases_ + 1) * (size_t)stride_, 0.f);

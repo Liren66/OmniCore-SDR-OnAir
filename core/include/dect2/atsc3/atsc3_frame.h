@@ -126,8 +126,9 @@ struct FrameResult {
 };
 
 // `prevAp`: the additional parity of this frame's L1-Detail that the frame before carried (FrameResult::preamble.ap of that frame); it is used
-// when the L1-Detail does not decode without it.
-FrameResult decodeFrame(const cf32* x, size_t n, const Bootstrap& bs, const DecodePlan* plan = nullptr, const L1ApInput* prevAp = nullptr);
+// when the L1-Detail does not decode without it. `pre`: the Preamble when it was decoded before from these samples (it is moved from); it is decoded here
+// without one, or with one whose L1-Basic was not read.
+FrameResult decodeFrame(const cf32* x, size_t n, const Bootstrap& bs, const DecodePlan* plan = nullptr, const L1ApInput* prevAp = nullptr, PreambleResult* pre = nullptr);
 
 // Length of the frame after the bootstrap in samples at the frame's rate: the Preamble and every subframe (from L1; time-aligned excess
 // samples are not included). 0 when the parameters are not valid.

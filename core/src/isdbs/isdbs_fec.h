@@ -68,6 +68,8 @@ void groupCosts(const Layout& L, int g, const cf32* frame, int from, int to, Cos
 void headerCosts(const cf32* frame, int nbits, Cost* out, uint8_t* sign);
 // Viterbi over n steps with the start / end state known or -1. out[i] = the input bit of step i, plus twice the uncoded bit (from sign).
 void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out);
+// The same without looking first for the stretches that need no decoder
+void viterbi16All(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out);
 
 // ---- super-frame side
 // energy dispersal of byte b (1..203) of slot s in frame f: the PRBS byte to add

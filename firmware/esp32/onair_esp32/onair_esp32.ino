@@ -3,6 +3,7 @@
 // NOT TESTED ON HARDWARE: the protocol logic is tested in OnAir's loopback test (onair_core.h); this file, the hardware layer, has never run on a chip.
 // Build: Arduino IDE (board "ESP32 Dev Module" / S3 / C3 / C6, Arduino-ESP32 core 3.x) or PlatformIO (platformio.ini next to this folder).
 #include <Arduino.h>
+#include <algorithm>
 #include <SPI.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -99,7 +100,7 @@ static void wifiRx(void* buf, wifi_promiscuous_pkt_type_t type) {
     const wifi_promiscuous_pkt_t* pk = (const wifi_promiscuous_pkt_t*)buf;
     const uint8_t* f = pk->payload;
     const int len = pk->rx_ctrl.sig_len;
-    if (len < 24) return;
+    if (len < 24 + 4) return;   // header and trailing FCS
     const uint8_t fc = f[0], ftype = (fc >> 2) & 3, sub = fc >> 4;
     uint8_t kind = 255, bssid[6], mac[6], auth = 255, ssidLen = 0; uint16_t reason = 0; char ssid[33] = {0};
     memcpy(mac, f + 10, 6); memcpy(bssid, f + 16, 6);
@@ -108,10 +109,11 @@ static void wifiRx(void* buf, wifi_promiscuous_pkt_type_t type) {
         if (kind == 3 || kind == 4) { if (len >= 26) reason = f[24] | (f[25] << 8); }
         if (kind <= 2) {   // tagged parameters after the fixed part (beacon / probe response 36, probe request 24)
             int o = kind == 1 ? 24 : 36;
+            if (o > len - 4) return;
             bool rsn = false, wpa = false, sae = false, psk = false, ent = false;
             while (o + 2 <= len - 4) {
                 const int id = f[o], l = f[o + 1];
-                if (o + 2 + l > len) break;
+                if (o + 2 + l > len - 4) break;
                 if (id == 0 && l <= 32) { ssidLen = l; memcpy(ssid, f + o + 2, l); }
                 if (id == 48 && l >= 8) {   // RSN: AKM suite type 8 = SAE (WPA3), 1 = 802.1X (enterprise), 2 = PSK
                     rsn = true;
@@ -127,10 +129,12 @@ static void wifiRx(void* buf, wifi_promiscuous_pkt_type_t type) {
                 auth = ent ? 7 : (rsn && sae && psk) ? 6 : (rsn && sae) ? 5 : rsn ? (wpa ? 4 : 3) : wpa ? 2 : priv ? 1 : 0;
             }
         }
-        }
     } else if (ftype == 2) {   // data: the client is the transmitter when it goes to the access point (ToDS)
         kind = 5;
-        if (fc & 0x01 && !(fc & 0x02)) { memcpy(bssid, f + 4, 6); memcpy(mac, f + 10, 6); } else if (fc & 0x02 && !(fc & 0x01)) { memcpy(bssid, f + 10, 6); memcpy(mac, f + 4, 6); } else return;
+        const uint8_t direction = f[1] & 3;
+        if (direction != 1 && direction != 2) return;
+        std::copy_n(f + (direction == 1 ? 4 : 10), sizeof bssid, bssid);
+        std::copy_n(f + (direction == 1 ? 10 : 4), sizeof mac, mac);
     }
     if (kind == 255) return;
     uint8_t d[4 + 1 + 1 + 1 + 6 + 6 + 2 + 1 + 1 + 32]; size_t n = 0;

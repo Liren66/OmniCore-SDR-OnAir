@@ -34,8 +34,8 @@ BootstrapFind findBootstrap(const cf32* x, size_t n, double maxCfoHz = 20000.0, 
 // approximation would give a sample rate error of tens of ppm.
 void resampleExact(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double startOffset = 0.0);
 // The same with the carrier offset removed first, as derotate(x, n, rotHz, inRate, rotStart) on a copy would, in the one pass that splits the
-// input for the filter (no copy of the block, no second pass over it).
-void resampleExactRot(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double rotHz, double rotStart, double startOffset = 0.0);
+// input for the filter (no copy of the block, no second pass over it). The first `keep` outputs are already in `out` and stay as they are.
+void resampleExactRot(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double rotHz, double rotStart, double startOffset = 0.0, size_t keep = 0);
 
 // Removes a carrier offset: y[i] = x[i] * exp(-j 2 pi f (i + startIndex) / rate).
 void derotate(cf32* x, size_t n, double f, double rate, double startIndex = 0);
@@ -73,6 +73,8 @@ private:
     bool search();
     bool cutFrame();
 
+    std::vector<cf32> look_, head_, frame_;   // resampled: what the search looks at, the head of the frame being cut, the frame (kept for their memory)
+    PreambleResult pre_;                 // the Preamble of the frame being cut
     L1ApInput prevAp_, curAp_;           // the additional parity of the next frame's L1-Detail from the last frame read / of the frame being cut
     double rate_;
     Atsc3Receiver* rx_;

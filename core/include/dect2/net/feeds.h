@@ -44,6 +44,7 @@ struct FeedConfig {
     std::vector<FeedTarget> targets;                           // outbound aggregator targets (feed_targets.h), each off until enabled
     std::vector<SondeUploadTarget> sondeTargets;               // radiosonde upload to APRS-IS aggregators (sonde_upload.h), each off until enabled
     bool felinetOn = false; int felinetSsid = 0; std::string felinetId;   // CATS packets to FELiNET / aprs.fi (felinet.h): off by default; the random station id is made once and saved
+    bool catsHubOn = false;                                    // CATS balloon positions to the amateur SondeHub map (cats_report.h), off by default
     SondeHubConfig sondeHub;                                   // radiosonde upload to SondeHub (sondehub.h), off until enabled
     std::string stationId = "OnAir";                           // station_id in the ACARS / VDL2 JSON
 };

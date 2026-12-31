@@ -66,7 +66,38 @@ Function StartOnAir
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\OnAir.exe"'
 FunctionEnd
 
+; A file in use cannot be replaced. Run silently, the installer would skip it, report success and leave the old program with new libraries (#1124).
+; So this comes before anything is removed: up to 30 s for the program to end, then exit code 3 with nothing changed.
+!macro OnAirNotInUse FILE
+  ${If} ${FileExists} "$INSTDIR\${FILE}"
+    StrCpy $1 0
+    ${Do}
+      ClearErrors
+      FileOpen $0 "$INSTDIR\${FILE}" a
+      ${IfNot} ${Errors}
+        FileClose $0
+        ${ExitDo}
+      ${EndIf}
+      IntOp $1 $1 + 1
+      ${If} $1 >= 30
+        ${If} ${Silent}
+          SetErrorLevel 3
+          Quit
+        ${EndIf}
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${FILE} is still running. Close it, then press Retry." IDRETRY +3
+        SetErrorLevel 3
+        Quit
+        StrCpy $1 28
+      ${EndIf}
+      Sleep 1000
+    ${Loop}
+    ClearErrors
+  ${EndIf}
+!macroend
+
 Section "OnAir"
+  !insertmacro OnAirNotInUse "OnAir.exe"
+  !insertmacro OnAirNotInUse "onair-server.exe"
   SetShellVarContext current   ; remove the per-user shortcuts that version 0.1.0's first installer created
   Delete "$SMPROGRAMS\OnAir\OnAir.lnk"
   Delete "$SMPROGRAMS\OnAir\Uninstall.lnk"

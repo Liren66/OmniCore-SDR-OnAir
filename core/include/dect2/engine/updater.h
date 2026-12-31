@@ -96,9 +96,11 @@ struct UpdateResult {
     bool found = false;        // a readable result file existed
     bool ok = false;           // the setup program ended with exit code 0
     std::string version;       // the version it was asked to install
-    int setupExit = 0;
+    int setupExit = 0;         // of the setup program; 3: it found OnAir in use and changed nothing; or one of these
     std::string time;
 };
+constexpr int kUpdateStillRunning = -3;   // OnAir did not end within two minutes: the setup program was not started
+constexpr int kUpdateNotReplaced = -4;    // the setup program reported success, but this is still the old version
 UpdateResult parseUpdateResult(const std::string& text);
 // Where the helper writes it. A fixed place: the program that reads it is a new process (another PID than the one that started the update).
 std::string updateResultPath();
@@ -125,6 +127,7 @@ public:
         std::string manualCommand;         // phase Ready and manualInstall: e.g. sudo apt install "/home/me/.cache/onair/update/onair_3.6.0_amd64.deb"
         double checkedAt = 0;              // seconds since 1970 of the last successful check
         std::string applyError;            // why the last apply() did not start the installation (the update stays Ready)
+        bool applying = false;             // the helper is started: it installs as soon as this program ends
         UpdateResult lastResult;           // what the helper of an earlier start recorded (see loadResult)
         bool viaMirror = false;            // the last check was answered by the mirror
         bool mirrorUnverified = false;     // from the mirror and github.com could not confirm the checksum: needs the user's explicit yes
@@ -132,7 +135,7 @@ public:
     // Closing the program puts a downloaded update in place, as the update window says, whether the download was automatic or by the button (#1054:
     // with the automatic download off it said so and nothing happened). Not a package that only the mirror vouches for: that one by the button only.
     static bool installsOnExit(const Status& s) {
-        return s.phase == Phase::Ready && !s.manualInstall && !(s.release.fromMirror && !s.release.officialVerified);
+        return s.phase == Phase::Ready && !s.applying && !s.manualInstall && !(s.release.fromMirror && !s.release.officialVerified);
     }
     explicit Updater(const std::string& currentVersion);
     ~Updater();

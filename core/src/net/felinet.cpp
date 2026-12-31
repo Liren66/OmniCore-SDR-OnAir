@@ -102,6 +102,17 @@ bool igateForm(const std::vector<uint8_t>& w, const std::string& call, int ssid,
     return true;
 }
 
+bool heardOnAirOnly(const std::vector<uint8_t>& w) {
+    for (size_t i = 0; i + 2 <= w.size(); i += 2 + (size_t)w[i + 1]) {
+        if (w[i] != 4 || w[i + 1] < 1) continue;
+        if (i + 2 + w[i + 1] > w.size()) return false;
+        std::vector<Hop> hops;
+        if (!parsePath({w.begin() + (long)i + 3, w.begin() + (long)(i + 2 + w[i + 1])}, hops)) return false;
+        for (const Hop& h : hops) if (h.kind == 0) return false;
+    }
+    return true;
+}
+
 std::string makeStationId() {
     std::random_device rd;
     char b[33];

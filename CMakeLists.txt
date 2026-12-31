@@ -500,6 +500,7 @@ target_sources(dect2core PRIVATE core/src/net/tls_conn.cpp core/src/net/remote_j
 target_sources(dect2core PRIVATE core/src/net/sonde_upload.cpp)
 target_sources(dect2core PRIVATE core/src/net/tls_stream.cpp core/src/net/simtx.cpp core/src/net/simtx_stations.cpp core/src/net/simtx_account.cpp core/src/source/source_simtx.cpp)   # SimTX game servers: TLS through the system, the protocol, the receiver and the station list   # radiosonde upload to APRS-IS aggregators
 target_sources(dect2core PRIVATE core/src/net/h2_client.cpp core/src/net/felinet.cpp)   # minimal HTTP/2 client over tls_conn (gRPC upload to FELiNET)
+target_sources(dect2core PRIVATE core/src/net/cats_report.cpp)   # CATS balloon positions to the amateur SondeHub map
 target_sources(dect2core PRIVATE core/src/net/sondehub.cpp)   # radiosonde upload to SondeHub (docs/SONDEHUB-4.0.md)
 target_sources(dect2core PRIVATE core/src/integrations/mqtt.cpp core/src/integrations/integrations.cpp core/src/integrations/msg_archive.cpp core/src/integrations/commands.cpp)   # Integrations: MQTT client, webhook and JSON-lines sinks (docs/INTEGRATIONS.md)
 target_sources(dect2core PRIVATE core/src/net/swarm.cpp core/src/net/swarm_net.cpp core/src/net/swarm_ctl.cpp core/src/net/cast.cpp core/src/net/chromecast.cpp)   # LAN swarm: announce packets, merged results, range splitting, pairing handshake, memory sync
@@ -1362,6 +1363,9 @@ if(DECT2_BUILD_APP)
   add_executable(test_wf_fast tests/app/test_wf_fast.cpp)   # the waterfall's fast rows (CW preset): rate threshold, exact row time, order, no averaging down the rows
   target_link_libraries(test_wf_fast PRIVATE imgui)
   add_test(NAME wf_fast COMMAND test_wf_fast)
+  add_executable(test_wf_fast_scroll tests/app/test_wf_fast_scroll.cpp)   # the even motion of the fast rows, which come several at a time
+  target_link_libraries(test_wf_fast_scroll PRIVATE imgui)
+  add_test(NAME wf_fast_scroll COMMAND test_wf_fast_scroll)
   # Embed OFL Chinese subsets: GB2312 + the interface catalog, with system fallbacks for other characters.
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(_cjk_sources "")
@@ -2944,6 +2948,11 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_hamsci_mode PRIVATE dect2core)
     target_compile_definitions(test_hamsci_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME hamsci_mode COMMAND test_hamsci_mode)
+    if(WIN32)
+      add_test(NAME windows_setup COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${ONAIR_ROOT}/tests/app/run_windows_setup.ps1"
+               -Nsi "${ONAIR_ROOT}/packaging/windows/onair.nsi" -Icon "${ONAIR_ROOT}/packaging/windows/OnAir.ico" -Work "${CMAKE_CURRENT_BINARY_DIR}/setup-test")
+      set_tests_properties(windows_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    endif()
     add_executable(test_scan_sweep_declutter tests/app/test_scan_sweep_declutter.cpp)   # Sweep tab: one control row, the rest under Advanced
     target_link_libraries(test_scan_sweep_declutter PRIVATE dect2core)
     target_compile_definitions(test_scan_sweep_declutter PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
@@ -3836,6 +3845,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_atsc3_sync tests/atsc3/test_atsc3_sync.cpp)
   target_link_libraries(test_atsc3_sync PRIVATE dect2core)
   add_test(NAME atsc3_sync COMMAND test_atsc3_sync)
+  add_executable(test_atsc3_cost tests/atsc3/test_atsc3_cost.cpp)   # processor time with a good signal, as a ratio inside one run
+  target_link_libraries(test_atsc3_cost PRIVATE dect2core)
+  add_test(NAME atsc3_cost COMMAND test_atsc3_cost)
 
   add_executable(test_atsc3_bootgate tests/atsc3/test_atsc3_bootgate.cpp)   # processor time of the search on noise as a ratio inside one run, and weak and off-centre signals
   target_link_libraries(test_atsc3_bootgate PRIVATE dect2core)
@@ -4389,6 +4401,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_fm_subcarrier tests/fm/test_fm_subcarrier.cpp)   # RDS2 and SCA subcarriers
   target_link_libraries(test_fm_subcarrier PRIVATE dect2core)
   add_test(NAME fm_subcarrier COMMAND test_fm_subcarrier)
+  add_executable(test_fm_subcarrier_cost tests/fm/test_fm_subcarrier_cost.cpp)   # processor time without and with subcarriers, as a ratio inside one run; what resting must not cost
+  target_link_libraries(test_fm_subcarrier_cost PRIVATE dect2core)
+  add_test(NAME fm_subcarrier_cost COMMAND test_fm_subcarrier_cost)
   add_executable(test_fm_rds2_rft tests/fm/test_fm_rds2_rft.cpp)   # RDS2 file transfer (station logo): groups, checksums, and FM sent and received
   target_link_libraries(test_fm_rds2_rft PRIVATE dect2core)
   add_test(NAME fm_rds2_rft COMMAND test_fm_rds2_rft)
@@ -4404,6 +4419,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_fm_rx tests/fm/test_fm_rx.cpp)
   target_link_libraries(test_fm_rx PRIVATE dect2core)
   add_test(NAME fm_rx COMMAND test_fm_rx)
+  add_executable(test_fm_cost tests/fm/test_fm_cost.cpp)   # processor time with a station and on noise, as a ratio inside one run
+  target_link_libraries(test_fm_cost PRIVATE dect2core)
+  add_test(NAME fm_cost COMMAND test_fm_cost)
   add_executable(test_fm_impair tests/fm/test_fm_impair.cpp)
   target_link_libraries(test_fm_impair PRIVATE dect2core)
   add_test(NAME fm_impair COMMAND test_fm_impair)
@@ -5006,6 +5024,9 @@ if(DECT2_BUILD_TESTS)
       set_property(TEST ${_t} APPEND PROPERTY LABELS timing)
     endif()
   endforeach()
+  if(TEST hfdl_speed)   # 64 Msps takes one core .35 of the time alone, 1.04 beside three other tests (run 52933292116); a named run does not go by tiers
+    set_property(TEST hfdl_speed PROPERTY RUN_SERIAL TRUE)
+  endif()
   if(TEST dtmb_matrix)   # every DTMB profile / PN / interleaver / carrier combination (#725): ~20 min, slow tier
     set_tests_properties(dtmb_matrix PROPERTIES LABELS slow TIMEOUT 2400)
   endif()

@@ -1101,6 +1101,7 @@ bool undoStep(App& a, bool redo);   // one undo or redo; false when there is non
 void applyStaleFromPrefs();   // the Settings > Decoding "remove after" times -> the trackers (dect2/limits.h)
 void applyFfmpegDirFromPrefs();   // Settings > Advanced: external FFmpeg folder + SDRconnect traffic log -> the core
 void applyFelinet(const dect2::FeedConfig& c);   // feeds_ui.cpp: start / stop the FELiNET upload from the settings
+void applyCatsHub(const dect2::FeedConfig& c);   // feeds_ui.cpp: the same for the CATS balloon reports to SondeHub
 void loadFeedPrefs(App& a);         // feeds_ui.cpp: the data feed settings, and starts the ones that are on
 void saveFeedPrefs(const App& a);
 // agc_ui.cpp: the radio's gain stages and the amp permission
@@ -1118,7 +1119,13 @@ void autogainControl(App& a, bool vertical, bool running);   // the "Auto gain" 
 bool manualStageControls(App& a, bool vertical);
 void autogainMeters(App& a, bool sidePanel);   // the meter strip: ADC headroom bar + clip lamp, noise floor, warnings with advice
 const char* adcOverloadAdvice(const App& a, const char* byHand);   // the text after "ADC OVERLOAD - ": auto gain at work, or byHand; plain "reduce the gain" for a stream
-bool autogainStatus(App& a);                   // the progress / result line of a one-shot; true when it drew something
+// The message place under a level meter: two lines that stay when there is nothing to say, so the controls below never move (#1119). adcMessage gives the
+// text and colour for the converter's level ("" = nothing to say), adcNote draws them; noteFold is the one show / hide state of all these places.
+std::string adcMessage(const App& a, AdcStatus adc, const char* byHand, ImVec4& colour);
+void adcNote(const App& a, AdcStatus adc, const char* byHand);
+struct SteadyFold;                             // ui/steady_text.h
+SteadyFold& noteFold();
+std::string autogainStatus(App& a, ImVec4& colour);   // the progress / result line of a one-shot, "" when there is none
 // The integration API (first-run wizard, automations): how 1 = Auto, 2 = Optimise once, 3 = Safe start. False when no radio is running.
 bool autogainRun(App& a, int how);
 std::string autogainStatusJson(App& a);        // read-only state for the Web server / remote API (dect2::ag::autogainJson)
