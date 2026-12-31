@@ -26,6 +26,7 @@
 #include <mutex>
 #include <vector>
 #include "dect2/common/mathconst.h"
+#include "fm_kernels.h"
 
 namespace dect2 {
 
@@ -39,13 +40,19 @@ constexpr int kMpxFft = 2048;
 
 // ---- filters
 
+// how many taps designLowpass() takes
+int lowpassLen(double fpass, double fstop, double fs, double attenDb = 62) {
+    fstop = std::min(fstop, fs * 0.5 * 0.999);
+    const double df = std::max((fstop - fpass) / fs, 1e-4);
+    const int n = (int)std::ceil((attenDb - 7.95) / (14.36 * df)) + 1;
+    return std::min(2001, std::max(9, n)) | 1;
+}
+
 // low-pass FIR with a Kaiser window, unity gain at DC
 std::vector<float> designLowpass(double fpass, double fstop, double fs, double attenDb = 62) {
     fstop = std::min(fstop, fs * 0.5 * 0.999);
     const double fc = 0.5 * (fpass + fstop) / fs;
-    const double df = std::max((fstop - fpass) / fs, 1e-4);
-    int n = (int)std::ceil((attenDb - 7.95) / (14.36 * df)) + 1;
-    n = std::min(2001, std::max(9, n)) | 1;
+    const int n = lowpassLen(fpass, fstop, fs, attenDb);
     const double beta = attenDb > 50 ? 0.1102 * (attenDb - 8.7) : 0.5842 * std::pow(attenDb - 21, 0.4) + 0.07886 * (attenDb - 21);
     auto i0 = [](double x) { double s = 1, t = 1; for (int k = 1; k < 50; k++) { t *= (x / (2 * k)) * (x / (2 * k)); s += t; } return s; };
     std::vector<float> h(n);
@@ -161,8 +168,8 @@ struct DeEmphasis {
 struct FmReceiver::Impl {
     double inRate = 0, fo = 0, fm = 0, fa = 0;
     bool ready = false;
-    std::vector<DecimFir<cf32>> chan;
-    std::vector<int> chanStages;
+    std::vector<fmk::ChannelFir> chan;
+    int chanDecim = 1;                           // input samples for one of the channel
     double chanPass = kChanPass;                 // the pass band of chan, +- Hz
     std::atomic<double> chanWant{kChanPass};     // set from another thread (setChannelWidth); feed() designs the filter again
     DecimFir<float> mpxDecim;
@@ -398,21 +405,15 @@ struct FmReceiver::Impl {
         inRate = fs;
         ready = false;
         if (fs < 500e3) return;
-        // channel filter: decimate to about 500 kHz in stages of at most 10
+        // channel filter: decimate to about 500 kHz
         const int dTotal = std::max(1, (int)std::lround(fs / 500e3));
         fo = fs / dTotal; fm = fo / 2; fa = fm / 5;
         mpx412.configure(fm);
         dcChA = (float)(1.0 / (0.5 * fo));
         restartFinder(); setTune(0);
-        chanStages.clear();
-        int rest = dTotal;
-        for (int p = 2; rest > 1;) {
-            if (rest % p == 0) { if (!chanStages.empty() && chanStages.back() * p <= 10) chanStages.back() *= p; else chanStages.push_back(p); rest /= p; }
-            else p++;
-        }
         // an input already at about 500 kHz (the General receiver's stereo path) has nothing to decimate, but it still needs the channel
         // filter: without it the discriminator takes whatever station is strongest within +-250 kHz
-        if (chanStages.empty()) chanStages.push_back(1);
+        chanDecim = dTotal;
         designChan(chanWant.load());
         mpxDecim.design(designLowpass(112e3, 138e3, fo), 2);
         mpxDecimR.design(designLowpass(112e3, 138e3, fo), 2);
@@ -434,15 +435,34 @@ struct FmReceiver::Impl {
         if (!silent && !audio) { audio = std::make_unique<AudioOut>(); audio->start(kAudioRate); audio->setReceiveRole(true); audio->setStartThreshold(kAudioRate / 5); applyAudio(); }
     }
 
+    // The stages of the channel filter, from the rate r down by d in all, that take the fewest products a sample of the input. Every stage but the last
+    // only keeps out what would fold onto the channel, so splitting the decimation makes the long filter run at a low rate. Returns the products.
+    static double planChan(double r, int d, double pass, double trans, std::vector<int>& stages) {
+        auto cost = [&](double stop, int by) { return (lowpassLen(pass, stop, r) + 2.0 * fmk::kFirPad) / by; };   // and what an output costs beside its taps
+        double best = cost(pass + trans, d);
+        stages.assign(1, d);
+        std::vector<int> rest;
+        for (int p = 2; p <= d / 2; p++) {
+            if (d % p != 0 || r / p < 4 * (pass + trans)) continue;
+            const double c = cost(r / p - pass, p) + planChan(r / p, d / p, pass, trans, rest) / p;
+            if (c >= best) continue;
+            best = c;
+            stages.assign(1, p); stages.insert(stages.end(), rest.begin(), rest.end());
+        }
+        return best;
+    }
+
     // the channel filter, passing +-pass Hz; the last stage is down by pass + 80 kHz (190 kHz for the standard 110)
     void designChan(double pass) {
         if (inRate > 0) pass = std::min(pass, 0.45 * inRate);   // what the sample rate can carry
         chanPass = pass;
-        chan.assign(chanStages.size(), DecimFir<cf32>());
-        double r = inRate;
         // #583: the transition band was 80 kHz whatever the width, so a narrowed filter (100 kHz wide) still let a neighbour 100 kHz away through.
         // Below the standard width the transition shrinks with it (at least 25 kHz); the standard and wider filters are unchanged.
         const double trans = pass >= kChanPass ? kChanStop - kChanPass : std::max(25e3, (kChanStop - kChanPass) * pass / kChanPass);
+        std::vector<int> chanStages;
+        planChan(inRate, chanDecim, pass, trans, chanStages);
+        chan.assign(chanStages.size(), fmk::ChannelFir());
+        double r = inRate;
         for (size_t i = 0; i < chanStages.size(); i++) {
             const double out = r / chanStages[i];
             const bool last = i + 1 == chanStages.size();
@@ -560,7 +580,6 @@ struct FmReceiver::Impl {
         const cf32* cur = x; size_t cn = n;
         for (size_t s = 0; s < chan.size(); s++) {
             std::vector<cf32>& dst = (s & 1) ? b : a;
-            dst.clear();
             chan[s].process(cur, cn, dst);
             cur = dst.data(); cn = dst.size();
         }
