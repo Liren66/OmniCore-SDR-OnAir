@@ -213,6 +213,7 @@ int main() {
     std::vector<size_t> order = {nA + nB};
     for (size_t i = nA; i < nA + nB; i++) order.push_back(i);
     for (size_t i = 0; i < nA; i++) order.push_back(i);
+    for (size_t i = 0; i < 4; i++) order.push_back(nA + nB + 1 + i);
     const int fails = dect2::testpar::runCases(nA + nB + 1 + 4, [&](size_t i, CaseOut& out) {
         if (i < nA) partA(levelsA[i], i == 0, out);
         else if (i < nA + nB) partB(levelsB[i - nA], i == nA, out);
