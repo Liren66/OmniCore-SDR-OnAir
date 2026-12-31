@@ -93,13 +93,14 @@ static Measurement told(const Mod& m, std::mt19937& rng) {
 }
 
 static void errorRates() {
-    printf("bit errors at Es/N0 15 dB, 10 seeds (errors / bits, allowed)\n");
+    printf("bit errors at Es/N0 15 dB (errors / bits, allowed)\n");
     for (int k = 0; k < KindCount; k++)
         for (double rate : {300.0, 4800.0, 50000.0}) {
             Count all;
             double evm = 0;
             size_t sent = 0;
-            for (int s = 0; s < 10; s++) {
+            const int seeds = testLongPick(10, 40);
+            for (int s = 0; s < seeds; s++) {
                 std::mt19937 rng((unsigned)(2000 * k + s + (int)rate));
                 const Mod m = draw(k, rate, rng);
                 const size_t ns = 1000;
@@ -109,12 +110,12 @@ static void errorRates() {
                 const auto d = demodulate(c32(x), x.size(), m.fs, told(m, rng));
                 const Count c = count(d, tx, k, rate);
                 all.err += c.err; all.bits += c.bits; all.symbols += c.symbols; sent += ns;
-                if (!d.bursts.empty()) evm += d.bursts[0].evm / 10;
+                if (!d.bursts.empty()) evm += d.bursts[0].evm / seeds;
             }
             const size_t ok = allowed(k, 15, all.bits);
             printf("  %-5s %6.0f Bd: %5zu / %6zu (%zu)  EVM %.0f %%\n", kindName(k), rate, all.err, all.bits, ok, 100 * evm);
             CHECK(all.err <= ok, "%s %.0f Bd: %zu errors in %zu bits, %zu allowed", kindName(k), rate, all.err, all.bits, ok);
-            CHECK(all.symbols + 40 >= sent, "%s %.0f Bd: %zu of %zu symbols came out", kindName(k), rate, all.symbols, sent);
+            CHECK(all.symbols + 4 * (size_t)seeds >= sent, "%s %.0f Bd: %zu of %zu symbols came out", kindName(k), rate, all.symbols, sent);
         }
 }
 
@@ -195,10 +196,11 @@ static void teleprinter() {
     }
     bits.insert(bits.end(), 20, 1);
     int ok = 0;
-    for (int s = 0; s < 10; s++) {
+    const int seeds = testLongPick(10, 50);
+    for (int s = 0; s < seeds; s++) {
         std::mt19937 rng(41000u + (unsigned)s);
         Mod m;
-        m.kind = Fsk2; m.rate = 50; m.fs = 8000; m.shiftHz = 170; m.cfoHz = 7.0 * s - 30; m.bt = 1;
+        m.kind = Fsk2; m.rate = 50; m.fs = 8000; m.shiftHz = 170; m.cfoHz = 7.0 * (s % 10) - 30; m.bt = 1;
         auto x = modulate(m, (size_t)((double)bits.size() * m.fs / m.rate), rng, nullptr, &bits);
         addNoise(x, noisePower(m, 15), rng);
         const Read r = chain(x, m.fs, 220, Family::Fsk2, "ITA2", s);
@@ -206,13 +208,14 @@ static void teleprinter() {
         for (const auto& t : r.texts) found |= t.alphabet == Alphabet::Ita2 && t.text.find(text) != std::string::npos;
         ok += found;
     }
-    printf("ITA2 text at 50 Bd: %d of 10\n", ok);
-    CHECK(ok >= 9, "ITA2 %d of 10", ok);
+    printf("ITA2 text at 50 Bd: %d of %d\n", ok, seeds);
+    CHECK(10 * ok >= 9 * seeds, "ITA2 %d of %d", ok, seeds);
 }
 
 static void packet(double rate, double shift, double fs) {
     int ok = 0;
-    for (int s = 0; s < 10; s++) {
+    const int seeds = testLongPick(10, 50);
+    for (int s = 0; s < seeds; s++) {
         std::mt19937 rng(42000u + (unsigned)(s + (int)rate));
         std::vector<int> bits;
         std::vector<std::vector<uint8_t>> frames;
@@ -236,7 +239,7 @@ static void packet(double rate, double shift, double fs) {
         int level = 0;
         for (int& b : bits) { if (!b) level ^= 1; b = level; }   // NRZI
         Mod m;
-        m.kind = Fsk2; m.rate = rate; m.fs = fs; m.shiftHz = shift; m.cfoHz = 0.02 * rate * (s - 5); m.bt = 0.5;
+        m.kind = Fsk2; m.rate = rate; m.fs = fs; m.shiftHz = shift; m.cfoHz = 0.02 * rate * (s % 10 - 5); m.bt = 0.5;
         auto x = modulate(m, (size_t)((double)bits.size() * fs / rate), rng, nullptr, &bits);
         addNoise(x, noisePower(m, 15), rng);
         const Read r = chain(x, fs, shift + rate, Family::Fsk2, "HDLC", s);
@@ -244,22 +247,25 @@ static void packet(double rate, double shift, double fs) {
         for (const auto& want : frames) for (const auto& f : r.frames) if (f.data == want) { got++; break; }
         ok += got == frames.size();
     }
-    printf("HDLC at %.0f Bd: all 4 frames in %d of 10\n", rate, ok);
-    CHECK(ok >= 9, "HDLC %.0f: %d of 10", rate, ok);
+    printf("HDLC at %.0f Bd: all 4 frames in %d of %d\n", rate, ok, seeds);
+    CHECK(10 * ok >= 9 * seeds, "HDLC %.0f: %d of %d", rate, ok, seeds);
 }
 
 static void repeating() {
     int ok = 0;
-    for (int s = 0; s < 10; s++) {
+    const int seeds = testLongPick(10, 50);
+    for (int s = 0; s < seeds; s++) {
         std::mt19937 rng(43000u + (unsigned)s);
         Bits frame(256);
         for (auto& v : frame) v = rng() & 1;
         std::vector<int> sym(128);
         for (int i = 0; i < 128; i++) for (int r = 0; r < 4; r++) if (kLabel[Qpsk][r] == 2 * frame[(size_t)(2 * i)] + frame[(size_t)(2 * i + 1)]) sym[(size_t)i] = r;
         Mod m;
-        m.kind = Qpsk; m.rate = 4800; m.fs = 48000; m.cfoHz = 150.0 * s - 600;
+        m.kind = Qpsk; m.rate = 4800; m.fs = 48000; m.cfoHz = 150.0 * (s % 10) - 600;
         auto x = modulate(m, 48000, rng, nullptr, &sym);
         addNoise(x, noisePower(m, 15), rng);
+        // seed 0 is one whose spectrum looks like four frequencies
+        if (s == 0) CHECK(measureSignal(c32(x), x.size(), m.fs, 0, 6200).family == Family::Qpsk, "repeating QPSK frame not measured as QPSK");
         const Read r = chain(x, m.fs, 6200, Family::Qpsk, "repeat", s);
         bool length = false, same = false;
         for (const auto& q : r.repeats) length |= q.length == 256;
@@ -272,13 +278,14 @@ static void repeating() {
                 }
         ok += length && same;
     }
-    printf("repeating 256-bit frame in QPSK: %d of 10\n", ok);
-    CHECK(ok >= 9, "repeat %d of 10", ok);
+    printf("repeating 256-bit frame in QPSK: %d of %d\n", ok, seeds);
+    CHECK(10 * ok >= 9 * seeds, "repeat %d of %d", ok, seeds);
 }
 
 static void noise() {
     size_t claims = 0, measured = 0;
-    for (int s = 0; s < 30; s++) {
+    const int seeds = testLongPick(30, 100);
+    for (int s = 0; s < seeds; s++) {
         std::mt19937 rng(44000u + (unsigned)s);
         std::vector<cf> x(48000, cf(0, 0));
         addNoise(x, 1.0, rng);
@@ -295,7 +302,7 @@ static void noise() {
         claims += r.texts.size() + r.frames.size() + r.repeats.size();
         for (const auto& t : r.texts) printf("  seed %d: %s, %.0f: %.40s\n", s, t.how().c_str(), t.score, t.text.c_str());
     }
-    printf("noise, 30 seeds: %zu called digital, %zu texts, frames or repeats\n", measured, claims);
+    printf("noise, %d seeds: %zu called digital, %zu texts, frames or repeats\n", seeds, measured, claims);
     CHECK(measured == 0 && claims == 0, "noise: %zu verdicts, %zu claims", measured, claims);
 }
 

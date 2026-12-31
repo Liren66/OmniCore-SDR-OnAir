@@ -382,6 +382,22 @@ Measurement measureSignal(const cf32* x, size_t n, double rateHz, double centreH
             }
         }
     }
+    // A shaped phase keying over and over (a repeating frame) has a lumpy spectrum that can pass for four frequencies. Its envelope moves with
+    // the symbols and a frequency keying's does not: a strong line at the symbol rate and phases that line up settle it.
+    if (fsk && f.envKurt > 1.08 && f.envKurt < 1.35) {
+        const Line l = findRate(p, g.on, b.fs, 0.15 * f.obwHz, 1.6 * f.obwHz);
+        if (l.db > 30) {
+            const Psk c = pskCheck(b, longest, l.hz);
+            if (c.family != Family::Unknown && c.coh > 0.75) {
+                m.family = c.family;
+                m.symbolRate = l.hz;
+                m.carrierHz = f.centreHz + c.offHz;
+                m.confidence = std::min(1.0, c.coh);
+                m.why = say("the symbols fall on %.0f phases (%.2f in line)", c.family == Family::Bpsk ? 2 : c.family == Family::Qpsk ? 4 : 8, c.coh);
+                return m;
+            }
+        }
+    }
     if (fsk && f.envKurt < 1.35) {
         const auto sm = boxcar(d, std::max<size_t>(1, (size_t)(sps / 4)));
         const Line l = rateOf(change(sm));
