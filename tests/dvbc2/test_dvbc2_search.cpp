@@ -375,9 +375,13 @@ struct Watchdog {
     std::atomic<bool> done{false};
     std::atomic<int> step{0};          // how far the test got, for the report
     std::thread th;
+    // secs is the time without a step: beside other programs Windows gives a waiting thread its turn only every 80 to 400 ms, so that the 300
+    // rounds of testWaiting() take a minute there with nothing hanging (run 53054016178; "hangs at step 172" and "204" of 600 were 20 s in all)
     Watchdog(const char* what, int secs) : th([this, what, secs] {
-        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(secs);
+        auto end = std::chrono::steady_clock::now() + std::chrono::seconds(secs);
+        int seen = 0;
         while (!done) {
+            if (const int now = step; now != seen) { seen = now; end = std::chrono::steady_clock::now() + std::chrono::seconds(secs); }
             if (std::chrono::steady_clock::now() > end) { printf("FAIL %s: hangs at step %d\n", what, step.load()); fflush(stdout); endNow(); }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
@@ -401,6 +405,7 @@ static void testConfigure() {
         turn++;
         while (calls < before + 2) std::this_thread::yield();
         r.rx.configure(i % 2 ? kRate : kSampleRate);
+        dog.step = i + 1;
         CHECK(r.rx.ready(), "configure() %d: not ready", i);
     }
     stop = true;
@@ -446,7 +451,7 @@ static void testFlushWhileFeeding() {
     std::vector<std::thread> others;
     for (int i = 0; i < 4; i++) others.emplace_back([&] { while (!stop) { r.rx.feed(x.data(), x.size()); calls++; } });
     while (calls < 100) std::this_thread::yield();       // the queue holds 64
-    for (int i = 0; i < 5; i++) r.rx.flush(i == 4);
+    for (int i = 0; i < 5; i++) { r.rx.flush(i == 4); dog.step = i + 1; }
     stop = true;
     for (std::thread& t : others) t.join();
     printf("flush() while other threads feed: %d blocks\n", calls.load());
