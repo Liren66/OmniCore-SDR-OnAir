@@ -149,11 +149,17 @@ namespace {
 // x[i] * exp(j w (i + start)), w = -2 pi f / rate, written split (re, im) or back in place (re == nullptr). The phase is exact (double) at the start
 // of every block of 256 samples and inside a block comes from a table of exp(j w k): no chain of products, so the loop vectorises; the error is a few
 // 1e-7 rad (the former running product in double, converted to float per sample, was no better than float either).
-void rotate(cf32* xio, const cf32* x, size_t n, double f, double rate, double start, float* re, float* im) {
-    constexpr int kB = 256;
-    const double w = -2.0 * M_PI * f / rate;
+struct Turn {
+    static constexpr int kB = 256;
+    double w = 0;
     float tr[kB], ti[kB];
-    for (int k = 0; k < kB; k++) { tr[k] = (float)std::cos(w * k); ti[k] = (float)std::sin(w * k); }
+    Turn(double f, double rate) : w(-2.0 * M_PI * f / rate) { for (int k = 0; k < kB; k++) { tr[k] = (float)std::cos(w * k); ti[k] = (float)std::sin(w * k); } }
+};
+void rotate(cf32* xio, const cf32* x, size_t n, const Turn& turn, double start, float* re, float* im) {
+    constexpr int kB = Turn::kB;
+    const double w = turn.w;
+    const float* const tr = turn.tr;
+    const float* const ti = turn.ti;
     for (size_t i0 = 0; i0 < n; i0 += kB) {
         const double a = std::fmod(w * (start + (double)i0), 2.0 * M_PI);
         const float cr = (float)std::cos(a), ci = (float)std::sin(a);
@@ -175,21 +181,103 @@ void rotate(cf32* xio, const cf32* x, size_t n, double f, double rate, double st
         }
     }
 }
-void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double startOffset, double rotHz, double rotStart);
+
+// One halving of the rate ahead of the long filter: a half-band filter (the odd taps and a half in the middle), whose stop band starts where the
+// upper half would fold to where the long filter still lets something through. As much window as the bank has or more (beta 9, about 90 dB), so that
+// every frequency is rejected as well as by the long filter alone.
+struct Halver { int m = 0; float g[16] = {}; };
+constexpr double kStop = 0.565;   // where the long filter's stop band begins, in output rates
+
+// Whether the rate `in` can be halved ahead of a filter to the rate `out`, and the filter for it
+bool makeHalver(double in, double out, Halver& h) {
+    const double width = 0.5 - 2.0 * kStop * out / in;   // of the transition, in input rates
+    if (width < 5.7 / 63) return false;
+    h.m = std::max(4, (int)std::ceil((5.7 / width + 1.0) / 4.0));
+    const double beta = 9.0, i0b = besselI0(beta), reach = 2.0 * h.m;
+    double t[16], sum = 0;
+    for (int k = 0; k < h.m; k++) {
+        const double x = 2 * k + 1;
+        t[k] = (k & 1 ? -1.0 : 1.0) / (M_PI * x) * besselI0(beta * std::sqrt(1.0 - (x / reach) * (x / reach))) / i0b;
+        sum += t[k];
+    }
+    for (int k = 0; k < h.m; k++) h.g[k] = (float)(t[k] * 0.25 / sum);
+    return true;
+}
+
+// y[j] = e[j + m] / 2 + the sum over k of g[k] (o[j + m - 1 - k] + o[j + m + k]): e and o are the even and the odd samples
+DECT2_SIMD_BODY void halveBody(const float* __restrict e, const float* __restrict o, const float* __restrict g, int m, int n, float* __restrict y) {
+    typedef float v4 __attribute__((vector_size(16)));
+    auto ld = [](const float* q) __attribute__((always_inline)) { v4 v; std::memcpy(&v, q, 16); return v; };
+    int j = 0;
+    for (; j + 16 <= n; j += 16) {
+        const float* c = o + j + m;
+        v4 a0 = ld(e + j + m) * 0.5f, a1 = ld(e + j + m + 4) * 0.5f, a2 = ld(e + j + m + 8) * 0.5f, a3 = ld(e + j + m + 12) * 0.5f;
+        for (int k = 0; k < m; k++) {
+            const float w = g[k];
+            a0 += (ld(c - 1 - k) + ld(c + k)) * w; a1 += (ld(c + 3 - k) + ld(c + k + 4)) * w;
+            a2 += (ld(c + 7 - k) + ld(c + k + 8)) * w; a3 += (ld(c + 11 - k) + ld(c + k + 12)) * w;
+        }
+        std::memcpy(y + j, &a0, 16); std::memcpy(y + j + 4, &a1, 16); std::memcpy(y + j + 8, &a2, 16); std::memcpy(y + j + 12, &a3, 16);
+    }
+    for (; j < n; j++) {
+        float a = 0.5f * e[j + m];
+        for (int k = 0; k < m; k++) a += (o[j + m - 1 - k] + o[j + m + k]) * g[k];
+        y[j] = a;
+    }
+}
+DECT2_AVX2_DISPATCH(void, halve, (const float* e, const float* o, const float* g, int m, int n, float* y), (e, o, g, m, n, y))
+
+// The samples the long filter reads, a block at a time: the input with its carrier offset removed, halved as often as the rates allow, split into
+// re and im. Blocks this short stay in the first-level cache, and nothing of the size of a frame is allocated for the filter.
+struct Source {
+    const cf32* in = nullptr;
+    int64_t n = 0;
+    double rotStart = 0;
+    Turn turn;
+    int levels = 0;
+    Halver half[6];
+    struct Scratch { std::vector<float> v[4]; };
+    Source(const cf32* x, size_t count, double rotHz, double rate, double start) : in(x), n((int64_t)count), rotStart(start), turn(rotHz, rate) {}
+    void read(int level, int64_t lo, int cnt, float* re, float* im, Scratch* scr) const {
+        if (level == 0) {
+            const int a = (int)std::min<int64_t>(cnt, std::max<int64_t>(0, -lo)), b = (int)std::max<int64_t>(a, std::min<int64_t>(cnt, n - lo));
+            for (int i = 0; i < a; i++) re[i] = im[i] = 0.f;
+            for (int i = b; i < cnt; i++) re[i] = im[i] = 0.f;
+            if (b > a) rotate(nullptr, in + lo + a, (size_t)(b - a), turn, rotStart + (double)(lo + a), re + a, im + a);
+            return;
+        }
+        const Halver& h = half[level - 1];
+        const int m = h.m, c = cnt + 2 * m;   // pairs of samples of the level below
+        std::vector<float>* v = scr[level - 1].v;
+        for (int i = 0; i < 4; i++) if (v[i].size() < (size_t)(2 * c)) v[i].resize((size_t)(2 * c));
+        read(level - 1, 2 * (lo - m), 2 * c, v[0].data(), v[1].data(), scr);
+        for (int part = 0; part < 2; part++) {
+            const float* __restrict x = v[part].data();
+            float* __restrict e = v[2].data();
+            float* __restrict o = v[3].data();
+            for (int i = 0; i < c; i++) { e[i] = x[2 * i]; o[i] = x[2 * i + 1]; }
+            halve(e, o, h.g, m, cnt, part ? im : re);
+        }
+    }
+};
+void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double startOffset, double rotHz, double rotStart, size_t keep);
 }
 
 void resampleExact(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double startOffset) {
-    resampleImpl(in, n, inRate, outRate, out, startOffset, 0.0, 0.0);
+    resampleImpl(in, n, inRate, outRate, out, startOffset, 0.0, 0.0, 0);
 }
-void resampleExactRot(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double rotHz, double rotStart, double startOffset) {
-    resampleImpl(in, n, inRate, outRate, out, startOffset, rotHz, rotStart);
+void resampleExactRot(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double rotHz, double rotStart, double startOffset, size_t keep) {
+    resampleImpl(in, n, inRate, outRate, out, startOffset, rotHz, rotStart, keep);
 }
 
 namespace {
-void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double startOffset, double rotHz, double rotStart) {
+void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double startOffset, double rotHz, double rotStart, size_t keep) {
     DECT2_STAGE("a3.resample");
-    out.clear();
-    if (n == 0) return;
+    const long count = n == 0 ? 0 : (long)std::floor(((double)n - 1 - startOffset) / (inRate / outRate)) + 1;
+    if (count <= (long)keep) { out.resize((size_t)std::max(count, 0L)); return; }
+    const double secs = (double)n / inRate * (double)(count - (long)keep) / (double)count;
+    Source src(in, n, rotHz, inRate, rotStart);
+    while (src.levels < 6 && makeHalver(inRate, outRate, src.half[src.levels])) { src.levels++; inRate *= 0.5; startOffset *= 0.5; }
     const double ratio = outRate / inRate;
     // the filter bank depends on the ratio only and is costly to design: keep the last few
     static std::mutex bmu;
@@ -206,17 +294,10 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
     }
     const Bank& b = *bp;
     const double step = inRate / outRate;
-    const long count = (long)std::floor(((double)n - 1 - startOffset) / step) + 1;
-    if (count <= 0) return;
-    // split input with zero padding on both sides, so that the inner loop has no bounds checks
-    const long pad = b.stride + 2 + b.shift + 8;   // room for the shared windows' longer reads too
-    std::vector<float> re((size_t)n + 2 * pad, 0.f), im((size_t)n + 2 * pad, 0.f);
-    if (rotHz != 0.0) rotate(nullptr, in, n, rotHz, inRate, rotStart, &re[(size_t)pad], &im[(size_t)pad]);
-    else for (size_t i = 0; i < n; i++) { re[i + pad] = in[i].real(); im[i + pad] = in[i].imag(); }
-    out.resize((size_t)count);
+    out.resize((size_t)count);   // what it holds is not cleared: a buffer used again costs nothing
     const int taps = b.stride;
     // where output k reads: the input rows from base and the tap row of its nearest phase
-    auto locate = [&](long k, const float*& h, const float*& r, const float*& m) {
+    auto locate = [&](long k, const float* re, const float* im, long pad, const float*& h, const float*& r, const float*& m) {
         const double pos = startOffset + (double)k * step;
         const long i = (long)ifloor(pos);   // no libm call on the x86 baseline (dect2/dsp/simd.h); the same values
         const int p0 = (int)iround((pos - (double)i) * b.phases);   // nearest phase of the bank: a timing error below 1/1000 of a sample
@@ -225,8 +306,8 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
         r = &re[(size_t)base];
         m = &im[(size_t)base];
     };
-    auto part = [&](long k0, long k1) {
-        DECT2_STAGE("a3.resample");
+    // outputs k0 to k1 from a block of input whose first sample is number -pad
+    auto block = [&](long k0, long k1, const float* re, const float* im, long pad) {
         long k = k0;
 #if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
         // Four outputs from one shared window of input samples (each output's taps at its offset in a zero-padded row): the data are loaded once
@@ -234,8 +315,6 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
         // load-bound). Two partial sums per row and output: sixteen independent chains. (x86 keeps its AVX2 path, eight lanes wide.)
         static const bool noPad = getenv("ATSC3_NOPAD") != nullptr;   // test: one window per output
         if (!b.hp.empty() && !noPad) {
-            typedef float v4 __attribute__((vector_size(16)));
-            auto ld = [](const float* q) { v4 v; std::memcpy(&v, q, 16); return v; };
             const int W = b.padW, L = b.padL, S = b.shift;
             for (; k + 4 <= k1; k += 4) {
                 long i[4]; int p0[4];
@@ -254,19 +333,24 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
                 if (!fits) break;
                 const float* r = &re[(size_t)(i[0] - (b.half - 1) + pad)];
                 const float* m = &im[(size_t)(i[0] - (b.half - 1) + pad)];
-                v4 ar[4] = {}, ai[4] = {}, br[4] = {}, bi[4] = {};
+                float32x4_t a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3;   // a, b: re of outputs 0 to 3; c, d: im
+                a0 = a1 = a2 = a3 = b0 = b1 = b2 = b3 = c0 = c1 = c2 = c3 = d0 = d1 = d2 = d3 = vdupq_n_f32(0);
+                const float *h0 = hq[0], *h1 = hq[1], *h2 = hq[2], *h3 = hq[3];
                 for (int t = 0; t < W; t += 8) {
-                    const v4 r0 = ld(r + t), m0 = ld(m + t), r1 = ld(r + t + 4), m1 = ld(m + t + 4);
-                    for (int u = 0; u < 4; u++) {
-                        const v4 h0 = ld(hq[u] + t), h1 = ld(hq[u] + t + 4);
-                        ar[u] += r0 * h0; ai[u] += m0 * h0;
-                        br[u] += r1 * h1; bi[u] += m1 * h1;
-                    }
+                    const float32x4_t r0 = vld1q_f32(r + t), r1 = vld1q_f32(r + t + 4), m0 = vld1q_f32(m + t), m1 = vld1q_f32(m + t + 4);
+                    float32x4_t p = vld1q_f32(h0 + t), q = vld1q_f32(h0 + t + 4);
+                    a0 = vfmaq_f32(a0, r0, p); c0 = vfmaq_f32(c0, m0, p); b0 = vfmaq_f32(b0, r1, q); d0 = vfmaq_f32(d0, m1, q);
+                    p = vld1q_f32(h1 + t); q = vld1q_f32(h1 + t + 4);
+                    a1 = vfmaq_f32(a1, r0, p); c1 = vfmaq_f32(c1, m0, p); b1 = vfmaq_f32(b1, r1, q); d1 = vfmaq_f32(d1, m1, q);
+                    p = vld1q_f32(h2 + t); q = vld1q_f32(h2 + t + 4);
+                    a2 = vfmaq_f32(a2, r0, p); c2 = vfmaq_f32(c2, m0, p); b2 = vfmaq_f32(b2, r1, q); d2 = vfmaq_f32(d2, m1, q);
+                    p = vld1q_f32(h3 + t); q = vld1q_f32(h3 + t + 4);
+                    a3 = vfmaq_f32(a3, r0, p); c3 = vfmaq_f32(c3, m0, p); b3 = vfmaq_f32(b3, r1, q); d3 = vfmaq_f32(d3, m1, q);
                 }
-                for (int u = 0; u < 4; u++) {
-                    const v4 sr = ar[u] + br[u], si = ai[u] + bi[u];
-                    out[(size_t)(k + u)] = cf32((sr[0] + sr[1]) + (sr[2] + sr[3]), (si[0] + si[1]) + (si[2] + si[3]));
-                }
+                float32x4x2_t o;
+                o.val[0] = vpaddq_f32(vpaddq_f32(vaddq_f32(a0, b0), vaddq_f32(a1, b1)), vpaddq_f32(vaddq_f32(a2, b2), vaddq_f32(a3, b3)));
+                o.val[1] = vpaddq_f32(vpaddq_f32(vaddq_f32(c0, d0), vaddq_f32(c1, d1)), vpaddq_f32(vaddq_f32(c2, d2), vaddq_f32(c3, d3)));
+                vst2q_f32(reinterpret_cast<float*>(&out[(size_t)k]), o);
             }
         }
 #endif
@@ -277,7 +361,7 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
         for (; k + 4 <= k1; k += 4) {
             const float *h[4], *r[4], *m[4];
             float32x4_t ar[4], ai[4];
-            for (int u = 0; u < 4; u++) { locate(k + u, h[u], r[u], m[u]); ar[u] = ai[u] = vdupq_n_f32(0); }
+            for (int u = 0; u < 4; u++) { locate(k + u, re, im, pad, h[u], r[u], m[u]); ar[u] = ai[u] = vdupq_n_f32(0); }
             for (int t = 0; t < taps; t += 4)
                 for (int u = 0; u < 4; u++) {
                     const float32x4_t hv = vld1q_f32(h[u] + t);
@@ -293,21 +377,34 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
 #ifdef DECT2_X86_DISPATCH
         if (cpuHasAvx2()) {
             static const bool noPadX = getenv("ATSC3_NOPAD") != nullptr;   // test: one window per output
-            if (!b.hp.empty() && !noPadX) k = resPadAvx2(b, re.data(), im.data(), pad, startOffset, step, k, k1, out.data());
+            if (!b.hp.empty() && !noPadX) k = resPadAvx2(b, re, im, pad, startOffset, step, k, k1, out.data());
             for (; k + 4 <= k1; k += 4) {
                 const float *h[4], *r[4], *m[4];
-                for (int u = 0; u < 4; u++) locate(k + u, h[u], r[u], m[u]);
+                for (int u = 0; u < 4; u++) locate(k + u, re, im, pad, h[u], r[u], m[u]);
                 dot4Avx2(h, r, m, taps, &out[(size_t)k]);
             }
         }
 #endif
         for (; k < k1; k++) {
             const float *h, *r, *m;
-            locate(k, h, r, m);
+            locate(k, re, im, pad, h, r, m);
             float ar[4] = {0, 0, 0, 0}, ai[4] = {0, 0, 0, 0};
             for (int t = 0; t < taps; t += 4)
                 for (int j = 0; j < 4; j++) { ar[j] += r[t + j] * h[t + j]; ai[j] += m[t + j] * h[t + j]; }
             out[(size_t)k] = cf32((ar[0] + ar[1]) + (ar[2] + ar[3]), (ai[0] + ai[1]) + (ai[2] + ai[3]));
+        }
+    };
+    const long outs = std::max(4L, (long)(3072 / step) & ~3L);   // outputs per block: whole groups of four
+    const long reach = std::max(b.padW, taps) + b.shift + 8;     // the last group's reads
+    auto part = [&](long k0, long k1) {
+        DECT2_STAGE("a3.resample");
+        std::vector<float> re((size_t)((double)outs * step) + (size_t)reach + 4), im(re.size());
+        Source::Scratch scr[6];
+        for (long k = k0; k < k1; k += outs) {
+            const long e = std::min(k1, k + outs);
+            const long lo = (long)ifloor(startOffset + (double)k * step) - (b.half - 1), hi = (long)ifloor(startOffset + (double)(e - 1) * step) - (b.half - 1) + reach;
+            src.read(src.levels, lo, (int)(hi - lo), re.data(), im.data(), scr);
+            block(k, e, re.data(), im.data(), -lo);
         }
     };
     // Long blocks are split over a few threads (the outputs do not depend on each other), but only while one thread would spend more than about
@@ -319,12 +416,12 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
     const float ld = load.load(std::memory_order_relaxed);
     const bool want = forceSplit >= 0 ? forceSplit > 0 : ld > 0.33f;
     // the parts stay the same whether they run on threads or one after the other here (each groups its outputs from its own start: the same bits)
-    const int parts = (count >= 200000 && hw >= 4) ? std::min(4, hw / 2) : 1;
+    const long k0 = (long)keep, todo = count - k0;
+    const int parts = (todo >= 200000 && hw >= 4) ? std::min(4, hw / 2) : 1;
     const int nt = want ? parts : 1;
-    const double secs = (double)n / inRate;
     const uint64_t c0 = prof::threadCpuNs();
     if (nt <= 1) {
-        for (int t = 0; t < parts; t++) part(count * t / parts, count * (t + 1) / parts);
+        for (int t = 0; t < parts; t++) part(k0 + (long)((int64_t)todo * t / parts), k0 + (long)((int64_t)todo * (t + 1) / parts));
         const double w = (double)(prof::threadCpuNs() - c0) * 1e-9;
         if (secs > 0) load.store(ld + 0.2f * ((float)std::min(w / secs, 4.0) - ld), std::memory_order_relaxed);
         return;
@@ -332,8 +429,8 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
     std::vector<std::thread> th;
     std::atomic<uint64_t> helperNs{0};
     auto timedPart = [&](long a, long e) { const uint64_t h0 = prof::threadCpuNs(); part(a, e); helperNs += prof::threadCpuNs() - h0; };
-    for (int t = 1; t < nt; t++) th.emplace_back(dect2::namedThread("onair-a3sync", timedPart, count * t / nt, count * (t + 1) / nt));
-    part(0, count / nt);
+    for (int t = 1; t < nt; t++) th.emplace_back(dect2::namedThread("onair-a3sync", timedPart, k0 + (long)((int64_t)todo * t / nt), k0 + (long)((int64_t)todo * (t + 1) / nt)));
+    part(k0, k0 + todo / nt);
     for (auto& t : th) t.join();
     const double w = ((double)(prof::threadCpuNs() - c0) + (double)helperNs.load()) * 1e-9;
     if (secs > 0) load.store(ld + 0.2f * ((float)std::min(w / secs, 4.0) - ld), std::memory_order_relaxed);
@@ -343,7 +440,7 @@ void resampleImpl(const cf32* in, size_t n, double inRate, double outRate, std::
 
 void derotate(cf32* x, size_t n, double f, double rate, double start) {
     DECT2_STAGE("a3.derotate");
-    if (n) rotate(x, x, n, f, rate, start, nullptr, nullptr);
+    if (n) rotate(x, x, n, Turn(f, rate), start, nullptr, nullptr);
 }
 
 double estimateCfoGuard(const cf32* x, size_t n, int fft, int guard, int symbols, double rate) {
@@ -484,7 +581,7 @@ BootstrapFind findBootstrap(const cf32* x, size_t n, double maxCfo, double cente
 // ---- frame decoding on worker threads
 
 struct Atsc3Sync::Pool {
-    struct Job { long seq; std::vector<cf32> y; Bootstrap bs; bool gapBefore; L1ApInput ap; };
+    struct Job { long seq; std::vector<cf32> y; Bootstrap bs; bool gapBefore; L1ApInput ap; PreambleResult pre; };
     struct Done { FrameResult r; Bootstrap bs; bool gapBefore; };
     Atsc3Receiver* rx;
     std::mutex m;
@@ -497,6 +594,7 @@ struct Atsc3Sync::Pool {
     bool committing = false, stop = false;
     double secDecode = 0;
     std::vector<std::thread> th;
+    std::vector<std::vector<cf32>> spare;   // buffers of frames that are done, for the next ones
 
     Pool(Atsc3Receiver* r, int n) : rx(r), base(r->framesCommitted()) {
         // never more frames in flight than the receiver's plans reach back
@@ -509,10 +607,13 @@ struct Atsc3Sync::Pool {
         cv.notify_all();
         for (auto& t : th) t.join();
     }
-    void submit(std::vector<cf32>&& y, const Bootstrap& bs, bool gapBefore, const L1ApInput& ap) {
+    // y comes back as the buffer for another frame: one that is done, or an empty one
+    void submit(std::vector<cf32>& y, const Bootstrap& bs, bool gapBefore, const L1ApInput& ap, PreambleResult&& pre) {
         std::unique_lock<std::mutex> lk(m);
         cvSpace.wait(lk, [&] { return inflight < maxInflight; });
-        jobs.push_back({nextSeq++, std::move(y), bs, gapBefore, ap});
+        jobs.push_back({nextSeq++, std::move(y), bs, gapBefore, ap, std::move(pre)});
+        y = std::vector<cf32>();
+        if (!spare.empty()) { y = std::move(spare.back()); spare.pop_back(); }
         inflight++;
         cv.notify_one();
     }
@@ -534,11 +635,12 @@ struct Atsc3Sync::Pool {
             const auto t0 = std::chrono::steady_clock::now();
             DECT2_STAGE_VAR(stFr, "a3.frame");
             const DecodePlan plan = rx->decodePlan(base + j.seq);
-            Done d{decodeFrame(j.y.data(), j.y.size(), j.bs, &plan, j.ap.mode > 0 ? &j.ap : nullptr), j.bs, j.gapBefore};
+            Done d{decodeFrame(j.y.data(), j.y.size(), j.bs, &plan, j.ap.mode > 0 ? &j.ap : nullptr, &j.pre), j.bs, j.gapBefore};
             stFr.stop();
             std::unique_lock<std::mutex> lk(m);
             secDecode += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             done.emplace(j.seq, std::move(d));
+            if (spare.size() < 2) spare.push_back(std::move(j.y));
             if (committing) continue;   // the thread that is committing carries on with this one
             committing = true;
             while (!done.empty() && done.begin()->first == nextCommit) {
@@ -622,7 +724,7 @@ bool Atsc3Sync::search() {
     // one attempt on m samples from place lo of the look: the expected offset is removed at the radio's rate, before the band is cut to the
     // bootstrap's (a channel recorded off centre would otherwise lose an edge in the resampler), and the bootstrap searched within `range` of it
     auto attempt = [&](int64_t lo, int64_t m, double pre, double range, int version = -1, double part = 0.0) {
-        std::vector<cf32> y;
+        std::vector<cf32>& y = look_;
         resampleExactRot(look + lo, (size_t)m, rate, kBootstrapRate, y, pre, (double)(from + lo), part);
         BootstrapFind r = findBootstrap(y.data(), y.size(), range, 0.0, version);
         r.cfoHz += pre;   // the reported offset includes what was removed
@@ -781,23 +883,30 @@ bool Atsc3Sync::cutFrame() {
     if (frameSamples_ == 0) {
         const int64_t headSamples = (int64_t)std::ceil((double)(pp.fftSize + pp.guard) * 6 * rate / frameRate) + 64;   // up to six Preamble symbols
         if (availEnd < frameStart_ + headSamples) return false;
-        std::vector<cf32> y;   // carrier offset removed at the radio's rate, in the resampler's input pass (no copy of the samples)
+        std::vector<cf32>& y = head_;   // carrier offset removed at the radio's rate, in the resampler's input pass (no copy of the samples)
         resampleExactRot(raw_.data() + (frameStart_ - rawStart_), (size_t)headSamples, rate, frameRate, y, cfo_, (double)frameStart_);
         if (y.size() > (size_t)(pp.fftSize + pp.guard)) {
             double res = estimateCfoGuard(y.data(), y.size(), pp.fftSize, pp.guard, 1, frameRate);
-            if (std::fabs(res) < 0.4 * frameRate / pp.fftSize) { cfo_ += res; st_.cfoHz = cfo_; }
+            if (std::fabs(res) < 0.4 * frameRate / pp.fftSize) {
+                // the head is turned back by the refinement as well, with the phase the samples after it get from the refined offset
+                derotate(y.data(), y.size(), res, frameRate, (double)frameStart_ * frameRate / rate);
+                cfo_ += res;
+                st_.cfoHz = cfo_;
+            }
         }
-        // read L1 from the head, with a copy that is not modified
+        // read L1 from the head: the one time the Preamble is decoded
         // the additional parity of this frame's L1-Detail that the frame before carried (A/322 6.5.3.2) goes along with the frame to its decoder
         curAp_ = std::move(prevAp_);
         prevAp_ = L1ApInput();
-        PreambleResult pre = decodePreamble(y.data(), y.size(), bs_, curAp_.mode > 0 ? &curAp_ : nullptr);
-        if (pre.basicOk) prevAp_ = std::move(pre.ap);
+        PreambleResult& pre = pre_;
+        pre = decodePreamble(y.data(), y.size(), bs_, curAp_.mode > 0 ? &curAp_ : nullptr);
+        if (pre.basicOk) prevAp_ = pre.ap;
         if (pre.basicOk) {
             size_t len = pre.detailOk ? frameLengthSamples(bs_, pre.basic, pre.detail) : 0;
             if (len == 0) len = (size_t)(minToNextSec_ * frameRate);   // L1-Detail not readable: take the signalled minimum
             frameExact_ = (double)len * rate / frameRate;
             frameSamples_ = (int64_t)std::ceil(frameExact_);
+            if (pre.samples > y.size()) pre = PreambleResult();   // more Preamble symbols than the head has: to be decoded from the whole frame
         } else {
             // not a frame we can read: look for the next bootstrap
             DIAG_DEBUG_EVERY(272126, 5.0, "The L1-Basic of the ATSC 3.0 frame after a bootstrap could not be decoded (%ld frames missed so far), so the frame is skipped and the next bootstrap is searched.", (long)missed_ + 1);
@@ -808,20 +917,24 @@ bool Atsc3Sync::cutFrame() {
         }
     }
     if (availEnd < frameStart_ + frameSamples_ + 16) return false;
-    // 2. the whole frame: carrier offset removed at the radio's rate, then the rate converted to the frame's
-    std::vector<cf32> y;
-    resampleExactRot(raw_.data() + (frameStart_ - rawStart_), (size_t)(frameSamples_ + 16), rate, frameRate, y, cfo_, (double)frameStart_);
+    // 2. the rest of the frame: carrier offset removed at the radio's rate, then the rate converted to the frame's. The head is there already, but
+    // for its last samples, whose filter reached over its end (by 16 samples at the frame's rate and the reach of the halving: under 64)
+    std::vector<cf32>& y = frame_;
+    const size_t keep = head_.size() > 64 ? head_.size() - 64 : 0;
+    if (y.size() < keep) y.resize(keep);
+    std::copy(head_.begin(), head_.begin() + (std::ptrdiff_t)keep, y.begin());
+    resampleExactRot(raw_.data() + (frameStart_ - rawStart_), (size_t)(frameSamples_ + 16), rate, frameRate, y, cfo_, (double)frameStart_, 0.0, keep);
     const bool gap = gap_;
     // the next search starts shortly before this frame's end: the signalled minimum time to the next frame is not a bound (real captures
     // signal 250 ms and repeat every 242.7 ms)
     const int64_t next = frameStart_ + frameSamples_ - (int64_t)(rate_ * 0.0005);
     if (pool_) {
-        pool_->submit(std::move(y), bs_, gap, curAp_);
+        pool_->submit(y, bs_, gap, curAp_, std::move(pre_));
         st_.frames++;
     } else {
         if (gap) rx_->lostSamples();
         const auto td = std::chrono::steady_clock::now();
-        bool ok = rx_->pushFrame(y.data(), y.size(), bs_, curAp_.mode > 0 ? &curAp_ : nullptr);
+        bool ok = rx_->pushFrame(y.data(), y.size(), bs_, curAp_.mode > 0 ? &curAp_ : nullptr, &pre_);
         st_.secDecode += std::chrono::duration<double>(std::chrono::steady_clock::now() - td).count();
         if (ok) { st_.frames++; missed_ = 0; } else missed_++;
     }

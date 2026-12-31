@@ -314,10 +314,11 @@ void decodeFecBlocks(const Bicm& bicm, const std::vector<std::vector<cf32>>& blo
     }
 }
 
-FrameResult decodeFrame(const cf32* x, size_t n, const Bootstrap& bs, const DecodePlan* plan, const L1ApInput* prevAp) {
+FrameResult decodeFrame(const cf32* x, size_t n, const Bootstrap& bs, const DecodePlan* plan, const L1ApInput* prevAp, PreambleResult* pre) {
     FrameResult r;
     if (plan) r.plan = *plan;
-    { DECT2_STAGE("a3.preamble"); r.preamble = decodePreamble(x, n, bs, prevAp); }
+    if (pre && pre->basicOk) r.preamble = std::move(*pre);
+    else { DECT2_STAGE("a3.preamble"); r.preamble = decodePreamble(x, n, bs, prevAp); }
     DECT2_STAGE("a3.cells");
     if (!r.preamble.basicOk || !r.preamble.detailOk || r.preamble.detail.subframes.empty()) {
         DIAG_DEBUG_EVERY(401568, 5.0, "The preamble of an ATSC 3.0 frame could not be read (L1-Basic %s, L1-Detail %s), so the frame is not decoded.", r.preamble.basicOk ? "ok" : "failed", r.preamble.detailOk ? "ok" : "failed");
