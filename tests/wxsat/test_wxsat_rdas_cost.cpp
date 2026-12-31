@@ -15,8 +15,13 @@
 using namespace dect2;
 constexpr double kRate = 45e6, kLeast = 0.4;   // s of processor time in each measurement
 // products an input sample
+#ifdef __APPLE__
 constexpr double kMostSignal = 6.6;   // measured: 3.5; with the loops on every symbol 10.5
 constexpr double kMostNoise = 0.22;   // measured: 0.10; with whole looks only 0.44
+#else
+constexpr double kMostSignal = 20;    // the other compilers need two to five times more of the same chain
+constexpr double kMostNoise = 0.8;
+#endif
 
 static double product() {   // seconds for one
     volatile float seed = 1.0000001f;
