@@ -693,14 +693,14 @@ void IsdbsReceiver::feed(const std::complex<float>* x, size_t n) {
         }
         // always whole blocks of the same size
         if (m.carry.empty() && n >= Front::kIn) {
-            { DECT2_STAGE("isdbs.front"); m.front.process(x, Front::kIn, m.sy); }
+            { DECT2_STAGE("isdbs.front"); m.front.process(x, m.sy); }
             x += Front::kIn; n -= Front::kIn;
         } else {
             const size_t k = std::min(n, Front::kIn - m.carry.size());
             m.carry.insert(m.carry.end(), x, x + k);
             x += k; n -= k;
             if (m.carry.size() < Front::kIn) break;
-            { DECT2_STAGE("isdbs.front"); m.front.process(m.carry.data(), Front::kIn, m.sy); }
+            { DECT2_STAGE("isdbs.front"); m.front.process(m.carry.data(), m.sy); }
             m.carry.clear();
         }
         { DECT2_STAGE("isdbs.decode"); m.run(); }
