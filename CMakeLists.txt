@@ -3681,6 +3681,12 @@ if(DECT2_BUILD_TESTS)
   target_link_libraries(test_memory_formats PRIVATE dect2core)
   add_test(NAME memory_formats COMMAND test_memory_formats)
 
+  add_executable(test_isdbt_viterbi tests/isdbt/test_isdbt_viterbi.cpp)   # CleanViterbi (also DVB-T's) against the full decoder
+  target_link_libraries(test_isdbt_viterbi PRIVATE dect2core)
+  add_test(NAME isdbt_viterbi COMMAND test_isdbt_viterbi)
+  add_executable(test_recording_end tests/engine/test_recording_end.cpp)   # the last message of a recording that ends with it
+  target_link_libraries(test_recording_end PRIVATE dect2core)
+  add_test(NAME recording_end COMMAND test_recording_end)
   add_executable(test_isdbt_basic tests/isdbt/test_isdbt_basic.cpp)
   target_link_libraries(test_isdbt_basic PRIVATE dect2core)
   add_test(NAME isdbt_basic COMMAND test_isdbt_basic)
@@ -4251,6 +4257,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_dvbt_rest tests/dvbt/test_dvbt_rest.cpp)   # noise costs a small part of a signal; a signal after a rest is received from its start
   target_link_libraries(test_dvbt_rest PRIVATE dect2core)
   add_test(NAME dvbt_rest COMMAND test_dvbt_rest)
+  add_executable(test_dvbt_cost tests/dvbt/test_dvbt_cost.cpp)   # processor time with a good signal and on noise, as a ratio inside one run
+  target_link_libraries(test_dvbt_cost PRIVATE dect2core)
+  add_test(NAME dvbt_cost COMMAND test_dvbt_cost)
   add_executable(test_dvbt_simd tests/dvbt/test_dvbt_simd.cpp)   # the loops of the channel estimate against plain code
   target_link_libraries(test_dvbt_simd PRIVATE dect2core)
   add_test(NAME dvbt_simd COMMAND test_dvbt_simd)
@@ -4419,6 +4428,12 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_psip tests/tv/test_psip.cpp)   # ATSC PSIP: MGT, EIT, ETT, STT
   target_link_libraries(test_psip PRIVATE dect2core)
   add_test(NAME psip COMMAND test_psip)
+  add_executable(test_atsc_start tests/atsc/test_atsc_start.cpp)   # 8-VSB: time to the first good packet
+  target_link_libraries(test_atsc_start PRIVATE dect2core)
+  add_test(NAME atsc_start COMMAND test_atsc_start)
+  add_executable(test_atsc_relock tests/atsc/test_atsc_relock.cpp)   # 8-VSB: a response learnt in a lock that did not last is let go
+  target_link_libraries(test_atsc_relock PRIVATE dect2core)
+  add_test(NAME atsc_relock COMMAND test_atsc_relock)
   add_executable(test_atsc_mh tests/atsc/test_atsc_mh.cpp)   # ATSC-M/H presence (not decoded)
   target_link_libraries(test_atsc_mh PRIVATE dect2core)
   add_test(NAME atsc_mh COMMAND test_atsc_mh)
