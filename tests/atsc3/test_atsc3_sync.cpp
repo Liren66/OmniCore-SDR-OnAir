@@ -84,6 +84,25 @@ int main() {
         char m[80]; snprintf(m, sizeof m, "resampler accuracy, ratio %.4f", ratio);
         CHECK(db < -50.0 && std::fabs((double)y.size() - 40000.0 * ratio) < 3, m);
     }
+    // a head turned back by a refinement of the offset and the rest resampled with the refined offset: the block resampled in one go
+    for (double in : {6.5e6, 10e6, 20e6}) {
+        const double to = 6.912e6, f = 1234.5, fine = 87.6, start = 5.0e9 + 17;
+        std::mt19937 rng(9);
+        std::normal_distribution<float> g(0.f, 1.f);
+        std::vector<cf32> x(300000), whole, head, y(400000, cf32(9.f, 9.f));
+        for (auto& v : x) { const float re = g(rng); v = cf32(re, g(rng)); }
+        resampleExactRot(x.data(), x.size(), in, to, whole, f + fine, start);
+        resampleExactRot(x.data(), 60000, in, to, head, f, start);
+        derotate(head.data(), head.size(), fine, to, start * to / in);
+        const size_t keep = head.size() - 64;
+        std::copy(head.begin(), head.begin() + (std::ptrdiff_t)keep, y.begin());
+        resampleExactRot(x.data(), x.size(), in, to, y, f + fine, start, 0.0, keep);
+        double e = 0, pw = 0;
+        for (size_t i = 0; i < whole.size() && i < y.size(); i++) { e += std::norm(y[i] - whole[i]); pw += std::norm(whole[i]); }
+        const double db = 10 * std::log10(e / pw + 1e-30);
+        printf("  head and rest at %.1f Msps: %.1f dB from one pass\n", in / 1e6, db);
+        CHECK(y.size() == whole.size() && db < -60.0, "a frame resampled in two parts is the frame resampled in one");
+    }
     // a wide input is halved ahead of the long filter: the channel keeps its level and a neighbour is as far down as with the long filter alone
     for (double in : {10e6, 20e6, 40e6}) {
         const double to = 6.912e6;

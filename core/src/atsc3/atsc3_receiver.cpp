@@ -201,9 +201,9 @@ PlpResult Atsc3Receiver::joinStraddle(const PlpResult& in) {
     return out;
 }
 
-bool Atsc3Receiver::pushFrame(const cf32* x, size_t n, const Bootstrap& bs, const L1ApInput* prevAp) {
+bool Atsc3Receiver::pushFrame(const cf32* x, size_t n, const Bootstrap& bs, const L1ApInput* prevAp, PreambleResult* pre) {
     const DecodePlan plan = decodePlan(framesCommitted());
-    return commitFrame(decodeFrame(x, n, bs, &plan, prevAp), bs);
+    return commitFrame(decodeFrame(x, n, bs, &plan, prevAp, pre), bs);
 }
 
 DecodePlan Atsc3Receiver::decodePlan(long frameIndex) const {

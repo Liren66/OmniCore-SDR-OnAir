@@ -73,6 +73,8 @@ private:
     bool search();
     bool cutFrame();
 
+    std::vector<cf32> look_, head_, frame_;   // resampled: what the search looks at, the head of the frame being cut, the frame (kept for their memory)
+    PreambleResult pre_;                 // the Preamble of the frame being cut
     L1ApInput prevAp_, curAp_;           // the additional parity of the next frame's L1-Detail from the last frame read / of the frame being cut
     double rate_;
     Atsc3Receiver* rx_;

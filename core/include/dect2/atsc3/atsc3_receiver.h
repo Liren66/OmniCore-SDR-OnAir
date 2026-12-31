@@ -58,7 +58,8 @@ public:
 
     // A frame's samples (after the bootstrap, at the frame's sample rate); returns false if the frame could not be decoded.
     // `prevAp`: the additional parity of this frame's L1-Detail from the frame before (PreambleResult::ap of that frame), if known.
-    bool pushFrame(const cf32* x, size_t n, const Bootstrap& bs, const L1ApInput* prevAp = nullptr);
+    // `pre`: its Preamble when that was decoded before, as in decodeFrame.
+    bool pushFrame(const cf32* x, size_t n, const Bootstrap& bs, const L1ApInput* prevAp = nullptr, PreambleResult* pre = nullptr);
     // The second half of pushFrame: hands a decoded frame to the link layer. Frames must be committed in order, one at a time.
     bool commitFrame(const FrameResult& fr, const Bootstrap& bs);
     // Samples were lost between the frame committed last and the next one: the time interleavers and the packet reassembly start again.

@@ -581,7 +581,7 @@ BootstrapFind findBootstrap(const cf32* x, size_t n, double maxCfo, double cente
 // ---- frame decoding on worker threads
 
 struct Atsc3Sync::Pool {
-    struct Job { long seq; std::vector<cf32> y; Bootstrap bs; bool gapBefore; L1ApInput ap; };
+    struct Job { long seq; std::vector<cf32> y; Bootstrap bs; bool gapBefore; L1ApInput ap; PreambleResult pre; };
     struct Done { FrameResult r; Bootstrap bs; bool gapBefore; };
     Atsc3Receiver* rx;
     std::mutex m;
@@ -594,6 +594,7 @@ struct Atsc3Sync::Pool {
     bool committing = false, stop = false;
     double secDecode = 0;
     std::vector<std::thread> th;
+    std::vector<std::vector<cf32>> spare;   // buffers of frames that are done, for the next ones
 
     Pool(Atsc3Receiver* r, int n) : rx(r), base(r->framesCommitted()) {
         // never more frames in flight than the receiver's plans reach back
@@ -606,10 +607,13 @@ struct Atsc3Sync::Pool {
         cv.notify_all();
         for (auto& t : th) t.join();
     }
-    void submit(std::vector<cf32>&& y, const Bootstrap& bs, bool gapBefore, const L1ApInput& ap) {
+    // y comes back as the buffer for another frame: one that is done, or an empty one
+    void submit(std::vector<cf32>& y, const Bootstrap& bs, bool gapBefore, const L1ApInput& ap, PreambleResult&& pre) {
         std::unique_lock<std::mutex> lk(m);
         cvSpace.wait(lk, [&] { return inflight < maxInflight; });
-        jobs.push_back({nextSeq++, std::move(y), bs, gapBefore, ap});
+        jobs.push_back({nextSeq++, std::move(y), bs, gapBefore, ap, std::move(pre)});
+        y = std::vector<cf32>();
+        if (!spare.empty()) { y = std::move(spare.back()); spare.pop_back(); }
         inflight++;
         cv.notify_one();
     }
@@ -631,11 +635,12 @@ struct Atsc3Sync::Pool {
             const auto t0 = std::chrono::steady_clock::now();
             DECT2_STAGE_VAR(stFr, "a3.frame");
             const DecodePlan plan = rx->decodePlan(base + j.seq);
-            Done d{decodeFrame(j.y.data(), j.y.size(), j.bs, &plan, j.ap.mode > 0 ? &j.ap : nullptr), j.bs, j.gapBefore};
+            Done d{decodeFrame(j.y.data(), j.y.size(), j.bs, &plan, j.ap.mode > 0 ? &j.ap : nullptr, &j.pre), j.bs, j.gapBefore};
             stFr.stop();
             std::unique_lock<std::mutex> lk(m);
             secDecode += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             done.emplace(j.seq, std::move(d));
+            if (spare.size() < 2) spare.push_back(std::move(j.y));
             if (committing) continue;   // the thread that is committing carries on with this one
             committing = true;
             while (!done.empty() && done.begin()->first == nextCommit) {
@@ -719,7 +724,7 @@ bool Atsc3Sync::search() {
     // one attempt on m samples from place lo of the look: the expected offset is removed at the radio's rate, before the band is cut to the
     // bootstrap's (a channel recorded off centre would otherwise lose an edge in the resampler), and the bootstrap searched within `range` of it
     auto attempt = [&](int64_t lo, int64_t m, double pre, double range, int version = -1, double part = 0.0) {
-        std::vector<cf32> y;
+        std::vector<cf32>& y = look_;
         resampleExactRot(look + lo, (size_t)m, rate, kBootstrapRate, y, pre, (double)(from + lo), part);
         BootstrapFind r = findBootstrap(y.data(), y.size(), range, 0.0, version);
         r.cfoHz += pre;   // the reported offset includes what was removed
@@ -878,23 +883,30 @@ bool Atsc3Sync::cutFrame() {
     if (frameSamples_ == 0) {
         const int64_t headSamples = (int64_t)std::ceil((double)(pp.fftSize + pp.guard) * 6 * rate / frameRate) + 64;   // up to six Preamble symbols
         if (availEnd < frameStart_ + headSamples) return false;
-        std::vector<cf32> y;   // carrier offset removed at the radio's rate, in the resampler's input pass (no copy of the samples)
+        std::vector<cf32>& y = head_;   // carrier offset removed at the radio's rate, in the resampler's input pass (no copy of the samples)
         resampleExactRot(raw_.data() + (frameStart_ - rawStart_), (size_t)headSamples, rate, frameRate, y, cfo_, (double)frameStart_);
         if (y.size() > (size_t)(pp.fftSize + pp.guard)) {
             double res = estimateCfoGuard(y.data(), y.size(), pp.fftSize, pp.guard, 1, frameRate);
-            if (std::fabs(res) < 0.4 * frameRate / pp.fftSize) { cfo_ += res; st_.cfoHz = cfo_; }
+            if (std::fabs(res) < 0.4 * frameRate / pp.fftSize) {
+                // the head is turned back by the refinement as well, with the phase the samples after it get from the refined offset
+                derotate(y.data(), y.size(), res, frameRate, (double)frameStart_ * frameRate / rate);
+                cfo_ += res;
+                st_.cfoHz = cfo_;
+            }
         }
-        // read L1 from the head, with a copy that is not modified
+        // read L1 from the head: the one time the Preamble is decoded
         // the additional parity of this frame's L1-Detail that the frame before carried (A/322 6.5.3.2) goes along with the frame to its decoder
         curAp_ = std::move(prevAp_);
         prevAp_ = L1ApInput();
-        PreambleResult pre = decodePreamble(y.data(), y.size(), bs_, curAp_.mode > 0 ? &curAp_ : nullptr);
-        if (pre.basicOk) prevAp_ = std::move(pre.ap);
+        PreambleResult& pre = pre_;
+        pre = decodePreamble(y.data(), y.size(), bs_, curAp_.mode > 0 ? &curAp_ : nullptr);
+        if (pre.basicOk) prevAp_ = pre.ap;
         if (pre.basicOk) {
             size_t len = pre.detailOk ? frameLengthSamples(bs_, pre.basic, pre.detail) : 0;
             if (len == 0) len = (size_t)(minToNextSec_ * frameRate);   // L1-Detail not readable: take the signalled minimum
             frameExact_ = (double)len * rate / frameRate;
             frameSamples_ = (int64_t)std::ceil(frameExact_);
+            if (pre.samples > y.size()) pre = PreambleResult();   // more Preamble symbols than the head has: to be decoded from the whole frame
         } else {
             // not a frame we can read: look for the next bootstrap
             DIAG_DEBUG_EVERY(272126, 5.0, "The L1-Basic of the ATSC 3.0 frame after a bootstrap could not be decoded (%ld frames missed so far), so the frame is skipped and the next bootstrap is searched.", (long)missed_ + 1);
@@ -905,20 +917,24 @@ bool Atsc3Sync::cutFrame() {
         }
     }
     if (availEnd < frameStart_ + frameSamples_ + 16) return false;
-    // 2. the whole frame: carrier offset removed at the radio's rate, then the rate converted to the frame's
-    std::vector<cf32> y;
-    resampleExactRot(raw_.data() + (frameStart_ - rawStart_), (size_t)(frameSamples_ + 16), rate, frameRate, y, cfo_, (double)frameStart_);
+    // 2. the rest of the frame: carrier offset removed at the radio's rate, then the rate converted to the frame's. The head is there already, but
+    // for its last samples, whose filter reached over its end (by 16 samples at the frame's rate and the reach of the halving: under 64)
+    std::vector<cf32>& y = frame_;
+    const size_t keep = head_.size() > 64 ? head_.size() - 64 : 0;
+    if (y.size() < keep) y.resize(keep);
+    std::copy(head_.begin(), head_.begin() + (std::ptrdiff_t)keep, y.begin());
+    resampleExactRot(raw_.data() + (frameStart_ - rawStart_), (size_t)(frameSamples_ + 16), rate, frameRate, y, cfo_, (double)frameStart_, 0.0, keep);
     const bool gap = gap_;
     // the next search starts shortly before this frame's end: the signalled minimum time to the next frame is not a bound (real captures
     // signal 250 ms and repeat every 242.7 ms)
     const int64_t next = frameStart_ + frameSamples_ - (int64_t)(rate_ * 0.0005);
     if (pool_) {
-        pool_->submit(std::move(y), bs_, gap, curAp_);
+        pool_->submit(y, bs_, gap, curAp_, std::move(pre_));
         st_.frames++;
     } else {
         if (gap) rx_->lostSamples();
         const auto td = std::chrono::steady_clock::now();
-        bool ok = rx_->pushFrame(y.data(), y.size(), bs_, curAp_.mode > 0 ? &curAp_ : nullptr);
+        bool ok = rx_->pushFrame(y.data(), y.size(), bs_, curAp_.mode > 0 ? &curAp_ : nullptr, &pre_);
         st_.secDecode += std::chrono::duration<double>(std::chrono::steady_clock::now() - td).count();
         if (ok) { st_.frames++; missed_ = 0; } else missed_++;
     }
