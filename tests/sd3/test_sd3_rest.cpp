@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// GK-2A CDAS, GOES SD and the S-band links rest while there is only noise, and a signal that begins later is received from its start. Simulated only.
+// GK-2A CDAS, GOES SD, GVAR, MDL and the S-band links rest while there is only noise, and a signal that begins later is received from its start. Simulated only.
 #include "dect2/common/stable_random.h"
 #include "dect2/sd3/sd3_gen.h"
 #include "dect2/sd3/sd3_rx.h"
@@ -89,16 +89,16 @@ static void feedAll(Sd3Receiver& rx, const std::vector<cf32>& x, size_t block) {
 
 // the state after a reset: nothing is left of the signal in the modes that rest, the others go on showing it for three seconds
 static void afterReset() {
-    for (int p : {(int)kSd3Mdl, (int)kSd3GoesSd}) {
+    for (int p : {(int)kSd3Geoscan, (int)kSd3GoesSd}) {
         Bench r(p);
         Sd3Generator g(r.gen(18, 0));
-        r.signal(g, p == kSd3Mdl ? 1.5 : 0.3);
+        r.signal(g, p == kSd3Geoscan ? 1.5 : 0.3);
         const int before = r.now().state;
         r.rx.reset();
         r.noise(0.05, 0.01);
         const int after = r.now().state;
         printf("  %-9s state %d, after reset() %d\n", sd3Profile(p).id, before, after);
-        CHECK(before == 3 && after == (p == kSd3Mdl ? 3 : 0), "%s: state %d, after reset() %d", sd3Profile(p).id, before, after);
+        CHECK(before == 3 && after == (p == kSd3Geoscan ? 3 : 0), "%s: state %d, after reset() %d", sd3Profile(p).id, before, after);
     }
 }
 
@@ -492,8 +492,62 @@ static void sbandBlocks() {
     printf("  %-26s blocks of any size at 2.5 dB: %llu sync words\n", "swot_tlm", (unsigned long long)want);
 }
 
+// GVAR and MDL: noise is not demodulated, a signal after it comes from its first frames on, and after a gap it is received again
+static void goesLinks() {
+    const struct { int p; double snr, sec; uint64_t want; } links[] = {{kSd3Gvar, 0, 1.5, 9}, {kSd3Mdl, 8, 0.5, 48}};   // of 12 and 53 frames
+    for (const auto& l : links) {
+        const char* id = sd3Profile(l.p).id;
+        Bench r(l.p);
+        const double sg = r.sigma(l.snr);
+        r.noise(3, sg);
+        const double used = (double)r.rx.demodulated() / (3 * r.rate);
+        const Sd3Telemetry q = r.now();
+        CHECK(used < 0.05 && q.state == 0 && q.blocksOk == 0, "%s: %.0f %% of the noise demodulated, %llu frames", id, 100 * used, (unsigned long long)q.blocksOk);
+        Sd3Generator g(r.gen(99, 20000));
+        r.signalIn(g, l.sec, sg);
+        const uint64_t first = r.now().blocksOk, d0 = r.rx.demodulated();
+        r.noise(3, sg);
+        const double after = (double)(r.rx.demodulated() - d0) / r.rate;
+        const uint64_t was = r.now().blocksOk;
+        r.signalIn(g, l.sec, sg);
+        const uint64_t again = r.now().blocksOk - was;
+        printf("  %-9s %.1f %% of the noise demodulated, %llu frames, %.2f s of the gap, %llu frames after it\n", id, 100 * used, (unsigned long long)first, after, (unsigned long long)again);
+        CHECK(first >= l.want && again >= l.want, "%s: %llu frames after the noise, %llu after a gap", id, (unsigned long long)first, (unsigned long long)again);
+        CHECK(after < 1.5, "%s: %.2f s of noise demodulated after the signal", id, after);
+    }
+}
+
+// Impulses take so much of the line of MDL that only its clock is seen at first: the loops start at what is left of the line.
+// The impulses have a line too, at 0 Hz: a recording now and then starts there.
+static void mdlImpulses() {
+    int good = 0;
+    constexpr int kRuns = 24;
+    printf("  goesmdl with impulses, frames of 43:");
+    for (int k = 1; k <= kRuns; k++) {
+        Bench r(kSd3Mdl);
+        std::vector<cf32> x((size_t)(0.4 * r.rate));
+        Sd3GenConfig c = r.gen(99, 2110);
+        c.seed = (unsigned)k; c.phaseDeg = 50 * k;
+        Sd3Generator g(c);
+        g.generate(x.data(), x.size());
+        const float sg = (float)r.sigma(7);
+        for (size_t i = 0; i < x.size(); i++) x[i] += sg * r.pool[((size_t)k * 77777 + i) % r.pool.size()];
+        const size_t every = (size_t)(0.01 * r.rate), len = (size_t)(200e-6 * r.rate);
+        for (size_t i = every / 2, n = 0; i + len <= x.size(); i += every, n++)
+            for (size_t j = 0; j < len; j++) x[i + j] += std::polar(40.f, (float)n);
+        feedAll(r.rx, x, kBlock);
+        const uint64_t got = r.now().blocksOk;
+        printf(" %llu", (unsigned long long)got);
+        good += got >= 15;
+    }
+    printf("\n");
+    CHECK(good >= kRuns - 1, "goesmdl with impulses: %d of %d recordings received", good, kRuns);
+}
+
 int main() {
     afterReset();
+    goesLinks();
+    mdlImpulses();
     sbandFades();
     sbandBlocks();
     sbandNeighbour();
