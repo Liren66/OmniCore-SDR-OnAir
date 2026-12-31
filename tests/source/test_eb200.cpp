@@ -62,7 +62,8 @@ static std::vector<uint8_t> packet(uint16_t seq, int bits, bool little, double& 
 // ------------------------------------------------------------------ the parser alone
 
 static eb200::Parse parseExact(const std::vector<uint8_t>& v, size_t n, eb200::IfPacket& pk) {
-    std::unique_ptr<uint8_t[]> b(new uint8_t[n ? n : 1]);   // exactly n bytes: a read past them is seen by the address sanitiser
+    static std::unique_ptr<uint8_t[]> b;   // kept until the next call: pk.data points into it
+    b.reset(new uint8_t[n ? n : 1]);   // exactly n bytes: a read past them is seen by the address sanitiser
     if (n) memcpy(b.get(), v.data(), n);
     return eb200::parseIf(b.get(), n, pk);
 }
