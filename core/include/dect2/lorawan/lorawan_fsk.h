@@ -73,6 +73,7 @@ double airSeconds(size_t phyLen, int preambleBytes = kPreambleBytes);
 std::vector<cf32> modulate(const std::vector<uint8_t>& bits, double rate, double freqHz, double bt, double clockPpm, double startFrac, float amp, double phase0);
 
 // ---- receiver
+constexpr double kFilterBwHz = 125e3;             // lora::FdChannelizer then passes +-87.5 kHz whole and nothing beyond +-125 kHz, at 250 ksps or more
 struct RxFrame {
     double sec = 0;                              // signal time of the frame's start (first preamble bit)
     size_t chan = 0;                             // index in the channel list given to configure()
@@ -92,6 +93,10 @@ public:
     // offsetsHz: the FSK channels' centres in the input (Hz from its 0 Hz); a channel that does not fit (fits()) gets no demodulator
     void configure(double rate, const std::vector<double>& offsetsHz);
     static bool fits(double rate, double offsetHz);
+    // The channels come filtered, at 0 Hz and at these rates (250 ksps or a little more; 0: no such channel), without a filter delay, through
+    // feedFiltered() instead of feed(); kFilterBwHz is the bandwidth to ask of lora::FdChannelizer for them. timeSec() stays 0.
+    void configureFiltered(const std::vector<double>& rates);
+    void feedFiltered(size_t chan, const cf32* z, size_t n, std::vector<RxFrame>& out);
     void reset();
     // Frames with a good CRC are returned; CRC failures after a strong sync are only counted
     void feed(const cf32* x, size_t n, std::vector<RxFrame>& out);

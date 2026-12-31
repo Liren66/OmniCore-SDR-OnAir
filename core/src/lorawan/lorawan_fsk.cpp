@@ -5,7 +5,8 @@
 // Synthetic tests only; not checked against a real transmitter.
 //
 // Receiver, per FSK channel: two cascaded mix / low-pass / decimate stages (group_decimator.h) to about 250 ksps (5 samples per bit) with
-// +-90 kHz kept (the +-50 kHz of the signal and a +-25 kHz crystal error at 868 MHz), an FM discriminator, a moving average over one bit (the
+// +-90 kHz kept (the +-50 kHz of the signal and a +-25 kHz crystal error at 868 MHz), or the same from the LoRa channels' shared filter bank
+// (configureFiltered), an FM discriminator, a moving average over one bit (the
 // matched filter of the frequency), then a normalised correlation against the end of the preamble and the sync word at every sample (two
 // templates: the SX126x 0x55 preamble and the SX1276 0xAA one; either sign, so swapped tones are found too). A peak above the threshold gives
 // the timing (parabolic interpolation), a least-squares fit over those 32 bits the carrier offset and the deviation. The bits after it are
@@ -13,6 +14,7 @@
 // then de-whitening, CRC-16, and the PHY payload goes to lorawan::parse in the LoRaWAN monitor.
 #include "dect2/lorawan/lorawan_fsk.h"
 #include "dect2/common/mathconst.h"
+#include "dect2/dsp/fast_phase.h"
 #include "dect2/dsp/group_decimator.h"
 #include <algorithm>
 #include <array>
@@ -208,6 +210,7 @@ struct Receiver::Impl {
     int64_t nIn = 0;
     std::vector<Chan> ch;
     std::vector<Stats> stats;
+    std::vector<double> filtered;   // configureFiltered(): the channels' rates
 
     void setup(Chan& c) {
         c.on = false;
@@ -221,7 +224,10 @@ struct Receiver::Impl {
         }
         const int D2 = std::max(2, (int)std::floor(r1 / 250e3 + 1e-9));
         if (!c.d2.configure(r1, c.two ? 0.0 : c.offHz, kKeepHz, D2)) return;
-        c.r2 = c.d2.outRate();
+        demodAt(c, c.d2.outRate());
+    }
+    void demodAt(Chan& c, double r) {
+        c.r2 = r;
         c.sps = c.r2 / kBitRate;
         c.W = std::max(2, (int)std::lround(c.sps));
         for (int k = 0; k < kTplBits; k++) c.off[(size_t)k] = (int)std::lround((kTplBits - 1 - k) * c.sps);
@@ -388,12 +394,15 @@ struct Receiver::Impl {
         return true;
     }
 
-    void push(Chan& c, const std::vector<cf32>& z) {
-        for (const cf32& v : z) {
-            const cf32 m = v * std::conj(c.prev);
+    void push(Chan& c, const cf32* z, size_t n) {
+        const float toHz = (float)(c.r2 / (2 * kPi));
+        for (size_t i = 0; i < n; i++) {
+            cf32 v = z[i];
+            float p = v.real() * v.real() + v.imag() * v.imag();
+            if (!std::isfinite(p)) { v = cf32(0, 0); p = 0; }
+            const cf32 a = c.prev;
             c.prev = v;
-            const float d = (float)(std::atan2((double)m.imag(), (double)m.real()) * c.r2 / (2 * kPi));
-            const float p = std::norm(v);
+            const float d = toHz * fastAtan2(v.imag() * a.real() - v.real() * a.imag(), v.real() * a.real() + v.imag() * a.imag());
             c.fr.push_back(d); c.pw.push_back(p);
             c.maSum += d;
             const int64_t idx = c.end() - 1;
@@ -413,6 +422,21 @@ struct Receiver::Impl {
                 c.blk = 0; c.blkN = 0;
             }
         }
+    }
+
+    // n filtered samples of channel ci
+    void run(size_t ci, const cf32* z, size_t n, std::vector<RxFrame>& out) {
+        Chan& c = ch[ci];
+        push(c, z, n);
+        scan(c);
+        for (size_t k = 0; k < c.pend.size();) {
+            // advance() may remove later candidates (the frame's own bits); this one stays at k
+            if (advance(c, c.pend[k], out, ci)) c.pend.erase(c.pend.begin() + (std::ptrdiff_t)k);
+            else k++;
+        }
+        trim(c);
+        stats[ci] = c.st;
+        stats[ci].on = true;
     }
 
     void trim(Chan& c) {
@@ -435,15 +459,27 @@ bool Receiver::fits(double rate, double offsetHz) { return rate >= 500e3 && std:
 
 void Receiver::configure(double rate, const std::vector<double>& offsetsHz) {
     Impl& m = *p_;
-    m.rate = rate; m.nIn = 0;
+    m.rate = rate; m.nIn = 0; m.filtered.clear();
     m.ch.assign(offsetsHz.size(), Chan());
     for (size_t i = 0; i < offsetsHz.size(); i++) { m.ch[i].offHz = offsetsHz[i]; m.setup(m.ch[i]); m.clearStreams(m.ch[i]); }
     m.stats.assign(offsetsHz.size(), Stats());
     for (size_t i = 0; i < m.ch.size(); i++) m.stats[i].on = m.ch[i].on;
 }
 
+void Receiver::configureFiltered(const std::vector<double>& rates) {
+    Impl& m = *p_;
+    configure(0, std::vector<double>(rates.size(), 0.0));
+    m.filtered = rates;
+    for (size_t i = 0; i < rates.size(); i++) if (rates[i] > 0) { m.demodAt(m.ch[i], rates[i]); m.stats[i].on = true; }
+}
+
+void Receiver::feedFiltered(size_t chan, const cf32* z, size_t n, std::vector<RxFrame>& out) {
+    if (chan < p_->ch.size() && p_->ch[chan].on) p_->run(chan, z, n, out);
+}
+
 void Receiver::reset() {
     Impl& m = *p_;
+    if (!m.filtered.empty()) { configureFiltered(std::vector<double>(m.filtered)); return; }
     std::vector<double> offs;
     for (const Chan& c : m.ch) offs.push_back(c.offHz);
     configure(m.rate, offs);
@@ -457,17 +493,9 @@ void Receiver::feed(const cf32* x, size_t n, std::vector<RxFrame>& out) {
         if (!c.on) continue;
         if (c.two) {
             const std::vector<cf32>& a = c.d1.process(x, n);
-            m.push(c, c.d2.process(a.data(), a.size()));
-        } else m.push(c, c.d2.process(x, n));
-        m.scan(c);
-        for (size_t k = 0; k < c.pend.size();) {
-            // advance() may remove later candidates (the frame's own bits); this one stays at k
-            if (m.advance(c, c.pend[k], out, ci)) c.pend.erase(c.pend.begin() + (std::ptrdiff_t)k);
-            else k++;
-        }
-        m.trim(c);
-        m.stats[ci] = c.st;
-        m.stats[ci].on = true;
+            const std::vector<cf32>& z = c.d2.process(a.data(), a.size());
+            m.run(ci, z.data(), z.size(), out);
+        } else { const std::vector<cf32>& z = c.d2.process(x, n); m.run(ci, z.data(), z.size(), out); }
     }
 }
 

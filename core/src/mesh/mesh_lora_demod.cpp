@@ -233,6 +233,13 @@ void ChipStream::extend(const ChanBuf& b) {
     if (mEnd < m) return;
     const size_t n = (size_t)(mEnd - m + 1), r0 = re_.size();
     re_.resize(r0 + n); im_.resize(r0 + n);
+    const int64_t whole = (int64_t)rho_;
+    if ((double)whole == rho_) {   // every chip sits on a sample (the shared channeliser at 4 Msps: 2 per chip): the interpolator would return it unchanged
+        const cf32* x = b.at(m * whole);
+        float* pr = re_.data() + r0; float* pi = im_.data() + r0;
+        for (size_t i = 0; i < n; i++, x += whole) { pr[i] = x->real(); pi[i] = x->imag(); }
+        return;
+    }
     const float* tab = cubicTable();
     for (size_t i = 0; i < n; i++) {
         const double p = (double)(m + (int64_t)i) * rho_;
@@ -270,6 +277,7 @@ struct Demod::Impl {
     std::vector<cf32> mixed;
     std::shared_ptr<ChipStream> cs;   // the chip-rate stream the search reads
     bool ownCs = true;
+    const float imSign;          // -1: inverted IQ, the samples are read conjugated
     int stride = 1;              // search windows: every stride-th (a preamble of 8 symbols has enough for 3 of them at stride 2)
     int64_t ochip = 0;           // chip index of the search grid's origin (origin = ochip x rho)
     DemodStats st;
@@ -300,7 +308,8 @@ struct Demod::Impl {
     FrameDecoder fd;
     void startFd() { if (p.implicitHdr) fd.startImplicit(sf, p.ldro, p.implicitLen, p.cr, p.crc); else fd.start(sf, p.ldro); }
 
-    Impl(const Params& pp, double fsChan, std::shared_ptr<ChipStream> shared) : p(pp), sf(pp.sf), N(1 << pp.sf), fs(fsChan), rho(fsChan / pp.bwHz) {
+    Impl(const Params& pp, double fsChan, std::shared_ptr<ChipStream> shared, bool conjugate)
+        : p(pp), sf(pp.sf), N(1 << pp.sf), fs(fsChan), rho(fsChan / pp.bwHz), imSign(conjugate ? -1.f : 1.f) {
         stride = std::max(1, Demod::searchStride);
         ownCs = !shared || std::fabs(shared->rho() - rho) > 1e-9;
         cs = ownCs ? std::make_shared<ChipStream>(rho) : shared;
@@ -347,9 +356,9 @@ struct Demod::Impl {
         const float* sr = cs->re(c0); const float* si = cs->im(c0);
         if (fuse) {
             const float* dr = dnRe.data(); const float* di = dnIm.data();
-            const float sg = fuse < 0 ? -1.f : 1.f;
-            for (int i = 0; i < N; i++) { const float vr = sr[i], vi = si[i], cr = dr[i], ci = sg * di[i]; re[i] = vr * cr - vi * ci; im[i] = vr * ci + vi * cr; }
-        } else { std::copy(sr, sr + N, re.begin()); std::copy(si, si + N, im.begin()); }
+            const float sg = fuse < 0 ? -1.f : 1.f, sv = imSign;
+            for (int i = 0; i < N; i++) { const float vr = sr[i], vi = sv * si[i], cr = dr[i], ci = sg * di[i]; re[i] = vr * cr - vi * ci; im[i] = vr * ci + vi * cr; }
+        } else { std::copy(sr, sr + N, re.begin()); for (int i = 0; i < N; i++) im[(size_t)i] = imSign * si[i]; }
         fused = fuse;
         return true;
     }
@@ -380,7 +389,7 @@ struct Demod::Impl {
             const size_t cnt = std::min<size_t>(16, len - k0);
             for (size_t l = 0; l < cnt; l++) {
                 const float zr = gr * tr[l] - gi * ti[l], zi = gr * ti[l] + gi * tr[l];
-                const float xr = x[k0 + l].real(), xi = x[k0 + l].imag();
+                const float xr = x[k0 + l].real(), xi = imSign * x[k0 + l].imag();
                 mre[k0 + l] = xr * zr - xi * zi; mim[k0 + l] = xr * zi + xi * zr;
             }
         }
@@ -850,7 +859,8 @@ void Demod::Impl::dataSymbol(const ChanBuf& b, std::vector<RxFrame>& out) {
     }
 }
 
-Demod::Demod(const Params& p, double fsChan, int, std::shared_ptr<ChipStream> shared) : p_(std::make_unique<Impl>(p, fsChan, shared)) {}
+Demod::Demod(const Params& p, double fsChan, int, std::shared_ptr<ChipStream> shared, bool conjugate)
+    : p_(std::make_unique<Impl>(p, fsChan, shared, conjugate)) {}
 Demod::~Demod() = default;
 const Params& Demod::params() const { return p_->p; }
 void Demod::reset(int64_t from) { p_->toSearch((double)from); p_->st = DemodStats(); }
