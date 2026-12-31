@@ -128,6 +128,34 @@ template <class V> DECT2_SIMD_BODY void turnRowBody(const float* __restrict in, 
 }
 DVBT_KERNEL(turnRow, (const float* __restrict in, float cr, float ci, const float* __restrict tr, const float* __restrict ti, float* __restrict out, int n), (in, cr, ci, tr, ti, out, n))
 
+// the same with the real and the imaginary parts of the result apart
+template <class V> DECT2_SIMD_BODY void turnApartBody(const float* __restrict in, float cr, float ci, const float* __restrict tr, const float* __restrict ti, float* __restrict re, float* __restrict im, int n) {
+    constexpr int L = (int)(sizeof(V) / sizeof(float));
+    int k = 0;
+    for (; k + L <= n; k += L) {
+        V a, b, x, y, u, v; loadV(a, in + 2 * k); loadV(b, in + 2 * k + L); split(a, b, x, y); loadV(u, tr + k); loadV(v, ti + k);
+        const V r = u * cr - v * ci, i = u * ci + v * cr;
+        storeV<V>(re + k, x * r - y * i); storeV<V>(im + k, x * i + y * r);
+    }
+    for (; k < n; k++) {
+        const float r = tr[k] * cr - ti[k] * ci, i = tr[k] * ci + ti[k] * cr, x = in[2 * k], y = in[2 * k + 1];
+        re[k] = x * r - y * i; im[k] = x * i + y * r;
+    }
+}
+DVBT_KERNEL(turnApart, (const float* __restrict in, float cr, float ci, const float* __restrict tr, const float* __restrict ti, float* __restrict re, float* __restrict im, int n), (in, cr, ci, tr, ti, re, im, n))
+
+// e[q]: the energy of the eight complex samples from x + 16 q; returns the largest
+inline float energies8(const float* __restrict x, float* __restrict e, int n) {
+    float top = 0;
+    for (int q = 0; q < n; q++, x += 16) {
+        float t[4];
+        for (int l = 0; l < 4; l++) t[l] = (x[l] * x[l] + x[4 + l] * x[4 + l]) + (x[8 + l] * x[8 + l] + x[12 + l] * x[12 + l]);
+        e[q] = (t[0] + t[1]) + (t[2] + t[3]);
+        top = std::max(top, e[q]);
+    }
+    return top;
+}
+
 // out[0] + j out[1] = sum over i < n of x[i] conj(y[i]); x, y: n real parts, then n imaginary parts
 DECT2_SIMD_BODY void rowCorrBody(const float* x, const float* y, int n, float* out) {
     Vec8f r{}, q{};
