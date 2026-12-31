@@ -12,10 +12,13 @@
 #include "dect2/dab/dab_fig.h"
 #include "dect2/dab/dab_proto.h"
 #include "dect2/dab/dab_fm_ann.h"
+#include "dect2/dsp/fir_dot.h"
 #include "dect2/dsp/resampler.h"
 #include "dect2/dsp/simd.h"
+#include "dect2/dsp/spin.h"
 #include "dect2/channels/channel_find.h"
 #include "dect2/common/diag.h"
+#include "dect2/common/stage_prof.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -26,6 +29,7 @@
 #include <unordered_map>
 #include "dect2/common/bits.h"
 #include "dect2/common/mathconst.h"
+#include "dect2/common/window.h"
 
 namespace dect2 {
 
@@ -115,6 +119,37 @@ DECT2_SIMD_BODY void toSoft8Body(const float* x, int n, float g, int8_t* o) {
 }
 DECT2_AVX2_DISPATCH(void, toSoft8, (const float* x, int n, float g, int8_t* o), (x, n, g, o))
 
+// false when one of the n floats is not a number or not finite
+DECT2_SIMD_BODY bool allFiniteBody(const float* x, size_t n) {
+    size_t i = 0;
+    float bad = 0;
+    for (; i + 256 <= n && bad == 0; i += 256) {   // a finite value times 0 is 0, anything else is not a number
+        float a[4] = {};
+        for (size_t k = 0; k < 256; k += 4) for (size_t l = 0; l < 4; l++) a[l] += x[i + k + l] * 0.f;
+        bad = a[0] + a[1] + a[2] + a[3];
+    }
+    for (; i < n; i++) bad += x[i] * 0.f;
+    return bad == 0;
+}
+DECT2_AVX2_DISPATCH(bool, allFinite, (const float* x, size_t n), (x, n))
+// the sum of the powers of n samples (I Q in turn), each counted as `cap` at most; *peak: the largest of them, not capped
+DECT2_SIMD_BODY double cappedPowerBody(const float* x, size_t n, float cap, float* peak) {
+    double sum = 0;
+    float top = 0;
+    for (size_t i = 0; i < n; i += 256) {
+        const size_t m = std::min<size_t>(256, n - i);
+        float p[256], s[4] = {}, t[4] = {};
+        for (size_t k = 0; k < m; k++) p[k] = x[2 * (i + k)] * x[2 * (i + k)] + x[2 * (i + k) + 1] * x[2 * (i + k) + 1];
+        for (size_t k = m; k < 256; k++) p[k] = 0;
+        for (size_t k = 0; k < 256; k += 4) for (size_t l = 0; l < 4; l++) { const float v = p[k + l]; t[l] = v > t[l] ? v : t[l]; s[l] += v < cap ? v : cap; }
+        sum += (double)s[0] + s[1] + s[2] + s[3];
+        for (float v : t) top = v > top ? v : top;
+    }
+    *peak = top;
+    return sum;
+}
+DECT2_AVX2_DISPATCH(double, cappedPower, (const float* x, size_t n, float cap, float* peak), (x, n, cap, peak))
+
 bool baselineMode() {
     static const bool b = [] {
         const bool on = std::getenv("DECT2_DAB_BASELINE") != nullptr;
@@ -133,7 +168,8 @@ struct DabReceiver::Impl {
     bool resample = false;
     ChannelCentre cc;           // moves an ensemble that is far from the middle of the sample band there
     std::vector<cf32> cin;
-    std::vector<cf32> buf, rsOut;
+    double ccStep = 0, ccPhase = 0;   // its turn for each sample, once it is found (0: none)
+    std::vector<cf32> buf;
     uint64_t base = 0;        // absolute index of buf[0]
     Fft fft{kTu};
     std::vector<int> bin;     // FFT bin of the n-th carrier
@@ -315,6 +351,7 @@ struct DabReceiver::Impl {
             rot *= step;
             if ((i & 255) == 255) rot /= std::abs(rot);
         }
+        DECT2_STAGE("dab.fft");
         fft.forward(out.data());
     }
 
@@ -402,6 +439,7 @@ struct DabReceiver::Impl {
     uint64_t quietStart = 0, quietSamples = 0, quietPub = 0;   // the stretch of input searched without a null symbol in it
 
     bool searchSync() {
+        DECT2_STAGE("dab.null");
         const size_t need = (size_t)kFrame + kTnull + 4096 + kTs;
         if (buf.size() < need) return false;
         // After a false null the next search waits a while: on a channel with no DAB the power varies (other services, bursts, gain changes) and the
@@ -423,13 +461,12 @@ struct DabReceiver::Impl {
         mean /= (double)cnt * 64.0;
         if (mean <= 1e-12 || best / (double)win > 0.6 * mean) {   // no null: not a DAB frame (yet)
             const uint64_t end = base + buf.size();
-            if (!quietOn) { quietOn = true; quietStart = base; }
-            quietSamples = end - quietStart;
-            if (quietSamples >= quietPub + (uint64_t)kFrame) { quietPub = quietSamples; publish(); }   // for the scan: it moves on when nothing like DAB is there
+            noNull(base, end);
             trim(end - (size_t)kFrame);
             return false;
         }
         quietOn = false; quietSamples = 0; quietPub = 0;
+        DECT2_STAGE("dab.search");
         // the PRS useful part starts about 1832 samples after the centre of the quietest window; search around it
         const long nominal = (long)bestPos + win / 2 + 1832;
         float bestPk = 0; long bestP = 0; int bestShift = 0, bestIdx = 0;
@@ -490,6 +527,172 @@ struct DabReceiver::Impl {
         return true;
     }
 
+    // ------------------------------------------------------------ resting
+    // Most of the time a receiver without a signal only has to notice that a null symbol has appeared. While it searches, the input is kept as it
+    // comes (one frame and a little more, in a ring) and only one sample in eight of the 2.048 Msps is filtered out of it and measured: 256 of
+    // them in the window of the null symbol, enough to tell a null (power below 0.6 of the mean) from noise (0.85 at the least). Only when the
+    // quietest window is below 0.65 of the mean the stretch kept is resampled and searched as ever, so nothing of the signal is lost by resting.
+    static constexpr int kLooks = 8;          // looks in a block
+    static constexpr float kRestNull = 0.65f;
+    std::vector<cf32> ring;
+    std::vector<float> lookTaps;              // the channel filter for a look, each tap twice; empty: the input is the channel
+    std::vector<cf32> lookTail;               // the last samples put, for the looks that reach over the edge of two calls
+    std::vector<float> blockPow;              // ring of the blocks' powers
+    std::vector<cf32> looks;
+    int lookStep = 8, lookLen = 1;            // input samples from one look to the next; samples a look takes
+    size_t blockLen = 64, needBlocks = 1, frameBlocks = 1, nullBlocks = 1;   // input samples of a block; blocks of a whole search, a frame, the null window
+    uint64_t restBase = 0, restCount = 0, lookCount = 0;   // 2.048 Msps index of the first sample put; samples put; looks taken
+    size_t restHave = 0;                      // whole blocks kept
+    uint64_t restHold = 0;                    // no wake before this index (2.048 Msps)
+    uint64_t restStrict = 0;                  // before this one the last wake found no null after all: only a clearly lower window wakes
+
+    void configureRest() {
+        const double ratio = inRate / kRate;
+        lookStep = std::max(1, (int)std::lround(8.0 * ratio));
+        blockLen = (size_t)kLooks * (size_t)lookStep;
+        auto blocks = [&](double samples) { return (size_t)std::max(1.0, std::ceil(samples * ratio / (double)blockLen)); };
+        double held = 0;   // what the resampler holds back when it starts: its delay and up to L samples (they come L at a time), over 1000 close to 2.048 Msps
+        if (resample) {
+            const std::vector<cf32> zero(16384);
+            std::vector<cf32> out;
+            rs.reset(); rs.process(zero.data(), zero.size(), out); rs.reset();
+            held = std::max(0.0, (double)zero.size() / ratio - (double)out.size()) + rs.L();
+        }
+        needBlocks = blocks((double)kFrame + kTnull + 4096 + kTs + held); frameBlocks = blocks(kFrame); nullBlocks = blocks(2048);
+        lookTaps.clear(); lookLen = 1;
+        if (resample && ratio > 1.01) {   // the resampler's own band: 0.8 MHz to either side through, what would fold into it stopped by 65 dB
+            const double fp = 0.8e6, fs = kRate - fp, beta = 0.1102 * (65.0 - 8.7), fc = 0.5 * (fp + fs) / inRate;
+            lookLen = ((int)std::ceil((65.0 - 7.95) / (2.285 * 2 * kPi * (fs - fp) / inRate)) + 8) / 8 * 8;
+            std::vector<float> h((size_t)lookLen);
+            double sum = 0;
+            for (int k = 0; k < lookLen; k++) {
+                const double t = k - 0.5 * (lookLen - 1), a = 2 * kPi * fc * t, u = t / (0.5 * lookLen);
+                const double v = (std::fabs(a) < 1e-9 ? 1.0 : std::sin(a) / a) * window::besselI0(beta * std::sqrt(1 - u * u));
+                h[(size_t)k] = (float)v; sum += v;
+            }
+            for (float& v : h) v = (float)(v / sum);
+            lookTaps = firDoubleTaps(h.data(), lookLen);
+        }
+    }
+    uint64_t restNow() const { return restBase + (uint64_t)((double)restCount * kRate / inRate); }
+    void clearRest() { restCount = 0; lookCount = 0; restHave = 0; restHold = 0; restStrict = 0; lookTail.clear(); }
+    void freeRest() { clearRest(); ring = std::vector<cf32>(); }
+    bool resting() const { return state == 0 && !quick && buf.empty(); }
+
+    // Puts n samples (a block of the ring at the most) into the ring and takes the looks that they complete
+    void putRest(const cf32* x, size_t n, bool learn) {
+        if (ring.empty()) { ring.resize((needBlocks + 3) * blockLen + (size_t)lookLen); blockPow.assign(needBlocks + 2, 0.f); }
+        if (restCount == 0) restBase = base + buf.size();
+        const size_t at0 = (size_t)(restCount % ring.size()), first = std::min(n, ring.size() - at0);
+        std::copy(x, x + first, ring.begin() + (ptrdiff_t)at0);
+        std::copy(x + first, x + n, ring.begin());
+        // the looks: the tail of the calls before and the start of this one joined for those across the edge, the rest in place
+        const size_t tail = lookTail.size();
+        const uint64_t tailAt = restCount - tail, end = restCount + n;
+        lookTail.insert(lookTail.end(), x, x + std::min(n, (size_t)lookLen));
+        looks.clear();
+        uint64_t p = lookCount * (uint64_t)lookStep;
+        for (; p + (uint64_t)lookLen <= end; p += (uint64_t)lookStep) {
+            const cf32* v = p >= restCount ? x + (p - restCount) : &lookTail[(size_t)(p - tailAt)];
+            looks.push_back(lookTaps.empty() ? *v : firDot(lookTaps.data(), v, lookLen));
+        }
+        const size_t keep = std::min<size_t>((size_t)lookLen, tail + n);
+        if (n >= keep) lookTail.assign(x + (n - keep), x + n);
+        else lookTail.erase(lookTail.begin(), lookTail.end() - (ptrdiff_t)keep);
+        restCount = end;
+        if (looks.empty()) return;
+        // a block of looks is short against a null symbol, so it weighs little (a mean over half a frame), except at the start
+        if (learn) blank(looks.data(), looks.size(), true, std::max(1.0 / 1500, (double)kLooks / (double)(lookCount + kLooks)));
+        for (const cf32& v : looks) {
+            const size_t b = (size_t)(lookCount / kLooks % blockPow.size());
+            if (lookCount % kLooks == 0) blockPow[b] = 0;
+            blockPow[b] += v.real() * v.real() + v.imag() * v.imag();
+            if (++lookCount % kLooks == 0) restHave = std::min(restHave + 1, needBlocks);
+        }
+    }
+
+    // a null symbol in the first frame of the stretch kept?
+    bool restSeesNull() const {
+        const uint64_t from = lookCount / kLooks - restHave;
+        const size_t m = blockPow.size();
+        auto pw = [&](size_t b) { return (double)blockPow[(size_t)((from + b) % m)]; };
+        double sum = 0, win = 0, best = 1e300;
+        for (size_t b = 0; b < frameBlocks; b++) {
+            const double v = pw(b);
+            sum += v; win += v;
+            if (b >= nullBlocks) win -= pw(b - nullBlocks);
+            if (b + 1 >= nullBlocks) best = std::min(best, win);
+        }
+        const double mean = sum / (double)frameBlocks;
+        return mean > 1e-12 * kLooks && best < (restNow() < restStrict ? 0.57 : (double)kRestNull) * mean * (double)nullBlocks;
+    }
+
+    // Takes samples until something like a null symbol is in the stretch kept (then it is in buf, searched, and true comes back) or all n are in
+    bool rest(const cf32*& x, size_t& n) {
+        DECT2_STAGE("dab.rest");
+        while (n) {
+            const size_t m = std::min(n, blockLen);
+            putRest(x, m, true);
+            x += m; n -= m;
+            if (restHave < needBlocks || restNow() < restHold) continue;
+            if (!restSeesNull()) {
+                noNull(restNow() - (uint64_t)((double)(needBlocks * blockLen) * kRate / inRate), restNow());
+                restHave = frameBlocks;
+                continue;
+            }
+            // the stretch kept, as if it had come through the front all along
+            const uint64_t from = (lookCount / kLooks - restHave) * blockLen;
+            rs.reset();
+            searchNext = 0;   // that wait is over (restHold), though the resampler is a few samples behind
+            base = restBase + (uint64_t)((double)from * kRate / inRate);
+            for (uint64_t p = from; p < restCount;) {
+                const size_t o = (size_t)(p % ring.size()), k = (size_t)std::min<uint64_t>(restCount - p, ring.size() - o);
+                front(&ring[o], k, false);
+                p += k;
+            }
+            return true;
+        }
+        return false;
+    }
+    // the search of the stretch is over: locked, or resting goes on
+    void afterWake() {
+        if (state != 0) { freeRest(); return; }
+        buf.clear();
+        restHave = frameBlocks;
+        if (searchNext > restNow()) restHold = searchNext;
+        else restStrict = restNow() + (uint64_t)kFrame / 2;
+    }
+
+    // no null symbol in the samples from `from` to `end`: not a DAB frame (yet)
+    void noNull(uint64_t from, uint64_t end) {
+        if (!quietOn) { quietOn = true; quietStart = from; }
+        quietSamples = end - quietStart;
+        if (quietSamples >= quietPub + (uint64_t)kFrame) { quietPub = quietSamples; publish(); }   // for the scan: it moves on when nothing like DAB is there
+    }
+
+    // Impulse blanker: a sample 12 dB over the mean power (ignition, switching, a spark) is zeroed. OFDM itself goes that high about once in
+    // ten million samples; a zeroed sample costs the symbol far less than the impulse would. Samples lost on the way come as zeros: a block of
+    // nothing else says nothing about the power.
+    void blank(cf32* v, size_t n, bool learn, double w = 0.05) {   // w: how much these samples weigh in the mean power
+        if (!n) return;
+        const float* f = reinterpret_cast<const float*>(v);
+        float peak = 0;
+        const double m = cappedPower(f, n, impPow > 0 ? (float)(16.0 * impPow) : 1e30f, &peak) / (double)n;
+        if (learn && std::isfinite(m) && m > 0) impPow = impPow > 0 ? (1 - w) * impPow + w * m : m;
+        const float lim = (float)(16.0 * impPow);
+        if (impPow > 0 && peak > lim)
+            for (size_t i = 0; i < n; i++) if (std::norm(v[i]) > lim) { v[i] = cf32(0, 0); impulses++; }
+    }
+
+    // input samples to 2.048 Msps at the end of buf
+    void front(const cf32* x, size_t n, bool learn) {
+        const size_t from = buf.size();
+        if (resample) { DECT2_STAGE("dab.resample"); rs.process(x, n, buf); }
+        else buf.insert(buf.end(), x, x + n);
+        if (mirror) for (size_t i = from; i < buf.size(); i++) buf[i] = std::conj(buf[i]);
+        blank(buf.data() + from, buf.size() - from, learn);
+    }
+
     // ------------------------------------------------------------ soft bits with a channel estimate
     // Plain differential detection (the product of two noisy symbols) loses about 3 dB against coherent detection. The channel is known at the
     // phase reference symbol and changes slowly from symbol to symbol, so it is estimated: from the phase reference first, then from each symbol
@@ -517,6 +720,7 @@ struct DabReceiver::Impl {
     }
 
     bool channelSoft(uint64_t, bool good) {
+        DECT2_STAGE("dab.soft");
         coherent = false;
         if (ys.size() != (size_t)kSymbols * kCarriers) return false;
         std::vector<cf32> e(kCarriers);
@@ -586,6 +790,7 @@ struct DabReceiver::Impl {
             state = 0;
             return true;
         }
+        DECT2_STAGE("dab.sync");
         uint64_t U = nextU;
         std::vector<cf32> R, tmp;
         const bool wasFresh = fresh;
@@ -670,6 +875,7 @@ struct DabReceiver::Impl {
             }
         }
         // demodulate all symbols
+        DECT2_STAGE("dab.cells");
         std::vector<cf32> prev, cur;
         windowFft(U - kBackoff, cfo, prev);
         // pass 1: differential cells; scale by the mean magnitude. With a sample clock error the windows follow the symbols (symStart) and the
@@ -797,6 +1003,7 @@ struct DabReceiver::Impl {
 
     // ------------------------------------------------------------ FIC
     void decodeFic() {
+        DECT2_STAGE("dab.fic");
         int ok = 0;
         std::lock_guard<std::mutex> lk(mu);
         frameCif = -1;
@@ -1115,6 +1322,7 @@ struct DabReceiver::Impl {
     }
 
     void decodeMsc() {
+        DECT2_STAGE("dab.msc");
         decodeMain();
         decodeAux();
     }
@@ -1200,12 +1408,16 @@ struct DabReceiver::Impl {
                 else demux.feed(bytes, (size_t)n, sink);
             }
             else if (selDmb) dmb.push(bytes, n);
-            else if (!selCa) audio.push(bytes, n, erased);   // scrambled audio decoded would only be noise
+            else if (!selCa) {
+                DECT2_STAGE("dab.audio");
+                audio.push(bytes, n, erased);   // scrambled audio decoded would only be noise
+            }
         });
     }
 
     // ------------------------------------------------------------ telemetry
     void publish() {
+        DECT2_STAGE("dab.publish");
         std::lock_guard<std::mutex> lk(mu);
         DabTelemetry t;
         t.state = state;
@@ -1236,7 +1448,7 @@ struct DabReceiver::Impl {
     }
 
     void reset() {
-        buf.clear(); base = 0; state = 0; mirror = false; cfo = 0; searchNext = 0; searchFails = 0; quietOn = false; quietSamples = 0; quietPub = 0; cc.reset(); missed = 0; framesDone = 0; rs.reset(); tii.reset();
+        buf.clear(); base = 0; clearRest(); state = 0; mirror = false; cfo = 0; searchNext = 0; searchFails = 0; quietOn = false; quietSamples = 0; quietPub = 0; cc.reset(); ccStep = 0; ccPhase = 0; missed = 0; framesDone = 0; rs.reset(); tii.reset();
         magRef = 0; powRef = 0; sro = 0; quick = false; quickTries = 0; haveLast = false; lastCif = -1; frameCif = -1; gapCifs = 0; impPow = 0;
         syncLosses = 0; relocks = 0; erasedCifs = 0; impulses = 0;
         std::lock_guard<std::mutex> lk(mu);
@@ -1272,6 +1484,8 @@ void DabReceiver::configure(double inputRateHz) {
     DIAG_DEBUG(173344, "The DAB receiver takes %.0f samples per second%s.", inputRateHz, I.resample ? " and resamples them to 2048000 for mode I" : ", the rate of mode I, as they are");
     // an ensemble beyond the search's +-80 kHz is moved to the middle when there is no lock after 0.5 s (the lock takes 0.2 s, p90, down to 3 dB)
     I.cc.configure(inputRateHz, 1.536e6, 60e3, 0.5);
+    I.freeRest();
+    I.configureRest();
     I.reset();
 }
 
@@ -1279,37 +1493,46 @@ void DabReceiver::reset() { p_->reset(); }
 
 void DabReceiver::feed(const cf32* x, size_t n) {
     Impl& I = *p_;
-    // a channel away from the middle of the sample band (beyond the +-80 kHz of the search) is moved there first
-    I.cin.assign(x, x + n);
+    DECT2_STAGE("dab.front");
     // samples that are not numbers (a broken driver or file) are zeroed first: one would spread through the filters, the FFTs and the channel estimate
-    size_t nonFinite = 0;
-    for (cf32& v : I.cin) if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) { v = cf32(0, 0); I.impulses++; nonFinite++; }
-    if (nonFinite) DIAG_DEBUG_EVERY(253006, 30.0, "%zu of %zu input samples were not numbers and were set to zero: the radio driver or the file delivers broken samples.", nonFinite, n);
-    I.cc.process(I.cin.data(), n, I.state == 2 && I.fibOk > 0);
-    if (I.cc.takeChanged()) {
-        DIAG_DEBUG(296816, "The DAB ensemble lies %.1f kHz from the middle of the sample band, beyond the sync search, so it is moved there and the search starts over.",
-                   I.cc.offsetHz() / 1000.0);
-        I.buf.clear(); I.base = 0; I.state = 0; I.searchNext = 0; I.searchFails = 0; I.quietOn = false; I.quietSamples = 0; I.quietPub = 0; I.rs.reset();
+    const bool finite = allFinite(reinterpret_cast<const float*>(x), 2 * n);
+    if (!finite || !I.cc.decided() || I.ccStep != 0) {
+        I.cin.assign(x, x + n);
+        x = I.cin.data();
     }
-
-    x = I.cin.data();
-    const size_t from = I.buf.size();
-    if (I.resample) { I.rsOut.clear(); I.rs.process(x, n, I.rsOut); I.buf.insert(I.buf.end(), I.rsOut.begin(), I.rsOut.end()); }
-    else I.buf.insert(I.buf.end(), x, x + n);
-    if (I.mirror) for (size_t i = from; i < I.buf.size(); i++) I.buf[i] = std::conj(I.buf[i]);
-    // Impulse blanker: a sample 12 dB over the mean power (ignition, switching, a spark) is zeroed. OFDM itself goes that high about once in
-    // ten million samples; a zeroed sample costs the symbol far less than the impulse would.
-    if (I.buf.size() > from) {
-        double s = 0;
-        for (size_t i = from; i < I.buf.size(); i++) s += std::min<double>(std::norm(I.buf[i]), I.impPow > 0 ? 16.0 * I.impPow : 1e30);
-        const double m = s / (double)(I.buf.size() - from);
-        if (std::isfinite(m)) I.impPow = I.impPow > 0 ? 0.95 * I.impPow + 0.05 * m : m;
-        if (I.impPow > 0) {
-            const float lim = (float)(16.0 * I.impPow);
-            for (size_t i = from; i < I.buf.size(); i++) if (std::norm(I.buf[i]) > lim) { I.buf[i] = cf32(0, 0); I.impulses++; }
+    if (!finite) {
+        size_t nonFinite = 0;
+        for (cf32& v : I.cin) if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) { v = cf32(0, 0); I.impulses++; nonFinite++; }
+        DIAG_DEBUG_EVERY(253006, 30.0, "%zu of %zu input samples were not numbers and were set to zero: the radio driver or the file delivers broken samples.", nonFinite, n);
+    }
+    // a channel away from the middle of the sample band (beyond the +-80 kHz of the search) is moved there first
+    if (I.ccStep != 0) {
+        dsp::spin(I.cin.data(), I.cin.data(), n, I.ccPhase, I.ccStep);
+        I.ccPhase = std::remainder(I.ccPhase + (double)n * I.ccStep, 2 * kPi);
+    } else if (!I.cc.decided()) {
+        I.cc.process(I.cin.data(), n, I.state == 2 && I.fibOk > 0);
+        if (I.cc.takeChanged()) {
+            DIAG_DEBUG(296816, "The DAB ensemble lies %.1f kHz from the middle of the sample band, beyond the sync search, so it is moved there and the search starts over.",
+                       I.cc.offsetHz() / 1000.0);
+            I.ccStep = -2 * kPi * I.cc.offsetHz() / I.inRate;   // this block is turned already, from phase 0 on
+            I.ccPhase = std::remainder((double)n * I.ccStep, 2 * kPi);
+            I.buf.clear(); I.base = 0; I.clearRest(); I.state = 0; I.searchNext = 0; I.searchFails = 0; I.quietOn = false; I.quietSamples = 0; I.quietPub = 0; I.rs.reset();
         }
     }
-    I.run();
+    while (n) {
+        if (I.resting()) {
+            if (I.rest(x, n)) { I.run(); I.afterWake(); }
+            continue;
+        }
+        if (I.state == 0 && !I.quick) {   // a signal lost for good: the search goes on in buf until the ring holds as much
+            for (size_t i = 0; i < n; i += I.blockLen) I.putRest(x + i, std::min(I.blockLen, n - i), false);
+        }
+        I.front(x, n, true);
+        n = 0;
+        I.run();
+        if (I.state != 0 || I.quick) { if (I.restCount) I.freeRest(); }
+        else if (I.restHave >= I.needBlocks) { I.restHold = I.searchNext; I.buf.clear(); }
+    }
     I.audio.tick();
 }
 
