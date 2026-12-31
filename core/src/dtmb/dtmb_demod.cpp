@@ -5,6 +5,7 @@
 #include "dect2/dtmb/dtmb_demod.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include "dtmb_simd.h"
 
 namespace dect2::dtmb {
@@ -189,32 +190,60 @@ BodyEqualizer::BodyEqualizer() : fft_(kBody) {
     hh_.resize((size_t)kBody);
 }
 
+namespace {
+constexpr int kMaxHeader = 945, kChipPad = 1024;   // zeros on both sides of the chips: no path reaches further than its window
+
+struct Path { int lag; float re, im; };
+
+// z[i] -= sum over the paths of (re + j im) chips[first + i - lag] for i < n, in blocks of eight that stay in registers. The products with a
+// chip are exact, so that only the order of the paths decides about the rounding.
+DECT2_SIMD_BODY void subtractPathsBody(float* z, int n, const Path* p, int np, const float* chips, int first) {
+    typedef float V4 __attribute__((vector_size(16)));
+    for (int i = 0; i < n; i += 8) {
+        const int len = n - i < 8 ? n - i : 8;
+        float re[8] = {}, im[8] = {};
+        for (int k = 0; k < len; k++) { re[k] = z[2 * (i + k)]; im[k] = z[2 * (i + k) + 1]; }
+        V4 r0, r1, i0, i1;
+        std::memcpy(&r0, re, 16); std::memcpy(&r1, re + 4, 16); std::memcpy(&i0, im, 16); std::memcpy(&i1, im + 4, 16);
+        const float* c = chips + first + i;
+        for (int k = 0; k < np; k++) {
+            V4 c0, c1;
+            std::memcpy(&c0, c - p[k].lag, 16); std::memcpy(&c1, c - p[k].lag + 4, 16);
+            r0 -= c0 * p[k].re; r1 -= c1 * p[k].re;
+            i0 -= c0 * p[k].im; i1 -= c1 * p[k].im;
+        }
+        std::memcpy(re, &r0, 16); std::memcpy(re + 4, &r1, 16); std::memcpy(im, &i0, 16); std::memcpy(im + 4, &i1, 16);
+        for (int k = 0; k < len; k++) { z[2 * (i + k)] = re[k]; z[2 * (i + k) + 1] = im[k]; }
+    }
+}
+DECT2_AVX2_DISPATCH(void, subtractPaths, (float* z, int n, const Path* p, int np, const float* chips, int first), (z, n, p, np, chips, first))
+} // namespace
+
 // z[t' + pre] for t' = -pre .. N + post - 1: the received samples of the body (r points at t' = 0) with the leakage of the header before it and of
-// the header after it taken out, using the channel estimates of those two headers. Each tap reaches a contiguous run of samples (a tap at
-// lag m puts chip n at t' = n + m - Lh for the header before and t' = N + n + m for the one after), so the runs are written as plain AXPYs.
+// the header after it taken out, using the channel estimates of those two headers: a path at lag m puts chip n at t' = n + m - Lh for the header
+// before and at t' = N + n + m for the one after.
 static void removeLeakage(const cf32* r, const Taps& ha, const int8_t* chipsA, const Taps& hb, const int8_t* chipsB, int Lh, double amp, int N, cf32* z) {
     const int pre = ha.pre, post = ha.post;
-    const int span = N + post + pre;
-    for (int i = 0; i < span; i++) z[i] = r[i - pre];
+    std::copy(r - pre, r + N + post, z);
     const cf32 pa = cf32((float)amp, (float)amp);
-    // header before the body: it ends at t' = 0, its chip n sits at t' = n - Lh; a tap at lag m puts chip n at t' = n - Lh + m
-    for (int mi = 0; mi < (int)ha.v.size(); mi++) {
-        const cf32 h = ha.v[(size_t)mi];
-        if (h == cf32(0, 0)) continue;
-        const int m = mi - ha.pre;
-        const cf32 hv = h * pa;
-        int lo = std::max(-pre, m - Lh), hi = std::min(post - 1, m - 1);   // t' of chip 0 .. Lh - 1 is [m - Lh, m - 1]
-        for (int tp = lo; tp <= hi; tp++) z[tp + pre] -= hv * (float)chipsA[tp + Lh - m];
-    }
-    // header after the body: chip n sits at t' = N + n + m
-    for (int mi = 0; mi < (int)hb.v.size(); mi++) {
-        const cf32 h = hb.v[(size_t)mi];
-        if (h == cf32(0, 0)) continue;
-        const int m = mi - hb.pre;
-        const cf32 hv = h * pa;
-        int lo = std::max(N - pre, N + m), hi = std::min(N + post - 1, N + m + Lh - 1);
-        for (int tp = lo; tp <= hi; tp++) z[tp + pre] -= hv * (float)chipsB[tp - N - m];
-    }
+    float chips[kMaxHeader + 2 * kChipPad];
+    std::vector<Path> paths;
+    // fromHeader: the first sample of the window, counted from the start of the header
+    auto take = [&](const Taps& h, const int8_t* c, int fromHeader, cf32* out) {
+        paths.clear();
+        for (int i = 0; i < (int)h.v.size(); i++) {
+            const cf32 g = h.v[(size_t)i];
+            if (g == cf32(0, 0)) continue;
+            const cf32 v = g * pa;
+            paths.push_back({i - h.pre, v.real(), v.imag()});
+        }
+        std::fill(chips, chips + kChipPad, 0.f);
+        for (int i = 0; i < Lh; i++) chips[kChipPad + i] = (float)c[i];
+        std::fill(chips + kChipPad + Lh, chips + 2 * kChipPad + Lh, 0.f);
+        subtractPaths(reinterpret_cast<float*>(out), pre + post, paths.data(), (int)paths.size(), chips, kChipPad + fromHeader);
+    };
+    take(ha, chipsA, Lh - pre, z);          // t' = -pre .. post - 1
+    take(hb, chipsB, -pre, z + N);          // t' = N - pre .. N + post - 1
 }
 
 // Variance of the error that a channel change between the two headers puts on the body (see BodyEqualizer::run)

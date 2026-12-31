@@ -18,13 +18,18 @@ namespace {
 
 constexpr double kTwoPi = 6.283185307179586476925286766559;
 
-// r point DFT on split values (forward sign), values held in small arrays so that the compiler keeps them in registers
+// Eight values of q per pass in the AVX2 copy, else four (eight of them are slow outside AVX2 with g++); aligned like a float
+typedef float Vec4 __attribute__((vector_size(16), aligned(4)));
+typedef float Vec8 __attribute__((vector_size(32), aligned(4)));
+
+// r point DFT on split values (forward sign), values held in small arrays so that the compiler keeps them in registers; V: float or a vector
 template <int R>
 struct Dft;
 
 template <>
 struct Dft<2> {
-    DECT2_SIMD_BODY void run(const float* xr, const float* xi, float* yr, float* yi) {
+    template <class V>
+    DECT2_SIMD_BODY void run(const V* xr, const V* xi, V* yr, V* yi) {
         yr[0] = xr[0] + xr[1]; yi[0] = xi[0] + xi[1];
         yr[1] = xr[0] - xr[1]; yi[1] = xi[0] - xi[1];
     }
@@ -32,9 +37,10 @@ struct Dft<2> {
 
 template <>
 struct Dft<4> {
-    DECT2_SIMD_BODY void run(const float* xr, const float* xi, float* yr, float* yi) {
-        const float s0r = xr[0] + xr[2], s0i = xi[0] + xi[2], s1r = xr[0] - xr[2], s1i = xi[0] - xi[2];
-        const float s2r = xr[1] + xr[3], s2i = xi[1] + xi[3], dr = xr[1] - xr[3], di = xi[1] - xi[3];
+    template <class V>
+    DECT2_SIMD_BODY void run(const V* xr, const V* xi, V* yr, V* yi) {
+        const V s0r = xr[0] + xr[2], s0i = xi[0] + xi[2], s1r = xr[0] - xr[2], s1i = xi[0] - xi[2];
+        const V s2r = xr[1] + xr[3], s2i = xi[1] + xi[3], dr = xr[1] - xr[3], di = xi[1] - xi[3];
         yr[0] = s0r + s2r; yi[0] = s0i + s2i;
         yr[2] = s0r - s2r; yi[2] = s0i - s2i;
         yr[1] = s1r + di; yi[1] = s1i - dr;   // s1 - j d
@@ -59,10 +65,11 @@ inline const OddCoef<R>& coef() { static const OddCoef<R> c; return c; }
 // odd radix (3, 5, 7): out[m] = x0 + sum_k (x_k + x_{R-k}) cos(2 pi k m / R) - j sum_k (x_k - x_{R-k}) sin(2 pi k m / R)
 template <int R>
 struct DftOdd {
-    DECT2_SIMD_BODY void run(const float* xr, const float* xi, float* yr, float* yi, const OddCoef<R>& t) {
+    template <class V>
+    DECT2_SIMD_BODY void run(const V* xr, const V* xi, V* yr, V* yi, const OddCoef<R>& t) {
         constexpr int H = R / 2;
-        float sr[H + 1], si[H + 1], dr[H + 1], di[H + 1];
-        float tr = xr[0], ti = xi[0];
+        V sr[H + 1], si[H + 1], dr[H + 1], di[H + 1];
+        V tr = xr[0], ti = xi[0];
         for (int k = 1; k <= H; k++) {
             sr[k] = xr[k] + xr[R - k]; si[k] = xi[k] + xi[R - k];
             dr[k] = xr[k] - xr[R - k]; di[k] = xi[k] - xi[R - k];
@@ -70,8 +77,8 @@ struct DftOdd {
         }
         yr[0] = tr; yi[0] = ti;
         for (int m = 1; m <= H; m++) {
-            float ar = xr[0], ai = xi[0], br = 0.f, bi = 0.f;
-            for (int k = 1; k <= H; k++) {
+            V ar = xr[0] + t.c[m][1] * sr[1], ai = xi[0] + t.c[m][1] * si[1], br = t.s[m][1] * dr[1], bi = t.s[m][1] * di[1];
+            for (int k = 2; k <= H; k++) {
                 ar += t.c[m][k] * sr[k]; ai += t.c[m][k] * si[k];
                 br += t.s[m][k] * dr[k]; bi += t.s[m][k] * di[k];
             }
@@ -81,16 +88,31 @@ struct DftOdd {
     }
 };
 
-template <int R>
-DECT2_SIMD_BODY void butterfly(const float* xr, const float* xi, float* yr, float* yi) {
+template <int R, class V>
+DECT2_SIMD_BODY void butterfly(const V* xr, const V* xi, V* yr, V* yi) {
     if constexpr (R == 2) Dft<2>::run(xr, xi, yr, yi);
     else if constexpr (R == 4) Dft<4>::run(xr, xi, yr, yi);
     else DftOdd<R>::run(xr, xi, yr, yi, coef<R>());
 }
 
-// One level: p < m, q < s
-template <int R>
+// The sub-transforms q .. q + (values in V) - 1 of one p. ir .. oi: the R rows of the input and of the output
+template <int R, class V>
+DECT2_SIMD_BODY void columns(const float* const* ir, const float* const* ii, float* const* orr, float* const* oi, const float* wr, const float* wi, int q) {
+    V xr[R], xi[R], yr[R], yi[R];
+    xr[0] = *(const V*)(ir[0] + q); xi[0] = *(const V*)(ii[0] + q);
+    for (int k = 1; k < R; k++) {
+        const V a = *(const V*)(ir[k] + q), b = *(const V*)(ii[k] + q);
+        xr[k] = a * wr[k] - b * wi[k];
+        xi[k] = a * wi[k] + b * wr[k];
+    }
+    butterfly<R, V>(xr, xi, yr, yi);
+    for (int k = 0; k < R; k++) { *(V*)(orr[k] + q) = yr[k]; *(V*)(oi[k] + q) = yi[k]; }
+}
+
+// One level: p < m, q < s. W: the widest vector
+template <int R, class W>
 DECT2_SIMD_BODY void level(const float* inr, const float* ini, float* outr, float* outi, int m, int s, const float* twr, const float* twi) {
+    constexpr int lanes = (int)(sizeof(W) / sizeof(float));
     for (int p = 0; p < m; p++) {
         float wr[R], wi[R];
         wr[0] = 1.f; wi[0] = 0.f;
@@ -103,115 +125,30 @@ DECT2_SIMD_BODY void level(const float* inr, const float* ini, float* outr, floa
             ir[k] = inr + (size_t)s * (size_t)(R * p + k); ii[k] = ini + (size_t)s * (size_t)(R * p + k);
             orr[k] = outr + (size_t)s * (size_t)(p + m * k); oi[k] = outi + (size_t)s * (size_t)(p + m * k);
         }
-        for (int q = 0; q < s; q++) {
-            float xr[R], xi[R], yr[R], yi[R];
-            xr[0] = ir[0][q]; xi[0] = ii[0][q];
-            for (int k = 1; k < R; k++) {
-                const float a = ir[k][q], b = ii[k][q];
-                xr[k] = a * wr[k] - b * wi[k];
-                xi[k] = a * wi[k] + b * wr[k];
-            }
-            butterfly<R>(xr, xi, yr, yi);
-            for (int k = 0; k < R; k++) { orr[k][q] = yr[k]; oi[k][q] = yi[k]; }
-        }
+        int q = 0;
+        if (lanes > 4) for (; q + lanes <= s; q += lanes) columns<R, W>(ir, ii, orr, oi, wr, wi, q);
+        for (; q + 4 <= s; q += 4) columns<R, Vec4>(ir, ii, orr, oi, wr, wi, q);
+        for (; q < s; q++) columns<R, float>(ir, ii, orr, oi, wr, wi, q);
     }
 }
 
+template <class W>
 DECT2_SIMD_BODY void applyLevel(int r, const float* inr, const float* ini, float* outr, float* outi, int m, int s, const float* twr, const float* twi) {
     switch (r) {
-    case 2: level<2>(inr, ini, outr, outi, m, s, twr, twi); break;
-    case 3: level<3>(inr, ini, outr, outi, m, s, twr, twi); break;
-    case 4: level<4>(inr, ini, outr, outi, m, s, twr, twi); break;
-    case 5: level<5>(inr, ini, outr, outi, m, s, twr, twi); break;
-    default: level<7>(inr, ini, outr, outi, m, s, twr, twi); break;
+    case 2: level<2, W>(inr, ini, outr, outi, m, s, twr, twi); break;
+    case 3: level<3, W>(inr, ini, outr, outi, m, s, twr, twi); break;
+    case 4: level<4, W>(inr, ini, outr, outi, m, s, twr, twi); break;
+    case 5: level<5, W>(inr, ini, outr, outi, m, s, twr, twi); break;
+    default: level<7, W>(inr, ini, outr, outi, m, s, twr, twi); break;
     }
 }
 
-// x86-64 with a compiler that has the shuffle built-in (Clang, GCC 12 and newer); the ARM build keeps its hand-written NEON
+// The last level on x86-64, with a compiler that has the shuffle built-in (Clang, GCC 12 and newer); the ARM build has hand-written NEON
 #if !defined(DECT2_NO_SIMD) && defined(__x86_64__) && defined(__has_builtin)
 #if __has_builtin(__builtin_shufflevector)
 #define DTMB_X86_VEC 1
 #endif
 #endif
-#if defined(DTMB_X86_VEC)
-// Radix-4 level with eight q per pass. The twiddles depend on p only, so they are broadcast over the q loop, and the q index is
-// contiguous in both the input and the output planes: the whole pass becomes eight-wide vector code (GCC vector extensions, so the
-// same source is compiled once more with target("avx2,fma") for the AVX2 copy of runBody and once for the baseline one). s < 8 (a
-// radix-4 pass over 4 lanes) and the q remainder stay on the scalar template above. Same arithmetic as level<4>, bit for bit.
-typedef float dtmbV8 __attribute__((vector_size(32), aligned(4)));
-DECT2_SIMD_BODY void level4Vec(const float* inr, const float* ini, float* outr, float* outi, int m, int s, const float* twr, const float* twi) {
-    for (int p = 0; p < m; p++) {
-        const dtmbV8 w1r = (dtmbV8){twr[(size_t)p], twr[(size_t)p], twr[(size_t)p], twr[(size_t)p], twr[(size_t)p], twr[(size_t)p], twr[(size_t)p], twr[(size_t)p]};
-        const dtmbV8 w1i = (dtmbV8){twi[(size_t)p], twi[(size_t)p], twi[(size_t)p], twi[(size_t)p], twi[(size_t)p], twi[(size_t)p], twi[(size_t)p], twi[(size_t)p]};
-        const dtmbV8 w2r = (dtmbV8){twr[(size_t)m + p], twr[(size_t)m + p], twr[(size_t)m + p], twr[(size_t)m + p], twr[(size_t)m + p], twr[(size_t)m + p], twr[(size_t)m + p], twr[(size_t)m + p]};
-        const dtmbV8 w2i = (dtmbV8){twi[(size_t)m + p], twi[(size_t)m + p], twi[(size_t)m + p], twi[(size_t)m + p], twi[(size_t)m + p], twi[(size_t)m + p], twi[(size_t)m + p], twi[(size_t)m + p]};
-        const dtmbV8 w3r = (dtmbV8){twr[(size_t)2 * m + p], twr[(size_t)2 * m + p], twr[(size_t)2 * m + p], twr[(size_t)2 * m + p], twr[(size_t)2 * m + p], twr[(size_t)2 * m + p], twr[(size_t)2 * m + p], twr[(size_t)2 * m + p]};
-        const dtmbV8 w3i = (dtmbV8){twi[(size_t)2 * m + p], twi[(size_t)2 * m + p], twi[(size_t)2 * m + p], twi[(size_t)2 * m + p], twi[(size_t)2 * m + p], twi[(size_t)2 * m + p], twi[(size_t)2 * m + p], twi[(size_t)2 * m + p]};
-        const float* i0r = inr + (size_t)s * (size_t)(4 * p + 0); const float* i0i = ini + (size_t)s * (size_t)(4 * p + 0);
-        const float* i1r = inr + (size_t)s * (size_t)(4 * p + 1); const float* i1i = ini + (size_t)s * (size_t)(4 * p + 1);
-        const float* i2r = inr + (size_t)s * (size_t)(4 * p + 2); const float* i2i = ini + (size_t)s * (size_t)(4 * p + 2);
-        const float* i3r = inr + (size_t)s * (size_t)(4 * p + 3); const float* i3i = ini + (size_t)s * (size_t)(4 * p + 3);
-        float* o0r = outr + (size_t)s * (size_t)(p + 0 * m); float* o0i = outi + (size_t)s * (size_t)(p + 0 * m);
-        float* o1r = outr + (size_t)s * (size_t)(p + 1 * m); float* o1i = outi + (size_t)s * (size_t)(p + 1 * m);
-        float* o2r = outr + (size_t)s * (size_t)(p + 2 * m); float* o2i = outi + (size_t)s * (size_t)(p + 2 * m);
-        float* o3r = outr + (size_t)s * (size_t)(p + 3 * m); float* o3i = outi + (size_t)s * (size_t)(p + 3 * m);
-        int q = 0;
-        for (; q + 8 <= s; q += 8) {
-            dtmbV8 x0r = *(const dtmbV8*)(i0r + q), x0i = *(const dtmbV8*)(i0i + q);   // k = 0: twiddle 1
-            dtmbV8 a1r = *(const dtmbV8*)(i1r + q), a1i = *(const dtmbV8*)(i1i + q);
-            dtmbV8 x1r = a1r * w1r - a1i * w1i, x1i = a1i * w1r + a1r * w1i;
-            dtmbV8 a2r = *(const dtmbV8*)(i2r + q), a2i = *(const dtmbV8*)(i2i + q);
-            dtmbV8 x2r = a2r * w2r - a2i * w2i, x2i = a2i * w2r + a2r * w2i;
-            dtmbV8 a3r = *(const dtmbV8*)(i3r + q), a3i = *(const dtmbV8*)(i3i + q);
-            dtmbV8 x3r = a3r * w3r - a3i * w3i, x3i = a3i * w3r + a3r * w3i;
-            dtmbV8 s0r = x0r + x2r, s0i = x0i + x2i, s1r = x0r - x2r, s1i = x0i - x2i;
-            dtmbV8 s2r = x1r + x3r, s2i = x1i + x3i, dr = x1r - x3r, di = x1i - x3i;
-            *(dtmbV8*)(o0r + q) = s0r + s2r; *(dtmbV8*)(o0i + q) = s0i + s2i;
-            *(dtmbV8*)(o2r + q) = s0r - s2r; *(dtmbV8*)(o2i + q) = s0i - s2i;
-            *(dtmbV8*)(o1r + q) = s1r + di;   *(dtmbV8*)(o1i + q) = s1i - dr;
-            *(dtmbV8*)(o3r + q) = s1r - di;   *(dtmbV8*)(o3i + q) = s1i + dr;
-        }
-        for (; q + 4 <= s; q += 4) {   // four q per pass: the radix-4 pass over 4 lanes (the (m, 4) level of a 4096-point FFT)
-            typedef float dtmbV4 __attribute__((vector_size(16), aligned(4)));
-            const dtmbV4 w4r1 = (dtmbV4){twr[(size_t)p], twr[(size_t)p], twr[(size_t)p], twr[(size_t)p]};
-            const dtmbV4 w4i1 = (dtmbV4){twi[(size_t)p], twi[(size_t)p], twi[(size_t)p], twi[(size_t)p]};
-            const dtmbV4 w4r2 = (dtmbV4){twr[(size_t)m + p], twr[(size_t)m + p], twr[(size_t)m + p], twr[(size_t)m + p]};
-            const dtmbV4 w4i2 = (dtmbV4){twi[(size_t)m + p], twi[(size_t)m + p], twi[(size_t)m + p], twi[(size_t)m + p]};
-            const dtmbV4 w4r3 = (dtmbV4){twr[(size_t)2 * m + p], twr[(size_t)2 * m + p], twr[(size_t)2 * m + p], twr[(size_t)2 * m + p]};
-            const dtmbV4 w4i3 = (dtmbV4){twi[(size_t)2 * m + p], twi[(size_t)2 * m + p], twi[(size_t)2 * m + p], twi[(size_t)2 * m + p]};
-            const dtmbV4 x0r = *(const dtmbV4*)(i0r + q), x0i = *(const dtmbV4*)(i0i + q);
-            const dtmbV4 a1r = *(const dtmbV4*)(i1r + q), a1i = *(const dtmbV4*)(i1i + q);
-            const dtmbV4 x1r = a1r * w4r1 - a1i * w4i1, x1i = a1i * w4r1 + a1r * w4i1;
-            const dtmbV4 a2r = *(const dtmbV4*)(i2r + q), a2i = *(const dtmbV4*)(i2i + q);
-            const dtmbV4 x2r = a2r * w4r2 - a2i * w4i2, x2i = a2i * w4r2 + a2r * w4i2;
-            const dtmbV4 a3r = *(const dtmbV4*)(i3r + q), a3i = *(const dtmbV4*)(i3i + q);
-            const dtmbV4 x3r = a3r * w4r3 - a3i * w4i3, x3i = a3i * w4r3 + a3r * w4i3;
-            const dtmbV4 s0r = x0r + x2r, s0i = x0i + x2i, s1r = x0r - x2r, s1i = x0i - x2i;
-            const dtmbV4 s2r = x1r + x3r, s2i = x1i + x3i, dr = x1r - x3r, di = x1i - x3i;
-            *(dtmbV4*)(o0r + q) = s0r + s2r; *(dtmbV4*)(o0i + q) = s0i + s2i;
-            *(dtmbV4*)(o2r + q) = s0r - s2r; *(dtmbV4*)(o2i + q) = s0i - s2i;
-            *(dtmbV4*)(o1r + q) = s1r + di;   *(dtmbV4*)(o1i + q) = s1i - dr;
-            *(dtmbV4*)(o3r + q) = s1r - di;   *(dtmbV4*)(o3i + q) = s1i + dr;
-        }
-        for (; q < s; q++) {   // q remainder: the scalar pass, same arithmetic
-            const float f1r = twr[(size_t)p], f1i = twi[(size_t)p];
-            const float f2r = twr[(size_t)m + p], f2i = twi[(size_t)m + p];
-            const float f3r = twr[(size_t)2 * m + p], f3i = twi[(size_t)2 * m + p];
-            float xr[4], xi[4], yr[4], yi[4];
-            xr[0] = i0r[q]; xi[0] = i0i[q];
-            const float a1 = i1r[q], b1 = i1i[q];
-            xr[1] = a1 * f1r - b1 * f1i; xi[1] = a1 * f1i + b1 * f1r;
-            const float a2 = i2r[q], b2 = i2i[q];
-            xr[2] = a2 * f2r - b2 * f2i; xi[2] = a2 * f2i + b2 * f2r;
-            const float a3 = i3r[q], b3 = i3i[q];
-            xr[3] = a3 * f3r - b3 * f3i; xi[3] = a3 * f3i + b3 * f3r;
-            Dft<4>::run(xr, xi, yr, yi);
-            o0r[q] = yr[0]; o0i[q] = yi[0]; o1r[q] = yr[1]; o1i[q] = yi[1]; o2r[q] = yr[2]; o2i[q] = yi[2]; o3r[q] = yr[3]; o3i[q] = yi[3];
-        }
-    }
-}
-#endif
-
 } // namespace
 
 MixedFft::MixedFft(int n) : n_(n) {
@@ -322,6 +259,7 @@ DECT2_SIMD_BODY void lastLevel4(const float* inr, const float* ini, cf32* x, int
 }
 } // namespace
 
+template <class W>
 DECT2_SIMD_MEMBER_BODY void MixedFft::runBody(cf32* x, bool inv) {
     const int N = n_;
     // split the input (the inverse transform is the forward one of the conjugate)
@@ -345,11 +283,7 @@ DECT2_SIMD_MEMBER_BODY void MixedFft::runBody(cf32* x, bool inv) {
     for (size_t li = 0; li < levels_.size(); li++) {
         const Level& L = levels_[li];
         if (li == last && L.r == 4 && L.s == 1) { lastLevel4(ir, ii, x, L.m, L.twr.data(), L.twi.data(), sg); return; }
-#if defined(DTMB_X86_VEC)
-        if (L.r == 4 && L.s >= 4) level4Vec(ir, ii, orr, oi, L.m, L.s, L.twr.data(), L.twi.data());   // eight (or four) q per pass (AVX2 in the AVX2 copy)
-        else
-#endif
-        applyLevel(L.r, ir, ii, orr, oi, L.m, L.s, L.twr.data(), L.twi.data());
+        applyLevel<W>(L.r, ir, ii, orr, oi, L.m, L.s, L.twr.data(), L.twi.data());
         std::swap(ir, orr); std::swap(ii, oi);
     }
     for (int i = 0; i < N; i++) x[i] = cf32(ir[i], sg * ii[i]);
@@ -358,11 +292,11 @@ DECT2_SIMD_MEMBER_BODY void MixedFft::runBody(cf32* x, bool inv) {
 } // namespace dect2::dtmb
 
 namespace dect2::dtmb {
-DECT2_AVX2_TARGET void MixedFft::runAvx2(cf32* x, bool inv) { runBody(x, inv); }
+DECT2_AVX2_TARGET void MixedFft::runAvx2(cf32* x, bool inv) { runBody<Vec8>(x, inv); }
 void MixedFft::run(cf32* x, bool inv) {
 #ifdef DECT2_X86_DISPATCH
     if (cpuHasAvx2()) { runAvx2(x, inv); return; }
 #endif
-    runBody(x, inv);
+    runBody<Vec4>(x, inv);
 }
 } // namespace dect2::dtmb
