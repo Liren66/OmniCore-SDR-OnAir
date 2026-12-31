@@ -769,6 +769,13 @@ DeviceInfo tciDevice(const std::string& host, int port);
 std::unique_ptr<IqSource> makeTci(const DeviceInfo& d);
 bool tciProbe(const std::string& host, int port, int timeoutMs, std::string& err);
 void tciCaps(DeviceInfo& d);
+// An RFspace NetSDR, SDR-IP or CloudIQ (source_netsdr.cpp, docs/netsdr.md), TCP port 50000 and UDP samples, receive only. netSdrParseIq: one packet
+// of samples, returns 16 or 24 (bits) or 0; netSdrGap: the packets missing before seq (the count runs 1 ... 65535, 1), negative for an old one.
+DeviceInfo netSdrDevice(const std::string& host, int port);
+std::unique_ptr<IqSource> makeNetSdr(const DeviceInfo& d);
+bool netSdrProbe(const std::string& host, int port, int timeoutMs, std::string& err);
+int netSdrParseIq(const unsigned char* b, size_t n, uint16_t& seq, std::vector<cf32>& out);
+int netSdrGap(uint16_t expect, uint16_t seq);
 DeviceInfo nrspStDevice(const std::string& host, int port);
 std::unique_ptr<IqSource> makeNrspSt(const DeviceInfo& d);
 bool nrspStProbe(const std::string& host, int port, int timeoutMs, std::string& err);
