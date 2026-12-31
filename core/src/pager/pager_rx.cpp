@@ -1201,6 +1201,7 @@ bool PagerReceiver::combineCopies() const { return p_->combineOn; }
 void PagerReceiver::setSelcall(bool on) { p_->selOn = on; }
 bool PagerReceiver::selcall() const { return p_->selOn; }
 void PagerReceiver::setSelcallStandards(uint32_t mask) { p_->selStdMask = mask; }
+uint32_t PagerReceiver::selcallStandards() const { return p_->selStdMask; }
 void PagerReceiver::setPocsagBauds(int mask) { p_->pocsagBaudMask = mask & 7; }
 void PagerReceiver::setToneDetection(bool on) { p_->toneChipsOn = on; p_->resetReq = true; }
 void PagerReceiver::setLogCallback(std::function<void(const std::string&)> cb) { std::lock_guard<std::mutex> lk(p_->mu); p_->log = std::move(cb); }
