@@ -1915,6 +1915,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_channelizer_mix tests/dsp/test_channelizer_mix.cpp)   # carrier channeliser mixer and resampler blocks (docs/PERFORMANCE-DSP.md)
   target_link_libraries(test_channelizer_mix PRIVATE dect2core)
   add_test(NAME channelizer_mix COMMAND test_channelizer_mix)
+  add_executable(test_channelizer_retune tests/dsp/test_channelizer_retune.cpp)   # the channel filter follows a carrier that drifts or a dial that moved
+  target_link_libraries(test_channelizer_retune PRIVATE dect2core)
+  add_test(NAME channelizer_retune COMMAND test_channelizer_retune)
   # the portable FFT and the resampler's NEON path against the plain loops (docs/PERFORMANCE-CORE.md): built from the sources with the
   # portable kernels, so it checks what Windows and Linux run on any machine
   add_executable(test_fft_bits tests/dsp/test_fft_bits.cpp core/src/dsp/dsp_compat.cpp core/src/dsp/resampler.cpp)
