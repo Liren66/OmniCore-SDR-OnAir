@@ -1930,6 +1930,9 @@ if(DECT2_BUILD_TESTS)
   target_compile_definitions(test_fft_bits PRIVATE DECT2_PORTABLE)
   target_link_libraries(test_fft_bits PRIVATE Threads::Threads)
   add_test(NAME fft_bits COMMAND test_fft_bits)
+  add_executable(test_fec_rs_cost tests/fec/test_fec_rs_cost.cpp)   # what a Reed-Solomon word without errors costs
+  target_link_libraries(test_fec_rs_cost PRIVATE dect2core)
+  add_test(NAME fec_rs_cost COMMAND test_fec_rs_cost)
   add_executable(test_viterbi_simd tests/fec/test_viterbi_simd.cpp)   # the vector K = 7 Viterbi against a scalar copy of the trellis
   target_link_libraries(test_viterbi_simd PRIVATE dect2core)
   add_test(NAME viterbi_simd COMMAND test_viterbi_simd)

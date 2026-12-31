@@ -638,7 +638,9 @@ void radioSettingsUi(App& a, bool vertical) {
         static const int kDec[] = {1, 2, 4, 8, 16};
         const int cur = dect2::radioDecimation(a.tune);
         char lb[48];
-        if (cur > 1) snprintf(lb, sizeof lb, "%d x", cur); else snprintf(lb, sizeof lb, "%s", tr("Off"));
+        const int fits = dect2::fittingDecimation(a.tune, a.tune.sampleRate, d.maxRateHz > 0 ? d.maxRateHz : d.kind == DeviceInfo::HackRF ? 20e6 : 0);
+        if (fits < cur) snprintf(lb, sizeof lb, "%d x → %d x", cur, fits);   // what this radio can run at the rate chosen
+        else if (cur > 1) snprintf(lb, sizeof lb, "%d x", cur); else snprintf(lb, sizeof lb, "%s", tr("Off"));
         ImGui::SetNextItemWidth(110 * gUi);
         if (ImGui::BeginCombo(tr("Decimate in OnAir SDR"), lb)) {
             for (int v : kDec) {

@@ -934,6 +934,7 @@ private:
     // offHz_ is 0 when it is not in use. offsetDc_: offset tuning was asked for but is not possible, the DC spike is removed instead
     std::atomic<bool> autoOffset_{false}, offsetDc_{false};
     std::atomic<double> offHz_{0}, offRate_{0};
+    std::atomic<double> radioMaxHz_{0};   // the radio's highest rate, 0 = not known (fittingDecimation)
     OffsetMixer offMix_;
     std::atomic<double> decodeShiftHz_{0};
     std::atomic<double> fileCentreHz_{0};
