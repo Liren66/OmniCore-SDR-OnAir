@@ -14150,7 +14150,7 @@ EU / US / ANZ: the Meshtastic LongFast channel; MeshCore sits 93 kHz above it in
 EU868: 868.1, 868.3 and 868.5 MHz (every network), and 867.1 - 867.9 MHz when the capture is wide enough, at SF7 - SF12, 125 kHz, and SF7 250 kHz on 868.3 MHz. US915: the 125 kHz uplink channels (902.3 + 0.2 n MHz, SF7 - SF10) and the 500 kHz ones inside the capture. Sync word 0x34 (public networks). Every spreading factor of each channel is searched at once. Downlinks (inverted chirps) are not received.	EU868：868.1、868.3 和 868.5 MHz（所有网络），以及 867.1 - 867.9 MHz（捕获带宽足够时），采用 SF7 - SF12、125 kHz，另有 868.3 MHz 上的 SF7 250 kHz。US915：125 kHz 上行信道（902.3 + 0.2 n MHz，SF7 - SF10），以及捕获范围内的 500 kHz 信道。同步字 0x34（公共网络）。每个信道的所有扩频因子会同时搜索。不接收下行链路（反向 chirp）。
 EUI-64, vendor, role, PAN	EUI-64、厂商、角色、PAN
 Europe 2027	欧洲 2027
-Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which is not decoded yet.	欧洲、美国及世界其他地区都在 1090 MHz 上发送 ADS-B（1090ES）。美国还有第二套系统 UAT，位于 978 MHz，目前尚未解码。
+Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which has a mode of its own.	欧洲、美国及世界其他地区都在 1090 MHz 上发送 ADS-B（1090ES）。美国还有第二套系统 UAT，位于 978 MHz，它有自己的模式。
 Europe: 136.675 - 136.975	欧洲：136.675 - 136.975
 European cable raster, 8 MHz channels from 114 to 862 MHz.\n%s	欧洲有线电视频率栅格，114 至 862 MHz 的 8 MHz 信道。\n%s
 event %d, location %d, %s, extent %d	事件 %d，位置 %d，%s，范围 %d
@@ -16461,7 +16461,7 @@ Typical datasheet loss; add about 0.2 dB per connector.	典型数据手册损耗
 Typical datasheet values, approximate; old or wet cable is worse.	典型数据手册值，仅为近似值；老旧或受潮的线缆性能更差。
 u8 %u   i8 %d   bits 	u8 %u   i8 %d   位 
 UA type	UA 类型
-UAT is a separate system used by small aircraft in the US below 18,000 ft (FSK, not Mode S). OnAir SDR does not decode it yet.	UAT 是美国 18,000 ft 以下小型航空器使用的独立系统（FSK，并非 Mode S）。OnAir SDR 尚未支持解码它。
+Opens the UAT mode: a separate system on 978 MHz, used by small aircraft in the US below 18,000 ft, with weather and traffic.	打开 UAT 模式：978 MHz 上的独立系统，供美国 18,000 ft 以下的小型航空器使用，并提供天气和交通信息。
 UDRE index	UDRE 指数
 Uncorrectable packets are passed on with the transport_error_indicator set, so the player skips them.	无法纠正的数据包会带着已置位的 transport_error_indicator 继续传递，让播放器跳过它们。
 under it: %.2f, %.2f	其下方：%.2f，%.2f
