@@ -12,7 +12,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
-#include <format>
 #include <map>
 #include <mutex>
 #include <set>
@@ -23,7 +22,7 @@ namespace settingui {
 inline int numberDecimals(const RadioSetting& r) { return r.step >= 1 ? 0 : r.step >= 0.1 ? 1 : r.step >= 0.01 ? 2 : 3; }
 
 inline std::string numberFormat(const RadioSetting& r) {
-    return std::format("%.{}f{}", numberDecimals(r), r.unit.empty() ? "" : " " + r.unit);
+    return "%." + std::to_string(numberDecimals(r)) + "f" + (r.unit.empty() ? "" : " " + r.unit);
 }
 
 inline bool drawBool(const char* label, const std::string& cur, std::string& v) {
