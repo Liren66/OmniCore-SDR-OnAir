@@ -366,33 +366,5 @@ void BytePacker::push(const Grid& g, const int* cell, int n, bool conj, std::vec
     out.resize((size_t)(o - out.data()));
 }
 
-namespace {
-// The remainder of the word by the generator polynomial, a byte of the word at a time (field polynomial 0x11D, roots a^0 .. a^15); the
-// coefficient of the highest degree is the lowest byte of r[0]
-struct Divider {
-    uint64_t row[256][2];
-    Divider() {
-        auto mul = [](unsigned a, unsigned b) { unsigned r = 0; for (; b; b >>= 1, a = a << 1 ^ (a & 0x80 ? 0x11D : 0)) if (b & 1) r ^= a; return (uint8_t)r; };
-        uint8_t gen[17] = {1}, root = 1;
-        for (int j = 0; j < 16; j++, root = mul(root, 2)) for (int i = j + 1; i > 0; i--) gen[i] ^= mul(gen[i - 1], root);
-        for (unsigned f = 0; f < 256; f++) for (int w = 0; w < 2; w++) {
-            row[f][w] = 0;
-            for (int b = 0; b < 8; b++) row[f][w] |= (uint64_t)mul(f, gen[1 + 8 * w + b]) << (8 * b);
-        }
-    }
-};
-} // namespace
-
-bool rsWordClean(const uint8_t* word) {
-    static const Divider d;
-    uint64_t r0 = 0, r1 = 0;
-    for (int i = 0; i < 204; i++) {
-        const uint64_t* f = d.row[r0 & 0xFF];
-        r0 = (r0 >> 8 | r1 << 56) ^ f[0];
-        r1 = (r1 >> 8 | (uint64_t)word[i] << 56) ^ f[1];
-    }
-    return (r0 | r1) == 0;
-}
-
 } // namespace dvbcdsp
 } // namespace dect2

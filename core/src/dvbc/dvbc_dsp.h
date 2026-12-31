@@ -74,8 +74,5 @@ struct BytePacker {
     void push(const Grid& g, const int* cell, int n, bool conj, std::vector<uint8_t>& out);
 };
 
-// True for a Reed-Solomon (204, 188) word without errors
-bool rsWordClean(const uint8_t* word204);
-
 } // namespace dvbcdsp
 } // namespace dect2
