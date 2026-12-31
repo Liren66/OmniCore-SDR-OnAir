@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 namespace dect2::recmgr {
 namespace fs = std::filesystem;
@@ -36,11 +37,15 @@ bool readFile(const std::string& p, std::string& out, size_t maxBytes = 4u << 20
     fclose(f);
     return true;
 }
-bool writeFile(const std::string& p, const std::string& data, std::string& err) {
-    FILE* f = u8fopen(p, "wb");
+bool writeFile(const std::string& p, const std::string& data, std::string& err, bool exclusive = false) {
+    FILE* f = u8fopen(p, exclusive ? "wbx" : "wb");
     if (!f) { DIAG(961797, "Writing the recording manager file %s failed (the folder may be read-only or missing), so it was not saved.", p.c_str()); err = "cannot write " + p; return false; }
     const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
-    if (fclose(f) != 0 || !ok) { err = "write failed: " + p; return false; }
+    if (fclose(f) != 0 || !ok) {
+        if (exclusive) { std::error_code ec; dect2::saveRemove(u8file(p), ec); }
+        err = "write failed: " + p;
+        return false;
+    }
     return true;
 }
 uint64_t fileSize(const std::string& p) { std::error_code ec; const auto s = fs::file_size(u8file(p), ec); return ec ? 0 : (uint64_t)s; }
@@ -52,7 +57,6 @@ int64_t fileTime(const std::string& p) {
     return (int64_t)sys.time_since_epoch().count();
 }
 void wr32(std::string& s, uint32_t v) { for (int i = 0; i < 4; i++) s += (char)(v >> (8 * i)); }
-void wr16(std::string& s, uint16_t v) { s += (char)v; s += (char)(v >> 8); }
 }  // namespace
 
 const char* kindName(Kind k) {
@@ -173,6 +177,7 @@ std::vector<Entry> scan(const std::string& root, const Index& idx, int maxDepth)
             const fs::path p = it->path();
             const std::string name = p.filename().string();
             std::error_code e2;
+            if (it->is_symlink(e2) || e2) continue;
             if (it->is_directory(e2)) {
                 if (depth + 1 < maxDepth && name != ".trash" && name != "trash" && !name.empty() && name[0] != '.') stack.push_back({p, depth + 1});
                 continue;
@@ -355,8 +360,8 @@ int bytesPerComplexSample(const std::string& dt) {
 static bool copyRange(const std::string& src, const std::string& dst, uint64_t off, uint64_t len, std::string& err, const std::string* header = nullptr) {
     FILE* in = u8fopen(src, "rb");
     if (!in) { err = "cannot read " + src; return false; }
-    FILE* out = u8fopen(dst, "wb");
-    if (!out) { fclose(in); err = "cannot write " + dst; return false; }
+    FILE* out = u8fopen(dst, "wbx");
+    if (!out) { fclose(in); err = "cannot create a new file at " + dst; return false; }
     bool ok = true;
 #ifdef _WIN32
     ok = _fseeki64(in, (long long)off, SEEK_SET) == 0;
@@ -373,6 +378,7 @@ static bool copyRange(const std::string& src, const std::string& dst, uint64_t o
         if (fwrite(buf.data(), 1, n, out) != n) { err = "write failed (disk full?)"; ok = false; break; }
         left -= n;
     }
+    if (ok && header && (len & 1) && fputc(0, out) == EOF) { err = "write failed"; ok = false; }
     fclose(in);
     if (fclose(out) != 0 && ok) { err = "write failed"; ok = false; }
     if (!ok) { std::error_code ec; dect2::saveRemove(u8file(dst), ec); }
@@ -399,18 +405,46 @@ bool trimSigmf(const std::string& metaPath, const std::string& dstBase, double s
     if (!trimRange(s, e, rate, total, r, err)) return false;
     if (!trimRawIq(data, dstBase + ".sigmf-data", bps, r, err)) return false;
     js::Value n = v;
-    js::Value cap = js::Value::object();
-    cap.set("core:sample_start", js::Value::number(0));
-    if (const js::Value* c = v.get("captures")) if (!c->a.empty()) { cap = c->a[0]; cap.set("core:sample_start", js::Value::number(0)); }
-    js::Value caps = js::Value::array(); caps.push(cap);
-    n.set("captures", caps);
-    n.o.erase("annotations");
+    js::Value caps = js::Value::array();
+    js::Value active = js::Value::object();
+    if (const auto* captures = v.get("captures")) {
+        for (auto cap : captures->a) {
+            const double start = cap.num("core:sample_start");
+            if (start <= r.first) active = cap;
+            else if (start < r.end) {
+                cap.set("core:sample_start", js::Value::number(start - r.first));
+                caps.push(std::move(cap));
+            }
+        }
+    }
+    active.set("core:sample_start", js::Value::number(0));
+    caps.a.insert(caps.a.begin(), std::move(active));
+    n.set("captures", std::move(caps));
+    if (const auto* annotations = v.get("annotations")) {
+        js::Value kept = js::Value::array();
+        for (auto annotation : annotations->a) {
+            const double start = annotation.num("core:sample_start");
+            const double count = annotation.num("core:sample_count");
+            const double clipped = std::max(start, double(r.first));
+            if (start >= r.end || (count > 0 ? start + count <= r.first : start < r.first)) continue;
+            annotation.set("core:sample_start", js::Value::number(clipped - r.first));
+            if (count > 0) annotation.set("core:sample_count", js::Value::number(std::min(start + count, double(r.end)) - clipped));
+            kept.push(std::move(annotation));
+        }
+        n.set("annotations", std::move(kept));
+    }
     js::Value ng = *g;
+    ng.o.erase("core:sha512");   // the source checksum describes different samples
+    ng.o.erase("core:dataset");  // the trimmed pair uses its own .sigmf-data
     char b[96];
     snprintf(b, sizeof b, " [trimmed: samples %llu to %llu of %llu]", (unsigned long long)r.first, (unsigned long long)r.end, (unsigned long long)total);
     ng.set("core:description", js::Value::string(g->str("core:description") + b));
     n.set("global", ng);
-    if (!writeFile(dstBase + ".sigmf-meta", js::dump(n, true), err)) return false;
+    if (!writeFile(dstBase + ".sigmf-meta", js::dump(n, true), err, true)) {
+        std::error_code ec;
+        dect2::saveRemove(u8file(dstBase + ".sigmf-data"), ec);
+        return false;
+    }
     if (used) *used = r;
     return true;
 }
@@ -431,8 +465,23 @@ bool readWavInfo(const std::string& path, WavInfo& w, std::string& err) {
             unsigned char b[16];
             if (fread(b, 1, 16, f) != 16) break;
             w.format = endian::loadLe16(b); w.channels = endian::loadLe16(b + 2); w.rate = endian::loadLe32(b + 4); w.bits = endian::loadLe16(b + 14);
-            haveFmt = true;
-            if (len > 16) fseek(f, (long)(len - 16), SEEK_CUR);
+            w.fmtBytes.assign(reinterpret_cast<const char*>(b), sizeof b);
+            uint32_t consumed = sizeof b;
+            if (w.format == 0xFFFE) {
+                unsigned char extension[24];
+                if (len < 40 || fread(extension, 1, sizeof extension, f) != sizeof extension ||
+                    endian::loadLe16(extension) < 22 || endian::loadLe16(extension) > len - 18) break;
+                w.fmtBytes.append(reinterpret_cast<const char*>(extension), sizeof extension);
+                consumed += sizeof extension;
+                const size_t extra = endian::loadLe16(extension) - 22;
+                if (extra) {
+                    w.fmtBytes.resize(consumed + extra);
+                    if (fread(w.fmtBytes.data() + consumed, 1, extra, f) != extra) break;
+                    consumed += static_cast<uint32_t>(extra);
+                }
+            }
+            haveFmt = w.rate && w.channels && w.bits >= 8 && w.bits % 8 == 0;
+            if (len > consumed) fseek(f, (long)(len - consumed), SEEK_CUR);
         } else if (!memcmp(c, "data", 4)) {
             if (!haveFmt) break;
             w.dataOffset = pos;
@@ -455,12 +504,14 @@ bool trimWav(const std::string& src, const std::string& dst, double s, double e,
     if (w.format != 1 && w.format != 3 && w.format != 0xFFFE) { err = "only PCM and float WAV files can be trimmed"; return false; }
     SampleRange r;
     if (!trimRange(s, e, w.rate, w.frames(), r, err)) return false;
-    const uint32_t fb = (uint32_t)((w.bits / 8) * w.channels);
+    const uint32_t fb = (uint32_t)(w.bits / 8) * w.channels;
     const uint64_t bytes = (r.end - r.first) * fb;
-    if (bytes > 0xFFFFFFF0ull - 44) { err = "too long for a WAV file"; return false; }
+    if (bytes > UINT32_MAX - 22 - w.fmtBytes.size()) { err = "too long for a WAV file"; return false; }
     std::string h = "RIFF";
-    wr32(h, (uint32_t)(36 + bytes)); h += "WAVEfmt "; wr32(h, 16);
-    wr16(h, (uint16_t)(w.format == 0xFFFE ? 1 : w.format)); wr16(h, (uint16_t)w.channels); wr32(h, w.rate); wr32(h, w.rate * fb); wr16(h, (uint16_t)fb); wr16(h, (uint16_t)w.bits);
+    wr32(h, (uint32_t)(20 + w.fmtBytes.size() + (w.fmtBytes.size() & 1) + bytes + (bytes & 1)));
+    h += "WAVEfmt "; wr32(h, (uint32_t)w.fmtBytes.size());
+    h += w.fmtBytes;
+    if (w.fmtBytes.size() & 1) h.push_back(0);
     h += "data"; wr32(h, (uint32_t)bytes);
     if (!copyRange(src, dst, w.dataOffset + r.first * fb, bytes, err, &h)) return false;
     if (used) *used = r;
@@ -556,8 +607,9 @@ bool renameEntry(const Entry& e, const std::string& base, std::string& newPath, 
 
 namespace {
 std::atomic<int> gGroup{0};
+std::mutex trashMutex;
 std::string journalPath(const std::string& d) { return (u8file(d) / "journal.json").string(); }
-void writeJournal(const std::string& d, const std::vector<TrashItem>& items) {
+bool writeJournal(const std::string& d, const std::vector<TrashItem>& items, std::string& err) {
     js::Value root = js::Value::object(), arr = js::Value::array();
     for (const TrashItem& t : items) {
         js::Value v = js::Value::object();
@@ -567,8 +619,15 @@ void writeJournal(const std::string& d, const std::vector<TrashItem>& items) {
     }
     arr.type = js::Value::Arr;
     root.set("items", arr);
-    std::string err;
-    writeFile(journalPath(d), js::dump(root, true), err);
+    const std::string path = journalPath(d);
+    const std::string tmp = path + "." + std::to_string(++gGroup) + ".tmp";
+    if (!writeFile(tmp, js::dump(root, true), err, true)) return false;
+    std::error_code ec;
+    dect2::saveRename(u8file(tmp), u8file(path), ec);
+    if (!ec) return true;
+    err = "cannot replace trash journal: " + ec.message();
+    dect2::saveRemove(u8file(tmp), ec);
+    return false;
 }
 bool moveFile(const fs::path& a, const fs::path& b, std::string& err) {
     std::error_code ec;
@@ -576,26 +635,41 @@ bool moveFile(const fs::path& a, const fs::path& b, std::string& err) {
     if (!ec) return true;
     dect2::saveCopyFile(a, b, fs::copy_options::none, ec);   // another volume
     if (ec) { err = ec.message(); return false; }
-    dect2::saveRemove(a, ec);
+    if (dect2::saveRemove(a, ec)) return true;
+    err = "cannot remove source after copying: " + a.string();
+    dect2::saveRemove(b, ec);
+    return false;
+}
+bool readJournal(const std::string& dir, std::vector<TrashItem>& items, std::string& err) {
+    std::error_code ec;
+    const auto path = journalPath(dir);
+    if (!fs::exists(u8file(path), ec) && !ec) return true;
+    std::string text;
+    js::Value root;
+    if (!readFile(path, text) || !js::parse(text, root, err)) { err = "cannot read trash journal: " + path; return false; }
+    const auto* entries = root.get("items");
+    if (!entries || entries->type != js::Value::Arr) { err = "invalid trash journal"; return false; }
+    for (const auto& item : entries->a)
+        items.push_back({item.str("group"), item.str("original"), item.str("stored"), (int64_t)item.num("when")});
     return true;
 }
 }  // namespace
 
-std::vector<TrashItem> listTrash(const std::string& d) {
-    std::vector<TrashItem> r;
-    std::string t, err;
-    js::Value v;
-    if (!readFile(journalPath(d), t) || !js::parse(t, v, err)) return r;
-    if (const js::Value* a = v.get("items")) for (const js::Value& x : a->a) r.push_back({x.str("group"), x.str("original"), x.str("stored"), (int64_t)x.num("when")});
-    return r;
+std::vector<TrashItem> listTrash(const std::string& dir) {
+    std::vector<TrashItem> items;
+    std::string err;
+    readJournal(dir, items, err);
+    return items;
 }
 
 bool moveToTrash(const std::vector<std::string>& files, const std::string& dir, int64_t now, std::string& group, std::string& err) {
     std::error_code ec;
+    std::lock_guard<std::mutex> lock(trashMutex);
     fs::create_directories(u8file(dir), ec);
     if (ec) { err = "cannot create the trash folder: " + ec.message(); return false; }
     group = "g" + std::to_string(now) + "_" + std::to_string(++gGroup);
-    std::vector<TrashItem> items = listTrash(dir), added;
+    std::vector<TrashItem> items, added;
+    if (!readJournal(dir, items, err)) return false;
     int n = 0;
     for (const std::string& f : files) {
         const fs::path stored = u8file(dir) / group / (std::to_string(n++) + "_" + fs::path(u8file(f)).filename().string());
@@ -607,36 +681,55 @@ bool moveToTrash(const std::vector<std::string>& files, const std::string& dir, 
         added.push_back({group, f, stored.string(), now});
     }
     items.insert(items.end(), added.begin(), added.end());
-    writeJournal(dir, items);
-    return true;
+    if (writeJournal(dir, items, err)) return true;
+    for (const auto& item : added) {
+        std::string why;
+        if (!moveFile(u8file(item.stored), u8file(item.original), why)) err += "; " + why;
+    }
+    return false;
 }
 
 bool restoreFromTrash(const std::string& dir, const std::string& group, std::string& err) {
-    std::vector<TrashItem> items = listTrash(dir), mine, rest;
+    std::lock_guard<std::mutex> lock(trashMutex);
+    std::vector<TrashItem> items, mine, rest;
+    if (!readJournal(dir, items, err)) return false;
     for (auto& t : items) (t.group == group ? mine : rest).push_back(t);
     if (mine.empty()) { err = "nothing to restore"; return false; }
     std::error_code ec;
     for (auto& t : mine) if (fs::exists(u8file(t.original), ec)) { err = "a file named " + t.original + " exists again"; return false; }
-    for (auto& t : mine) {
-        fs::create_directories(u8file(t.original).parent_path(), ec);
-        if (!moveFile(u8file(t.stored), u8file(t.original), err)) return false;
+    size_t moved = 0;
+    for (const auto& item : mine) {
+        fs::create_directories(u8file(item.original).parent_path(), ec);
+        if (!moveFile(u8file(item.stored), u8file(item.original), err)) break;
+        ++moved;
     }
-    dect2::saveRemove(u8file(dir) / group, ec);
-    writeJournal(dir, rest);
-    return true;
+    if (moved == mine.size() && writeJournal(dir, rest, err)) {
+        dect2::saveRemove(u8file(dir) / group, ec);
+        return true;
+    }
+    while (moved > 0) {
+        const auto& item = mine[--moved];
+        std::string why;
+        if (!moveFile(u8file(item.original), u8file(item.stored), why)) err += "; " + why;
+    }
+    return false;
 }
 
 uint64_t purgeTrash(const std::string& dir, int days, int64_t now) {
-    std::vector<TrashItem> items = listTrash(dir), keep;
+    std::lock_guard<std::mutex> lock(trashMutex);
+    std::vector<TrashItem> items, keep;
+    std::string err;
+    if (!readJournal(dir, items, err)) return 0;
     uint64_t freed = 0;
     std::error_code ec;
     for (auto& t : items) {
         if (days > 0 && t.when > now - (int64_t)days * 86400) { keep.push_back(t); continue; }
-        freed += fileSize(t.stored);
-        dect2::saveRemove(u8file(t.stored), ec);
+        const auto size = fileSize(t.stored);
+        if (!dect2::saveRemove(u8file(t.stored), ec) && ec) { keep.push_back(t); continue; }
+        freed += size;
         dect2::saveRemove(u8file(t.stored).parent_path(), ec);   // only when empty
     }
-    writeJournal(dir, keep);
+    writeJournal(dir, keep, err);
     return freed;
 }
 

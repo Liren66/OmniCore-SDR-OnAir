@@ -261,7 +261,19 @@ public:
             if (s) {
                 s->car = c;
                 const double hz = mixHz(c);
-                if (std::fabs(hz - s->ch.shiftHz()) > follow) { s->ch.setShift(hz); s->recCh.setShift(hz); }
+                // the measured centre of a paging signal swings by kilohertz with its data, and a jump of the mixer breaks the page being
+                // read: only a move that lasts is followed, and it is followed slowly
+                const double away = hz - s->ch.shiftHz(), sec = (double)n / spanRate_;
+                if (!s->follow) {
+                    s->awaySec = std::fabs(away) > follow ? s->awaySec + sec : 0;
+                    s->follow = s->awaySec > 2.0;
+                }
+                if (s->follow) {
+                    const double most = 0.01 * cfg_.stepHz * sec;   // 250 Hz/s with channels of 25 kHz
+                    const double to = s->ch.shiftHz() + std::clamp(away, -most, most);
+                    s->ch.setShift(to); s->recCh.setShift(to);
+                    if (std::fabs(away) <= most) { s->follow = false; s->awaySec = 0; }
+                }
                 tellChannel(*s);
             }
         }
@@ -351,6 +363,7 @@ private:
     struct Slot {
         Carrier car; std::unique_ptr<Rx> rx; Channelizer ch; Tel tel; uint64_t telSeq = 0; std::vector<cf32> scratch; std::vector<std::string> log;
         Channelizer recCh; WideIqWav rec; std::vector<cf32> recBuf; std::string recPath;
+        double awaySec = 0; bool follow = false;   // how long the carrier has been away from the mixer, and whether the mixer is moving after it
     };
     struct Retired { int id; double hz; Tel tel; };   // hz: relative to the span centre plus the centre of that time (absolute)
     size_t histCap() const { return (size_t)std::min(ops_.preRollSec * spanRate_, (double)(1u << 21)); }   // at most 2 M samples (16 MB)

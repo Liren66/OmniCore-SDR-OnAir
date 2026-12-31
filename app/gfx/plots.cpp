@@ -1946,6 +1946,8 @@ static void tuneBySteps(App& a, int n, int cfgHz = -1) {
     if (!std::isnan(mhz) && std::fabs(mhz - a.freqMhz) > 1e-9) spectrumTune(a, mhz);
 }
 
+void tuneOneStep(App& a, int n) { tuneBySteps(a, n); }
+
 static void toast(const std::string& t) { gToast.text = t; gToast.until = glfwGetTime() + 1.4; }
 
 static std::string stepText(int hz) {

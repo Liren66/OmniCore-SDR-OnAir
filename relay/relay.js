@@ -241,7 +241,7 @@ function createRelay(opt = {}) {
       if (path === o.hostPath) return acceptHost(sock, head, ip);
       if (path === '/relay/v1/status') return reply(sock, 200, 'OK', 'application/json', JSON.stringify({ v: 1, ok: true }));
       if (path === '/api/v1/servers') return reply(sock, 200, 'OK', 'application/json', JSON.stringify({ v: 1, servers: listing() }), 'Access-Control-Allow-Origin: *\r\n');
-      if (path.startsWith('/relay/v1/admin/') && line[0] === 'POST') return admin(sock, head, buf.subarray(end + 4), path);
+      if (path.startsWith('/relay/v1/admin/') && line[0] === 'POST') return readAdminBody(sock, head, buf.subarray(end + 4), path);
       return reply(sock, 200, 'OK', 'text/plain', 'OnAir relay\n');
     }
     if (!host.endsWith('.' + o.domain.toLowerCase())) return reply(sock, 404, 'Not Found', 'text/plain', 'unknown host\n');
@@ -252,10 +252,32 @@ function createRelay(opt = {}) {
     carry(sock, room, ip, head, buf);
   }
 
+  function readAdminBody(sock, head, initial, path) {
+    const lengths = [...head.matchAll(/^content-length:[ \t]*(\d+)[ \t]*\r?$/gim)];
+    if (lengths.length !== 1 || /^transfer-encoding:/im.test(head))
+      return reply(sock, 400, 'Bad Request', 'text/plain', 'expected a content length\n');
+    const length = Number(lengths[0][1]);
+    if (length > 8192) return reply(sock, 413, 'Payload Too Large', 'text/plain', 'body too large\n');
+    if (initial.length >= length) return admin(sock, head, initial.subarray(0, length), path);
+    const body = Buffer.alloc(length);
+    let used = initial.copy(body);
+    sock.setTimeout(30000, () => sock.destroy());
+    function receive(chunk) {
+      used += chunk.copy(body, used);
+      if (used < length) return;
+      sock.removeListener('data', receive);
+      sock.setTimeout(0);
+      admin(sock, head, body, path);
+    }
+    sock.on('data', receive);
+  }
+
   function admin(sock, head, body, path) {
     const t = /^authorization:\s*bearer\s+(\S+)/im.exec(head);
     if (!o.adminToken || !t || t[1].length !== o.adminToken.length || !crypto.timingSafeEqual(Buffer.from(t[1]), Buffer.from(o.adminToken))) return reply(sock, 403, 'Forbidden', 'text/plain', 'no\n');
     let j = {}; try { j = JSON.parse(body.toString() || '{}'); } catch {}
+    if (!j || !(typeof j.id === 'string' && j.id || typeof j.ip === 'string' && j.ip))
+      return reply(sock, 400, 'Bad Request', 'text/plain', 'expected an id or IP address\n');
     const unban = path.endsWith('/unban');
     if (typeof j.id === 'string') { unban ? bans.ids.delete(j.id) : bans.ids.add(j.id); const r = byId.get(j.id); if (r && !unban) r.ws.close(); }
     if (typeof j.ip === 'string') { unban ? bans.ips.delete(j.ip) : bans.ips.add(j.ip); }

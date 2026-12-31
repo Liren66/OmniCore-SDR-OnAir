@@ -4,6 +4,7 @@
 // Where a panel that lives in an OS window of its own (the Memory window on a second screen, issue #664) opens: the place it had when it
 // was closed, kept only while its title bar is still reachable on some monitor, otherwise the middle of the first (primary) one.
 // Pure logic, no GLFW: the monitors are passed in as work-area rectangles.
+// The main window keeps its place the same way.
 #pragma once
 #include <algorithm>
 #include <cstdio>
@@ -52,6 +53,28 @@ inline Rect restore(const Place& p, const std::vector<Rect>& mons, int defW, int
     r.w = std::min(r.w, m.w); r.h = std::min(r.h, m.h);
     r.x = m.x + (m.w - r.w) / 2; r.y = m.y + (m.h - r.h) / 2;
     return r;
+}
+
+// The main window (its Place has out = maximised): a maximised window does not say how large it is when it is not, so the last such size is
+// kept, moved to the monitor the window is maximised on. `now` is the window as it stands.
+inline Place follow(const Place& last, bool maximised, const Rect& now, bool canPlace, const std::vector<Rect>& mons) {
+    Place p = last;
+    p.out = maximised;
+    if (!maximised) { p.r = now; p.placed = canPlace; return p; }
+    if (!canPlace) return p;
+    const int cx = now.x + now.w / 2, cy = now.y + now.h / 2;
+    for (const Rect& m : mons) {
+        if (cx < m.x || cx >= m.x + m.w || cy < m.y || cy >= m.y + m.h) continue;
+        if (p.r.w <= 0 || p.r.h <= 0) { p.r = Rect{0, 0, m.w * 3 / 4, m.h * 3 / 4}; p.placed = false; }
+        const int px = p.r.x + p.r.w / 2, py = p.r.y + p.r.h / 2;
+        if (!p.placed || px < m.x || px >= m.x + m.w || py < m.y || py >= m.y + m.h) {
+            p.r.w = std::min(p.r.w, m.w); p.r.h = std::min(p.r.h, m.h);
+            p.r.x = m.x + (m.w - p.r.w) / 2; p.r.y = m.y + (m.h - p.r.h) / 2;
+        }
+        p.placed = true;
+        return p;
+    }
+    return p;
 }
 
 // View > Reset layout: the panel goes back into the main window and its saved place is forgotten (it opens centred at the default size next time).

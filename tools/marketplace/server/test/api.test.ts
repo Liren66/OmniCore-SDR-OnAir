@@ -135,6 +135,8 @@ test("oversized upload is refused before and after reading", async () => {
   assert.equal(r.status, 413);
   const lied = await call(c, "POST", "/api/v1/plugins", { form: uploadForm(pkg()), auth: t, headers: { "content-length": String(10 << 20) } });
   assert.equal(lied.status, 413);
+  const tooMuchMetadata = uploadForm(pkg(), { description: "a".repeat(80000) });
+  assert.equal((await call(c, "POST", "/api/v1/plugins", { form: tooMuchMetadata, auth: t })).status, 413);
   assert.equal(c.r2.m.size, 0);
 });
 
@@ -190,6 +192,29 @@ test("new versions of your own plugin", async () => {
   const me = await call(c, "GET", "/api/v1/me", { auth: t });
   assert.equal(me.j.login, "alice");
   assert.equal(me.j.plugins[0].id, "tone-finder");
+});
+
+test("a slower upload cannot move the listing back to an older release", async () => {
+  const c = await setup();
+  await publish(c);
+  let entered!: () => void, resume!: () => void;
+  const writing = new Promise<void>(resolve => { entered = resolve; });
+  const released = new Promise<void>(resolve => { resume = resolve; });
+  const put = c.env.FILES.put.bind(c.env.FILES);
+  c.env.FILES.put = async (key, bytes, options) => {
+    if (key.includes("/1.1.0/")) { entered(); await released; }
+    return put(key, bytes, options);
+  };
+  const auth = await token(c);
+  const send = (version: string) => call(c, "POST", "/api/v1/plugins/tone-finder/versions", { auth, form: uploadForm(pkg({ version })) });
+  const older = send("1.1.0");
+  await writing;
+  try { assert.equal((await send("1.2.0")).status, 200); }
+  finally { resume(); }
+  assert.equal((await older).status, 409);
+  const page = opened(c, await call(c, "GET", "/api/v1/plugins/tone-finder")).plugin;
+  assert.equal(page.version, "1.2.0");
+  assert.equal(c.r2.m.size, 2);
 });
 
 test("upload rate limit per account", async () => {

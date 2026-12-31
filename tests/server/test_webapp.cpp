@@ -264,10 +264,11 @@ int main() {
     hub.start();
     host.setWebHub(&hub);
     AppOptions ao;
+    ao.configPath = cfgPath;
     ao.root = (std::filesystem::path(ONAIR_SOURCE_DIR) / "web" / "onair-app").string();
     ao.name = "Test radio";
     ao.version = "test";
-    WebApp app(host, cfg, ao);
+    WebApp app(host, ao);
     onair_web::WebHub* h = &hub;
     app.setPublicModeAllowed([h](const std::string& id) { std::lock_guard<std::mutex> g(h->policyMutex()); return h->policy().decoderAllowed(id); });
     webCfg.server.app = &app;
@@ -544,13 +545,21 @@ int main() {
     CHECK(r.status == 200, "the first password: %d %s", r.status, r.body.c_str());
     r = lan.post("setup", "{\"password\":\"another one here\"}");
     CHECK(r.status == 409, "setup only once");
-    for (int i = 0; i < 150; i++) { ConfigFile saved; saved.load(cfgPath); if (!saved.get("app_password_hash").empty()) break; std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
     { ConfigFile saved; saved.load(cfgPath); CHECK(saved.get("app_password_hash").compare(0, 7, "pbkdf2$") == 0 && !has(saved.text(), "correct horse"), "the hash is in the file, the password is not (hash '%.12s', password in the file: %d, %zu bytes)",
                     saved.get("app_password_hash").c_str(), (int)has(saved.text(), "correct horse"), saved.text().size()); }
     r = net.post("login", "{\"password\":\"wrong one\"}");
     CHECK(r.status == 401 && has(r.body, "wrong password"), "wrong password: %d %s", r.status, r.body.c_str());
     r = net.post("login", "{\"password\":\"correct horse battery\"}");
-    CHECK(r.status == 200 && has(r.head, "Set-Cookie: onair_session=") && has(r.head, "HttpOnly") && has(r.head, "SameSite=Strict"), "login sets the cookie: %d %s", r.status, r.head.c_str());
+    CHECK(r.status == 200 && has(r.head, "Set-Cookie: onair_session=") && has(r.head, "HttpOnly") && has(r.head, "SameSite=Strict") && !has(r.head, "; Secure"), "login through a plain HTTP proxy sets a cookie that comes back: %d %s", r.status, r.head.c_str());
+    {   // the same page over HTTPS that ends at the proxy: the cookie is for HTTPS only
+        Client secure = net;
+        secure.origin = "https://127.0.0.1:" + std::to_string(net.port);
+        const Resp q = secure.post("login", "{\"password\":\"correct horse battery\"}");
+        CHECK(q.status == 200 && has(q.head, "Set-Cookie: onair_session=") && has(q.head, "; Secure"), "HTTPS proxy: %d %s", q.status, q.head.c_str());
+        secure.origin.clear();   // no page address: only a proxy that says it is plain HTTP gets an ordinary cookie
+        const Resp n = secure.post("login", "{\"password\":\"correct horse battery\"}");
+        CHECK(n.status == 200 && has(n.head, "; Secure"), "no origin: %d %s", n.status, n.head.c_str());
+    }
     {
         const std::string sc = r.header("Set-Cookie");
         if (sc.size() > 14) net.cookie = sc.substr(14, sc.find(';') - 14);

@@ -157,6 +157,33 @@ static void partB(double cn0, bool first, CaseOut& out) {
     }
 }
 
+// weak signals: the phase loop must take hold at the carrier itself, not at a place up to a hundred hertz beside it that it keeps for seconds
+static void partBweak(int from, CaseOut& out) {
+    if (from == 0) out.print("B2. the same at C/N0 32, 12 starts: the Doppler error after 1.5 s\n");
+    for (int k = from; k < from + 3; k++) {
+        Lone sig(7, 32.0, 2500.0, 0.8, 100 + (unsigned)k);
+        std::vector<cf32> x;
+        sig.make(x, (size_t)(2.5 * 4.096e6));
+        GnssBand band;
+        band.init(4.096e6, 0, 4.096e6, 1 << 20);
+        GnssTracker tr;
+        GnssSignalSpec sp;
+        tr.start(sp, sig.chips, 7, 2500.0 + 90.0, 0, std::fmod(sig.codePhase(0.0) + 0.2, 1023.0));
+        double sum = 0; int n = 0;
+        for (size_t off = 0; off < x.size() && !tr.lost(); off += 16384) {
+            band.process(x.data() + off, std::min<size_t>(16384, x.size() - off));
+            while (tr.step(band)) {
+                const double t = (double)tr.position() / 4.096e6;
+                if (t > 1.5) { sum += tr.dopplerHz() - (sig.dop + sig.rate * t); n++; }
+            }
+            band.trimTo(tr.position() - 8192);
+        }
+        const double off = n ? sum / n : 999;
+        out.print("   start %2d: %+.1f Hz\n", k, off);
+        CHECK(!tr.lost() && std::fabs(off) < 5, "C/N0 32, start %d: %.1f Hz off", k, off);
+    }
+}
+
 static void partC(CaseOut& out) {
     out.print("C. noise only (no satellites), 40 s through the receiver\n");
     GnssReceiver rx;
@@ -186,9 +213,11 @@ int main() {
     std::vector<size_t> order = {nA + nB};
     for (size_t i = nA; i < nA + nB; i++) order.push_back(i);
     for (size_t i = 0; i < nA; i++) order.push_back(i);
-    const int fails = dect2::testpar::runCases(nA + nB + 1, [&](size_t i, CaseOut& out) {
+    for (size_t i = 0; i < 4; i++) order.push_back(nA + nB + 1 + i);
+    const int fails = dect2::testpar::runCases(nA + nB + 1 + 4, [&](size_t i, CaseOut& out) {
         if (i < nA) partA(levelsA[i], i == 0, out);
         else if (i < nA + nB) partB(levelsB[i - nA], i == nA, out);
+        else if (i > nA + nB) partBweak(3 * (int)(i - nA - nB - 1), out);
         else partC(out);
     }, order);
     if (fails) { printf("%d failure(s)\n", fails); return 1; }

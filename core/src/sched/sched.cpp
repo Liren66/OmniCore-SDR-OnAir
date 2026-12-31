@@ -472,10 +472,16 @@ bool Scheduler::begin(const Job& j, int64_t planned, int64_t now, int64_t end, H
 void Scheduler::finish(int64_t now, Host& host, Result why, const std::string& err) {
     if (!active_) return;
     const Job* j = find(cur_.jobId);
-    if (j && (j->action.recordAudio || j->action.recordIq || j->action.recordLog)) cur_.files = host.stopRecording();
+    std::string recordingError;
+    if (j && (j->action.recordAudio || j->action.recordIq || j->action.recordLog)) {
+        cur_.files = host.stopRecording();
+        recordingError = host.recordingError();
+    }
     host.restore(before_);
     cur_.end = std::max(now, cur_.start);
-    cur_.result = why; cur_.error = err;
+    cur_.result = recordingError.empty() ? why : Result::Error;
+    cur_.error = err;
+    if (!recordingError.empty()) cur_.error += (err.empty() ? "" : "; ") + recordingError;
     addRecord(cur_);
     active_ = false;
     cur_ = RunRecord();

@@ -6,6 +6,7 @@
 #include "dect2/atsc3/atsc3_bicm.h"
 #include "dect2/common/stable_random.h"
 #include "dect2/common/stage_prof.h"
+#include "../../core/src/atsc3/atsc3_demap.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -25,34 +26,73 @@ struct BicmProbe {
 };
 } }
 
-// The soft demapper (which folds the cell into one quadrant for the 2D constellations) against a search over every point.
+// The table demapper against a plain max-log search over every point, in double: every constellation and code rate, cells on the signal, far
+// outside it and on the axes, with channel weights. A table with one entry changed has to be seen by the same comparison.
+struct Diff { double worst = 0, sum = 0; long n = 0; };
+static Diff againstFullSearch(const DemapTable& table, const std::vector<cf32>& pts, int eta, const std::vector<cf32>& cells) {
+    const float nv = 0.05f;
+    const int nc = (int)cells.size();
+    std::vector<int> perm((size_t)(nc * eta));
+    for (size_t i = 0; i < perm.size(); i++) perm[i] = (int)i;
+    std::vector<float> w((size_t)nc), got(perm.size(), 1e9f);
+    for (int s = 0; s < nc; s++) w[(size_t)s] = s % 3 != 1 ? 1.f : 0.01f * (float)(1 + s % 200);
+    demapCells(table, cells.data(), nc, 1.f / nv, w.data(), perm.data(), got.data());
+    Diff d;
+    for (int s = 0; s < nc; s++) {
+        double best[12][2];
+        for (int k = 0; k < eta; k++) best[k][0] = best[k][1] = 1e300;
+        for (size_t i = 0; i < pts.size(); i++) {
+            const double u = (double)cells[(size_t)s].real() - pts[i].real(), v = (double)cells[(size_t)s].imag() - pts[i].imag(), e = u * u + v * v;
+            for (int k = 0; k < eta; k++) { double& b = best[k][(i >> (eta - 1 - k)) & 1]; b = std::min(b, e); }
+        }
+        for (int k = 0; k < eta; k++) {
+            const double want = std::min(20.0, std::max(-20.0, (best[k][1] - best[k][0]) / nv * w[(size_t)s]));
+            const double e = std::fabs(want - got[(size_t)(s * eta + k)]);
+            d.worst = std::max(d.worst, e); d.sum += e * e; d.n++;
+        }
+    }
+    return d;
+}
+
 static void demapperAgainstFullSearch() {
     std::mt19937 rng(5);
     dect2::normal_distribution<float> g(0.f, 1.f);
-    for (int eta : {2, 4, 6, 8}) {
-        BicmConfig c; c.nInner = 16200; c.rate15 = 8; c.bitsPerCell = eta;
+    for (int eta : {2, 4, 6, 8, 10, 12}) {
+        Diff all;
+        for (int rate = 2; rate <= 13; rate++) {
+            BicmConfig c; c.nInner = 64800; c.rate15 = rate; c.bitsPerCell = eta;
+            Bicm bicm(c);
+            if (!bicm.ok()) { CHECK(false, "demapper: configuration exists"); continue; }
+            const auto& pts = bicm.constellation();
+            const int n = eta <= 8 ? 1500 : 300;   // the search costs 2^eta per cell
+            std::vector<cf32> cells;
+            for (int i = 0; i < n; i++) cells.push_back(pts[rng() % pts.size()] + cf32{g(rng), g(rng)} * 0.08f);
+            for (int i = 0; i < n / 3; i++) cells.push_back(cf32{g(rng), g(rng)} * 1.3f);
+            for (float v : {0.f, -0.f, 0.3f, -1.f, 1.9f, -7.f, 40.f}) { cells.push_back(cf32(v, 0.f)); cells.push_back(cf32(0.05f, v)); cells.push_back(cf32(v, -v)); }
+            const Diff d = againstFullSearch(*demapTable(eta, rate, pts), pts, eta, cells);
+            all.worst = std::max(all.worst, d.worst); all.sum += d.sum; all.n += d.n;
+        }
+        const double rms = std::sqrt(all.sum / (double)all.n);
+        printf("  demapper, %4d points: worst difference %.2g, rms %.2g\n", 1 << eta, all.worst, rms);
+        CHECK(all.worst < 2e-3, "demapper equals the full search");
+    }
+    for (int eta : {8, 10}) {
+        BicmConfig c; c.nInner = 64800; c.rate15 = 9; c.bitsPerCell = eta;
         Bicm bicm(c);
-        if (!bicm.ok()) { CHECK(false, "demapper: configuration exists"); continue; }
-        std::vector<cf32> cells(16200 / eta);
-        for (auto& v : cells) v = cf32{g(rng), g(rng)} * 0.8f;
-        const float nv = 0.4f;
-        const auto got = BicmProbe::llrs(bicm, cells, nv);
         const auto& pts = bicm.constellation();
-        const auto& perm = bicm.bitPermutation();
-        double worst = 0;
-        for (size_t s = 0; s < cells.size(); s++)
-            for (int k = 0; k < eta; k++) {
-                float best[2] = {1e30f, 1e30f};
-                for (size_t i = 0; i < pts.size(); i++) {
-                    float& b = best[(i >> (eta - 1 - k)) & 1];
-                    b = std::min(b, std::norm(cells[s] - pts[i]));
-                }
-                const float want = std::min(20.f, std::max(-20.f, (best[1] - best[0]) / nv));
-                worst = std::max(worst, (double)std::fabs(want - got[(size_t)perm[s * eta + k]]));
-            }
-        char m[100];
-        snprintf(m, sizeof m, "demapper equals the full search, %d bits per cell (worst difference %g)", eta, worst);
-        CHECK(worst < 1e-3, m);
+        std::vector<cf32> cells;
+        for (const cf32& p : pts) cells.push_back(p + cf32{0.01f, -0.01f});
+        DemapTable bad = *demapTable(eta, 9, pts);
+        if (eta <= 8) {
+            // one plane of the grid cell that holds the first point
+            const int ix = (int)(std::fabs(cells[0].real()) * bad.scale), iy = (int)(std::fabs(cells[0].imag()) * bad.scale);
+            bad.layers[(size_t)bad.start[(size_t)(iy * bad.grid + ix)] * 48] -= 0.05f;
+        } else {
+            const auto& ax = bad.axis[0];
+            const size_t r = (size_t)(std::upper_bound(ax.bp.begin(), ax.bp.end(), cells[0].real()) - ax.bp.begin());
+            bad.axis[0].line[r * 16 + 8] += 0.05f;
+        }
+        CHECK(againstFullSearch(bad, pts, eta, cells).worst > 0.1, "one wrong table entry is seen");
     }
 }
 

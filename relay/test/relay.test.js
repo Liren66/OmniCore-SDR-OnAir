@@ -173,6 +173,21 @@ test('byte rate cap closes a connection that exceeds it', async () => {
   r.close(); h.destroy();
 });
 
+test('admin waits for the full moderation request', async () => {
+  const { r, port } = await setup({ adminToken: 'test-token' });
+  try {
+    const body = JSON.stringify({ ip: '192.0.2.9' });
+    const head = `POST /relay/v1/admin/ban HTTP/1.1\r\nHost: ${DOMAIN}\r\nAuthorization: Bearer test-token\r\nContent-Length: ${body.length}\r\n\r\n`;
+    const { s, chunks } = await browser(port, DOMAIN, head, true);
+    const closed = new Promise(resolve => s.on('close', resolve));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    s.end(body);
+    await closed;
+    assert.match(Buffer.concat(chunks).toString(), /HTTP\/1\.1 200/);
+    assert.ok(r.bans.ips.has('192.0.2.9'));
+  } finally { await r.close(); }
+});
+
 test('admin ban needs the token and drops the host', async () => {
   const { r, port } = await setup({ adminToken: 'x'.repeat(24) });
   const kp = keypair(); const h = await fakeHost(port, kp);
