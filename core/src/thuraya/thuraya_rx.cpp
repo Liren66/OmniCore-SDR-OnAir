@@ -382,6 +382,7 @@ struct ThurayaReceiver::Impl {
     std::vector<float> psdSum;   // the FFTs since the last flushPsd()
     int psdSumN = 0;
     double scanFrom = 0;         // no scan before this time: the level jumped, the average holds too few FFTs (their noise would pass for carriers)
+    double postponedAt = 0;      // when the first of these jumps in a row came
     double gridShift = 0;        // measured offset of the carrier grid (receiver frequency error), Hz
     bool gridKnown = false;
     double gridCand = 1e9;       // a better grid offset seen in the last scan (it is taken when the next scan agrees)
@@ -550,6 +551,12 @@ struct ThurayaReceiver::Impl {
         std::fill(psdSum.begin(), psdSum.end(), 0.f); psdSumN = 0;
     }
 
+    // Bursts that come again and again (a radar) must not put the scan off for ever: two scans' time in all, until none came for as long
+    void postponeScan() {
+        if (now >= scanFrom + 2 * kScanSec) postponedAt = now;
+        scanFrom = std::min(now + kScanSec, postponedAt + 2 * kScanSec);
+    }
+
     // the FFTs added up since the last call go into the average: a running mean, then an average over about 2 s
     void flushPsd() {
         if (psdSumN == 0) return;
@@ -558,8 +565,8 @@ struct ThurayaReceiver::Impl {
         // it fades. The average starts again. (Nothing at all is a gap in the input, not a new level.)
         double fresh = 0, held = 0;
         for (int i = 0; i < NF; i++) { fresh += (double)psdSum[(size_t)i] * sc; held += psd[(size_t)i]; }
-        if (fresh > 0 && fresh * 1e4 < held) { std::fill(psd.begin(), psd.end(), 0.0); psdN = 0; scanFrom = now + kScanSec; }
-        else if (psdN > 0 && held > 0 && fresh > held * 1e4) scanFrom = now + kScanSec;   // such a burst begins
+        if (fresh > 0 && fresh * 1e4 < held) { std::fill(psd.begin(), psd.end(), 0.0); psdN = 0; postponeScan(); }
+        else if (psdN > 0 && held > 0 && fresh > held * 1e4) postponeScan();   // such a burst begins
         psdN += psdSumN;
         const double a = std::min(1.0, psdSumN * std::max(1.0 / psdN, (H / fs) / 2.0));
         for (int i = 0; i < NF; i++) psd[(size_t)i] += a * ((double)psdSum[(size_t)i] * sc - psd[(size_t)i]);
@@ -1294,7 +1301,7 @@ struct ThurayaReceiver::Impl {
             } else { c.locked = false; c.leader = -1; c.tel.role = 0; }
         }
         if (c.locked) runFrames(c, end);
-        // keep about 26 frames. Moving them down costs more than the frame's own work: the old ones are dropped sixteen frames at a time
+        // keep about 26 frames, 43 at the most. Moving them down costs more than the frame's own work: the old ones are dropped sixteen frames at a time
         const size_t keep = (size_t)(kAcqPeriods * kFcchPeriod + 2 * kFrameSamples);
         const int64_t bufEnd = c.base + (int64_t)c.buf.size();
         if (bufEnd - c.oldest > (int64_t)keep + kFrameSamples) c.oldest = bufEnd - (int64_t)keep;

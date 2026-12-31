@@ -106,6 +106,25 @@ static void strongBurst() {
         }
 }
 
+// a tone of 10 ms, 57 dB up, every 0.4 s from the start: the carriers are found and followed between the pulses
+static void repeatedPulses() {
+    uint64_t blocks[2];
+    for (int k = 0; k < 2; k++) {
+        const double rate = 4e6;
+        Feed f(rate, beam(0));
+        double p = 0; size_t np = 0;
+        const ThurayaTelemetry t = f.until(8, [&](std::vector<cf32>& b, size_t at) {
+            if (np < 1000000) { for (const auto& v : b) p += std::norm(v); np += b.size(); }
+            if (k == 0 || at % (size_t)(0.4 * rate) >= (size_t)(0.01 * rate)) return;
+            const float a = (float)std::sqrt(5e5 * p / (double)np);
+            for (size_t i = 0; i < b.size(); i++) { const double ph = 2 * 3.14159265358979 * 0.0713 * (double)i; b[i] += cf32(a * (float)std::cos(ph), a * (float)std::sin(ph)); }
+        });
+        blocks[k] = t.blocksOk;
+    }
+    printf("pulses every 0.4 s: %d blocks of %d\n", (int)blocks[1], (int)blocks[0]);
+    CHECK(blocks[0] > 50 && blocks[1] * 10 >= blocks[0] * 8, "pulses every 0.4 s: %d blocks of %d", (int)blocks[1], (int)blocks[0]);
+}
+
 static bool nbRead(const ThurayaTelemetry& t) {
     for (const auto& o : t.otherSignals) if (o.confirmed.find("physical cell ID " + std::to_string(kThurayaGenNbCellId)) != std::string::npos) return true;
     return false;
@@ -221,7 +240,7 @@ static void blockSizes(double rate, int millions, bool nr) {
 int main(int argc, char** argv) {
     const std::string only = argc > 1 ? argv[1] : "";   // one part by its name (all without)
     const std::pair<const char*, std::function<void()>> parts[] = {
-        {"samples", badSamples}, {"burst", strongBurst}, {"probe", badSamplesInProbe}, {"offset", signalOffset}, {"restart", restart},
+        {"samples", badSamples}, {"burst", strongBurst}, {"pulses", repeatedPulses}, {"probe", badSamplesInProbe}, {"offset", signalOffset}, {"restart", restart},
         {"blocks", [] { blockSizes(2e6, 28, false); }}, {"blocks5g", [] { blockSizes(10e6, 45, true); }}};
     for (const auto& [name, run] : parts) if (only.empty() || only == name) run();
     return testSummary("thuraya_robust");
