@@ -145,7 +145,8 @@ public:
             loopGains(clockBl / by, 0.9, calm_[k].tA, calm_[k].tB);
         }
         resetAll();
-        gate_ = rests && m == Qpsk && humpShows(alpha);
+        gate_ = false;
+        for (const double w : {0.25, 0.15, 0.075}) if (rests && m == Qpsk && !gate_) { floorWidth_ = w; gate_ = humpShows(alpha); }
     }
     void setOffset(double hz) { offsetHz = hz; updateStep(); }
     void resetAll() {
@@ -250,6 +251,7 @@ private:
     std::vector<cf32> hold_;              // rests: the input since the block before the last look, whole blocks when a look is due
     size_t holdLen_ = 0;
     bool gate_ = false;                   // the power spectrum decides whether the matched filters look
+    double floorWidth_ = 0.25;            // of the symbol rate: the stretch that stands for the noise beside a signal, as wide as the room there
     std::vector<float> outI_, outQ_;
     FirBlock fir_;
     dsp::StrobeBank bank_;
@@ -271,8 +273,8 @@ private:
     size_t blockIn() const { return (size_t)kAcq * (size_t)ratio_; }   // input samples of one look
 
     int pieceLog() const { int l = kPieceLog; while ((1 << (l - kPieceLog)) < ratio_ && l < kAcqLog) l++; return l; }
-    // The highest stretch of a power spectrum of the input (a quarter of the symbol rate wide) against its lowest (narrower: at 6 Msps the
-    // widest signal leaves little beside it), around the offset. A single bin counts for three times the median at most: a steady carrier is no hump.
+    // The highest stretch of a power spectrum of the input (a quarter of the symbol rate wide) against its lowest (floorWidth_ wide), around
+    // the offset. A single bin counts for three times the median at most: a steady carrier is no hump.
     double hump(const std::vector<float>& pow) const {
         const int n = (int)pow.size(), half = (int)(kHumpSpan * decRate / inRate * n), count = 2 * half + 1;
         const int64_t mid = std::llround(offsetHz / inRate * n);
@@ -283,7 +285,7 @@ private:
         const float most = 3 * q[(size_t)half];
         std::vector<double> sum((size_t)count + 1, 0.0);
         for (int k = 0; k < count; k++) sum[(size_t)k + 1] = sum[(size_t)k] + std::min(p[(size_t)k], most);
-        const int wide = std::clamp((int)(0.25 * sym / inRate * n), 1, count), thin = std::clamp((int)(0.075 * sym / inRate * n), 1, count);
+        const int wide = std::clamp((int)(0.25 * sym / inRate * n), 1, count), thin = std::clamp((int)(floorWidth_ * sym / inRate * n), 1, count);
         double high = 0, low = 1e300;
         for (int k = 0; k + wide <= count; k++) high = std::max(high, (sum[(size_t)(k + wide)] - sum[(size_t)k]) / wide);
         for (int k = 0; k + thin <= count; k++) low = std::min(low, (sum[(size_t)(k + thin)] - sum[(size_t)k]) / thin);
