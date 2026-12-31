@@ -173,17 +173,27 @@ struct FmReceiver::Impl {
     double chanPass = kChanPass;                 // the pass band of chan, +- Hz
     std::atomic<double> chanWant{kChanPass};     // set from another thread (setChannelWidth); feed() designs the filter again
     DecimFir<float> mpxDecim;
-    cf32 prev = cf32(1, 0), prevRaw = cf32(1, 0);   // the last sample of the equalised and of the raw channel (the discriminator's reference)
     // The radio's DC spike sits on the carrier when the radio is tuned exactly to the station. Its mean over half a second is taken out of the
     // channel: the carrier itself turns by the tuning error (100 Hz per ppm of the radio at 100 MHz) and averages away, the spike does not.
-    cf32 dcCh = cf32(0, 0);
+    fmk::Level lev;
+    // The filtered channel, real and imaginary parts, kBack samples of the block before in front of it; behind the whole groups the samples that wait for
+    // the next block. eq: the equaliser's output, one sample in front.
+    static constexpr size_t kBack = 24, kGroup8 = fmk::kGroup;
+    std::vector<float> chR, chI, eqR, eqI, levels, rawP, eqP, rawF;   // rawP, eqP: the power of a sample; rawF: the raw frequency, eight older ones in front
+    std::vector<int32_t> bin;
+    size_t waiting = 0;
     // Constant-modulus equaliser on the channel (multipath: an echo makes the envelope of the FM signal ripple and its phase wrong; the
     // equaliser finds the filter that makes the envelope constant again). kCmaTaps taps at the channel rate (about 2 us each), the main one
     // kCmaMain: echoes up to 24 us late and 6 us early.
-    static constexpr int kCmaTaps = 16, kCmaMain = 3;
-    cf32 cmaW[kCmaTaps] = {}, cmaX[2 * kCmaTaps] = {}, cmaRawD = cf32(0, 0);
-    int cmaPos = 0;
-    float cmaP = 0;
+    static constexpr int kCmaMain = 3;
+    fmk::Cma cma;
+    // Without a carrier for a second the receiver idles: the equaliser learns on one group in 32, and the sound comes from the raw channel, which saves the
+    // second discriminator and the second multiplex decimator. It is awake again within the block in which 10 ms of the channel have an envelope steadier than
+    // that of noise (N sum |x|^2 / (sum |x|)^2 is 1.27 for noise and 1 for a carrier) or another power than when it went idle (a station with strong
+    // echoes has no steady envelope).
+    bool idle = false;
+    double bareSecs = 0, idleP = 0;              // how long without a carrier; the power it idles at, 0: not measured yet
+    void rouse() { idle = false; bareSecs = idleP = 0; lev.power = lev.envelope = 0; lev.count = 0; }
     // The equaliser is used only when the channel has multipath. Without an echo it does harm: in noise its constant-modulus optimum is a
     // narrower filter (less noise in the envelope), which cuts the outer FM sidebands: on a quiet passage or a mono station that cost RDS
     // 2 to 5 dB and the stereo separation fell to the SNR. An echo shows as an envelope that depends on the instantaneous frequency
@@ -194,8 +204,6 @@ struct FmReceiver::Impl {
     double mpSecs = 0;
     bool cmaUse = true;    // on from the start (as before the detector): the first judgement comes after 0.25 s
     float mpRipple = 0;
-    float mpHist[8] = {}, mpAvg = 0;
-    int mpHp = 0;
     void mpReset() { for (int k = 0; k < kMpBins; k++) mpPow[k] = mpN[k] = 0; mpSecs = 0; }
     void mpJudge() {
         double sum = 0, n = 0;
@@ -216,45 +224,8 @@ struct FmReceiver::Impl {
         }
         mpReset();
     }
-    int cmaTurn = 0;       // which of four samples it is while the equaliser only learns
-    void cmaReset() { for (auto& w : cmaW) w = cf32(0, 0); cmaW[kCmaMain] = cf32(1, 0); for (auto& v : cmaX) v = cf32(0, 0); cmaPos = 0; cmaP = 0; }
-    // learn 0: only the input's level, the history and the raw path; the output is not used and the taps rest. Otherwise the taps learn with that many
-    // times the step: while nothing uses the output one sample in four is enough to keep them ready
-    cf32 cma(cf32 x, int learn = 1) {
-        cmaP = cmaP > 0 ? cmaP + (std::norm(x) - cmaP) * 0.002f : std::norm(x);
-        if (cmaP <= 1e-20f) { cmaRawD = x; return x; }
-        const float g = 1.f / std::sqrt(cmaP);
-        // the input history twice over, so that the taps read a straight run of samples
-        cmaPos = (cmaPos + kCmaTaps - 1) % kCmaTaps;
-        cmaX[cmaPos] = cmaX[cmaPos + kCmaTaps] = x * g;
-        const cf32* h = &cmaX[cmaPos];            // h[k]: the sample k steps back
-        cmaRawD = h[kCmaMain];                    // the input as far back as the main tap: the raw path in step with the equalised one
-        if (!learn) return cmaRawD;
-        // The complex products are written out (std::complex's operator* checks every product for NaN, which kept these two loops scalar and
-        // made them most of the FM receiver's own cost): the same products, sums and order, one per statement (nothing fused), the same bits.
-        // The sum runs in four parts, so that it vectorises too
-        static_assert(kCmaTaps % 4 == 0);
-        const float* wf = reinterpret_cast<const float*>(cmaW); const float* hf = reinterpret_cast<const float*>(h);
-        float sr[4] = {}, si[4] = {};
-        for (int k = 0; k < kCmaTaps; k += 4) for (int l = 0; l < 4; l++) {
-            const float a = wf[2 * (k + l)], b = wf[2 * (k + l) + 1], c = hf[2 * (k + l)], d = hf[2 * (k + l) + 1];
-            const float ac = a * c, bd = b * d, ad = a * d, bc = b * c;
-            sr[l] += ac - bd; si[l] += ad + bc;
-        }
-        const float yr = (sr[0] + sr[1]) + (sr[2] + sr[3]), yi = (si[0] + si[1]) + (si[2] + si[3]);
-        const cf32 y(yr, yi);
-        const float e = std::norm(y) - 1.f;
-        const cf32 ey = y * (2e-4f * (float)learn * e);
-        const float er = ey.real(), ei = ey.imag();
-        for (int k = 0; k < kCmaTaps; k++) {   // cmaW[k] -= ey * conj(h[k])
-            const float c = h[k].real(), d = -h[k].imag();
-            const float ac = er * c, bd = ei * d, ad = er * d, bc = ei * c;
-            const float pr = ac - bd, pi = ad + bc;
-            cmaW[k] = cf32(cmaW[k].real() - pr, cmaW[k].imag() - pi);
-        }
-        if (!(std::norm(y) < 16.f)) { const float p = cmaP; cmaReset(); cmaP = p; }   // diverged (or NaN): start again
-        return y;
-    }
+    // the first second learns fast: a weak station needs the narrower filter it ends up with, and got there in five seconds otherwise
+    void cmaReset() { cma = fmk::Cma(); cma.reset(kCmaMain); cma.young = (int64_t)(fo / fmk::kGroup); lev.level = 0; }
     // Station finder: a recording made beside the station (gqrx, SDR#) or a radio tuned off it. Averaged spectra of the input; the station is
     // mixed to the centre. Only when the centre holds no station: one there, however weak beside a strong neighbour, is the one tuned to.
     static constexpr int kFindN = 4096, kFindFrames = 16;
@@ -267,7 +238,6 @@ struct FmReceiver::Impl {
     double unlockedSecs = 0;
     double tuneHz = 0;                           // the station's frequency in the input; mixed to the centre
     cf32 mixRot = cf32(1, 0), mixStep = cf32(1, 0);
-    float dcChA = 0;
     std::vector<cf32> a, b;                      // scratch between the channel stages
     std::vector<float> freq, mpx, freqR, mpxR;   // R: the raw channel for RDS while the sound takes the equaliser (split)
     // FM click (threshold) suppression. Below about 12 dB carrier to noise the phasor passes near the origin and the discriminator gives a
@@ -279,29 +249,29 @@ struct FmReceiver::Impl {
     std::atomic<bool> cancelOn{true};
     std::vector<cf32> cancelBuf;
     bool analysis = false;                       // FmCensus: pilot, RDS and measurements only (no equaliser, no sound)
-    std::vector<uint8_t> dip;
+    std::vector<uint8_t> clickAt;
     float clickL = 0, clickLR = 0;                // the last good sample of the block before
     uint64_t clicks = 0;
-    static uint64_t declick(std::vector<float>& f, const std::vector<uint8_t>& dipped, float& last, double blockSec) {
-        const int n = (int)f.size();
-        std::vector<uint8_t> bad((size_t)n, 0);
-        uint64_t found = 0;
-        for (int i = 0; i < n; i++) if (dipped[(size_t)i] && std::fabs(f[(size_t)i]) > 1.35f) {
-            found++;
-            for (int j = std::max(0, i - 2); j <= std::min(n - 1, i + 2); j++) bad[(size_t)j] = 1;
-        }
+    // f: n frequencies; the clicks are where the power is below 0.3 of the level
+    uint64_t declick(float* f, size_t len, float& last, double blockSec) {
+        const int n = (int)len;
+        const uint64_t found = fmk::clicks(f, rawP.data(), levels.data(), len, 1.35f, 0.3f);
         // a run of clicks this dense (more than about 110 per second) is not a few clicks in a working channel but a channel in collapse: a straight
         // line over so many samples would hurt more than the clicks
-        if (found > 3 + (uint64_t)(110 * blockSec)) { if (n) last = f[(size_t)n - 1]; return 0; }
-        if (found) for (int i = 0; i < n;) {
+        if (found == 0 || found > 3 + (uint64_t)(110 * blockSec)) { if (n) last = f[n - 1]; return 0; }
+        std::vector<uint8_t>& bad = clickAt;
+        bad.assign(len, 0);
+        for (int i = 0; i < n; i++) if (rawP[(size_t)i] < 0.3f * levels[(size_t)(i / fmk::kGroup)] && std::fabs(f[i]) > 1.35f)
+            for (int j = std::max(0, i - 2); j <= std::min(n - 1, i + 2); j++) bad[(size_t)j] = 1;
+        for (int i = 0; i < n;) {
             if (!bad[(size_t)i]) { i++; continue; }
             int e = i;
             while (e < n && bad[(size_t)e]) e++;
-            const float a = i > 0 ? f[(size_t)i - 1] : last, b = e < n ? f[(size_t)e] : a;
-            for (int j = i; j < e; j++) f[(size_t)j] = a + (b - a) * (float)(j - i + 1) / (float)(e - i + 1);
+            const float a = i > 0 ? f[i - 1] : last, b = e < n ? f[e] : a;
+            for (int j = i; j < e; j++) f[j] = a + (b - a) * (float)(j - i + 1) / (float)(e - i + 1);
             i = e;
         }
-        if (n) last = f[(size_t)n - 1];
+        last = f[n - 1];
         return found;
     }
     DecimFir<float> mpxDecimR;
@@ -409,7 +379,7 @@ struct FmReceiver::Impl {
         const int dTotal = std::max(1, (int)std::lround(fs / 500e3));
         fo = fs / dTotal; fm = fo / 2; fa = fm / 5;
         mpx412.configure(fm);
-        dcChA = (float)(1.0 / (0.5 * fo));
+        lev.dcA = (float)(1.0 / (0.5 * fo));
         restartFinder(); setTune(0);
         // an input already at about 500 kHz (the General receiver's stereo path) has nothing to decimate, but it still needs the channel
         // filter: without it the discriminator takes whatever station is strongest within +-250 kHz
@@ -478,7 +448,9 @@ struct FmReceiver::Impl {
         mpxDecim.reset(); mpxDecimR.reset(); audioCma = true; split = false; lpM.reset(); lpD.reset(); rdsLp.reset(); subs.reset(); scaQ.clear(); tone.reset();
         if (audioRsOk) audioRs.reset();
         if (rdsRsOk) rdsRs.reset();
-        prev = prevRaw = cf32(1, 0); dcCh = cf32(0, 0); cmaReset(); mpReset(); cmaUse = true; mpRipple = 0; std::memset(mpHist, 0, sizeof mpHist); mpAvg = 0; mpHp = 0;
+        lev.dcR = lev.dcI = 0; cmaReset(); rouse(); waiting = 0;
+        for (auto* v : {&chR, &chI, &eqR, &eqI, &rawF}) v->assign(kBack, 0.f);
+         mpReset(); cmaUse = true; mpRipple = 0;
         bp1.reset(); bp2.reset(); nb1a.reset(); nb1b.reset(); nb2a.reset(); nb2b.reset(); nPow1 = nPow2 = pilotSnrDb = 0;
         phi = pllFreq = pLpf = pI = pQ = pAmp2 = dc = 0;
         pilotLock = false; lockT = unlockT = 0; stereoBlend = 0; snrBlend = 1.f;
@@ -587,51 +559,64 @@ struct FmReceiver::Impl {
         // discriminator: the frequency in units of 75 kHz
         // only when the carrier is clearly off the centre: on the centre (within 50 Hz) the mean is the carrier itself in quiet passages
         const bool dcOn = std::fabs(cfoEma) > 50;
-        freq.resize(cn);
         // the sound below about 22 dB SNR (a carrier to noise near 9 dB) takes the equaliser's output: there its narrower filter keeps clicks and hiss down (threshold
         // extension, up to 6 dB better near the FM threshold); RDS keeps the raw channel unless there is multipath (the equaliser's
         // filter cuts the RDS sidebands). Two discriminator outputs, two multiplex decimators, only while they differ.
         if (analysis) cmaUse = false;
         audioCma = !analysis && (cmaUse || (audioCma ? lastSnr < 24.f : lastSnr < 22.f));
-        const bool wasSplit = split;
-        split = audioCma != cmaUse;
-        if (split && !wasSplit) mpxDecimR.reset();
-        if (split) freqR.resize(cn);
-        const bool declickNow = clickOn.load(std::memory_order_relaxed) && lastSnr < 32.f;
-        if (declickNow) dip.resize(cn);
-        for (size_t i = 0; i < cn; i++) {
-            // a NaN or infinite sample (a broken file) would stay for good in the pilot loop, the DC average and the measurements: count it as silence
-            cf32 c = std::isfinite(cur[i].real()) && std::isfinite(cur[i].imag()) ? cur[i] : cf32(0, 0);
-            dcCh += (c - dcCh) * dcChA;
-            if (dcOn) c -= dcCh;
-            int counts = 1;   // for how many samples this one stands in the level and envelope of the equalised signal
-            if (!analysis) {
-                if (!cmaUse && !audioCma) { cmaTurn = (cmaTurn + 1) & 3; counts = cmaTurn ? 0 : 4; }
-                c = cma(c, counts);
-            }
-            else { cmaP = cmaP > 0 ? cmaP + (std::norm(c) - cmaP) * 0.002f : std::norm(c); cmaRawD = c; }
-            const cf32 raw = cmaRawD;
-            const cf32 pr = std::conj(prevRaw) * raw;
-            const float fr = (float)(std::atan2(pr.imag(), pr.real()) * fo / (2 * kPi));   // the raw instantaneous frequency, Hz
-            {   // binned by the frequency averaged over 8 samples (16 us): the noise's own frequency jitter, which goes with the dips of the
-                // envelope, is a third of what it is per sample
-                mpAvg += fr - mpHist[mpHp]; mpHist[mpHp] = fr; mpHp = (mpHp + 1) & 7;
-                const int bin = (int)std::floor((mpAvg * 0.125f + 80e3f) / 10e3f);
-                if (bin >= 0 && bin < kMpBins) { mpPow[bin] += std::norm(raw); mpN[bin] += 1; }
-            }
-            if (cmaUse || audioCma) {
-                const cf32 p = std::conj(prev) * c;
-                const float fc = (float)(std::atan2(p.imag(), p.real()) * fo / (2 * kPi) / kDevHz);
-                freq[i] = audioCma ? fc : fr / (float)kDevHz;
-                if (split) freqR[i] = cmaUse ? fc : fr / (float)kDevHz;
-            } else freq[i] = (float)(fr / kDevHz);
-            if (declickNow) dip[i] = std::norm(raw) < 0.3f * cmaP;
-            prev = c; prevRaw = raw;
-            if (counts) { const float p2 = std::norm(c); pwSum += (float)counts * p2; envSum += (float)counts * std::sqrt(p2); }   // not std::abs: on libstdc++ that is a hypotf call a sample (8% of fm_neighbour with the canceller's)
+        // the new samples behind those that waited, and whole groups of them
+        const size_t have = waiting + cn;
+        for (auto* v : {&chR, &chI}) v->resize(kBack + have);
+        for (size_t i = 0; i < cn; i++) { chR[kBack + waiting + i] = cur[i].real(); chI[kBack + waiting + i] = cur[i].imag(); }
+        cn = have / fmk::kGroup * fmk::kGroup;
+        waiting = have - cn;
+        float *xr = chR.data() + kBack, *xi = chI.data() + kBack;
+        levels.resize(cn / fmk::kGroup); rawP.resize(cn);
+        const size_t some = (size_t)(0.01 * fo) / kGroup8 * kGroup8;   // 10 ms
+        for (size_t at = 0; at < cn;) {
+            const size_t m = idle ? std::min(cn - at, some) : cn - at;
+            fmk::level(xr + at, xi + at, m, lev, dcOn, !analysis, idle || analysis, levels.data() + at / kGroup8);
+            at += m;
+            if (!idle || lev.count < some) continue;
+            const double num = (double)lev.count, p = lev.power / num, crest = p / std::pow(lev.envelope / num, 2);
+            if (idleP == 0) idleP = p;
+            if (crest < 1.22 || p > 1.26 * idleP || p < idleP / 1.26) rouse();
+            else { pwSum += num; envSum += num / std::sqrt(crest); pwN += lev.count; lev.power = lev.envelope = 0; lev.count = 0; }
         }
-        if (declickNow) { clicks += declick(freq, dip, clickL, cn / fo); if (split) declick(freqR, dip, clickLR, cn / fo); }
-        pwN += cn;
-        mpSecs += cn / fo;
+        if (analysis) { pwSum += lev.power; envSum += lev.envelope; pwN += lev.count; lev.power = lev.envelope = 0; lev.count = 0; }
+        const bool equalised = audioCma && !idle, wasSplit = split;
+        split = equalised && !cmaUse;
+        if (split && !wasSplit) mpxDecimR = mpxDecim;   // which had the raw channel so far, or what comes closest
+        // the raw path, in step with the equalised one: as far back as the main tap
+        const float k = (float)(fo / (2 * kPi) / kDevHz);
+        const size_t late = analysis ? 0 : (size_t)kCmaMain;
+        rawF.resize(kGroup8 + cn);
+        float* fr = rawF.data() + kGroup8;
+        fmk::discriminate(xr - late, xi - late, cn, k, fr, rawP.data());
+        if (!analysis) {
+            eqR.resize(1 + cn); eqI.resize(1 + cn);
+            fmk::cma(xr, xi, cn, cma, kCmaMain, idle ? 32 : equalised ? 1 : 4, eqR.data() + 1, eqI.data() + 1);
+            if (!idle) { pwSum += cma.power; envSum += cma.envelope; pwN += cma.count; }
+            cma.power = cma.envelope = 0; cma.count = 0;
+        }
+        if (!idle && !analysis) {   // binned by the frequency averaged over 8 samples (16 us): the noise's own frequency jitter, which goes with the
+            // dips of the envelope, is a third of what it is per sample. Bin 0 starts at -80 kHz. Four sums in turn: one sample need not wait for another
+            bin.resize(cn);
+            fmk::bins(fr, cn, (float)(kDevHz / 10e3), 8.f, bin.data());
+            double pow[4][kMpBins] = {}, num[4][kMpBins] = {};
+            for (size_t i = 0; i < cn; i++) if ((uint32_t)bin[i] < (uint32_t)kMpBins) { pow[i & 3][bin[i]] += rawP[i]; num[i & 3][bin[i]] += 1; }
+            for (int t = 0; t < 4; t++) for (int b = 0; b < kMpBins; b++) { mpPow[b] += pow[t][b]; mpN[b] += num[t][b]; }
+            mpSecs += (double)cn / fo;
+        }
+        freq.resize(cn);
+        if (equalised) { eqP.resize(cn); fmk::discriminate(eqR.data() + 1, eqI.data() + 1, cn, k, freq.data(), eqP.data()); }
+        else std::copy(fr, fr + cn, freq.begin());
+        if (split) freqR.assign(fr, fr + cn);
+        // what the next block looks back on: the equaliser's last output, or the raw channel in its place
+        if (cn && !analysis) { eqR[0] = equalised ? eqR[cn] : xr[cn - 1 - late]; eqI[0] = equalised ? eqI[cn] : xi[cn - 1 - late]; }
+        std::copy(rawF.end() - (std::ptrdiff_t)kGroup8, rawF.end(), rawF.begin());
+        for (auto* v : {&chR, &chI}) std::copy(v->begin() + (std::ptrdiff_t)cn, v->end(), v->begin());
+        if (clickOn.load(std::memory_order_relaxed) && lastSnr < 32.f) { clicks += declick(freq.data(), cn, clickL, cn / fo); if (split) declick(freqR.data(), cn, clickLR, cn / fo); }
         if (mpSecs >= 0.25) mpJudge();
         for (size_t i = 0; i < cn; i++) freqSum += freq[i];
         freqN += cn;
@@ -882,6 +867,8 @@ struct FmReceiver::Impl {
         if (pwN && envSum > 0) cv = std::sqrt(std::max(0.0, pwSum / pwN / ((envSum / pwN) * (envSum / pwN)) - 1));
         t.carrier = cv < 0.4;
         if (!t.carrier) { t.snrDb = 0; snr = 0; }
+        bareSecs = t.carrier ? 0 : bareSecs + (double)sincePubN / inRate;
+        if (!idle && !analysis && bareSecs >= 1) { rouse(); idle = true; mpReset(); }
         lastSnr = snr;   // the squelch's measure (same thread as the audio)
         t.squelched = !sqOpen;
         t.state = !t.carrier ? 0 : snr >= 20 ? 2 : snr >= 10 ? 1 : 0;
