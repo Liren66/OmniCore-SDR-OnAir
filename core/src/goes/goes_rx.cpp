@@ -180,6 +180,7 @@ struct GoesReceiver::Impl : Loops {
     std::vector<cf32> y;                  // mixed and decimated, waiting for the clock
     bool acq = true, carrierLock = false;
     int64_t sinceAcq = 0, lowLock = 0;
+    static constexpr int64_t kWideSyms = 20000;   // so many symbols after a start the carrier loop is wide, to lock
     uint64_t okAtAcq = 0;
     // Rest on noise (acq): the raw samples are only kept, and every kLookEvery of signal the last ones are looked at (goes_look.h). With a
     // carrier line in them the loops start on the samples kept, so the start of a signal is not lost.
@@ -432,7 +433,7 @@ struct GoesReceiver::Impl : Loops {
         if (!acq) {
             const int64_t was = sinceAcq;
             sinceAcq += N;
-            if (was < 20000 && sinceAcq >= 20000) { double a, b; loopGains(qpsk ? 0.004 : 0.008, 0.707, a, b); cAlpha = a; cBeta = b; }
+            if (was < kWideSyms && sinceAcq >= kWideSyms) { double a, b; loopGains(qpsk ? 0.004 : 0.008, 0.707, a, b); cAlpha = a; cBeta = b; }
             if (sinceAcq > 30000) {
                 const float onT = qpsk ? 0.2f : 0.35f, offT = qpsk ? 0.1f : 0.2f;
                 const bool l = lockM > onT;
@@ -661,7 +662,11 @@ struct GoesReceiver::Impl : Loops {
 
     // ---- input
     void timing() {
-        while (pos + 8 * spsEst + bank.half + 1 < (double)y.size()) block<8>();
+        while (pos + 8 * spsEst + bank.half + 1 < (double)y.size()) {
+            // the wide loop goes symbol by symbol: with its errors up to eight symbols late, offset QPSK near its threshold locks later
+            if (sinceAcq < kWideSyms) for (int k = 0; k < 8; k++) block<1>();
+            else block<8>();
+        }
         tidy();
     }
     // the input ends: the symbols that wait for a block of eight. More samples may follow
