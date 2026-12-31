@@ -680,9 +680,13 @@ std::string windowsApplyScript(int pid, const std::string& setupExe, const std::
       << "tasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\n"
       << "if errorlevel 1 goto run\r\n"
       << "set /a N+=1\r\n"
-      << "if %N% GEQ 120 goto run\r\n"
+      << "if %N% GEQ 120 goto busy\r\n"
       << "ping -n 2 127.0.0.1 >nul\r\n"
       << "goto wait\r\n"
+      << ":busy\r\n"                     // still open (closing it was called off, or it hangs): nothing is replaced and no second copy started
+      << "set \"CODE=" << kUpdateStillRunning << "\"\r\n"
+      << "set \"RESTART=0\"\r\n"
+      << "goto record\r\n"
       << ":run\r\n"
       << "set \"CODE=-2\"\r\n"
       << "if not exist \"%SETUP%\" goto record\r\n"
@@ -764,7 +768,8 @@ void Updater::loadResult() {
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     f.close();
     dect2::saveRemoveC(path.c_str());   // shown once
-    const UpdateResult r = parseUpdateResult(text);
+    UpdateResult r = parseUpdateResult(text);
+    if (r.ok && compareVersions(r.version, current_) > 0) { r.ok = false; r.setupExit = kUpdateNotReplaced; }   // #1124: a setup program run silently skips files in use and reports success
     std::lock_guard<std::mutex> lk(mu_);
     st_.lastResult = r;
 }
@@ -1081,6 +1086,7 @@ bool Updater::apply(bool restart, std::string* err) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (st_.phase != Phase::Ready) { if (err) *err = "no update is ready"; return false; }
+        if (st_.applying) return true;   // #1124: a second helper would replace the same files at the same time
     }
     const std::string dir = workDir();
     const std::string pid = std::to_string(waitPid_ ? waitPid_ : pidNow());
@@ -1137,6 +1143,8 @@ bool Updater::apply(bool restart, std::string* err) {
             return fail("Update not installed: Windows did not allow the installer to run (error " + std::to_string((unsigned long)e) + ")");
         }
         if (sei.hProcess) CloseHandle(sei.hProcess);
+        std::lock_guard<std::mutex> lk(mu_);
+        st_.applying = true;
         return true;
     }
 #else
@@ -1147,12 +1155,13 @@ bool Updater::apply(bool restart, std::string* err) {
         const std::string script = dir + "/apply.sh";
         dect2::SaveStream o(script);
         o << "#!/bin/sh\n"
-          << "PID=$1; TARGET=\"$2\"; NEW=\"$3\"; RESTART=$4; LAUNCH=\"$5\"\n"
+          << "PID=$1; TARGET=\"$2\"; NEW=\"$3\"; RESTART=$4; LAUNCH=\"$5\"; RESULT=\"$6\"; VER=\"$7\"; CODE=1\n"
           << "i=0; while kill -0 \"$PID\" 2>/dev/null && [ $i -lt 240 ]; do sleep 0.5; i=$((i+1)); done\n"
           << "OLD=\"$TARGET.old-$$\"\n"
           << "if mv \"$TARGET\" \"$OLD\"; then\n"
-          << "  if mv \"$NEW\" \"$TARGET\"; then rm -rf \"$OLD\"; else mv \"$OLD\" \"$TARGET\"; fi\n"
+          << "  if mv \"$NEW\" \"$TARGET\"; then CODE=0; rm -rf \"$OLD\"; else mv \"$OLD\" \"$TARGET\"; fi\n"
           << "fi\n"
+          << "printf 'version=%s\\nsetup_exit=%s\\ntime=%s\\n' \"$VER\" \"$CODE\" \"$(date)\" > \"$RESULT\"\n"
           << (ai ? "" : "rmdir \"$(dirname \"$NEW\")\" 2>/dev/null\n");
         if (mac) o << "if [ \"$RESTART\" = 1 ]; then open \"$TARGET\"; fi\n";
         else o << "if [ \"$RESTART\" = 1 ]; then \"$LAUNCH\" >/dev/null 2>&1 & fi\n";
@@ -1160,7 +1169,11 @@ bool Updater::apply(bool restart, std::string* err) {
         o.close();
         chmod(script.c_str(), 0755);
         const std::string launch = mac ? std::string() : ai ? target : target + "/bin/onair";
-        spawnDetached(script, {pid, target, staged_, restart ? "1" : "0", launch});
+        const std::string result = updateResultPath();
+        dect2::saveRemoveC(result.c_str());
+        std::lock_guard<std::mutex> lk(mu_);
+        spawnDetached(script, {pid, target, staged_, restart ? "1" : "0", launch, result, st_.release.version});
+        st_.applying = true;
         return true;
     }
     if (kind_ == InstallKind::LinuxDeb) {

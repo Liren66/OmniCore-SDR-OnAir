@@ -98,6 +98,7 @@ int main() {
         CHECK(has(sc, "set \"RESULT=" + res + "\"\r\n") && has(sc, "set \"PID=4242\"") && has(sc, "set \"VER=0.2.0\""), "script: result file, pid and version");
         CHECK(!has(sc, "powershell") && !has(sc, "Start-Process") && !has(sc, "-Verb"), "script: no PowerShell string holds a path");
         CHECK(has(sc, "start \"\" /wait \"%SETUP%\" /S") && has(sc, "set \"CODE=%ERRORLEVEL%\""), "script: runs the setup silently, waits and keeps its exit code");
+        CHECK(sc.find("GEQ 120 goto busy") != std::string::npos && sc.find(":busy") < sc.find(":run\r\n") && has(sc, "set \"CODE=-3\"\r\nset \"RESTART=0\"\r\ngoto record"), "script: the setup does not run while OnAir is open");
         CHECK(has(sc, "echo version=%VER%") && has(sc, "echo setup_exit=%CODE%") && has(sc, "echo time="), "script: writes the result file");
         CHECK(has(sc, "start \"\" explorer.exe \"%EXE%\""), "script: the program is started again through explorer, without administrator rights");
         CHECK(sc.find("start \"\" explorer.exe") > sc.find("setup_exit=") && sc.find("/wait") < sc.find("setup_exit="), "script: order is setup, result, restart");
@@ -121,6 +122,8 @@ int main() {
 #ifndef _WIN32
     // ---- the whole path against files
     const fs::path base = fs::temp_directory_path() / ("onair-updater-test-" + std::to_string(getpid()));
+    fs::create_directories(base);
+    setenv("TMPDIR", base.string().c_str(), 1);   // the result file too: an installed OnAir reads the one in the real folder
     fs::remove_all(base);
     const std::string inst = (base / "install" / "onair-0.0.1-linux-x86_64-portable").string();
     put(inst + "/bin/onair", "OLD BINARY\n");
@@ -189,13 +192,30 @@ int main() {
         if (child == 0) { sleep(2); _exit(0); }
         u.setWaitPid((int)child);
         std::string err;
+        ::remove(updateResultPath().c_str());
+        CHECK(Updater::installsOnExit(u.status()), "closing the program installs it");
         CHECK(u.apply(false, &err), "apply: %s", err.c_str());
+        // #1124: the button starts the helper, and closing the program must not start a second one over the same files
+        CHECK(!Updater::installsOnExit(u.status()), "closing the program after the button starts no second helper");
+        CHECK(u.apply(true, &err), "a second apply is no error");
         sleep(1);
         CHECK(slurp(inst + "/bin/onair") == "OLD BINARY\n", "the helper waits for the program to end");
         int stt = 0;
         waitpid(child, &stt, 0);
         for (int i = 0; i < 100 && slurp(inst + "/bin/onair") != "#!/bin/sh\necho new\n"; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         CHECK(slurp(inst + "/bin/onair") == "#!/bin/sh\necho new\n" && fs::exists(inst + "/lib/libnew.so") && !fs::exists(inst + "/lib/libold.so"), "the installation was replaced");
+        for (int i = 0; i < 100 && !has(slurp(updateResultPath()), "time="); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const std::string rec = slurp(updateResultPath());
+        CHECK(has(rec, "version=9.9.9\nsetup_exit=0\n"), "the helper records the result: %s", rec.c_str());
+        {   // the new version says it is installed; when the old one starts again, the update did not take, whatever the setup program said
+            Updater fresh("9.9.9");
+            fresh.loadResult();
+            CHECK(fresh.status().lastResult.found && fresh.status().lastResult.ok, "installed: the result is good");
+            put(updateResultPath(), rec);
+            Updater old("0.0.1");
+            old.loadResult();
+            CHECK(old.status().lastResult.found && !old.status().lastResult.ok && old.status().lastResult.setupExit == kUpdateNotReplaced, "still the old version: reported as failed");
+        }
     }
     // a .deb: downloaded and checked, then the user is told the exact command; nothing is run (no pkexec, no dpkg) and the program is not replaced
     {

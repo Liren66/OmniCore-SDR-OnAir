@@ -130,6 +130,8 @@ void updateButton(App& a) {
         if (st.lastResult.found && !st.lastResult.ok && !resultDismissed) {
             ImGui::PushTextWrapPos(0);
             ImGui::TextColored(ImVec4(0.95f, 0.5f, 0.35f, 1), tr("The update to v%s did not install (setup exit code %d)."), st.lastResult.version.c_str(), st.lastResult.setupExit);
+            if (st.lastResult.setupExit == 3 || st.lastResult.setupExit == kUpdateStillRunning || st.lastResult.setupExit == kUpdateNotReplaced)
+                ImGui::TextUnformatted(tr("OnAir SDR was still in use. Close every OnAir window and the OnAir Web server, then try again, or run the setup program from the download page."));
             ImGui::PopTextWrapPos();
             if (ImGui::Button(tr("Download page"))) u.openReleasePage();
             ImGui::SameLine();
