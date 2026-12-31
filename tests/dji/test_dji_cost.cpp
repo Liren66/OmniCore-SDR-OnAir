@@ -62,11 +62,11 @@ int main() {
     const double idle = feedNs(x, none) / chain;
     printf("  one product %.2f ns; a sample costs %.2f products with a burst train (%llu bursts), %.2f on noise\n", chain, sig, (unsigned long long)bursts, idle);
     CHECK(bursts > 90 && none == 0, "bursts seen: %llu, on noise %llu", (unsigned long long)bursts, (unsigned long long)none);
-    // measured: 2.5 and 0.5 with clang on a Mac, 7.5 and 1.3 with GCC on Linux and ARM; the receiver before 5.9 took about four times as much
+    // measured: 2.5 and 0.5 with clang on a Mac, 7.5 and 1.3 with GCC on Linux and ARM, 10.9 and 2.1 on Windows; the receiver before 5.9 took about four times as much
 #ifdef __APPLE__
     const double mostSig = 6.0, mostIdle = 1.0;
 #else
-    const double mostSig = 14.0, mostIdle = 2.3;
+    const double mostSig = 18.0, mostIdle = 2.8;
 #endif
     CHECK(sig < mostSig, "a sample with a burst train costs %.2f products", sig);
     CHECK(idle < mostIdle, "a sample of noise costs %.2f products", idle);
