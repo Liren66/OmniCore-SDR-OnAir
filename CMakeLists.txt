@@ -5006,6 +5006,9 @@ if(DECT2_BUILD_TESTS)
       set_property(TEST ${_t} APPEND PROPERTY LABELS timing)
     endif()
   endforeach()
+  if(TEST hfdl_speed)   # 64 Msps takes one core .35 of the time alone, 1.04 beside three other tests (run 52933292116); a named run does not go by tiers
+    set_property(TEST hfdl_speed PROPERTY RUN_SERIAL TRUE)
+  endif()
   if(TEST dtmb_matrix)   # every DTMB profile / PN / interleaver / carrier combination (#725): ~20 min, slow tier
     set_tests_properties(dtmb_matrix PROPERTIES LABELS slow TIMEOUT 2400)
   endif()
