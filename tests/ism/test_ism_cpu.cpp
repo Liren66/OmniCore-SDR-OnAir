@@ -3,7 +3,8 @@
 
 // The cost of traffic in the ISM sensors receiver. Sensors at 433 MHz raise hundreds of narrow peaks a second in the spectrum of the Sigfox
 // search, and every one was demodulated sample by sample: with traffic the receiver cost more than five times what it costs on noise.
-// Both are measured here, one after the other in the same program, so the speed of the machine does not matter.
+// Both are measured here against a chain of ten products for every sample in the same program, so the speed of the machine does not matter. (Against
+// each other they say little: whatever makes noise cheaper would look like dearer traffic.)
 #include "dect2/ism/ism_gen.h"
 #include "dect2/ism/ism_proto.h"
 #include "dect2/ism/ism_rx.h"
@@ -36,14 +37,32 @@ static double cost(bool traffic, int& readings) {   // CPU seconds of all thread
     return best / kSec;
 }
 
+static double chain() {   // CPU seconds per second of signal: ten turns of a phasor for every sample. Each needs the one before, so no compiler gets it done faster than another
+    volatile float sink = 0;
+    double best = 1e9;
+    for (int rep = 0; rep < 3; rep++) {
+        const double t0 = threadCpuSecs();
+        double t = 0;
+        int k = 0;
+        do {   // long enough for the steps of 16 ms in which Windows counts
+            float re = 1, im = 0;
+            for (int i = 0; i < 20000000; i++) { const float a = re * 0.8f - im * 0.6f, b = re * 0.6f + im * 0.8f; re = a; im = b; }
+            sink = re + im; k++;
+        } while ((t = threadCpuSecs() - t0) < 0.4);
+        best = std::min(best, t / k);
+    }
+    (void)sink;
+    return best;
+}
+
 int main() {
     int heard = 0, none = 0;
     const double noise = cost(false, none), traffic = cost(true, heard);
-    const double extra = (traffic - noise) / std::max(1e-9, noise);
-    printf("  noise %.3f of a core, traffic %.3f, the traffic alone %.1f times the noise; %d readings\n", noise, traffic, extra, heard);
+    const double ref = chain();
+    printf("  noise %.3f of a core, traffic %.3f, the chain %.3f: %.2f and %.2f of it; %d readings\n", noise, traffic, ref, noise / ref, traffic / ref, heard);
     CHECK(heard >= 14, "%d readings", heard);
     CHECK(none == 0, "%d readings on noise", none);
-    CHECK(traffic < 4.0 * noise, "traffic costs %.1f times what noise costs", traffic / noise);
+    CHECK(traffic < 6.0 * ref, "traffic costs %.2f of the chain", traffic / ref);
     printf(fails ? "ism cpu: %d FAILED\n" : "ism cpu: all passed\n", fails);
     return fails ? 1 : 0;
 }
