@@ -502,6 +502,8 @@ void applyBandwidth(App& a) {
             a.tune.sampleRate = halowWantedRateHz(); a.tune.bandwidthMhz = halowWantedWidthMhz(); a.tune.basebandFilterHz = 0;
         } else if (mt->stdMode == 16 && a.freqMhz > 156.9 && a.freqMhz < 161.9) {   // AIS between the pairs: one capture for AIS 1 + 2 and 75 + 76 (message 27)
             a.tune.bandwidthMhz = 5.4; a.tune.sampleRate = 8e6; a.tune.basebandFilterHz = 7e6;
+        } else if (mt->stdMode == 917) {   // Unknown signal reader: the width the user chose on its screen
+            a.tune.bandwidthMhz = sigReaderWidthHz() / 1e6;
         } else if (mt->stdMode == 12) {   // DRM: DRM+ (100 kHz) in the VHF bands, DRM30 below 30 MHz; the offset tuning keeps the DC spike outside it
             a.tune.bandwidthMhz = drmChannelMhz(a.freqMhz);
         } else if (mt->stdMode == 15 && dect2::sondeIsLbandMhz(a.freqMhz)) {   // LMS6-1680: wide FSK (~170 kHz)
@@ -977,7 +979,7 @@ double radioCenterMhz(const App& a) {
     const bool file = !a.devices.empty() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() &&
                       (a.devices[a.devIdx].kind == DeviceInfo::File || a.devices[a.devIdx].tunesAtDial());   // as engine_start.cpp: no offset there
     const double shift = a.engine.running() ? a.engine.decodeShiftHz() / 1e6 : 0.0;   // sticky tuning: the tuned frequency sits this far from the radio centre
-    return a.freqMhz - shift + (mt && !file ? tuneOffsetAt(*mt, a.tune.sampleRate) / 1e6 : 0.0) + audioViewOffsetHz(a) / 1e6;
+    return a.freqMhz - shift + (mt && !file ? tuneOffsetAt(*mt, a.tune.sampleRate, a.tune.signalBwMhz() * 1e6) / 1e6 : 0.0) + audioViewOffsetHz(a) / 1e6;
 }
 
 std::vector<double> xs(const App& a) {

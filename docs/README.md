@@ -33,6 +33,7 @@ The table below is the list of topic pages.
 | [eczas.md](eczas.md) | e-Czas (Poland, 225 kHz long wave) | e-Czas ("e-CzasPL") is the official time service of the Polish Central Office of Measures (GUM). |
 | [fpv.md](fpv.md) | FPV video (analog) | The mode **FPV video (analog)** (TV group) receives the analog video links of drones and FPV goggles: |
 | [hdzero.md](hdzero.md) | HDZero (digital FPV) | Digital FPV video on 5.8 GHz: live picture, status packet and on-screen text (tested with our own test signal only). |
+| [sigreader.md](sigreader.md) | Unknown signal reader | How one unknown digital signal is sent, its bits, and any plain text or checked frames in them (tested with our own test signals only). |
 | [frequency-db.md](frequency-db.md) | Frequency database | A built-in, searchable list of well-known frequencies for every mode (Receive > Frequencies, `Ctrl+Shift+F`, or the **Known frequencies** drop-down of the Tuner panel). |
 | [gnss-map.md](gnss-map.md) | GNSS satellites on the map | Where the satellites are comes from the navigation message the receiver decodes (parity/CRC checked, complete and consistent sets only), computed at the |
 | [gps-jamming-map.md](gps-jamming-map.md) | GPS interference map | ADS-B aircraft broadcast how good their own GNSS position is. |

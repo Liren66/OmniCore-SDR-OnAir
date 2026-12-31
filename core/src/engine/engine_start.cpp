@@ -294,7 +294,7 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
 void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tune) {
     {   // a narrow channel sits tuneOffsetHz away from the radio's centre (a file holds the channel as recorded: no offset)
         const ModeTuning* mto = modeTuning(stdMode_.load());
-        const double o = mto && dev.kind != DeviceInfo::File && !dev.tunesAtDial() ? -tuneOffsetAt(*mto, tune.sampleRate) : 0.0;
+        const double o = mto && dev.kind != DeviceInfo::File && !dev.tunesAtDial() ? -tuneOffsetAt(*mto, tune.sampleRate, tune.signalBwMhz() * 1e6) : 0.0;
         for (int wm : WideModes::modes()) if (std::find(wideReady_.begin(), wideReady_.end(), wm) != wideReady_.end()) wide_.configure(wm, rate_, o);
         // offset tuning: the radio sits offHz_ below, the samples are mixed back to the channel centre (offMix_), so the span centre is the channel's
         { const double wc_ = dev.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load(); wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }   // the logs of a whole-span decoder keep their rows' frequencies over a retune
@@ -415,6 +415,7 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         if (wants(rxThuraya_)) rxThuraya_.setDialFreqHz(tune.centerHz);   // carrier numbers come from the tuned frequency (a recording: the frequency set for it)
         if (wants(rxDtr_)) rxDtr_.setSignalOffset(o);
         if (wants(rxDtr_)) rxDtr_.setDialFreqHz(tune.centerHz);
+        if (wants(rxSr_)) { rxSr_.setSignalOffset(o); rxSr_.setWidthHz(tune.signalBwMhz() * 1e6); rxSr_.setTunedHz(tune.centerHz); }   // Unknown signal reader: the tuned channel
         if (wants(rxLrfhss_)) rxLrfhss_.setSignalOffset(o);
         if (wants(rxAuracast_)) rxAuracast_.setSignalOffset(o);
         if (wants(rxXf_)) rxXf_.setSignalOffset(o);
@@ -865,6 +866,7 @@ void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& t
     if (wants(rxThuraya_)) rxThuraya_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDtr_)) rxDtr_.configure(rate_);
     if (wants(rxHd_)) rxHd_.configure(rate_);
+    if (wants(rxSr_)) rxSr_.configure(rate_);
     if (wants(rxDtr_)) rxDtr_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxHd_)) rxHd_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDvbNip_)) rxDvbNip_.configure(rate_);

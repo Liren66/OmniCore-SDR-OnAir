@@ -159,7 +159,7 @@ double Engine::captureCentreHz() const {
     if (k == DeviceInfo::File && fileCentreHz_.load() > 0) return fileCentreHz_.load();   // a recording: its own centre, whatever the VFO
     if (k == DeviceInfo::File || k == DeviceInfo::Audio || k == DeviceInfo::Hamlib) return t.centerHz;   // dial frequency (sound card / Hamlib + audio IQ)
     const ModeTuning* mt = modeTuning(stdMode_.load());
-    return t.centerHz + (mt && !noTuneOffset_.load() ? tuneOffsetAt(*mt, t.sampleRate) : 0);   // the radio's centre (with offset tuning the samples are shifted back to it)
+    return t.centerHz + (mt && !noTuneOffset_.load() ? tuneOffsetAt(*mt, t.sampleRate, t.signalBwMhz() * 1e6) : 0);   // the radio's centre (with offset tuning the samples are shifted back to it)
 }
 
 // The receivers that can run as the second mode, set up for a sample rate (start() does it for all of them at the capture's)
@@ -314,6 +314,7 @@ void Engine::configureReceiver(int a, double r) {
     case 912: rxThuraya_.configure(r); break;
     case 913: rxDtr_.configure(r); break;
     case 915: rxHd_.configure(r); break;
+    case 916: rxSr_.configure(r); break;
     case 905: rxDvbNip_.configure(r); break;
     case 904: rxLrfhss_.configure(r); break;
     case 903: { double c; { std::lock_guard<std::mutex> lk(tuneMu_); c = lastTune_.centerHz; } rxAuracast_.configure(r, c); break; }   // Auracast: the capture's RF centre
@@ -584,6 +585,12 @@ void Engine::placeReceiver(int a, double o, double centreHz, double dialHz, doub
     case 912: off(rxThuraya_); rxThuraya_.setDialFreqHz(dialHz > 0 ? dialHz : centreHz); break;
     case 913: off(rxDtr_); rxDtr_.setDialFreqHz(dialHz > 0 ? dialHz : centreHz); break;
     case 915: break;   // HDZero finds the carrier itself
+    case 916: {   // Unknown signal reader: the tuned channel, as wide as the user set it
+        double w;
+        { std::lock_guard<std::mutex> lk(tuneMu_); w = lastTune_.signalBwMhz() * 1e6; }
+        rxSr_.setSignalOffset(o); rxSr_.setWidthHz(stdMode_.load() == 917 ? w : sigReaderTuning().bandwidthMhz * 1e6); rxSr_.setTunedHz(dialHz > 0 ? dialHz : centreHz);   // as a second mode the width is the mode's own
+        break;
+    }
     case 904: off(rxLrfhss_); break;
     case 903: off(rxAuracast_); break;
     case 907: off(rxXf_); rxXf_.setCenterHz(centreHz); break;
@@ -659,7 +666,7 @@ void Engine::placeReceiverAsPrimary(int a, bool setOffset) {
     const bool file = k == DeviceInfo::File;
     const bool noOff = file || k == DeviceInfo::Audio || k == DeviceInfo::Hamlib;
     const ModeTuning* mt = modeTuning(stdMode_.load());
-    placeReceiver(a, mt && !noOff ? -tuneOffsetAt(*mt, t.sampleRate) : 0.0, file ? 0.0 : radioTune(t).centerHz, file ? 0.0 : t.centerHz, t.centerHz, setOffset);
+    placeReceiver(a, mt && !noOff ? -tuneOffsetAt(*mt, t.sampleRate, t.signalBwMhz() * 1e6) : 0.0, file ? 0.0 : radioTune(t).centerHz, file ? 0.0 : t.centerHz, t.centerHz, setOffset);
     placedAct_ = a;
 }
 

@@ -369,6 +369,7 @@ target_sources(dect2core PRIVATE core/src/backup/backup.cpp)   # Backup and rest
 # The modes added after FM (DVB-S/S2, DTMB, analog TV, DMR, DRM, ADS-B): every core/src/<mode>/*.cpp belongs to its mode, so a mode can add files without editing this list
   set(DECT2_MODES autodet fsq ifkp cquam selfcal dvbs dtmb atv dmr drm adsb gnss dab sonde ais marine acars inmc aero iridium mesh hdr cdr pager packet hfdig airband vdl2 ism vor ils m17 cell cw dstar hfdl nxdn gsmr psk js8 specx wb specan dvbc dpmr orbcomm uplink tetra tetrapol ale mac astro p25 ble iono qo100 wifi general time rid meteor nr cubesat ccsds goes globalstar vdes hrpt zigbee flarm hfbeacon dji nbiot halow codar datawell same multitone loraraw ant dect elektro ndb lbj railway horus eczas vdl4 uat wisun fpv wmbus tones sarsat mt63 zwave mscatter dgps dme sitor kris kavb kapp kaft eloran mpt1327 trunkpool fusion ardop goesdcs modeac bletrk ltr edacs p25p2 kait satbeacon kaws milhf nfc kaal ham prop antd lorawan lorasat isdbs marinevhf argos sigfox sbas asterix voice)
   list(APPEND DECT2_MODES avroad)   # aviation, rail and road modes (families 400 - 411, docs/AVIA-ROAD-3.8.md): core/src/avroad, app/avroad, tests/avroad
+  list(APPEND DECT2_MODES sigreader)   # the reader of unknown signals: core/src/sigreader, tests/sigreader
   list(APPEND DECT2_MODES adsl)   # ADS-L (family 300, docs/ADSL-3.8.md): core/src/adsl, app/adsl, tests/adsl
   list(APPEND DECT2_MODES autoparam)   # the shared Auto detectors (docs/AUTO-PARAMS-3.8.md)
   list(APPEND DECT2_MODES ease)   # first-use helpers across modes (3.8): core/src/ease, app/ease, tests/ease
@@ -2907,6 +2908,10 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_hdzero_mode PRIVATE dect2core)
     target_compile_definitions(test_hdzero_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME hdzero_mode COMMAND test_hdzero_mode)
+    add_executable(test_sigreader_mode tests/app/test_sigreader_mode.cpp)   # Unknown signal reader: tuning, engine and screen wiring
+    target_link_libraries(test_sigreader_mode PRIVATE dect2core)
+    target_compile_definitions(test_sigreader_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
+    add_test(NAME sigreader_mode COMMAND test_sigreader_mode)
     add_executable(test_dtr_mode tests/app/test_dtr_mode.cpp)   # Motorola DTR: tuning, engine wiring
     target_link_libraries(test_dtr_mode PRIVATE dect2core)
     target_compile_definitions(test_dtr_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")

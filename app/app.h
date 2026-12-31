@@ -173,7 +173,7 @@ using SavedChannel = plat::Channel;
 // parts of the window the tour points at
 enum WizTarget { TgNone = 0, TgSwitch, TgToolbar, TgMain, TgRight, TgConst, TgCount };
 
-constexpr int kNumFamilies = 915;   // App::family runs from 0 to kNumFamilies - 1
+constexpr int kNumFamilies = 916;   // App::family runs from 0 to kNumFamilies - 1
 constexpr int kShortwaveFamily = 212;   // Shortwave (engine standard 213): the general receiver with one-click HF decoders
 // The two modes that listen with the General receiver's screen (app/general): the General receiver and Shortwave
 inline bool isGeneralFamily(int f) { return f == 55 || f == kShortwaveFamily; }
@@ -1034,6 +1034,7 @@ double halowWantedWidthMhz();     // and the widest channel it means, for the sp
 // The sample rate chosen per mode and per radio (prefs "rate.<mode id>.<radioKeyOf>", in Hz; absent or 0 = Auto, the mode's own rate)
 std::string rateModeId(const App& a);
 std::string rateContext(const App& a);
+double sigReaderWidthHz();                     // sigreader/sigreader_ui.cpp: the width the Unknown signal reader looks in
 double rxWidthMhz(const App& a);              // state/rx_width.cpp: the custom bandwidth of this mode in MHz (0 = the mode's own standard width)
 void rxWidthControl(App& a, bool vertical);  // the Bandwidth row of every mode: the mode's own width, a list, or any typed width
 void rxWidthSetFromApi(App& a, double widthMhz);   // the remote API / MCP: set the custom bandwidth of this mode in MHz (0 = the mode's own), as the row does

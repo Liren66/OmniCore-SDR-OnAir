@@ -180,6 +180,7 @@ Several branches picked numbers on their own; the later ones were moved (integ-3
 | MUSE | 908 | 910 | 909 | 908 | feat48-muse | 4.8; Japanese Hi-Vision analogue HDTV (1125 lines, 16:9, FM), picture only, no sound; simulated signals only |
 | GOES SD | 913 | 915 | 914 | 913 | feat52-satweak | 5.2; GOES imager sensor data of EWS-G2 on 1676 MHz (BPSK 2.621 Msym/s), an sd3 profile; simulated signals only |
 | HDZero (digital FPV video) | 914 | 916 | 915 | 914 | feat59-hdzero-mode | 5.9; digital FPV drone video, 5.8 GHz; checked with our own test signal only |
+| Unknown signal reader | 915 | 917 | 916 | 915 | feat59-new-reader9 | 5.9; says what a signal is keyed like and shows its bits, text and frames; checked with our own test signals only |
 | Plugins | 999 | 1001 | - | - | | |
 | Mode Builder | 19999 | - | - | - | mode-builder-030 | |
 | custom modes (Mode Builder) | 20000+ | family + 2 | - | - | mode-builder-030 | kCustomFamilyBase, saved by number in modes/registered.txt |

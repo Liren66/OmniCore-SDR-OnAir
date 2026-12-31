@@ -124,6 +124,7 @@
 #include "dect2/thuraya/thuraya_tel.h"
 #include "dect2/dtr/dtr_tel.h"
 #include "dect2/hdzero/hdzero_tel.h"
+#include "dect2/sigreader/sigreader_tel.h"
 #include "dect2/lrfhss/lrfhss_tel.h"
 #include "dect2/auracast/auracast_tel.h"
 #include "dect2/muse/muse_tel.h"
@@ -310,6 +311,7 @@ struct RxTelemetry {
     ThurayaTelemetry thuraya;   // valid when standard == 912 (Thuraya GMR-1, family 911, engine standard 913)
     DtrTelemetry dtr;   // valid when standard == 913 (Motorola DTR hop follower, family 912, engine standard 914)
     HdzeroTelemetry hdzero;   // valid when standard == 915 (HDZero, family 914, engine standard 916)
+    SigReaderTelemetry sigreader;   // valid when standard == 916 (Unknown signal reader, family 915, engine standard 917)
     P3iTelemetry p3i;   // valid when standard == 910 (PilotAware P3i, family 909, engine standard 911)
     DvbNipTelemetry dvbnip;   // valid when standard == 905 (DVB-NIP, family 904, engine standard 906)
     WhartTelemetry whart;   // valid when standard == 908 (WirelessHART, family 907, engine standard 909)

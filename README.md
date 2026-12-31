@@ -2,7 +2,7 @@
 
 <h1 align="center">OnAir SDR</h1>
 
-<p align="center"><b>Receive TV, radio, aircraft, ships, satellites, two-way radio, pagers, time signals and more: <!-- modecount -->413<!-- /modecount --> modes with one software-defined radio.</b><br>
+<p align="center"><b>Receive TV, radio, aircraft, ships, satellites, two-way radio, pagers, time signals and more: <!-- modecount -->414<!-- /modecount --> modes with one software-defined radio.</b><br>
 Free and open source, for macOS, Windows, Linux and Android.</p>
 
 <p align="center">
@@ -37,7 +37,7 @@ Free and open source, for macOS, Windows, Linux and Android.</p>
 
 OnAir turns a low-cost software-defined radio (a HackRF, an RTL-SDR, an Airspy and many others) into a receiver for most of what is on the air. Plug in an antenna, pick a mode, and watch the spectrum, the sync, the error correction and the decoded data.
 
-- <!-- modecount -->413<!-- /modecount --> modes in 36 groups, from TV and DAB to aircraft, ships, satellites, two-way radio, pagers and sensors.
+- <!-- modecount -->414<!-- /modecount --> modes in 36 groups, from TV and DAB to aircraft, ships, satellites, two-way radio, pagers and sensors.
 - Works with HackRF, RTL-SDR, Airspy, SDRplay, BladeRF, LimeSDR, USRP, Pluto and more, plus network radios, sound cards and Hamlib rigs.
 - Runs on macOS, Windows, Linux and Android. Free and open source (GPL-3.0-or-later).
 - It transmits too: with a transmit-capable radio it sends your own text, voice, pictures, video and data in about 100 modes. You need a licence or permission to transmit; see [Transmit](docs/TRANSMIT.md).
@@ -81,9 +81,9 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 ## Modes
 
 <!-- MODES:START -->
-413 modes in 36 groups. Open a group to see every mode in it.
+414 modes in 36 groups. Open a group to see every mode in it.
 
-<details><summary><b>TV</b> (21 modes)</summary>
+<details><summary><b>TV</b> (22 modes)</summary>
 
 - **DVB** - DVB-T2 and DVB-T, automatic (Europe, Middle East, Africa, Asia, Australia)
 - **TV (auto)** - TV, automatic: the standard and its parameters are measured from the signal
@@ -103,6 +103,7 @@ Which radio suits which mode, tested limits and per-radio notes: [docs/RADIOS.md
 - **Analog TV** - Analogue television (PAL, SECAM, NTSC)
 - **FPV video (analog)** - Analog FPV video (frequency modulated PAL / NTSC
 - **HDZero (digital FPV)** - HDZero digital FPV video on 5.8 GHz, receive only: the picture is decoded and shown live
+- **Unknown signal reader** - Unknown signal reader, receive only: tune to a signal and set the width a little wider than it
 - **MAC** - MAC/packet satellite TV: picture, 4:3 / 16:9, channel name, digital sound, EuroCrypt detected
 - **MUSE** - MUSE Hi-Vision: the 1125-line 16:9 analogue HDTV of the Japanese BS satellites, FM
 - **CMMB** - CMMB, the Chinese mobile multimedia broadcasting channel (GY/T 220.1-2006): beacon, OFDM, RS and LDPC

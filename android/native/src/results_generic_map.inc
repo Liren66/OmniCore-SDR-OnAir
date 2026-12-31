@@ -86,6 +86,7 @@ case 16: {
     cardIf(o, "Fsk Level dB", t.fskLevelDb);
     cardIf(o, "Spec Lo", hzText(t.specLoHz));
     { Table tb({"Hz", "Calls"}); int n = 0; for (auto it = t.parallel.rbegin(); it != t.parallel.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.hz), cell(e.calls)}); } if (n) addTable(o, "Parallel", tb); }
+    { Table tb({"Hz", "Level dB", "Calls"}); int n = 0; for (auto it = t.dscChannels.rbegin(); it != t.dscChannels.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.hz), cell(e.levelDb), cell(e.calls)}); } if (n) addTable(o, "Dsc Channels", tb); }
     { Table tb({"Station", "Subject", "Number", "Subject Name", "Header", "Text", "Chars", "Errors"}); int n = 0; for (auto it = t.navtex.rbegin(); it != t.navtex.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.station), cell(e.subject), cell(e.number), cell(e.subjectName), cell(e.header), cell(e.text), cell(e.chars), cell(e.errors)}); } if (n) addTable(o, "Navtex", tb); }
     { Table tb({"Format Name", "Category Name", "From Mmsi", "To", "Nature Name", "Pos Text", "Telecmd Text", "Freq Rx"}); int n = 0; for (auto it = t.dsc.rbegin(); it != t.dsc.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.formatName), cell(e.categoryName), cell(e.fromMmsi), cell(e.to), cell(e.natureName), cell(e.posText), cell(e.telecmdText), cell(e.freqRx)}); } if (n) addTable(o, "Dsc", tb); }
     break;
@@ -394,6 +395,7 @@ case 59: {
     cardIf(o, "Wwvb Phase Utc", t.wwvbPhaseUtc);
     cardIf(o, "Dcf Phase Corr", t.dcfPhaseCorr);
     cardIf(o, "Dcf Phase Bit", t.dcfPhaseBit);
+    cardIf(o, "Als Extra Rad", t.alsExtraRad);
     cardIf(o, "Cfo", hzText(t.cfoHz));
     cardIf(o, "Snr dB", t.snrDb);
     cardIf(o, "Level dB", t.levelDb);
@@ -402,7 +404,6 @@ case 59: {
     cardIf(o, "Minutes Predicted", t.minutesPredicted);
     cardIf(o, "Station", t.station);
     cardIf(o, "Tick1000 dB", t.tick1000Db);
-    cardIf(o, "Tick1200 dB", t.tick1200Db);
     { Table tb({"Wall Time", "Text", "Bits"}); int n = 0; for (auto it = t.log.rbegin(); it != t.log.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.wallTime), cell(e.text), cell(e.bits)}); } if (n) addTable(o, "Log", tb); }
     break;
 }
@@ -3194,5 +3195,17 @@ case 915: {
     cardIf(o, "Lost Symbols", t.lostSymbols);
     cardIf(o, "Bad Packets", t.badPackets);
     { Table tb({"Row", "Grid Kind", "Columns"}); int n = 0; for (auto it = t.text.rbegin(); it != t.text.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.row), cell(e.gridKind), cell(e.columns)}); } if (n) addTable(o, "Text", tb); }
+    break;
+}
+case 916: {
+    const auto& t = rx.sigreader; (void)t;
+    cardIf(o, "Cfo", hzText(t.cfoHz));
+    cardIf(o, "Snr dB", t.snrDb);
+    cardIf(o, "Blocks OK", t.blocksOk);
+    cardIf(o, "Blocks Bad", t.blocksBad);
+    cardIf(o, "Input Rate", t.inputRate);
+    cardIf(o, "Offset", hzText(t.offsetHz));
+    cardIf(o, "Width", hzText(t.widthHz));
+    { Table tb({"When", "Time Sec", "Length Sec", "Keying", "Symbol Rate", "Shift", "Code", "Text"}); int n = 0; for (auto it = t.results.rbegin(); it != t.results.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.when), cell(e.timeSec), cell(e.lengthSec), cell(e.keying), cell(e.symbolRate), cell(hzText(e.shiftHz)), cell(e.code), cell(e.text)}); } if (n) addTable(o, "Results", tb); }
     break;
 }

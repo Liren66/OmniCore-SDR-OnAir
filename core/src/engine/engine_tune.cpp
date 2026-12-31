@@ -39,7 +39,7 @@ namespace dect2 {
 TuneSettings Engine::radioTune(const TuneSettings& t) const {
     TuneSettings r = t;
     if (const ModeTuning* mt = noTuneOffset_.load() ? nullptr : modeTuning(stdMode_.load())) {
-        const double off = tuneOffsetAt(*mt, t.sampleRate);
+        const double off = tuneOffsetAt(*mt, t.sampleRate, t.signalBwMhz() * 1e6);
         r.centerHz += off;
         r.synth.cfoHz += mt->tuneOffsetHz - off;   // the test signal is made tuneOffsetHz below the centre: it moves with the dial
         if (off != 0) r.radio["tune_offset_hz"] = std::to_string(off);   // a source with only a few kHz of spectrum (KiwiSDR) tunes to the dial and shifts the samples by it
@@ -74,6 +74,7 @@ void Engine::followRetune(const TuneSettings& tune, bool moved) {
     if (lastDev_.kind == DeviceInfo::File) { rxWs_.setDialHz(tune.centerHz); rxZw_.setDialHz(tune.centerHz); setVoiceChannel(stdMode_.load() == 0 ? activeStd_.load() : activeStdFor(stdMode_.load()), tune.centerHz); return; }   // a recording's centre does not move
     const int m = stdMode_.load();
     const int a = m == 0 ? activeStd_.load() : activeStdFor(m);
+    if (a == 916) rxSr_.setWidthHz(tune.signalBwMhz() * 1e6);   // Unknown signal reader: a new bandwidth moves nothing, the receiver still has to hear of it
     // a retune that does not move (the gain, the AGC) leaves the receiver alone, unless the mode changed since it was last placed
     if (!moved && (a == placedAct_.load() || a == secAct_.load())) return;
     placeReceiverAsPrimary(a, false);

@@ -137,9 +137,9 @@ void Engine::ingest(cf32* x, size_t n) {
     if (spurNotch_.load(std::memory_order_relaxed) && !wholeSpan) {   // "Clean the input": the radio's own spurs, never the wanted channel
         const double r = rate_.load();
         if (r != spurRate_) { spurRate_ = r; spurn_.configure(r); }
-        double bw = 0, rf = captureCentreHz(), tuneOff = 0, tuneBw = 0, tuneRate = 0;
-        { std::lock_guard<std::mutex> lk(tuneMu_); tuneBw = lastTune_.bandwidthMhz * 1e6; tuneRate = lastTune_.sampleRate; }
-        if (const ModeTuning* mt = modeTuning(act + 1)) { bw = mt->bandwidthMhz * 1e6; tuneOff = tuneOffsetAt(*mt, tuneRate); }
+        double bw = 0, rf = captureCentreHz(), tuneOff = 0, tuneBw = 0, tuneRate = 0, tuneSig = 0;
+        { std::lock_guard<std::mutex> lk(tuneMu_); tuneBw = lastTune_.bandwidthMhz * 1e6; tuneRate = lastTune_.sampleRate; tuneSig = lastTune_.signalBwMhz() * 1e6; }
+        if (const ModeTuning* mt = modeTuning(act + 1)) { bw = mt->bandwidthMhz * 1e6; tuneOff = tuneOffsetAt(*mt, tuneRate, tuneSig); }
         bw = std::max(bw, tuneBw);
         // a wide channel (more than a third of the capture) protects all of it; a mode that tunes off its channel has it on either side of the centre
         if (bw > r / 3) bw = r;
@@ -227,6 +227,7 @@ void Engine::stop() {
     ring_.wake();   // the analysis thread may be waiting for samples: it looks at stopReq_ at once
     if (th_.joinable()) th_.join();
     rxDmr_.finishCalls(); wide_.finishCalls();   // calls still going are logged
+    rxSr_.finish();   // and the signal the unknown signal reader is still reading
     mtvActive_ = false; mtvSat_ = false; mtvOther_ = -1;
     { std::shared_ptr<MultiTv> m; { std::lock_guard<std::mutex> lk(mtvMu_); m.swap(mtv_); } }   // the channels' receivers stop with the radio
     mtvKeyRate_ = -1;
@@ -472,6 +473,7 @@ void Engine::visitReceivers(int a, F&& f) {
     case 912: f(rxThuraya_); break;
     case 913: f(rxDtr_); break;
     case 915: f(rxHd_); break;
+    case 916: f(rxSr_); break;
     case 905: f(rxDvbNip_); break;
     case 904: f(rxLrfhss_); break;
     case 903: f(rxAuracast_); break;
@@ -685,7 +687,7 @@ bool Engine::syncOnlyTuned() {
         in.dialHz = t.centerHz; in.channelMhz = bwMhz_; in.isdbtMhz = t.isdbtBwMhz; in.captureMhz = t.bandwidthMhz; in.symbolRate = rxDvbs_.symbolRateSetting();
         tunedWidth(m, in, w);
         const ModeTuning* mt = modeTuning(m);   // the dial in the receiver's samples, as placeNarrowReceivers() has it (the decode shift is mixed out already)
-        const double o = mt && !atDial && !noTuneOffset_.load() ? -tuneOffsetAt(*mt, t.sampleRate) : 0.0;
+        const double o = mt && !atDial && !noTuneOffset_.load() ? -tuneOffsetAt(*mt, t.sampleRate, t.signalBwMhz() * 1e6) : 0.0;
         only_.configure(rate_.load(), o + w.loHz, o + w.hiHz, w.transHz);
         dial = t.centerHz;
     }
@@ -791,6 +793,7 @@ void Engine::feedReceiverImpl(int a, const cf32* x, size_t n) {
     if (a == 912) { rxThuraya_.feed(x, n); return; }   // Thuraya GMR-1
     if (a == 913) { rxDtr_.feed(x, n); return; }   // Motorola DTR
     if (a == 915) { rxHd_.feed(x, n); return; }   // HDZero
+    if (a == 916) { rxSr_.feed(x, n); return; }   // Unknown signal reader
     if (a == 905) { rxDvbNip_.feed(x, n); return; }   // DVB-NIP
     if (a == 904) { rxLrfhss_.feed(x, n); return; }   // LR-FHSS
     if (a == 903) { rxAuracast_.feed(x, n); return; }   // Auracast
