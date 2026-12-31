@@ -383,6 +383,7 @@ const std::array<uint8_t, 128>& outputs() {
 // The path costs grow by at most kCostMax a step and lie at most 6 kCostMax apart: with the smallest taken off every eight steps they stay
 // below 14 * 2046 + the rounding, inside 16 bits.
 constexpr int kNorm = 8;
+constexpr int kNorm8 = 8;                    // the same in the byte decoder (what is lost there is noticed)
 constexpr int16_t kFar = 6 * kCostMax;       // a state that is not the start
 
 // Add, compare, select for all steps; dec[t] bit s: state s after step t came from the odd one of its two predecessors.
@@ -575,6 +576,185 @@ void viterbi16All(const Cost* c, const uint8_t* sign, int n, int startState, int
     }
 }
 
+// ---- the same in bytes: twice the states in a vector. Sums stop at 255, so a path's cost can only come out too low, never too high. When the
+// path that is traced back really costs what the bytes say, nothing was lost along it and no other path is cheaper: it is the path of the 16 bit
+// decoder (equal costs are decided the same way too). When it costs more, the 16 bit decoder does the stretch again.
+namespace {
+// adds, compares, selects; pm: the 64 path costs; returns what was taken off all of them on the way
+#if defined(ISDBS_NEON)
+int64_t acs8(const Cost* c, int n, uint8_t* pm, uint64_t* dec) {
+    const Arrange& ar = arrange();
+    uint8x16_t idx[2][2];                    // states 0..15 and 16..31: what the even predecessor sends, and the odd one
+    for (int v = 0; v < 2; v++) for (int k = 0; k < 2; k++) {
+        uint8_t b[16];
+        for (int j = 0; j < 16; j++) b[j] = (uint8_t)(ar.perm[j & 7] ^ ar.block[2 * v + (j >> 3)] ^ (k ? 3 : 0));
+        idx[v][k] = vld1q_u8(b);
+    }
+    static const uint8_t kBit[16] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+    const uint8x16_t bit = vld1q_u8(kBit);
+    uint8x16_t p0 = vld1q_u8(pm), p1 = vld1q_u8(pm + 16), p2 = vld1q_u8(pm + 32), p3 = vld1q_u8(pm + 48);
+    int64_t taken = 0;
+    for (int t = 0; t < n; t++) {
+        const uint8x16_t cv = vcombine_u8(vqmovun_s16(vcombine_s16(vld1_s16(c[t].c), vdup_n_s16(0))), vdup_n_u8(0));
+        const uint8x16_t a0 = vqtbl1q_u8(cv, idx[0][0]), b0 = vqtbl1q_u8(cv, idx[0][1]), a1 = vqtbl1q_u8(cv, idx[1][0]), b1 = vqtbl1q_u8(cv, idx[1][1]);
+        const uint8x16_t e0 = vuzp1q_u8(p0, p1), o0 = vuzp2q_u8(p0, p1), e1 = vuzp1q_u8(p2, p3), o1 = vuzp2q_u8(p2, p3);
+        const uint8x16_t c0 = vqaddq_u8(e0, a0), c1 = vqaddq_u8(o0, b0), c2 = vqaddq_u8(e0, b0), c3 = vqaddq_u8(o0, a0);
+        const uint8x16_t d0 = vqaddq_u8(e1, a1), d1 = vqaddq_u8(o1, b1), d2 = vqaddq_u8(e1, b1), d3 = vqaddq_u8(o1, a1);
+        p0 = vminq_u8(c0, c1); p1 = vminq_u8(d0, d1); p2 = vminq_u8(c2, c3); p3 = vminq_u8(d2, d3);
+        const uint8x16_t s = vpaddq_u8(vpaddq_u8(vandq_u8(vcgtq_u8(c0, c1), bit), vandq_u8(vcgtq_u8(d0, d1), bit)),
+                                       vpaddq_u8(vandq_u8(vcgtq_u8(c2, c3), bit), vandq_u8(vcgtq_u8(d2, d3), bit)));
+        dec[t] = vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(s, s)), 0);
+        if ((t & (kNorm8 - 1)) == kNorm8 - 1) {
+            const uint8_t w = vminvq_u8(vminq_u8(vminq_u8(p0, p1), vminq_u8(p2, p3)));
+            const uint8x16_t wv = vdupq_n_u8(w);
+            p0 = vsubq_u8(p0, wv); p1 = vsubq_u8(p1, wv); p2 = vsubq_u8(p2, wv); p3 = vsubq_u8(p3, wv);
+            taken += w;
+        }
+    }
+    vst1q_u8(pm, p0); vst1q_u8(pm + 16, p1); vst1q_u8(pm + 32, p2); vst1q_u8(pm + 48, p3);
+    return taken;
+}
+#else
+#if defined(ISDBS_SSE2)
+int64_t acs8Base(const Cost* c, int n, uint8_t* pm, uint64_t* dec) {
+    const Arrange& ar = arrange();
+    __m128i sel[2][4];                       // states 0..15 and 16..31: where the even predecessor sends 0, 1, 2, 3
+    for (int v = 0; v < 2; v++) for (int k = 0; k < 4; k++) {
+        uint8_t m[16];
+        for (int j = 0; j < 16; j++) m[j] = (ar.perm[j & 7] ^ ar.block[2 * v + (j >> 3)]) == k ? 0xff : 0;
+        sel[v][k] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(m));
+    }
+    const __m128i even = _mm_set1_epi16(0xff);
+    __m128i p[4];
+    for (int k = 0; k < 4; k++) p[k] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pm + 16 * k));
+    int64_t taken = 0;
+    for (int t = 0; t < n; t++) {
+        __m128i q = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(c + t));
+        q = _mm_packus_epi16(q, q);
+        q = _mm_unpacklo_epi8(q, q);
+        q = _mm_unpacklo_epi16(q, q);
+        const __m128i d[4] = {_mm_shuffle_epi32(q, 0x00), _mm_shuffle_epi32(q, 0x55), _mm_shuffle_epi32(q, 0xaa), _mm_shuffle_epi32(q, 0xff)};
+        __m128i lo[2], hi[2];
+        unsigned gl[2], gh[2];
+        for (int v = 0; v < 2; v++) {
+            const __m128i* s = sel[v];
+            const __m128i a = _mm_or_si128(_mm_or_si128(_mm_and_si128(s[0], d[0]), _mm_and_si128(s[1], d[1])), _mm_or_si128(_mm_and_si128(s[2], d[2]), _mm_and_si128(s[3], d[3])));
+            const __m128i b = _mm_or_si128(_mm_or_si128(_mm_and_si128(s[0], d[3]), _mm_and_si128(s[1], d[2])), _mm_or_si128(_mm_and_si128(s[2], d[1]), _mm_and_si128(s[3], d[0])));
+            const __m128i x = p[2 * v], y = p[2 * v + 1];
+            const __m128i e = _mm_packus_epi16(_mm_and_si128(x, even), _mm_and_si128(y, even)), o = _mm_packus_epi16(_mm_srli_epi16(x, 8), _mm_srli_epi16(y, 8));
+            const __m128i c0 = _mm_adds_epu8(e, a), c1 = _mm_adds_epu8(o, b), c2 = _mm_adds_epu8(e, b), c3 = _mm_adds_epu8(o, a);
+            lo[v] = _mm_min_epu8(c0, c1); hi[v] = _mm_min_epu8(c2, c3);
+            gl[v] = (unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(lo[v], c0)); gh[v] = (unsigned)_mm_movemask_epi8(_mm_cmpeq_epi8(hi[v], c2));
+        }
+        dec[t] = ~((uint64_t)(gl[0] | gl[1] << 16) | (uint64_t)(gh[0] | gh[1] << 16) << 32);
+        p[0] = lo[0]; p[1] = lo[1]; p[2] = hi[0]; p[3] = hi[1];
+        if ((t & (kNorm8 - 1)) == kNorm8 - 1) {
+            __m128i m = _mm_min_epu8(_mm_min_epu8(p[0], p[1]), _mm_min_epu8(p[2], p[3]));
+            m = _mm_min_epu8(m, _mm_shuffle_epi32(m, 0x4e));
+            m = _mm_min_epu8(m, _mm_shuffle_epi32(m, 0xb1));
+            m = _mm_min_epu8(m, _mm_srli_epi32(m, 16));
+            m = _mm_min_epu8(m, _mm_srli_epi16(m, 8));
+            const int w = _mm_cvtsi128_si32(m) & 0xff;
+            const __m128i wv = _mm_set1_epi8((char)w);
+            for (int k = 0; k < 4; k++) p[k] = _mm_sub_epi8(p[k], wv);
+            taken += w;
+        }
+    }
+    for (int k = 0; k < 4; k++) _mm_storeu_si128(reinterpret_cast<__m128i*>(pm + 16 * k), p[k]);
+    return taken;
+}
+#else
+int64_t acs8Base(const Cost* c, int n, uint8_t* pm, uint64_t* dec) {
+    const Arrange& ar = arrange();
+    uint8_t nx[64];
+    int64_t taken = 0;
+    const auto sum = [](int a, int b) { return std::min(a + std::min(b, 255), 255); };
+    for (int t = 0; t < n; t++) {
+        uint64_t d = 0;
+        for (int j = 0; j < 32; j++) {
+            const int a = ar.perm[j & 7] ^ ar.block[j >> 3];
+            const int ca = c[t].c[a], cb = c[t].c[a ^ 3], e = pm[2 * j], o = pm[2 * j + 1];
+            const int c0 = sum(e, ca), c1 = sum(o, cb), c2 = sum(e, cb), c3 = sum(o, ca);
+            nx[j] = (uint8_t)std::min(c0, c1); nx[j + 32] = (uint8_t)std::min(c2, c3);
+            d |= (uint64_t)(c0 > c1) << j | (uint64_t)(c2 > c3) << (j + 32);
+        }
+        dec[t] = d;
+        const int w = (t & (kNorm8 - 1)) == kNorm8 - 1 ? *std::min_element(nx, nx + 64) : 0;
+        for (int s = 0; s < 64; s++) pm[s] = (uint8_t)(nx[s] - w);
+        taken += w;
+    }
+    return taken;
+}
+#endif
+#if defined(DECT2_X86_DISPATCH) && defined(ISDBS_SSE2)
+DECT2_AVX2_TARGET int64_t acs8Avx2(const Cost* c, int n, uint8_t* pm, uint64_t* dec) {
+    const Arrange& ar = arrange();
+    __m256i idx[2];                          // what the even predecessor of states 0..31 sends, and the odd one
+    for (int k = 0; k < 2; k++) {
+        uint8_t b[32];
+        for (int j = 0; j < 32; j++) b[j] = (uint8_t)(ar.perm[j & 7] ^ ar.block[j >> 3] ^ (k ? 3 : 0));
+        idx[k] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b));
+    }
+    const __m256i uz = _mm256_setr_epi8(0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15, 0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15);
+    __m256i p0 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(pm)), p1 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(pm + 32));
+    int64_t taken = 0;
+    for (int t = 0; t < n; t++) {
+        __m128i q = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(c + t));
+        q = _mm_packus_epi16(q, q);
+        const __m256i cv = _mm256_broadcastd_epi32(q);
+        const __m256i a = _mm256_shuffle_epi8(cv, idx[0]), b = _mm256_shuffle_epi8(cv, idx[1]);
+        const __m256i x = _mm256_permute4x64_epi64(_mm256_shuffle_epi8(p0, uz), 0xd8), y = _mm256_permute4x64_epi64(_mm256_shuffle_epi8(p1, uz), 0xd8);
+        const __m256i e = _mm256_permute2x128_si256(x, y, 0x20), o = _mm256_permute2x128_si256(x, y, 0x31);
+        const __m256i c0 = _mm256_adds_epu8(e, a), c1 = _mm256_adds_epu8(o, b), c2 = _mm256_adds_epu8(e, b), c3 = _mm256_adds_epu8(o, a);
+        p0 = _mm256_min_epu8(c0, c1); p1 = _mm256_min_epu8(c2, c3);
+        const uint64_t gl = (unsigned)_mm256_movemask_epi8(_mm256_cmpeq_epi8(p0, c0)), gh = (unsigned)_mm256_movemask_epi8(_mm256_cmpeq_epi8(p1, c2));
+        dec[t] = ~(gl | gh << 32);
+        if ((t & (kNorm8 - 1)) == kNorm8 - 1) {
+            const __m256i h = _mm256_min_epu8(p0, p1);
+            __m128i m = _mm_min_epu8(_mm256_castsi256_si128(h), _mm256_extracti128_si256(h, 1));
+            m = _mm_min_epu8(m, _mm_shuffle_epi32(m, 0x4e));
+            m = _mm_min_epu8(m, _mm_shuffle_epi32(m, 0xb1));
+            m = _mm_min_epu8(m, _mm_srli_epi32(m, 16));
+            m = _mm_min_epu8(m, _mm_srli_epi16(m, 8));
+            const __m256i wv = _mm256_broadcastb_epi8(m);
+            p0 = _mm256_sub_epi8(p0, wv); p1 = _mm256_sub_epi8(p1, wv);
+            taken += _mm_cvtsi128_si32(m) & 0xff;
+        }
+    }
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(pm), p0); _mm256_storeu_si256(reinterpret_cast<__m256i*>(pm + 32), p1);
+    return taken;
+}
+#endif
+int64_t acs8(const Cost* c, int n, uint8_t* pm, uint64_t* dec) {
+#if defined(DECT2_X86_DISPATCH) && defined(ISDBS_SSE2)
+    if (cpuHasAvx2()) return acs8Avx2(c, n, pm, dec);
+#endif
+    return acs8Base(c, n, pm, dec);
+}
+#endif
+}  // namespace
+
+bool viterbi8(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out) {
+    if (n <= 0) return true;
+    static thread_local std::vector<uint64_t> dec;
+    if (dec.size() < (size_t)n) dec.resize((size_t)n);
+    uint8_t pm[64];
+    for (int s = 0; s < 64; s++) pm[s] = startState < 0 || s == startState ? 0 : 255;
+    int64_t low = acs8(c, n, pm, dec.data());
+    unsigned s = endState >= 0 ? (unsigned)endState : (unsigned)(std::min_element(pm, pm + 64) - pm);
+    low += pm[s];
+    int64_t cost = 0;
+    const uint8_t* o = outputs().data();
+    const uint64_t* d = dec.data();
+    for (int t = n - 1; t >= 0; t--) {
+        const unsigned w = (s << 1) | (unsigned)((d[t] >> s) & 1), xy = o[w];
+        out[t] = (uint8_t)((((unsigned)sign[t] >> xy) & 1) << 1 | w >> 6);
+        cost += c[t].c[xy];
+        s = w & 63;
+    }
+    return cost == low && (startState < 0 || (int)s == startState);
+}
+
 // Where both coded bits of every step were sent, the hard decisions x, y of a stretch without errors are a code word: G2 x + G1 y = 0 (as
 // polynomials of the delay D), and A G1 + B G2 = 1 gives its input A x + B y. A path that agrees with every hard decision costs nothing, so
 // no other is better. Both sums are shifts of whole words: 64 steps at once. The decoder runs only around the steps where the first is not 0.
@@ -677,6 +857,20 @@ struct Free {
 };
 }  // namespace
 
+namespace {
+// TC8PSK fits into bytes. A wrong bit of BPSK and QPSK costs up to twice as much, and over a long stretch of a weak signal some path always
+// leaves the range: those go to the 16 bit decoder at once.
+void decode(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out) {
+    bool bytes = true;
+    if (n > 1024) {
+        int sum = 0;
+        for (int t = 0; t < 64; t++) { const int16_t* v = c[n / 2 - 32 + t].c; sum += std::max({v[0], v[1], v[2], v[3]}); }
+        bytes = sum < 64 * 170;
+    }
+    if (!bytes || !viterbi8(c, sign, n, startState, endState, out)) viterbi16All(c, sign, n, startState, endState, out);
+}
+}  // namespace
+
 void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out) {
     if (n <= 0) return;
     static thread_local Free f;
@@ -684,7 +878,7 @@ void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int en
         f.look(c + n / 2, kTaste);
         int failed = 0;
         for (uint64_t b : f.bad) failed += std::popcount(b);
-        if (failed > kTooMany) return viterbi16All(c, sign, n, startState, endState, out);
+        if (failed > kTooMany) return decode(c, sign, n, startState, endState, out);
     }
     f.look(c, n);
     for (int done = 0; done < n;) {
@@ -694,7 +888,7 @@ void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int en
         int hi = first + 1 + kPad;
         for (int q; hi < n && (q = f.nextBad(hi - kPad, n)) < hi + 6 + kPad + kApart;) hi = q + 1 + kPad;
         hi = std::min(hi, n);
-        viterbi16All(c + lo, sign + lo, hi - lo, lo ? f.state(lo) : startState, hi < n ? f.state(hi) : endState, out + lo);
+        decode(c + lo, sign + lo, hi - lo, lo ? f.state(lo) : startState, hi < n ? f.state(hi) : endState, out + lo);
         done = hi;
     }
 }

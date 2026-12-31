@@ -108,6 +108,30 @@ int main() {
         CHECK(differ == 0, "%s: %zu of %zu steps differ from the decoder over everything", modName(mod), differ, steps);
     }
 
+    // the byte decoder gives the very path of the 16 bit one, or says that it does not know
+    for (int mod : {(int)kTc8psk23, (int)kQpsk12, (int)kBpsk12, (int)kQpsk34}) {
+        int answers = 0, differ = 0, all = 0, silent = 0;   // silent: no answer though nothing forces a dear path
+        for (double snr : {15., 12., 9., 7., 4., 0.}) for (int i = 0; i < 12; i++, all++) {
+            const Frame f = make(mod, snr, rng(), i >= 9 ? 400 : 0);
+            const int n = i == 3 || i == 7 ? (int)f.cost.size() - 200 : 1 + (int)(rng() % 900), from = (int)(rng() % 200);
+            std::vector<uint8_t> a((size_t)n), b((size_t)n);
+            const int start = i & 1 ? -1 : (int)(rng() & 63), end = i & 2 ? -1 : (int)(rng() & 63);
+            if (!viterbi8(&f.cost[(size_t)from], &f.sign[(size_t)from], n, start, end, a.data())) { silent += (i == 3 || i == 7) && snr >= 7; continue; }
+            answers++;
+            viterbi16All(&f.cost[(size_t)from], &f.sign[(size_t)from], n, start, end, b.data());
+            differ += a != b;
+        }
+        printf("  %-10s: the byte decoder answers %d of %d times, %d differ\n", modName(mod), answers, all, differ);
+        CHECK(differ == 0 && answers > 0, "%s: %d of %d answers of the byte decoder differ", modName(mod), differ, answers);
+        CHECK(mod != kTc8psk23 || silent == 0, "%s: the byte decoder has no answer for %d of 8 whole frames", modName(mod), silent);
+    }
+    {   // a path that costs more than a byte holds has to be noticed
+        std::vector<Cost> c(64, Cost{{0, 2000, 2000, 2000}});
+        std::vector<uint8_t> z(64, 0), o(64);
+        CHECK(viterbi8(c.data(), z.data(), 64, 0, 0, o.data()), "the free path");
+        CHECK(!viterbi8(c.data(), z.data(), 64, 63, 0, o.data()), "a path that costs thousands passed for one that fits into a byte");
+    }
+
     const double chain = chainNs();
 #ifdef __APPLE__
     const double room = 1;
@@ -120,6 +144,7 @@ int main() {
         printf("  one product %.2f ns; %s: a step costs %.2f products at 20 dB, %.2f near the threshold, %.2f in the decoder over everything\n", chain, modName(mod), g, w, all);
         CHECK(g < 3.0 * room, "%s: a step of a good signal costs %.2f products", modName(mod), g);
         CHECK(g < 0.5 * all, "%s: a step of a good signal costs %.2f products, the decoder over everything %.2f", modName(mod), g, all);
+        if (mod == kTc8psk23) CHECK(w < 0.85 * all, "%s: a step near the threshold costs %.2f products, the 16 bit decoder %.2f", modName(mod), w, all);
         CHECK(w < 1.15 * all, "%s: a step near the threshold costs %.2f products, the decoder over everything %.2f", modName(mod), w, all);
     }
     return testSummary("isdbs cost");
