@@ -510,6 +510,36 @@ bool Manager::installFile(const std::string& path, std::string& id, std::string&
     if (d.size() > (300u << 20)) { err = "the file is too large"; return false; }
     return installBytes(d, id, err);
 }
+static bool commitInstallation(const fs::path& staged, const fs::path& dest,
+                               const fs::path& previous, std::string& err) {
+    std::error_code ec;
+    if (fs::exists(previous, ec)) {
+        if (fs::exists(dest, ec)) dect2::saveRemoveAll(previous, ec);
+        else dect2::saveRename(previous, dest, ec);   // recover an interrupted swap
+    }
+    if (ec) { err = ec.message(); return false; }
+    if (!fs::exists(dest, ec)) {
+        if (!ec) dect2::saveRename(staged, dest, ec);
+        if (ec) err = "cannot install the plugin: " + ec.message();
+        return !ec;
+    }
+    if (fs::exists(dest / "data", ec)) {
+        dect2::saveRemoveAll(staged / "data", ec);
+        if (!ec) dect2::saveCopy(dest / "data", staged / "data", fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+    }
+    if (!ec) dect2::saveRename(dest, previous, ec);
+    if (ec) { err = "cannot preserve the installed plugin: " + ec.message(); return false; }
+    dect2::saveRename(staged, dest, ec);
+    if (ec) {
+        err = "cannot move the plugin into place: " + ec.message();
+        dect2::saveRename(previous, dest, ec);
+        if (ec) err += "; previous installation saved at " + previous.string();
+        return false;
+    }
+    dect2::saveRemoveAll(previous, ec);
+    return true;
+}
+
 bool Manager::installBytes(const std::vector<uint8_t>& zip, std::string& id, std::string& err) {
     ZipReader z;
     if (!z.open(zip, err)) return false;
@@ -555,32 +585,7 @@ bool Manager::installBytes(const std::vector<uint8_t>& zip, std::string& id, std
     { std::string mid; for (const auto& md : m.modes) stop(m.id, md.id); (void)mid; }
     { Entry old; if (find(m.id, old) && !old.libraryPath.empty()) evictLibrary(old.libraryPath); }
     evictLibrary((dest / m.libraryFile()).string());   // an update must run the new code, and Windows cannot delete a loaded DLL
-    const fs::path previous = base / (".previous-" + m.id);
-    if (fs::exists(previous, ec)) {
-        if (fs::exists(dest, ec)) dect2::saveRemoveAll(previous, ec);
-        else dect2::saveRename(previous, dest, ec);   // interrupted before the swap completed
-    }
-    if (ec) { err = ec.message(); return false; }
-    const bool replacing = fs::exists(dest, ec);
-    if (ec) { err = ec.message(); return false; }
-    if (replacing) {
-        if (fs::exists(dest / "data", ec)) {
-            dect2::saveRemoveAll(tmp / "data", ec);
-            if (!ec) dect2::saveCopy(dest / "data", tmp / "data", fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
-        }
-        if (!ec) dect2::saveRename(dest, previous, ec);
-        if (ec) { err = "cannot preserve the installed plugin: " + ec.message(); return false; }
-    }
-    dect2::saveRename(tmp, dest, ec);
-    if (ec) {
-        err = "cannot move the plugin into place: " + ec.message();
-        if (replacing) {
-            dect2::saveRename(previous, dest, ec);
-            if (ec) err += "; previous installation saved at " + previous.string();
-        }
-        return false;
-    }
-    if (replacing) dect2::saveRemoveAll(previous, ec);
+    if (!commitInstallation(tmp, dest, base / (".previous-" + m.id), err)) return false;
     id = m.id;
     scan();
     return true;
