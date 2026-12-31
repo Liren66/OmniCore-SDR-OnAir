@@ -96,6 +96,6 @@ int main() {
 #else
     const double room = 5;   // as the other cost tests
 #endif
-    CHECK(cost / chain < 37 * room, "a sample costs %.1f products", cost / chain);
+    CHECK(cost / chain < 23 * room, "a sample costs %.1f products", cost / chain);
     return testSummary("atsc3 cost");
 }

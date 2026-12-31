@@ -8,19 +8,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <tuple>
 
 namespace dect2 {
 namespace atsc3 {
 
 namespace {
-
-// The unit phasor that turns channel estimate `from` onto `to` (the common phase between two symbols).
-cf32 commonPhase(const std::vector<cf32>& to, const std::vector<cf32>& from) {
-    cf32 sum(0, 0);
-    for (size_t k = 0; k < to.size(); k++) sum += to[k] * std::conj(from[k]);
-    const float m = std::abs(sum);
-    return m > 0 ? sum / m : cf32(1, 0);
-}
 
 // The carriers next to the centre are spoilt by the receiver's DC offset and not used as pilots.
 bool nearCentre(int k, int noc) { return noc > 64 && std::abs(k - (noc - 1) / 2) <= 1; }
@@ -164,180 +160,256 @@ std::vector<cf32> modulateSubframeSymbol(const SubframeParams& s, int l, const s
     return out;
 }
 
-bool receiveSymbol(const SubframeParams& s, int l, const cf32* x, SymbolRx& rx) {
-    const int noc = numCarriers(s.fftSize, s.cred);
-    auto kind = subframeCarrierKinds(s, l);
-    auto r = referenceSequence(noc);
-    const double asp = spAmplitude(s), acp = continualPilotAmplitude();
-    const int N = s.fftSize, G = s.guard;
-    std::vector<cf32> bins(N);
-    for (int i = 0; i < N; i++) bins[i] = x[G + i];
-    Fft fft(N);
-    fft.forward(bins.data());
-    const int mid = (noc - 1) / 2;
-    std::vector<cf32>& y = rx.y;
-    y.resize(noc);
-    for (int k = 0; k < noc; k++) y[k] = bins[((k - mid) % N + N) % N];
+namespace {
+
+// What the symbols of one kind (the place in the pilot pattern's period, or a boundary symbol) have in common.
+struct SymbolPlan {
+    int noc = 0, mid = 0;
+    std::vector<int> dk;       // data carriers
+    // every usable pilot: its carrier, 1 / its value, and for the stretch to the next one the shares of the two estimates' powers and of their product
+    // in the power of the straight line between them
     std::vector<int> pk;
-    std::vector<cf32> ph;
+    std::vector<float> pinv, sa, sb, sc;
+    std::vector<uint8_t> close;   // the next pilot is close enough to compare with it for the noise
+    // the pattern's own comb: carriers k0 + D i, 1 / pilot value (0: not usable); `inner` leaves out the two edge pilots
+    int D = 1, k0 = 0, M = 0;
+    std::vector<float> combInv;
+    std::vector<uint8_t> comb, inner;
+    std::vector<float> gridInv;   // 1 / pilot value on every dx-th carrier, 0 where this symbol has no pilot
+};
+
+std::shared_ptr<const SymbolPlan> symbolPlan(const SubframeParams& s, int l) {
+    const bool bnd = isBoundarySymbol(s, l);
+    const int dx = spDx(s.spPattern), dy = spDy(s.spPattern);
+    static std::mutex mu;
+    static std::map<std::tuple<int, int, int, int, int>, std::shared_ptr<const SymbolPlan>> cache;
+    const auto key = std::make_tuple(s.fftSize, s.cred, s.spPattern, s.spBoost, bnd ? -1 : l % dy);
+    std::lock_guard<std::mutex> lk(mu);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    auto p = std::make_shared<SymbolPlan>();
+    const auto kind = subframeCarrierKinds(s, l);
+    const int noc = p->noc = (int)kind.size();
+    p->mid = (noc - 1) / 2;
+    const auto r = referenceSequence(noc);
+    const double asp = spAmplitude(s), acp = continualPilotAmplitude();
+    auto inv = [&](int k) { return 1.f / (float)(2 * (kind[(size_t)k] == 2 ? acp : asp) * (0.5 - r[(size_t)k])); };
     for (int k = 0; k < noc; k++) {
-        if (kind[k] == 0) continue;
-        if (nearCentre(k, noc)) continue;
-        double a = kind[k] == 2 ? acp : asp;
-        pk.push_back(k);
-        ph.push_back(y[k] / (float)(2 * a * (0.5 - r[k])));
+        if (kind[(size_t)k] == 0) p->dk.push_back(k);
+        else if (!nearCentre(k, noc)) { p->pk.push_back(k); p->pinv.push_back(inv(k)); }
     }
-    if (pk.size() < 2) {
-        DIAG_DEBUG_EVERY(712577, 10.0, "An ATSC 3.0 data symbol has %zu usable scattered pilots (at least 2 needed), so the frame cannot be equalised.", pk.size());
+    for (size_t i = 0; i + 1 < p->pk.size(); i++) {
+        const int gap = p->pk[i + 1] - p->pk[i];
+        const double L = gap;   // sums over the carriers 1..L after the pilot
+        p->sa.push_back((float)((L - 1) * (2 * L - 1) / (6 * L)));
+        p->sb.push_back((float)((L + 1) * (2 * L + 1) / (6 * L)));
+        p->sc.push_back((float)((L * L - 1) / (3 * L)));
+        p->close.push_back(gap <= 2 * dx);
+    }
+    p->D = bnd ? dx : dx * dy;
+    p->k0 = bnd ? 0 : dx * (l % dy);
+    for (int k = p->k0; k < noc; k += p->D) {
+        const int kd = kind[(size_t)k];
+        const bool on = (kd == 1 || kd == 2 || kd == 4) && !nearCentre(k, noc);
+        p->combInv.push_back(on ? inv(k) : 0.f);
+        p->comb.push_back(on);
+        p->inner.push_back(on && kd != 4);
+    }
+    p->M = (int)p->comb.size();
+    for (int k = 0; k < noc; k += dx) {
+        const int kd = kind[(size_t)k];
+        p->gridInv.push_back((kd == 1 || kd == 2 || kd == 4) && !nearCentre(k, noc) ? inv(k) : 0.f);
+    }
+    if (cache.size() > 200) cache.clear();
+    cache[key] = p;
+    return p;
+}
+
+struct Work {
+    std::vector<float> re, im, w;
+    std::vector<cf32> ph, est, a;
+    std::vector<uint8_t> ok;
+};
+Work& work() { static thread_local Work w; return w; }
+
+// The unit phasor that turns symbol `from` onto `to` (the common phase between two symbols): from the impulse responses when both have one (the
+// sum of products over the delays is the one over the carriers), else from the carriers.
+cf32 commonPhase(const SymbolRx& to, const SymbolRx& from) {
+    float re = 0, im = 0;
+    auto add = [&](const cf32& a, const cf32& b) { re += a.real() * b.real() + a.imag() * b.imag(); im += a.imag() * b.real() - a.real() * b.imag(); };
+    if (!to.taps.c.empty() && !from.taps.c.empty()) {
+        const CirTaps &a = to.taps, &b = from.taps;
+        for (int n = std::max(-a.pre, -b.pre); n < std::min((int)a.c.size() - a.pre, (int)b.c.size() - b.pre); n++) add(a.c[(size_t)(n + a.pre)], b.c[(size_t)(n + b.pre)]);
+    } else {
+        if (to.hch.empty() || to.hch.size() != from.hch.size()) return cf32(1, 0);
+        for (size_t k = 0; k < to.hch.size(); k++) add(to.hch[k], from.hch[k]);
+    }
+    const float m = std::sqrt(re * re + im * im);
+    return m > 0 ? cf32(re / m, im / m) : cf32(1, 0);
+}
+
+} // namespace
+
+bool receiveSymbol(const SubframeParams& s, int l, const cf32* x, SymbolRx& rx) {
+    const auto plan = symbolPlan(s, l);
+    const SymbolPlan& p = *plan;
+    const int noc = p.noc, mid = p.mid, N = s.fftSize;
+    Work& w = work();
+    rx.hch.clear();
+    rx.taps.c.clear();
+    if (p.pk.size() < 2) {
+        DIAG_DEBUG_EVERY(712577, 10.0, "An ATSC 3.0 data symbol has %zu usable scattered pilots (at least 2 needed), so the frame cannot be equalised.", p.pk.size());
         return false;
     }
-    std::vector<cf32>& hch = rx.hch;
-    hch.resize(noc);
-    size_t seg = 0;
-    for (int k = 0; k < noc; k++) {
-        while (seg + 2 < pk.size() && pk[seg + 1] < k) seg++;
-        float t = (float)(k - pk[seg]) / (float)(pk[seg + 1] - pk[seg]);
-        hch[k] = ph[seg] * (1 - t) + ph[seg + 1] * t;
+    {
+        w.re.resize((size_t)N);
+        w.im.resize((size_t)N);
+        const float* v = reinterpret_cast<const float*>(x + s.guard);
+        float* __restrict re = w.re.data();
+        float* __restrict im = w.im.data();
+        for (int i = 0; i < N; i++) { re[i] = v[2 * i]; im[i] = v[2 * i + 1]; }
+        int lg = 0;
+        while ((1 << lg) < N) lg++;
+        fftSplit(re, im, lg, false);
+        rx.y.resize((size_t)noc);
+        float* __restrict y = reinterpret_cast<float*>(rx.y.data());
+        for (int k = 0; k < mid; k++) { y[2 * k] = re[N - mid + k]; y[2 * k + 1] = im[N - mid + k]; }
+        for (int k = 0; k < noc - mid; k++) { y[2 * (mid + k)] = re[k]; y[2 * (mid + k) + 1] = im[k]; }
     }
+    const size_t np = p.pk.size();
+    w.ph.resize(np);
+    for (size_t i = 0; i < np; i++) w.ph[i] = rx.y[(size_t)p.pk[i]] * p.pinv[i];
+    const double asp = spAmplitude(s);
     {   // noise from the difference of neighbouring pilot estimates, brought to the scale of a data cell
-        const int reach = 2 * spDx(s.spPattern);
-        double diff = 0, power = 0;
+        double diff = 0, power = std::norm(w.ph[0]);
         int n = 0;
-        for (size_t i = 0; i + 1 < pk.size(); i++) {
-            if (pk[i + 1] - pk[i] > reach) continue;
-            diff += std::norm(ph[i + 1] - ph[i]) / 2.0;
+        for (size_t i = 0; i + 1 < np; i++) {
+            const cf32 a = w.ph[i], b = w.ph[i + 1];
+            power += std::norm(a) * p.sa[i] + std::norm(b) * p.sb[i] + (a.real() * b.real() + a.imag() * b.imag()) * p.sc[i];
+            if (!p.close[i]) continue;
+            diff += std::norm(b - a) / 2.0;
             n++;
         }
-        for (const cf32& h : hch) power += std::norm(h);
         power /= noc;
         rx.nv = n && power > 0 ? (float)(diff / n * asp * asp / power) : 0.f;
     }
-    // below about 25 dB the pilot noise of the interpolation is the larger part of the loss: take the response from the pilot comb and drop its noise taps
-    if (rx.nv > 3e-3f) {
-        const int dx = spDx(s.spPattern), dy = spDy(s.spPattern);
-        const bool bnd = isBoundarySymbol(s, l);
-        const int D = bnd ? dx : dx * dy, k0 = bnd ? 0 : dx * (l % dy);
-        std::vector<cf32> est((size_t)noc);
-        std::vector<uint8_t> okp((size_t)noc, 0);
-        for (int k = k0; k < noc; k += D) {
-            if (kind[k] != 1 && kind[k] != 2) continue;
-            if (std::abs(k - mid) <= 1 && noc > 64) continue;
-            const double a = kind[k] == 2 ? acp : asp;
-            est[(size_t)k] = y[k] / (float)(2 * a * (0.5 - r[k]));
-            okp[(size_t)k] = 1;
-        }
-        std::vector<cf32> hc;
-        if (cirDenoiseChannel(N, noc, D, k0, est, okp, hc)) hch = hc;
-    }
+    w.est.resize((size_t)p.M);
+    auto readComb = [&] { for (int i = 0; i < p.M; i++) w.est[(size_t)i] = rx.y[(size_t)(p.k0 + p.D * i)] * p.combInv[(size_t)i]; };
     // Echoes raise the pilot differences above; the part of the impulse response without paths shows the noise alone.
     rx.nvCir = 0;
     if (l % 4 == 0) {
-        const int dx = spDx(s.spPattern), dy = spDy(s.spPattern);
-        const bool bnd = isBoundarySymbol(s, l);
-        const int D = bnd ? dx : dx * dy, k0 = bnd ? 0 : dx * (l % dy);
-        std::vector<cf32> est((size_t)noc);
-        std::vector<uint8_t> okp((size_t)noc, 0);
-        for (int k = k0; k < noc; k += D) {
-            if ((kind[k] != 1 && kind[k] != 2 && kind[k] != 4) || nearCentre(k, noc)) continue;
-            const double a = kind[k] == 2 ? acp : asp;
-            est[(size_t)k] = y[k] / (float)(2 * a * (0.5 - r[k]));
-            okp[(size_t)k] = 1;
-        }
-        const float share = cirNoiseShare(N, noc, D, k0, est, okp);
+        readComb();
+        const float share = cirNoiseShare(N, p.D, w.est.data(), p.comb.data(), p.M);
         if (share > 0 && share < 0.999f) rx.nvCir = (float)(asp * asp * share / (1 - share));
+    }
+    // below about 25 dB the pilot noise of the interpolation is the larger part of the loss: take the response from the pilot comb and drop its noise taps
+    if (rx.nv > 3e-3f) {
+        readComb();
+        if (cirTaps(N, p.D, p.k0 - mid, w.est.data(), p.inner.data(), p.M, rx.taps)) return true;
+    }
+    rx.hch.resize((size_t)noc);
+    float* __restrict h = reinterpret_cast<float*>(rx.hch.data());
+    h[0] = w.ph[0].real();
+    h[1] = w.ph[0].imag();
+    for (size_t i = 0; i + 1 < np; i++) {
+        const int k0 = p.pk[i], L = p.pk[i + 1] - k0;
+        const float ar = w.ph[i].real(), ai = w.ph[i].imag(), dr = (w.ph[i + 1].real() - ar) / (float)L, di = (w.ph[i + 1].imag() - ai) / (float)L;
+        for (int t = 1; t <= L; t++) { h[2 * (k0 + t)] = ar + dr * (float)t; h[2 * (k0 + t) + 1] = ai + di * (float)t; }
     }
     return true;
 }
 
-bool timeCombChannel(const SubframeParams& s, const std::vector<SymbolRx>& rx, int l, std::vector<std::vector<uint8_t>>& kinds, std::vector<cf32>& hch) {
-    const int dx = spDx(s.spPattern), dy = spDy(s.spPattern), count = (int)rx.size();
-    if (dy < 2 || count < 2 || l < 0 || l >= count || isBoundarySymbol(s, l)) return false;
-    const int noc = numCarriers(s.fftSize, s.cred);
-    const int lo = std::max(0, l - dy), hi = std::min(count - 1, l + dy);
-    if (kinds.size() < rx.size()) kinds.resize(rx.size());
-    std::vector<cf32> turn((size_t)(hi - lo + 1), cf32(1, 0));
-    for (int j = lo; j <= hi; j++) {
-        if (kinds[(size_t)j].empty()) kinds[(size_t)j] = subframeCarrierKinds(s, j);
-        if (j != l && (int)rx[(size_t)j].hch.size() == noc && (int)rx[(size_t)l].hch.size() == noc)
-            turn[(size_t)(j - lo)] = commonPhase(rx[(size_t)l].hch, rx[(size_t)j].hch);
-    }
-    const auto r = referenceSequence(noc);
-    const double asp = spAmplitude(s), acp = continualPilotAmplitude();
-    auto has = [&](int j, int k) {
-        const int kd = kinds[(size_t)j][(size_t)k];
-        return (kd == 1 || kd == 2 || kd == 4) && (int)rx[(size_t)j].y.size() == noc;
-    };
-    auto pilot = [&](int j, int k) {
-        const double a = kinds[(size_t)j][(size_t)k] == 2 ? acp : asp;
-        return rx[(size_t)j].y[(size_t)k] / (float)(2 * a * (0.5 - r[(size_t)k])) * turn[(size_t)(j - lo)];
-    };
-    std::vector<cf32> est((size_t)noc);
-    std::vector<uint8_t> okp((size_t)noc, 0);
-    for (int k = 0; k < noc; k += dx) {
-        if (nearCentre(k, noc)) continue;
-        if (has(l, k)) {
-            est[(size_t)k] = pilot(l, k);
-        } else {
-            int a = l - 1, b = l + 1;
-            while (a >= lo && !has(a, k)) a--;
-            while (b <= hi && !has(b, k)) b++;
-            if (a >= lo && b <= hi) {
-                const float t = (float)(l - a) / (float)(b - a);
-                est[(size_t)k] = pilot(a, k) * (1 - t) + pilot(b, k) * t;
-            } else if (a >= lo) est[(size_t)k] = pilot(a, k);
-            else if (b <= hi) est[(size_t)k] = pilot(b, k);
-            else continue;
-        }
-        okp[(size_t)k] = 1;
-    }
-    return cirDenoiseChannel(s.fftSize, noc, dx, 0, est, okp, hch);
+void channelOfSymbol(const SubframeParams& s, SymbolRx& rx) {
+    if (rx.hch.empty() && !rx.taps.c.empty()) tapsToCarriers(s.fftSize, numCarriers(s.fftSize, s.cred), rx.taps, rx.hch);
 }
 
-void smoothChannel(const std::vector<SymbolRx>& rx, int l, int half, std::vector<cf32>& out) {
-    const std::vector<cf32>& own = rx[(size_t)l].hch;
-    out = own;
-    if (half <= 0) return;
-    int n = 1;
-    for (int j = std::max(0, l - half); j <= std::min((int)rx.size() - 1, l + half); j++) {
-        const std::vector<cf32>& h = rx[(size_t)j].hch;
-        if (j == l || h.size() != own.size()) continue;
-        const cf32 turn = commonPhase(own, h);
-        for (size_t k = 0; k < out.size(); k++) out[k] += h[k] * turn;
-        n++;
+bool timeCombChannel(const SubframeParams& s, const std::vector<SymbolRx>& rx, int l, std::vector<cf32>& hch) {
+    const int dx = spDx(s.spPattern), dy = spDy(s.spPattern), count = (int)rx.size();
+    if (dy < 2 || dy > 4 || count < 2 || l < 0 || l >= count || isBoundarySymbol(s, l)) return false;
+    const int noc = numCarriers(s.fftSize, s.cred);
+    const int lo = std::max(0, l - dy), hi = std::min(count - 1, l + dy), rows = hi - lo + 1, own = l - lo;
+    std::shared_ptr<const SymbolPlan> plan[9];
+    const float* inv[9];
+    const cf32* y[9];
+    cf32 turn[9];
+    for (int q = 0; q < rows; q++) {
+        const SymbolRx& r = rx[(size_t)(lo + q)];
+        plan[q] = symbolPlan(s, lo + q);
+        inv[q] = plan[q]->gridInv.data();
+        y[q] = r.y.data();
+        turn[q] = q == own ? cf32(1, 0) : commonPhase(rx[(size_t)l], r);
     }
-    for (cf32& v : out) v /= (float)n;
+    Work& w = work();
+    const int M = (int)plan[own]->gridInv.size();
+    w.est.assign((size_t)M, cf32(0, 0));
+    w.ok.assign((size_t)M, 0);
+    auto pilot = [&](int q, int i) {
+        const cf32 v = y[q][(size_t)(i * dx)];
+        const float a = v.real() * inv[q][i], b = v.imag() * inv[q][i], c = turn[q].real(), d = turn[q].imag();
+        return cf32(a * c - b * d, a * d + b * c);
+    };
+    for (int i = 0; i < M; i++) {
+        if (inv[own][i] != 0) {
+            w.est[(size_t)i] = pilot(own, i);
+        } else {
+            int a = own - 1, b = own + 1;
+            while (a >= 0 && inv[a][i] == 0) a--;
+            while (b < rows && inv[b][i] == 0) b++;
+            if (a >= 0 && b < rows) {
+                const float t = (float)(own - a) / (float)(b - a);
+                w.est[(size_t)i] = pilot(a, i) * (1 - t) + pilot(b, i) * t;
+            } else if (a >= 0) w.est[(size_t)i] = pilot(a, i);
+            else if (b < rows) w.est[(size_t)i] = pilot(b, i);
+            else continue;
+        }
+        w.ok[(size_t)i] = 1;
+    }
+    CirTaps t;
+    if (!cirTaps(s.fftSize, dx, -((noc - 1) / 2), w.est.data(), w.ok.data(), M, t)) return false;
+    tapsToCarriers(s.fftSize, noc, t, hch);
+    return true;
 }
 
 void symbolCells(const SubframeParams& s, int l, const SymbolRx& rx, const std::vector<cf32>& hch, std::vector<cf32>& cells, std::vector<float>* weights) {
-    const int noc = numCarriers(s.fftSize, s.cred);
-    const auto kind = subframeCarrierKinds(s, l);
-    std::vector<cf32> a;
-    std::vector<float> aw;
+    const auto plan = symbolPlan(s, l);
+    const int noc = plan->noc;
+    const std::vector<int>& dk = plan->dk;
+    Work& w = work();
+    w.a.resize((size_t)noc);
+    w.w.resize((size_t)noc);
+    const float* h = reinterpret_cast<const float*>(hch.data());
+    const float* y = reinterpret_cast<const float*>(rx.y.data());
+    float* __restrict a = reinterpret_cast<float*>(w.a.data());
+    float* __restrict p = w.w.data();
+    for (int k = 0; k < noc; k++) p[k] = h[2 * k] * h[2 * k] + h[2 * k + 1] * h[2 * k + 1];
     double hm = 0;
-    for (int k = 0; k < noc; k++) hm += std::norm(hch[k]);
-    const float lim = (float)(0.1 * hm / noc);   // carriers this far under the mean are erased
-    {
-        const float inv = hm > 0 ? (float)(noc / hm) : 0.f;
-        for (int k = 0; k < noc; k++) if (kind[k] == 0) {
-            const float p = std::norm(hch[k]);
-            a.push_back(p < lim ? cf32(0, 0) : rx.y[k] / hch[k]);
-            if (weights) aw.push_back(p < lim ? 0.f : std::min(8.f, p * inv));   // the cell's noise is the symbol's times mean |h|^2 / |h|^2
-        }
+    for (int k = 0; k < noc; k++) hm += p[k];
+    const float lim = (float)(0.1 * hm / noc), inv = hm > 0 ? (float)(noc / hm) : 0.f;   // carriers this far under the mean are erased
+    for (int k = 0; k < noc; k++) {
+        const float g = p[k] < lim || p[k] == 0 ? 0.f : 1.f / p[k];
+        a[2 * k] = (y[2 * k] * h[2 * k] + y[2 * k + 1] * h[2 * k + 1]) * g;
+        a[2 * k + 1] = (y[2 * k + 1] * h[2 * k] - y[2 * k] * h[2 * k + 1]) * g;
+        p[k] = g == 0 ? 0.f : std::min(8.f, p[k] * inv);   // the cell's noise is the symbol's times mean |h|^2 / |h|^2
     }
-    const int nd = (int)a.size();
-    cells.assign(nd, cf32(0, 0));
-    if (weights) weights->assign((size_t)nd, 1.f);
-    if (s.freqInterleaver) {
-        const int fl = l + s.fiOffset;
-        auto h = frequencyInterleaverSequence(s.fftSize, nd, fl);
-        if (s.fftSize == 32768 && (fl % 2) == 0) { for (int q = 0; q < nd; q++) { cells[q] = a[h[q]]; if (weights) (*weights)[(size_t)q] = aw[(size_t)h[q]]; } }
-        else { for (int q = 0; q < nd; q++) { cells[h[q]] = a[q]; if (weights) (*weights)[(size_t)h[q]] = aw[(size_t)q]; } }
-    } else { cells = a; if (weights) *weights = aw; }
+    const int nd = (int)dk.size();
+    cells.resize((size_t)nd);
+    if (weights) weights->resize((size_t)nd);
+    float* cw = weights ? weights->data() : nullptr;
+    if (!s.freqInterleaver) {
+        for (int q = 0; q < nd; q++) { cells[(size_t)q] = w.a[(size_t)dk[(size_t)q]]; if (cw) cw[q] = p[dk[(size_t)q]]; }
+        return;
+    }
+    const int fl = l + s.fiOffset;
+    const auto seq = frequencyInterleaverShared(s.fftSize, nd, fl);
+    const int* i = seq->data();
+    if (s.fftSize == 32768 && (fl % 2) == 0) { for (int q = 0; q < nd; q++) { const int k = dk[(size_t)i[q]]; cells[(size_t)q] = w.a[(size_t)k]; if (cw) cw[q] = p[k]; } }
+    else { for (int q = 0; q < nd; q++) { const int k = dk[(size_t)q]; cells[(size_t)i[q]] = w.a[(size_t)k]; if (cw) cw[i[q]] = p[k]; } }
 }
 
 bool demodulateSubframeSymbol(const SubframeParams& s, int l, const cf32* x, std::vector<cf32>& cells, float* noiseVar) {
     SymbolRx rx;
     if (!receiveSymbol(s, l, x, rx)) return false;
+    channelOfSymbol(s, rx);
     symbolCells(s, l, rx, rx.hch, cells);
     if (noiseVar) *noiseVar = rx.nv;
     return true;

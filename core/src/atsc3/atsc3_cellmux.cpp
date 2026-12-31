@@ -71,7 +71,9 @@ bool demodulateSubframe(const SubframeParams& s, const cf32* x, size_t n, std::v
     }
     active.clear();
     if (noiseVar) noiseVar->clear();
-    std::vector<SymbolRx> rx((size_t)s.numSymbols);
+    static thread_local std::vector<SymbolRx> kept;   // the symbols' buffers, from one frame to the next
+    std::vector<SymbolRx>& rx = kept;
+    rx.resize((size_t)s.numSymbols);
     DECT2_STAGE_VAR(stFft, "a3.ofdm.fft+est");
     for (int l = 0; l < s.numSymbols; l++) {
         if (!receiveSymbol(s, l, x + symLen * l, rx[(size_t)l])) {
@@ -88,29 +90,34 @@ bool demodulateSubframe(const SubframeParams& s, const cf32* x, size_t n, std::v
         }
         *snrNoise = nCir ? (float)(cir / nCir) : rx.empty() ? 0.f : (float)(all / rx.size());
     }
-    // Noisy symbols take their channel from the neighbours' pilots too. All of those come from the original estimates, so they replace
-    // them only afterwards.
-    std::vector<std::vector<uint8_t>> kinds;
-    std::vector<std::vector<cf32>> combed((size_t)s.numSymbols);
-    for (int l = 0; l < s.numSymbols; l++)
-        if (rx[(size_t)l].nv > 3e-3f && !timeCombChannel(s, rx, l, kinds, combed[(size_t)l])) combed[(size_t)l].clear();
-    for (int l = 0; l < s.numSymbols; l++)
-        if (!combed[(size_t)l].empty()) rx[(size_t)l].hch = std::move(combed[(size_t)l]);
+    // Noisy symbols take their channel from the neighbours' pilots too; the neighbours' own estimates stay as they are.
+    bool allTaps = true;
+    for (const SymbolRx& r : rx) allTaps = allTaps && !r.taps.c.empty();
+    if (!allTaps) for (SymbolRx& r : rx) channelOfSymbol(s, r);   // the phases between the symbols are then compared over the carriers
     stFft.stop();
-    DECT2_STAGE("a3.ofdm.equalise");
-    std::vector<cf32> cells, h;
-    std::vector<float> w;
+    static thread_local std::vector<cf32> cells, combed;
+    static thread_local std::vector<float> w;
     if (weights) weights->clear();
     for (int l = 0; l < s.numSymbols; l++) {
-        smoothChannel(rx, l, 0, h);   // no averaging over neighbours: it gained nothing on real captures
-        symbolCells(s, l, rx[(size_t)l], h, cells, weights ? &w : nullptr);
-        int nd = (int)cells.size();
-        int nulls = isBoundarySymbol(s, l) ? s.sbsNullCells : 0;
-        for (int i = nulls / 2; i < nd - (nulls - nulls / 2); i++) {
-            active.push_back(cells[(size_t)i]);
-            if (noiseVar) noiseVar->push_back(rx[(size_t)l].nv);
-            if (weights) weights->push_back(w[(size_t)i]);
+        SymbolRx& r = rx[(size_t)l];
+        bool own = true;
+        {
+            DECT2_STAGE("a3.ofdm.fft+est");
+            own = !(r.nv > 3e-3f) || !timeCombChannel(s, rx, l, combed);
+            if (own) channelOfSymbol(s, r);
         }
+        DECT2_STAGE("a3.ofdm.equalise");
+        symbolCells(s, l, r, own ? r.hch : combed, cells, weights ? &w : nullptr);
+        const int nulls = isBoundarySymbol(s, l) ? s.sbsNullCells : 0, lo = std::min(nulls / 2, (int)cells.size()), hi = std::max(lo, (int)cells.size() - (nulls - nulls / 2));
+        if (l == 0) {
+            const size_t room = cells.size() * (size_t)s.numSymbols * 9 / 8;
+            active.reserve(room);
+            if (noiseVar) noiseVar->reserve(room);
+            if (weights) weights->reserve(room);
+        }
+        active.insert(active.end(), cells.begin() + lo, cells.begin() + hi);
+        if (noiseVar) noiseVar->insert(noiseVar->end(), (size_t)(hi - lo), r.nv);
+        if (weights) weights->insert(weights->end(), w.begin() + lo, w.begin() + hi);
     }
     return true;
 }
