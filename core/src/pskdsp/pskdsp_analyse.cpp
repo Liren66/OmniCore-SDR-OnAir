@@ -67,6 +67,21 @@ double binHz(long k, size_t N, double fs) {   // signed frequency of a (fraction
 // usedOdd: the share of the decisions on the odd points (QPSK: the second diagonal, 8PSK: the points between the QPSK ones); a lower order
 // sent through a higher order's demodulator leaves them almost empty
 struct Trial { double evm = 9; std::vector<cf> sym; DemodStats st; double slope = 0; double usedOdd = 0; };
+// c of the parabola a + b t + c t^2 that fits f(t) best, from the given point on
+double curve(const std::vector<double>& t, const std::vector<double>& f, size_t from) {
+    const double n = (double)(t.size() - from);
+    double mt = 0;
+    for (size_t i = from; i < t.size(); i++) mt += t[i] / n;
+    double s2 = 0, s3 = 0, s4 = 0, m = 0, y1 = 0, y2 = 0;
+    for (size_t i = from; i < t.size(); i++) m += f[i] / n;
+    for (size_t i = from; i < t.size(); i++) {
+        const double u = t[i] - mt, v = f[i] - m;
+        s2 += u * u; s3 += u * u * u; s4 += u * u * u * u; y1 += u * v; y2 += u * u * v;
+    }
+    const double q = s2 * (s4 - s2 * s2 / n) - s3 * s3;   // the normal equations, a and b taken out
+    return q > 0 ? (y2 * s2 - y1 * s3) / q : 0;
+}
+
 Trial trial(const std::vector<cf>& y, double fs, double baud, Order o, double alpha, double initHz) {
     Trial t;
     DemodConfig c;
@@ -75,13 +90,13 @@ Trial trial(const std::vector<cf>& y, double fs, double baud, Order o, double al
     Demod d;
     d.configure(c);
     std::vector<cf> sym;
-    // in chunks, so the loop frequency can be followed over the block (the Doppler slope)
-    const size_t chunks = 8, step = (y.size() + chunks - 1) / chunks;
+    // in chunks, so the carrier phase can be followed over the block (the Doppler slope)
+    const size_t chunks = 64, step = (y.size() + chunks - 1) / chunks;
     std::vector<double> ft, ff;
     for (size_t s = 0; s < y.size(); s += step) {
         d.process(y.data() + s, std::min(step, y.size() - s), sym);
         ft.push_back((double)(s + std::min(step, y.size() - s)) / fs);
-        ff.push_back(d.stats().freq * fs / (2 * kPi));
+        ff.push_back(d.stats().turned / (2 * kPi));
     }
     t.st = d.stats();
     if (sym.size() < 40) return t;
@@ -98,16 +113,9 @@ Trial trial(const std::vector<cf>& y, double fs, double baud, Order o, double al
     t.usedOdd = odd / n;
     const size_t keep = std::min<size_t>(sym.size() - from, 2048);
     t.sym.assign(sym.end() - (long)keep, sym.end());
-    // slope of the loop frequency over the second half of the block
-    if (ft.size() >= 4) {
-        const size_t a = ft.size() / 2;
-        double mt = 0, mf = 0;
-        for (size_t i = a; i < ft.size(); i++) { mt += ft[i]; mf += ff[i]; }
-        mt /= (double)(ft.size() - a); mf /= (double)(ft.size() - a);
-        double num = 0, den = 0;
-        for (size_t i = a; i < ft.size(); i++) { num += (ft[i] - mt) * (ff[i] - mf); den += (ft[i] - mt) * (ft[i] - mt); }
-        t.slope = den > 0 ? num / den : 0;
-    }
+    // Doppler: the curve of the carrier phase over the later part of the block, when the loop has settled. The loop's frequency at a few moments
+    // jumps with the noise (50 Hz/s rms at 9600 Bd and 16 dB); its phase is held to a small part of a turn.
+    if (ft.size() >= 16) t.slope = 2 * curve(ft, ff, ft.size() * 2 / 5);
     return t;
 }
 

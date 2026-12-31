@@ -47,7 +47,16 @@ int main() {
         CHECK(a.locked, "%s: not locked (EVM %.2f)", c.name, a.evm);
         if (c.alpha < 0) CHECK(a.rect, "%s: rectangular pulses not seen", c.name);
         if (c.dop == 0) CHECK(std::fabs(a.carrierHz - c.off) < std::max(3.0, 0.01 * c.baud), "%s: carrier %.1f", c.name, a.carrierHz);
-        if (c.dop != 0) CHECK(std::fabs(a.dopplerHzPerSec - c.dop) < 0.35 * std::fabs(c.dop), "%s: Doppler %.1f Hz/s", c.name, a.dopplerHzPerSec);
+        if (c.dop != 0) CHECK(std::fabs(a.dopplerHzPerSec - c.dop) < 0.05 * std::fabs(c.dop), "%s: Doppler %.1f Hz/s", c.name, a.dopplerHzPerSec);
+    }
+    // the Doppler rate holds whatever the noise is, also when there is none to find (it was read from a few moments of the loop's frequency: 56 Hz/s
+    // rms off here, so one draw passed and the next did not)
+    for (const double dop : {120.0, 0.0}) for (uint32_t seed = 1; seed <= 6; seed++) {
+        GenSpec g;
+        g.fs = 250000; g.baud = 9600; g.alpha = 0.5; g.offsetHz = -42000; g.dopplerHzPerSec = dop; g.esn0Db = 12; g.payloadBits = 512; g.frames = 30; g.seed = seed;
+        std::vector<cf> x = generate(g);
+        const Analysis a = analyse(x.data(), x.size(), g.fs);
+        CHECK(a.locked && std::fabs(a.dopplerHzPerSec - dop) < 5, "Doppler %.0f Hz/s, draw %u: %.1f Hz/s", dop, (unsigned)seed, a.dopplerHzPerSec);
     }
     // the carrier picked by a click: a weaker signal next to a stronger one
     {

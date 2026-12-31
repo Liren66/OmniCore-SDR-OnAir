@@ -114,6 +114,7 @@ struct DemodConfig {
 
 struct DemodStats {
     double freq = 0;             // NCO frequency, radians per sample
+    double turned = 0;           // the NCO's phase since reset, radians, not wrapped
     double spsNow = 0;           // the timing loop's samples per symbol (the measured symbol rate is fs / spsNow)
     double evm = 0;              // rms error vector over rms level, recent symbols
     double lockMetric = 0;       // 1 - normalised phase-error variance (1 = clean lock)
@@ -141,7 +142,7 @@ private:
     double nextT_ = 0;           // absolute fractional index of the next symbol strobe
     double spsAdj_ = 0;          // timing loop integrator
     double tKp_ = 0, tKi_ = 0, cKp_ = 0, cKi_ = 0;
-    double phase_ = 0, freq_ = 0;
+    double phase_ = 0, freq_ = 0, turned_ = 0;
     double agc_ = 1;
     cf prevSym_{0, 0}, prevM_{0, 0};
     bool havePrev_ = false;
@@ -179,7 +180,7 @@ struct Analysis {
     std::vector<std::pair<Order, double>> orderEvm;          // trial demodulation: EVM per order tried
     double alpha = 0.35; bool rect = false; std::string shape;   // pulse shape estimate
     double carrierHz = 0;        // final carrier from the samples' centre (channel offset + loop frequency)
-    double dopplerHzPerSec = 0;  // slope of the loop frequency over the block
+    double dopplerHzPerSec = 0;  // from the carrier phase over the later part of the block
     double evm = 0, merDb = 0, esn0Db = 0, ebn0Db = 0;
     double bitRate = 0;
     // displays

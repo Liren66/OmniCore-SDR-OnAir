@@ -256,7 +256,7 @@ void Demod::reset() {
     bufBase_ = 0;
     nextT_ = c_.sps * 2 + 4;
     spsAdj_ = 0;
-    phase_ = 0;
+    phase_ = 0; turned_ = 0;
     freq_ = c_.initFreq;
     agc_ = 0;
     prevSym_ = prevM_ = cf(0, 0);
@@ -268,6 +268,7 @@ void Demod::reset() {
 DemodStats Demod::stats() const {
     DemodStats s;
     s.freq = freq_;
+    s.turned = turned_;
     s.spsNow = c_.sps + spsAdj_;
     s.evm = std::sqrt(std::max(0.0, evmAcc_));
     s.lockMetric = std::clamp(1.0 - phVar_ / 0.33, 0.0, 1.0);
@@ -301,6 +302,7 @@ void Demod::process(const cf* x, size_t n, std::vector<cf>& sym, std::vector<flo
         const cf rot((float)std::cos(phase_), (float)-std::sin(phase_));
         buf_.push_back(cf(re, im) * rot);
         phase_ = dsp::wrapPi(phase_ + freq_);
+        turned_ += freq_;
         nIn_++;
         // symbol strobes whose samples (and the half-symbol lookahead of OQPSK) have arrived
         while (nextT_ + (oq ? half : 0) + 3 < bufBase_ + (double)buf_.size()) {
@@ -332,6 +334,7 @@ void Demod::process(const cf* x, size_t n, std::vector<cf>& sym, std::vector<flo
             const double fll = c_.fllGain * (phVar_ < 0.08 ? 0.25 : 1.0);
             freq_ += (cKi_ * pe + fll * fe) / sps;
             phase_ = dsp::wrapPi(phase_ + cKp_ * pe);
+            turned_ += cKp_ * pe;
             phVar_ = 0.99 * phVar_ + 0.01 * pe * pe;
             const double ev = std::norm(z - d);
             evmAcc_ = nSym_ < 20 ? ev : 0.99 * evmAcc_ + 0.01 * ev;
