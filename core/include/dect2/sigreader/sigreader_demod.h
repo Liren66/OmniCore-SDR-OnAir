@@ -33,4 +33,7 @@ struct Demodulated { std::vector<Burst> bursts; };   // empty for Family::Unknow
 // x, n, rateHz: the samples given to measureSignal; m: its answer
 Demodulated demodulate(const cf32* x, size_t n, double rateHz, const Measurement& m);
 
+// the candidate bit streams of b.symbols (and b.evm), again after the symbols were changed
+void sliceSymbols(Family f, Burst& b);
+
 }  // namespace dect2::sigreader

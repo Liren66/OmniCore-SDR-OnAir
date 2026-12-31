@@ -475,6 +475,8 @@ Out ook(const Seg& g) {
 
 }  // namespace
 
+void sliceSymbols(Family f, Burst& b) { b.streams.clear(); slice(f, b); }
+
 Demodulated demodulate(const cf32* x, size_t n, double rateHz, const Measurement& m) {
     Demodulated out;
     const double rs = m.symbolRate;

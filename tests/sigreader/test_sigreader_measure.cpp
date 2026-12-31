@@ -5,10 +5,11 @@
 // voice-like FM and AM, the timing of bursts, and the time it takes. ONAIR_TEST_LONG=1: 20 seeds a case and 50 of each non-digital signal,
 // also at Es/N0 10 dB (printed, not judged).
 #include "dect2/sigreader/sigreader_measure.h"
-#include "sigreader_gen.h"
+#include "dect2/sigreader/sigreader_gen.h"
 #include "../common/cpu_time.h"
 #include "../common/test_long.h"
 #include "../common/test_util.h"
+namespace srgen = dect2::sigreader::gen;
 using namespace srgen;
 using namespace dect2::sigreader;
 

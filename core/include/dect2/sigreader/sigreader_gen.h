@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Test signals for the unknown signal reader's measuring part: keyed, shifted and phase-keyed carriers with shaping, voice-like FM and AM,
-// a steady carrier, noise. Made from the textbook definitions, nothing shared with the code that measures them.
+// Test signals for the unknown signal reader: keyed, shifted and phase-keyed carriers with shaping, voice-like FM and AM, a steady carrier,
+// noise, and a few whole signals to read (TestSignal). Made from the textbook definitions, nothing shared with the code that reads them.
 #pragma once
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <memory>
 #include <random>
 #include <vector>
 
-namespace srgen {
+namespace dect2::sigreader::gen {
 using cf = std::complex<float>;
 constexpr double kPi = 3.14159265358979323846;
 
@@ -149,4 +150,22 @@ inline std::vector<cf> amVoice(size_t n, double fs, double depth, double cfoHz, 
     }
     return y;
 }
-}   // namespace srgen
+
+// An endless signal to read, for the built-in test signal: a 50 baud teleprinter text (ITA2, ITU-T F.1), 1200 baud packets (HDLC,
+// ISO/IEC 13239), a QPSK frame of 256 bits over and over, or 4800 baud 2-FSK in bursts of 50 ms every 120 ms.
+class TestSignal {
+public:
+    enum Which { Teletype, Packet, Frames, Bursts, WhichCount };
+    static const char* name(Which w);
+    static const char* teletypeText();
+    TestSignal(Which w, double fs, double offsetHz = 0, double snrDb = 15, uint32_t seed = 1);   // snrDb: Es/N0
+    ~TestSignal();
+    void generate(std::complex<float>* out, size_t n);
+    double rate() const;       // symbols per second
+    double widthHz() const;    // about what the signal occupies
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p_;
+};
+}   // namespace dect2::sigreader::gen

@@ -5,9 +5,10 @@
 // text, HDLC frames and a repeating frame, and nothing out of noise.
 #include "dect2/sigreader/sigreader_demod.h"
 #include "dect2/common/crc.h"
-#include "sigreader_gen.h"
+#include "dect2/sigreader/sigreader_gen.h"
 #include "../common/cpu_time.h"
 #include "../common/test_util.h"
+namespace srgen = dect2::sigreader::gen;
 using namespace srgen;
 using namespace dect2::sigreader;
 
