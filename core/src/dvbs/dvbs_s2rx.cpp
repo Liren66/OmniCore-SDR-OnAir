@@ -1453,13 +1453,18 @@ struct S2Rx::Impl {
     }
 
     // A symbol further out than the outermost point and its noise is an impulse: the demapper would be very sure of the bits it guesses from it, and a
-    // few dozen such symbols spoil a frame. As zero it says nothing.
+    // few dozen such symbols spoil a frame. It becomes zero, as those the symbol clock took out, and forgetImpulses() clears its bits: for an APSK the
+    // demapper would take a zero for a clear sign of the inner ring.
     static void dropImpulses(Job& j) {
         float outer = 0.f;
         const cf32* c = s2Constellation(j.mod, j.rate);
         for (int k = 0; k < s2ConstellationSize(j.mod); k++) outer = std::max(outer, std::abs(c[k]));
         const float r = outer + 4.5f * std::sqrt(std::max(j.sigma2, 1e-3f)), r2 = r * r;
         for (cf32& x : j.syms) if (std::norm(x) > r2) x = cf32(0.f, 0.f);
+    }
+    static void forgetImpulses(const Job& j, int bits, float* llr) {
+        for (size_t k = 0; k < j.syms.size(); k++)
+            if (j.syms[k] == cf32(0.f, 0.f)) std::fill_n(llr + k * (size_t)bits, bits, 0.f);
     }
 
     // The front half of a frame's work: per-frame RMS normalization (APSK), phase refinement, demapper, bit deinterleaver. dl receives the LDPC input (nldpc values).
@@ -1476,6 +1481,7 @@ struct S2Rx::Impl {
             s2RefinePhase(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, W);
         }
         s2Demap(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, llr.data());
+        forgetImpulses(j, d.bitsPerSym, llr.data());
         s2BitDeinterleaveLlr(llr.data(), d.nldpc, j.mod, j.rate, dl);
         return true;
     }
