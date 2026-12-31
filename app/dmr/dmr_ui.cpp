@@ -13,6 +13,8 @@
 #include "ui/kit/mode_frame.h"
 #include "ui/ui_common.h"
 #include "dmr_map.h"
+#include "dmr_csv_pump.h"
+#include "dect2/dmr/dmr_csv.h"
 #include <cstring>
 #include <ctime>
 #include "dect2/trunkpool/tg_activity.h"
@@ -79,10 +81,7 @@ std::string clockText(double sec) {
     return b;
 }
 
-const char* kindName(int k) {
-    static const char* n[5] = {"Group voice", "Private voice", "All call", "Data", "Control"};
-    return k >= 0 && k < 5 ? n[k] : "?";
-}
+const char* kindName(int k) { return dect2::dmrcsv::kindName(k); }
 
 // #949: radio IDs and talkgroups also as Tier III fleet numbers ("328-20-223 (1048600)"), for networks whose radios are programmed that way
 bool& fleetIds() { static bool on = plat::prefs().getB("dmr.fleetIds", false); return on; }
@@ -217,6 +216,61 @@ void slotCard(const App& a, int idx, float w, float h) {
     ImGui::EndChild();
 }
 
+// the frequency of a call that carries none (#892)
+double callMhz(const App& a, const DmrCall& c) { return c.carrierId > 0 ? radioCenterMhz(a) + c.carrierHz / 1e6 : a.freqMhz; }
+
+dect2::dmrcsv::Names csvNames(const DmrCall& c) {
+    dect2::dmrcsv::Names n;
+    if (c.idsKnown && c.src) n.source = idText(c.src, true);
+    if (c.idsKnown && c.dst) n.target = targetText(c);
+    return n;
+}
+
+// ---- the continuous CSV file and the length of the call list
+struct CsvLog {
+    bool loaded = false, on = false;
+    dect2::dmrcsv::File file;
+    std::string note;
+};
+CsvLog& csvLog() {
+    static CsvLog s;
+    if (!s.loaded) {
+        s.loaded = true;
+        s.on = plat::prefs().getB("dmr.csvOn", false);
+        s.file.setBase(plat::prefs().getS("dmr.csvPath", plat::dataDir() + "/messages/dmr_calls.csv"));
+        dect2::dmrCallLimit() = std::clamp(std::atoi(plat::prefs().getS("dmr.callKeep", "100").c_str()), 100, 2000);
+    }
+    return s;
+}
+
+void csvControls() {
+    CsvLog& s = csvLog();
+    if (ImGui::Checkbox(tr("Write each call to CSV"), &s.on)) {
+        plat::prefs().setB("dmr.csvOn", s.on); plat::prefs().flush();
+        if (s.on) s.note.clear();
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Add every finished call to %s (a new file each day: name-YYYY-MM-DD).\nber_percent: bits repaired out of the protected bits of the call (vocoder, embedded signalling, slot type, data blocks)."), s.file.base().c_str());
+    sameLineIf(ImGui::CalcTextSize(tr("File...")).x + 12 * gUi, -1.f);
+    if (ImGui::SmallButton(tr("File..."))) {
+        const std::string p = saveFileDialog("dmr_calls.csv");
+        if (!p.empty()) { s.file.setBase(p); plat::prefs().setS("dmr.csvPath", p); plat::prefs().flush(); s.note.clear(); }
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", s.file.base().c_str());
+    flowNext(12 * gUi); ImGui::TextDisabled(tr("Keep calls")); ImGui::SameLine(0, 5 * gUi);
+    ImGui::SetNextItemWidth(80 * gUi);
+    const int keep = dect2::dmrCallLimit().load();
+    if (ImGui::BeginCombo("##dmrkeep", std::to_string(keep).c_str())) {
+        for (int n : {100, 500, 1000, 2000})
+            if (ImGui::Selectable(std::to_string(n).c_str(), n == keep)) {
+                dect2::dmrCallLimit() = n;
+                plat::prefs().setS("dmr.callKeep", std::to_string(n)); plat::prefs().flush();
+            }
+        ImGui::EndCombo();
+    }
+    flowEnd();
+    if (!s.note.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", s.note.c_str()); }
+}
+
 void callTable(App& a, float h) {
     const DmrTelemetry& t = a.rx.dmr;
     const bool on = live(a);
@@ -232,17 +286,24 @@ void callTable(App& a, float h) {
     }
     {
         static std::string note;
-        resexp::Table x; x.cols = {"start_s", "frequency_mhz", "slot", "type", "source", "target", "duration_s", "voice_frames", "fec_errors", "alias", "flags"};
-        if (on) for (const DmrCall* pc : sortedCalls(t)) {
-            const DmrCall& c = *pc;
-            if (!dmrfilter::shown(filter, c.kind)) continue;
-            const double fMhz = c.carrierId > 0 ? radioCenterMhz(a) + c.carrierHz / 1e6 : a.freqMhz;   // #892
-            x.add({resexp::num(c.startSec, 1), resexp::num(fMhz, 5), c.slot ? std::to_string(c.slot) : "", kindName(c.kind), idText(c.src, c.idsKnown), targetText(c),
-                   c.kind <= 2 || c.endSec > c.startSec ? resexp::num(duration(c), 1) : "", c.kind <= 2 ? std::to_string(c.voiceFrames) : "", std::to_string(c.fecErrors),
-                   !c.alias.empty() ? c.alias : c.note, flagsText(c)});
+        static resexp::Table x;
+        static uint64_t builtSeq = 0;
+        static int builtFilter = -1;
+        if (!on) { x.rows.clear(); builtFilter = -1; }
+        else if (a.rx.seq != builtSeq || filter != builtFilter) {   // a long list is not rebuilt on every frame
+            builtSeq = a.rx.seq; builtFilter = filter;
+            x = resexp::Table();
+            x.cols = dect2::dmrcsv::columns();
+            for (const DmrCall* pc : sortedCalls(t)) {
+                const DmrCall& c = *pc;
+                if (c.active || !dmrfilter::shown(filter, c.kind)) continue;
+                x.add(dect2::dmrcsv::row(c, callMhz(a, c), dect2::timefmt::zone(), dect2::timefmt::label(), csvNames(c)), c.unixSec);
+            }
         }
         ImGui::SameLine();
         kit::exportBar(x, "dmr_calls", note, "dmrxc");
+        h = std::max(40.f * gUi, h - ImGui::GetFrameHeightWithSpacing());
+        csvControls();
         h = std::max(40.f * gUi, h - ImGui::GetFrameHeightWithSpacing());
     }
     // scrolls sideways when the panel is narrower than the columns, instead of squeezing them to dots
@@ -827,6 +888,19 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
 }
 
 } // namespace
+
+void dmrCsvPump(App& a) {
+    CsvLog& s = csvLog();   // also loads the length of the call list
+    const auto calls = dect2::dmrcsv::queue().take();
+    if (!s.on) return;
+    for (const DmrCall& c : calls) {
+        std::string err;
+        if (s.file.append(c, callMhz(a, c), dect2::timefmt::zone(), dect2::timefmt::label(), csvNames(c), err)) continue;
+        s.note = err; s.on = false;
+        plat::prefs().setB("dmr.csvOn", false); plat::prefs().flush();
+        break;
+    }
+}
 
 extern const ModeUi kDmrUi;
 const ModeUi kDmrUi = {

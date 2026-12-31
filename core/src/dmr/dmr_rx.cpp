@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // DMR receiver: front end (decimation, DC removal, carrier offset correction, channel filter, discriminator, matched filter) and the glue to the link layer.
+#include "dect2/dmr/dmr_csv.h"
 #include "../dsp/decimation.h"
 #include "dect2/dmr/dmr_rx.h"
 #include "dect2/dmr/dmr_slot_sync.h"
@@ -439,6 +440,7 @@ struct DmrReceiver::Impl {
     void feed(const cf32* x, size_t n) {
         if (!ready || n == 0) return;
         takeRequests();
+        link.setFreq(channel.at(monSet));
         // not-a-number or absurd values (a damaged file, a driver fault) would poison the filters for good: they become zero
         bool bad = false;
         for (size_t i = 0; i < n; i++) {
@@ -723,7 +725,12 @@ struct DmrReceiver::Impl {
 };
 
 DmrReceiver::DmrReceiver() : p_(std::make_unique<Impl>()) {}
-DmrReceiver::~DmrReceiver() = default;
+DmrReceiver::~DmrReceiver() { finishCalls(); }
+void DmrReceiver::finishCalls() { p_->link.finishCalls(); }
+void DmrReceiver::setCallQueue(dmrcsv::Queue* q) {
+    if (q) p_->link.onCall = [q](const DmrCall& c) { q->push(c); };
+    else p_->link.onCall = nullptr;
+}
 
 void DmrReceiver::configure(double inputRateHz) { p_->configure(inputRateHz); }
 void DmrReceiver::configureChannel(double inputRateHz) { p_->configure(inputRateHz, true); }

@@ -42,6 +42,7 @@ struct DmrGenConfig {
     bool encrypted = false;      // the voice calls carry the privacy flag of the service options (the receiver must not decode them)
     int traffic = 0;             // 0 normal, 1 quiet, 2 busy
     uint32_t seed = 1;
+    double bitErrorRate = 0;     // base station: share of the bits of every burst sent wrong (tests of the reported error rate)
     // Tests: encrypt the voice with this 5-byte RC4 key. testPi: the PI header is sent; testKeyInF: burst F names algorithm and key; `encrypted`
     // still decides whether the headers are flagged. The plain 49 bits of every vocoder frame go to testPlain.
     std::vector<uint8_t> testKey;

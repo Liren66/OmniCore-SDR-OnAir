@@ -4,6 +4,7 @@
 // OnAir: the program entry. main() sets up the window, the graphics back end and the App, then runs the frame loop;
 // the per-frame steps and the shutdown are small functions above it. The window and fonts are in main_window.cpp,
 // start-up and the developer flags in main_start.cpp, the main layout in ui/draw_ui.cpp and ui/main_tabs.cpp.
+#include "dmr/dmr_csv_pump.h"
 #include "ui/text_overlap.h"
 #include "ui/kit/anim.h"
 #include "ui/hot_reload.h"
@@ -347,6 +348,7 @@ static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) 
     receiversShutdown(app);
     tvRecShutdown(app);   // the recordings that run are finished and closed before the receiver stops
     app.engine.stop();
+    dmrCsvPump(app);   // the calls that ended with the radio
     app.engine.flushResults();
     tetraShutdown();   // #800: the codec plug-in closes before the program is torn down, not in a static destructor
     appResultsSave(app, true);
