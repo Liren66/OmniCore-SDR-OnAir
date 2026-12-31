@@ -77,7 +77,6 @@ struct IridiumReceiver::Impl {
     // worker (wmu while a burst is processed)
     std::mutex wmu;
     BurstDemod demod;
-    std::vector<cf32> seg;
     IridiumMsgAssembler assembler;
     IridiumIdaAssembler idaAsm;
     std::atomic<uint64_t> frameSerial{0};
@@ -188,13 +187,8 @@ struct IridiumReceiver::Impl {
         const uint64_t len = b.end - b.start;
         bool lost = written.load() - b.start > ringSize || len > ringSize / 2;
         if (!lost) {
-            seg.resize(len);
-            const size_t s0 = (size_t)(b.start & ringMask);
-            const size_t first = std::min((size_t)len, ringSize - s0);
-            constexpr float k = 1.f / 8192;
-            for (size_t i = 0; i < first; i++) seg[i] = cf32(ring[2 * (s0 + i)] * k, ring[2 * (s0 + i) + 1] * k);
-            for (size_t i = first; i < len; i++) seg[i] = cf32(ring[2 * (i - first)] * k, ring[2 * (i - first) + 1] * k);
-            lost = written.load() - b.start > ringSize;   // overwritten while copying
+            demod.load(ring.data(), (size_t)ringMask, b.start, (size_t)len, b.freqHz);
+            lost = written.load() - b.start > ringSize;   // overwritten while it was read
         }
         double r, cHz;
         { std::lock_guard<std::mutex> lk(mu); r = rate; cHz = centerHz; }
@@ -208,7 +202,7 @@ struct IridiumReceiver::Impl {
         const int maxSym = absHz >= kSimplexMinHz - 40e3 ? kMaxSymbolsSimplex : kMaxSymbolsNormal;
         DemodResult d;
         bool dup = false;
-        demod.demod(seg.data(), seg.size(), b.freqHz, maxSym, d);
+        demod.run(maxSym, d);
         IridiumFrame f;
         bool haveFrame = false;
         IridiumBurstBits bb;

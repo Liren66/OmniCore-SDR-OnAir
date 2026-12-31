@@ -6,6 +6,7 @@
 #include "dect2/hdr/hdr_phy.h"
 #include "dect2/hdr/hdr_fec.h"
 #include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/fir_dot.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -143,6 +144,7 @@ constexpr int kMaxShift = kHalf - kEdge;       // carrier search, in subcarrier 
 constexpr int kAcqSyms = 32;                   // symbols averaged to find the symbol timing
 constexpr int kSyncSyms = 2 * kBlk;            // symbols searched for the block sync
 constexpr int kTaps = 97, kTapDelay = kTaps / 2;
+constexpr int kFiltSize = 4096;                // FFT of the timing search's sideband filters
 constexpr int kP1Blocks = 16;                  // blocks of a P1 frame
 constexpr int kP1Enough = 8;                   // with this many of them the code can fill in the rest
 constexpr float kSteady = 0.25f;               // how well the phase slopes of half a block must agree to correct the timing by them
@@ -179,7 +181,9 @@ struct FmRx::Impl {
     L1Sink* sink;
     L1Stats st;
     std::vector<float> shape = pulseShape();
-    std::vector<cf32> taps = sidebandFilter();
+    Fft filtFft{kFiltSize};
+    std::vector<cf32> pass[2], filt = std::vector<cf32>((size_t)kFiltSize), filtOut = filt;   // the two sideband filters, as spectra
+    std::vector<float> gain;                   // the weights of the repeated part, each value twice (fir_dot.h)
     Fft fft{kFftFm};
     std::vector<cf32> work = std::vector<cf32>((size_t)kFftFm);
 
@@ -204,7 +208,17 @@ struct FmRx::Impl {
     PxDeinterleaver deint[2];             // PX1 (P3) and PX2 (P4)
     Viterbi vit;
 
-    explicit Impl(L1Sink* s) : sink(s) {}
+    explicit Impl(L1Sink* s) : sink(s) {
+        const std::vector<cf32> taps = sidebandFilter();
+        for (int side = 0; side < 2; side++) {      // a correlation with the taps: they go in backwards, around the end
+            pass[side].assign((size_t)kFiltSize, cf32(0, 0));
+            for (int j = 0; j < kTaps; j++) pass[side][(size_t)((kFiltSize - j) % kFiltSize)] = (side ? std::conj(taps[(size_t)j]) : taps[(size_t)j]) * (1.f / kFiltSize);
+            filtFft.forward(pass[side].data());
+        }
+        std::vector<float> g;
+        for (int m = 0; m < kCpFm; m++) g.push_back(shape[(size_t)m] * shape[(size_t)(kFftFm + m)]);
+        gain = firDoubleTaps(g.data(), kCpFm);
+    }
 
     void reset() {
         st = L1Stats();
@@ -269,40 +283,48 @@ struct FmRx::Impl {
         const cf32* x = buf.data() + (from - base);
         // each sideband on its own, then both together: one of them may be under a neighbouring station
         std::vector<cf32> r[2] = {std::vector<cf32>((size_t)len), std::vector<cf32>((size_t)len)};
-        for (int i = 0; i < len; i++) {
-            cf32 a(0, 0), b(0, 0);                    // the real and imaginary parts of the taps, applied apart
-            for (int j = 0; j < kTaps; j++) { a += x[i + j] * taps[(size_t)j].real(); b += x[i + j] * taps[(size_t)j].imag(); }
-            const cf32 jb(-b.imag(), b.real());
-            r[0][(size_t)i] = a + jb;
-            r[1][(size_t)i] = a - jb;
+        // this search is all the receiver does where there is no station: the filters run over FFT blocks
+        constexpr int kStep = kFiltSize - kTaps + 1;
+        for (int i0 = 0; i0 < len; i0 += kStep) {
+            const int have = std::min(kFiltSize, len + kTaps - 1 - i0);
+            std::copy(x + i0, x + i0 + have, filt.begin());
+            std::fill(filt.begin() + have, filt.end(), cf32(0, 0));
+            filtFft.forward(filt.data());
+            for (int side = 0; side < 2; side++) {
+                for (int k = 0; k < kFiltSize; k++) {
+                    const cf32 a = filt[(size_t)k], h = pass[side][(size_t)k];
+                    filtOut[(size_t)k] = cf32(a.real() * h.real() - a.imag() * h.imag(), a.real() * h.imag() + a.imag() * h.real());
+                }
+                filtFft.inverse(filtOut.data());
+                std::copy_n(filtOut.begin(), std::min(kStep, len - i0), r[side].begin() + i0);
+            }
         }
         float best = 0;
         int bestT = 0;
         cf32 bestC(0, 0);
         std::vector<cf32> prod[2];
-        std::vector<float> power[2];
+        std::vector<cf32> power((size_t)(kSymFm + kCpFm), cf32(0, 0));    // real: one sideband, imaginary: the other
         for (int side = 0; side < 2; side++) {
             prod[side].assign((size_t)(kSymFm + kCpFm), cf32(0, 0));
-            power[side].assign((size_t)(kSymFm + kCpFm), 0.f);
             for (int s = 0; s < kAcqSyms; s++)
                 for (int u = 0; u < kSymFm + kCpFm && s * kSymFm + u + kFftFm < len; u++) {
                     const cf32 a = r[side][(size_t)(s * kSymFm + u)], b = r[side][(size_t)(s * kSymFm + u + kFftFm)];
                     prod[side][(size_t)u] += a * std::conj(b);
-                    power[side][(size_t)u] += 0.5f * (std::norm(a) + std::norm(b));
+                    const float e = 0.5f * (std::norm(a) + std::norm(b));
+                    power[(size_t)u] += side ? cf32(0.f, e) : cf32(e, 0.f);
                 }
+        }
+        std::vector<cf32> corr[2] = {std::vector<cf32>((size_t)kSymFm), std::vector<cf32>((size_t)kSymFm)}, energy((size_t)kSymFm);
+        for (int t = 0; t < kSymFm; t++) {
+            for (int side = 0; side < 2; side++) corr[side][(size_t)t] = firDot(gain.data(), prod[side].data() + t, kCpFm);
+            energy[(size_t)t] = firDot(gain.data(), power.data() + t, kCpFm);
         }
         for (int use = 1; use <= 3; use++)            // bit 0: one sideband, bit 1: the other
             for (int t = 0; t < kSymFm; t++) {
                 cf32 c(0, 0);
                 float e = 0;
-                for (int side = 0; side < 2; side++) {
-                    if (!(use & (1 << side))) continue;
-                    for (int m = 0; m < kCpFm; m++) {
-                        const float g = shape[(size_t)m] * shape[(size_t)(kFftFm + m)];
-                        c += prod[side][(size_t)(t + m)] * g;
-                        e += power[side][(size_t)(t + m)] * g;
-                    }
-                }
+                if (use & 1) { c += corr[0][(size_t)t]; e += energy[(size_t)t].real(); }
+                if (use & 2) { c += corr[1][(size_t)t]; e += energy[(size_t)t].imag(); }
                 const float rho = e > 0 ? std::abs(c) / e : 0.f;
                 if (rho > best) { best = rho; bestT = t; bestC = c; }
             }

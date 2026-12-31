@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// What the Iridium receiver costs at 10 Msps on noise alone and with traffic (40 bursts a second all over the band): both threads together,
+// What the Iridium receiver costs at 10 Msps on noise alone and with traffic (40 bursts a second all over the band, and 300 that overlap): both threads together,
 // against a chain of dependent products timed in the same program. The ratio says little about the machine and much about the code.
 #include "dect2/iridium/iridium_testkit.h"
 #include "../common/cpu_time.h"
@@ -30,7 +30,7 @@ struct Result { double ns = 0; Match m; uint64_t bursts = 0; };   // ns for each
 
 static Result receive(double perSec) {
     SceneOpts so;
-    so.secs = 3; so.esn0Db = 20; so.perSec = perSec; so.dopplerMax = 38e3; so.dopplerRate = 350; so.uplinkFrac = 0.2;
+    so.secs = 3; so.esn0Db = 20; so.perSec = perSec; so.dopplerMax = 38e3; so.dopplerRate = 350; so.uplinkFrac = 0.2; so.overlap = perSec > 100;
     const float sigma = 0.05f;
     const std::vector<IridiumTestBurst> bursts = perSec > 0 ? makeScene(so, sigma) : std::vector<IridiumTestBurst>();
     IridiumReceiver rx;
@@ -68,11 +68,13 @@ static Result receive(double perSec) {
 
 int main() {
     const double chain = chainNs();
-    const Result idle = receive(0), traffic = receive(40);
+    const Result idle = receive(0), traffic = receive(40), heavy = receive(300);
     printf("  one product %.2f ns; a sample costs %.2f products on noise (%llu bursts found) and %.2f with traffic (%d of %d bursts exact)\n", chain, idle.ns / chain,
            (unsigned long long)idle.bursts, traffic.ns / chain, traffic.m.exact, traffic.m.sent);
     CHECK(idle.bursts <= 3, "%llu bursts out of noise", (unsigned long long)idle.bursts);
     CHECK(traffic.m.sent > 100 && traffic.m.exact >= 0.98 * traffic.m.sent && traffic.m.extra == 0, "%d of %d bursts exact, %d more", traffic.m.exact, traffic.m.sent, traffic.m.extra);
+    printf("  %.2f with heavy traffic (%d of %d bursts exact)\n", heavy.ns / chain, heavy.m.exact, heavy.m.sent);
+    CHECK(heavy.m.sent > 700 && heavy.m.exact >= 0.98 * heavy.m.sent && heavy.m.extra == 0, "%d of %d bursts exact, %d more", heavy.m.exact, heavy.m.sent, heavy.m.extra);
 #ifdef __APPLE__
     const double room = 1;
 #else
@@ -81,5 +83,7 @@ int main() {
     // measured on a Mac: 0.7 to 0.96 and 2.8 to 3.5; 1.7 to 2.2 and 3.2 to 4.8 when every frame was transformed
     CHECK(idle.ns / chain < 1.35 * room, "a sample of noise costs %.2f products", idle.ns / chain);
     CHECK(traffic.ns / chain < 6 * room, "a sample with traffic costs %.2f products", traffic.ns / chain);
+    // 9.5; 16.9 to 18.5 with the matched filter run over the whole burst and every burst mixed before its first decimation
+    CHECK(heavy.ns / chain < 13 * room, "a sample with heavy traffic costs %.2f products", heavy.ns / chain);
     return testSummary("iridium cost");
 }

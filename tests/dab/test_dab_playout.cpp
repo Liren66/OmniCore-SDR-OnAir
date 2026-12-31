@@ -61,6 +61,27 @@ static void conceal() {
     }
 }
 
+// MP2 loses about ten 24 ms frames to a fade of 250 ms: its longer fade must still be heard at the end of them, and a long loss must end quiet
+static void mp2Fade() {
+    for (int fade : {(int)DabPlayout::kMp2FadeFrames, (int)DabPlayout::kFadeFrames}) {
+        DabPlayout p;
+        p.setFade(fade);
+        p.reset();   // the length is kept over a reset
+        Tone t;
+        std::vector<float> out, blk;
+        for (int k = 0; k < 20; k++) { t.make(1152, blk); p.good(blk.data(), 1152, out); }
+        const size_t from = out.size() / 2;
+        for (int k = 0; k < 10; k++) p.lost(1152, out);
+        double e = 0;
+        for (size_t i = from + 9 * 1152; i < from + 9 * 1152 + 480; i++) e += (double)out[i * 2] * out[i * 2];
+        const double end = std::sqrt(e / 480);
+        std::printf("240 ms lost, fade of %d ms: level at the end %.3f\n", fade / 48, end);
+        CHECK((end > 0.01) == (fade == DabPlayout::kMp2FadeFrames), "fade of %d ms: level %.3f at the end of 240 ms lost", fade / 48, end);
+        for (int k = 0; k < 8; k++) p.lost(1152, out);
+        CHECK(p.quiet(), "a loss of 432 ms goes quiet");
+    }
+}
+
 // the producer sends 120 ms bursts on the transmitter's clock, the sound card takes 10 ms blocks on its own; the level must stay near the target
 static void rate(double ppm) {
     DabPlayout p;
@@ -96,6 +117,7 @@ static void rate(double ppm) {
 
 int main() {
     conceal();
+    mp2Fade();
     for (double ppm : {-1000.0, -100.0, 0.0, 100.0, 1000.0}) rate(ppm);
     if (fails) { std::printf("%d failed\n", fails); return 1; }
     std::printf("all passed\n");
