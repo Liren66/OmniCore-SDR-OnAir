@@ -116,6 +116,7 @@ struct TimeReceiver::Impl {
     // profiles
     std::vector<float> prof, prof100, pT0, pT1;
     int profSecs = 0;
+    int strayed = 0;   // seconds in a row whose mark was seen away from the one followed
     // seconds
     bool locked = false;
     double phase = 0, hi = 1, lo2 = 0, depth = 0, top = 0, base = 0;
@@ -174,7 +175,7 @@ struct TimeReceiver::Impl {
         dc = 0; listen.reset(); aud.clear(); lfRef = 0; audPh = 0;
         env.assign(kR1, 0.f); env100.assign(kR1, 0.f); zc.assign(kR1, cd(0, 0)); n1k = 0;
         tk0.assign(kR8, 0.f); tk1.assign(kR8, 0.f); fsk.assign(kR8, 0.f);
-        prof.assign(1000, 0.f); prof100.assign(1000, 0.f); pT0.assign(8000, 0.f); pT1.assign(8000, 0.f); profSecs = 0;
+        prof.assign(1000, 0.f); prof100.assign(1000, 0.f); pT0.assign(8000, 0.f); pT1.assign(8000, 0.f); profSecs = 0; strayed = 0;
         locked = false; depth = 0; nextSec = -1; secCount = 0; syms.clear(); lastCount = -1;
         anchored = false; framesInRow = 0; lastFrameSec = -1e9; unlockedSince = -1;
         offs.clear(); sysOffs.clear(); cfoAcc = 0; levelH.clear(); snrH.clear(); tickH.clear(); offH.clear(); resid.clear();
@@ -395,8 +396,9 @@ struct TimeReceiver::Impl {
             processSecond(S);
             double nx = S + 1;
             double adj = std::remainder(phase - nx, 1.0);
-            if (std::fabs(adj) > 0.05) { syms.clear(); anchored = false; }
-            else adj *= 0.5;
+            if (std::fabs(adj) <= 0.05) { adj *= 0.5; strayed = 0; }
+            else if (st == Als162 && ++strayed < 4) adj = 0;   // in noise the mark is seen elsewhere for a second or two: the seconds read so far stay
+            else { syms.clear(); anchored = false; strayed = 0; }
             nextSec = nx + adj;
         }
     }
