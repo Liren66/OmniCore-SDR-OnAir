@@ -7,9 +7,10 @@ frames in them. Receive only.
 
 ## How to use it
 
-1. Tune to the middle of the signal.
-2. Set **Width** a little wider than the signal. A preset or any typed value works (800 Hz, 6.25k, 0.05 MHz). Too wide lets in noise and
-   neighbours, too narrow cuts the signal.
+1. Tune to the signal. It does not have to be in the middle, only inside the width.
+2. Leave **Width** at 12.5 kHz, or set it at least as wide as the signal. A preset or any typed value works (800 Hz, 6.25k, 0.05 MHz). The
+   reader finds the strongest signal inside the width and reads in that signal's own band. **reads in** shows this band: how wide it is and how
+   far from the tuned frequency. Make the width narrower when another signal in it is stronger; too narrow cuts the signal.
 3. Wait a few seconds. The state goes from *listening* to *signal found* to *reading* once two measurements in a row agree.
 
 Rest the mouse on the headline to see why the reader decided so.
@@ -35,7 +36,8 @@ Signals and frames that were read are kept in the list on the right and can be s
 * A signal is recognised after several seconds. One that took longer than about ten seconds loses its beginning in the text.
 * Sync words, other checksums, line codes and scramblers are not worked out yet. Such signals stay as bits.
 * Teleprinter signals with one and a half stop bits have not been tested.
-* It reads one signal at a time, the one inside the width.
+* It reads one signal at a time, the strongest inside the width, and stays with it until it ends. A steady carrier counts as a signal too.
+* When nothing is read in the band it found, it tries a wider one after some seconds, then the whole width, and then starts again.
 * Analog signals and signals with many carriers are not read.
 * With a width above about 0.4 of the sample rate the radio's own centre line falls inside the channel. Choose a higher sample rate then.
 
