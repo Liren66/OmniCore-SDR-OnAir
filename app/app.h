@@ -132,7 +132,11 @@ struct VideoTex {
     float aspect() const { return dar > 0.05 ? (float)dar : h > 0 ? (float)w / (float)h : 16.f / 9.f; }
     void update(Player& pl) {
         auto f = pl.videoFrame(seq);
-        if (!f || f->w <= 0) return;
+        if (f) show(*f);
+    }
+    void show(const VideoFrame& fr) {   // a picture from a receiver without a player (HDZero)
+        const VideoFrame* f = &fr;
+        if (f->w <= 0 || !gGfx) return;
         dar = f->dar;
         pts = f->pts;
         const bool yuv = f->rgba.empty();

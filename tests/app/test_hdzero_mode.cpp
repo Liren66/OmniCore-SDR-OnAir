@@ -85,6 +85,13 @@ int main() {
     const dect2::ModeTuning mt = dect2::hdzeroTuning();
     CHECK(mt.stdMode == 916 && dect2::modeTuningById("hdzero") && dect2::modeTuningById("hdzero")->stdMode == 916 && dect2::modeTuning(916), "tuning table");
     CHECK(mt.minMhz <= 5362.0 && mt.maxMhz >= 5945.0, "band");
+    CHECK(has(readFile("app/ui/mode_table.cpp"), "{914, \"HDZero (digital FPV)\", 0,"), "mode row");
+    CHECK(has(readFile("app/panels/modeui.cpp"), "case 914: return &kHdzeroUi;"), "panel hook");
+    CHECK(has(readFile("core/src/engine/engine_telemetry.cpp"), "case 915: return pollStd(rxHd_, 915, t, seqs[914]"), "telemetry case");
+    const std::string modes = readFile("core/src/engine/modes.cpp");
+    CHECK(has(modes, "hdzeroTuning()") && has(modes, "case 916: return makeHdzeroSynth") && has(modes, "case 915: return hdzeroSummary"), "modes.cpp wiring");
+    const std::string eng = readFile("core/src/engine/engine.cpp");
+    CHECK(has(eng, "if (a == 915) { rxHd_.feed(x, n); return; }") && has(eng, "case 915: f(rxHd_); break;"), "engine feed and reset");
     { const std::string a = readFile("app/app.h"); const size_t q = a.find("constexpr int kNumFamilies = "); CHECK(q != std::string::npos && atoi(a.c_str() + q + 29) >= 915, "kNumFamilies"); }
     { const std::string e = readFile("core/include/dect2/engine/engine.h"); const size_t q = e.find("kPollSeqSlots = "); CHECK(q != std::string::npos && atoi(e.c_str() + q + 16) >= 915, "kPollSeqSlots"); }
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| HDZero (digital FPV video) | 914 | 916 | 915 | 914 |"), "numbers table");
