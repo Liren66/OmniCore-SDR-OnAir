@@ -62,6 +62,10 @@ endif()
 # Windows: GCC keeps 32-byte vectors on the stack with aligned moves, but the stack is only 16-byte aligned there (GCC bug 54412), so any AVX2 copy
 # of a hot loop (dect2/dsp/simd.h) that spills a register could crash, depending on the caller's stack. The assembler writes the aligned moves as
 # unaligned ones, which run at the same speed on every processor with AVX.
+# GCC 11 (Ubuntu 22.04) lacks __builtin_shufflevector: a stand-in goes in front of every C++ file
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 12)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-include>" "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_SOURCE_DIR}/core/include/dect2/common/shufflevector_compat.h>")
+endif()
 if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   include(CheckCXXCompilerFlag)
   check_cxx_compiler_flag(-Wa,-muse-unaligned-vector-move DECT2_HAS_UNALIGNED_VMOVE)
