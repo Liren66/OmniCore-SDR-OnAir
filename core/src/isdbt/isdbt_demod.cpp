@@ -44,8 +44,31 @@ const uint8_t* prbsBytes() {
     return t.data();
 }
 
+typedef float V4 __attribute__((vector_size(16)));
+typedef float V2 __attribute__((vector_size(8)));
+typedef double D2 __attribute__((vector_size(16)));
+inline V4 load4(const cf32* p) { V4 v; std::memcpy(&v, p, 16); return v; }
+inline void store4(cf32* p, V4 v) { std::memcpy(static_cast<void*>(p), &v, 16); }
+
+// z = y conj(h) / |h|^2 and its noise variance sigma2 / |h|^2; n is a multiple of 4
+void divideByChannel(const cf32* y, const cf32* h, double sigma2, int n, cf32* z, float* nv) {
+    const D2 s2 = {sigma2, sigma2};
+    const V4 least = {1e-9f, 1e-9f, 1e-9f, 1e-9f};
+    for (int k = 0; k < n; k += 4) {
+        const V4 ya = load4(y + k), yb = load4(y + k + 2), ha = load4(h + k), hb = load4(h + k + 2);
+        const V4 yr = __builtin_shufflevector(ya, yb, 0, 2, 4, 6), yi = __builtin_shufflevector(ya, yb, 1, 3, 5, 7);
+        const V4 hr = __builtin_shufflevector(ha, hb, 0, 2, 4, 6), hi = __builtin_shufflevector(ha, hb, 1, 3, 5, 7);
+        const V4 p = hr * hr + hi * hi, g2 = least < p ? p : least;
+        const V4 re = (yr * hr + yi * hi) / g2, im = (yi * hr - yr * hi) / g2;
+        const V4 a = __builtin_shufflevector(re, im, 0, 4, 1, 5), b = __builtin_shufflevector(re, im, 2, 6, 3, 7);
+        store4(z + k, a); store4(z + k + 2, b);
+        const V2 n0 = __builtin_convertvector(s2 / __builtin_convertvector(__builtin_shufflevector(g2, g2, 0, 1), D2), V2);
+        const V2 n1 = __builtin_convertvector(s2 / __builtin_convertvector(__builtin_shufflevector(g2, g2, 2, 3), D2), V2);
+        std::memcpy(nv + k, &n0, 8); std::memcpy(nv + k + 2, &n1, 8);
+    }
+}
+
 double meanAbs(const float* v, size_t n) {
-    typedef float V4 __attribute__((vector_size(16)));
     typedef int32_t I4 __attribute__((vector_size(16)));
     const I4 noSign = {0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF};
     double sum = 0;
@@ -246,13 +269,21 @@ struct Demod::Impl {
     bool started = false;
     uint64_t symbols = 0;
     // channel estimation, one grid per run of synchronous segments
+    static constexpr int kHist = 5;
     struct Run {
         int p0, p1; std::vector<cf32> grid; std::vector<uint8_t> gv; std::vector<cf32> H; int filled = 0; std::complex<double> lag{0, 0};
         // time direction (as the DVB-T receiver): the last two raw pilots of each grid point (noise and Doppler statistics, tracking reference),
         // how many pilots the time average has seen, the last kHist averaged estimates and their symbols, the pilot above the band per symbol,
         // and the delay window of the channel once it is known
         std::vector<cf32> raw1, raw2; std::vector<uint8_t> rawN; std::vector<uint16_t> cnt;
-        std::vector<cf32> hv; std::vector<int64_t> ht;
+        // the grid points g with the same g % 4 get their pilots in the same symbols: one list of times for each of the four, a ring of kHist
+        // rows of estimates (the point g is at g / 4 of a row), the oldest at histAt
+        std::vector<cf32> hv; int64_t ht[4][kHist]; int histAt[4] = {}; size_t row = 0;
+        int slot(int c, int j) const { return (histAt[c] + j) % kHist; }
+        const cf32* hist(int c, int j) const { return &hv[(size_t)(c * kHist + slot(c, j)) * row]; }
+        int64_t histTime(int c, int j) const { return ht[c][slot(c, j)]; }
+        void forgetHist() { for (auto& c : ht) std::fill_n(c, kHist, (int64_t)-1); }
+        std::vector<int> dataK[4];   // the data carriers by symIdx % 4
         std::deque<std::pair<int64_t, cf32>> edge;
         bool dlyKnown = false; double dlyRel = 0, dlyHalf = 0;
     };
@@ -263,7 +294,7 @@ struct Demod::Impl {
     // which for a moving receiver is up to three symbols (3.4 ms in mode 3) stale: at 10 Hz Doppler an error of about -20 dB, an error floor
     // for 64-QAM 3/4 in TU6 fading. In a still channel the pilots are averaged over time with a gain chosen from how fast the channel moves
     // against the noise, and once the delay spread is known the frequency interpolator passes only that window (less noise in the estimate).
-    static constexpr int kHist = 5, kTiDelay = 8;
+    static constexpr int kTiDelay = 8;
     struct Pend { std::vector<cf32> Y; int symIdx = 0; int64_t t = 0; };
     std::deque<Pend> pend;
     std::vector<Pend> pendSpare;
@@ -281,7 +312,6 @@ struct Demod::Impl {
     double sigma2 = 1e-3, snr = 0;
     ofdm::CarrierInterference carrierErase;   // erases carriers hit by a narrowband interferer (coherent segments)
     const bool flatN0 = ofdm::envOn("DECT2_OFDM_FLAT_N0");   // A/B tests only: no channel-state weighting
-    std::vector<int> ceK;
     // common phase and phase ramp (timing) of the symbols against the pilots, as running totals so that nothing has to be unwrapped
     double accPhi = 0, accSlope = 0;
     bool trackOn = true;
@@ -294,16 +324,18 @@ struct Demod::Impl {
     uint8_t tmccBits[2][kSymbolsPerFrame] = {};            // [0] differential segments, [1] synchronous ones
     std::vector<std::pair<int, int>> tmccCar;              // (carrier, 0 differential / 1 synchronous)
     std::vector<cf32> eq;
-    // the data values of a symbol and their noise variance, dps per segment (by segment number) in data-carrier order; segHas: the segment has some
+    // the values of a symbol and their noise variance by carrier (meaningless on pilots); segHas: the segment has some
     std::vector<cf32> val;
     std::vector<float> nv;
     bool segHas[kSegments] = {};
+    std::vector<uint16_t> carOf[4];       // the data carriers for each symIdx % 4: dps per segment (by segment number)
+    bool anyDiff = false;                 // there are differential segments
     // Frequency and time de-interleaving of one layer. Cells whose number is the same modulo 96 wait equally long, whatever their segment: they lie
     // side by side in one row, so that a symbol exchanges 96 whole rows instead of thousands of cells, each in a delay line of its own.
     static constexpr int kDelays = 96;
     struct Interleaver {
         int width = 0;                    // cells of a row
-        std::vector<uint16_t> from;       // kDelays rows: where in val the cell comes from
+        std::vector<uint16_t> from[4];    // for each symIdx % 4, kDelays rows: the carrier the cell comes from
         std::vector<cf32> v;              // the delay lines one behind the other, whole rows
         std::vector<float> n;
         size_t start[kDelays] = {}, len[kDelays] = {}, pos[kDelays] = {};   // in rows
@@ -442,12 +474,12 @@ struct Demod::Impl {
                 r.grid.assign((size_t)(carriers + 2) / 3, cf32(0, 0));
                 r.gv.assign(r.grid.size(), 0);
                 r.raw1.assign(r.grid.size(), cf32(0, 0)); r.raw2 = r.raw1; r.rawN.assign(r.grid.size(), 0); r.cnt.assign(r.grid.size(), 0);
-                r.hv.assign(r.grid.size() * kHist, cf32(0, 0)); r.ht.assign(r.grid.size() * kHist, -1);
+                r.row = (r.grid.size() + 3) / 4; r.hv.assign(r.row * 4 * kHist, cf32(0, 0)); r.forgetHist();
                 runs.push_back(std::move(r));
                 pos = q + 1;
             } else pos++;
         }
-        val.assign((size_t)kSegments * (size_t)dps, cf32(0, 0));
+        val.assign((size_t)K, cf32(0, 0));
         nv.assign(val.size(), kErasure);
         configureInterleavers();
     }
@@ -455,7 +487,22 @@ struct Demod::Impl {
     void configureInterleavers() {
         const uint16_t* rnd = mode == 1 ? tables::kRandomizing1 : mode == 2 ? tables::kRandomizing2 : tables::kRandomizing3;
         // frequency de-interleaving: in[] is the cell of val that belongs at each place, segment by segment
-        std::vector<uint16_t> in(val.size(), 0);
+        anyDiff = false;
+        for (int sp = 0; sp < 4; sp++) {
+            std::vector<uint8_t> roles((size_t)cps);
+            carOf[sp].clear();
+            for (int s = 0; s < kSegments; s++) {
+                const bool diff = seg[s].layer >= 0 && seg[s].diff;
+                anyDiff |= diff;
+                segmentRoles(mode, s, diff, sp, roles.data());
+                for (int i = 0; i < cps; i++) if (roles[(size_t)i] == kData) carOf[sp].push_back((uint16_t)(positionOfSegment(s) * cps + i));
+            }
+            for (auto& r : runs) {
+                r.dataK[sp].clear();
+                for (int pos = r.p0; pos <= r.p1; pos++) { const auto at = carOf[sp].begin() + kSegmentAtPosition[pos] * dps; r.dataK[sp].insert(r.dataK[sp].end(), at, at + dps); }
+            }
+        }
+        std::vector<uint16_t> in((size_t)(kSegments * dps), 0);
         for (int g = 0; g < 3; g++) {
             std::vector<int> members;
             for (int s = 0; s < kSegments; s++) if (seg[s].layer >= 0 && seg[s].group == g) members.push_back(s);
@@ -476,18 +523,18 @@ struct Demod::Impl {
             for (int q = 0; q < kDelays; q++) { t.start[q] = rows; t.len[q] = (size_t)I * (size_t)(95 - (q * 5) % 96); rows += t.len[q]; }
             t.v.assign(rows * (size_t)t.width, cf32(0, 0));
             t.n.assign(rows * (size_t)t.width, kErasure);
-            t.from.resize((size_t)ncOf[li]);
-            for (int q = 0; q < kDelays; q++) for (int r = 0; r < t.width; r++) t.from[(size_t)(q * t.width + r)] = in[(size_t)(first * dps + r * kDelays + q)];
+            for (int sp = 0; sp < 4; sp++) t.from[sp].resize((size_t)ncOf[li]);
+            for (int sp = 0; sp < 4; sp++) for (int q = 0; q < kDelays; q++) for (int r = 0; r < t.width; r++) t.from[sp][(size_t)(q * t.width + r)] = carOf[sp][in[(size_t)(first * dps + r * kDelays + q)]];
             first += p.layer[li].segments;
         }
     }
     // one symbol: the oldest row of each delay line goes out, the new cells take its place
-    void deinterleave(Interleaver& t, cf32* out, float* outN) {
+    void deinterleave(Interleaver& t, int sp, cf32* out, float* outN) {
         const int w = t.width;
         const cf32* const vi = val.data();
         const float* const ni = nv.data();
         for (int q = 0; q < kDelays; q++) {
-            const uint16_t* const from = &t.from[(size_t)(q * w)];
+            const uint16_t* const from = &t.from[sp][(size_t)(q * w)];
             cf32* const o = out + q;
             float* const on = outN + q;
             if (!t.len[q]) { for (int r = 0; r < w; r++) { o[r * kDelays] = vi[from[r]]; on[r * kDelays] = ni[from[r]]; } continue; }
@@ -554,7 +601,7 @@ struct Demod::Impl {
                     pts.clear();
                     if (++cohBad == 2) {
                         for (auto& r : runs) {
-                            std::fill(r.cnt.begin(), r.cnt.end(), (uint16_t)0); std::fill(r.rawN.begin(), r.rawN.end(), (uint8_t)0); std::fill(r.ht.begin(), r.ht.end(), (int64_t)-1);
+                            std::fill(r.cnt.begin(), r.cnt.end(), (uint16_t)0); std::fill(r.rawN.begin(), r.rawN.end(), (uint8_t)0); r.forgetHist();
                             r.filled = 0; r.lag = {0, 0}; r.dlyKnown = false; r.edge.clear();
                         }
                         pathsKnown = false; jumped = true; cohBad = 0; gridAt = outCount + kTiDelay + 4;
@@ -600,7 +647,8 @@ struct Demod::Impl {
     // the time-averaged estimate of grid point g of run r at symbol m: a cubic through the two estimates before m and the two after it, a line
     // where fewer are known, the newest where nothing follows (as dvbt_rx.cpp timeInterp)
     cf32 timeInterp(const Run& r, size_t g, int64_t m) const {
-        const cf32* hv = &r.hv[g * kHist]; const int64_t* ht = &r.ht[g * kHist];
+        cf32 hv[kHist]; int64_t ht[kHist];
+        for (int j = 0; j < kHist; j++) { hv[j] = r.hist((int)(g % 4), j)[g / 4]; ht[j] = r.histTime((int)(g % 4), j); }
         int j1 = -1;   // the first estimate after m
         for (int j = 0; j < kHist; j++) if (ht[j] >= 0 && ht[j] > m) { j1 = j; break; }
         if (j1 < 0) return r.grid[g];
@@ -619,18 +667,22 @@ struct Demod::Impl {
         const double f = (double)(m - ht[j1 - 1]) / (double)(ht[j1] - ht[j1 - 1]);
         return hv[j1 - 1] + (hv[j1] - hv[j1 - 1]) * (float)f;
     }
-    // the usual case of timeInterp: the pilots of a grid point come every four symbols, m lies between the second and the third of the last
-    // four or the first four, and the weights of the cubic depend only on how far behind the second it is
-    bool cubicAt(const Run& r, size_t g, int64_t m, cf32& out) const {
+    // timeInterp for the grid points c, c + 4, ... of a run. The usual case: the pilots of a grid point come every four symbols, m lies between
+    // the second and the third of the last four or the first four, and the weights of the cubic depend only on how far behind the second it is
+    void interpPoints(const Run& r, int c, int64_t m, std::vector<cf32>& out) const {
         static const struct Weights { float w[4][4]; Weights() { for (int d = 0; d < 4; d++) for (int a = 0; a < 4; a++) { double v = 1; for (int b = 0; b < 4; b++) if (b != a) v *= (4.0 + d - 4 * b) / (4.0 * (a - b)); w[d][a] = (float)v; } } } W;
-        const int64_t* ht = &r.ht[g * kHist];
-        const int j = ht[2] > m ? 0 : 1;
-        const int64_t d = m - ht[j + 1];
-        if (ht[j] < 0 || d < 0 || d > 3 || ht[j + 1] - ht[j] != 4 || ht[j + 2] - ht[j + 1] != 4 || ht[j + 3] - ht[j + 2] != 4) return false;
-        const float* w = W.w[d];
-        const cf32* h = &r.hv[g * kHist + (size_t)j];
-        out = cf32((h[0].real() * w[0] + h[1].real() * w[1]) + (h[2].real() * w[2] + h[3].real() * w[3]), (h[0].imag() * w[0] + h[1].imag() * w[1]) + (h[2].imag() * w[2] + h[3].imag() * w[3]));
-        return true;
+        const int j = r.histTime(c, 2) > m ? 0 : 1;
+        const int64_t t0 = r.histTime(c, j), t1 = r.histTime(c, j + 1), t2 = r.histTime(c, j + 2), t3 = r.histTime(c, j + 3), d = m - t1;
+        size_t g = (size_t)c;
+        if (!(t0 < 0 || d < 0 || d > 3 || t1 - t0 != 4 || t2 - t1 != 4 || t3 - t2 != 4)) {
+            const float* const w = W.w[d];
+            const cf32 *const h0 = r.hist(c, j), *const h1 = r.hist(c, j + 1), *const h2 = r.hist(c, j + 2), *const h3 = r.hist(c, j + 3);
+            for (size_t i = 0; g + 4 < out.size(); g += 8, i += 2) {   // two points at a time
+                const V4 v = (load4(h0 + i) * w[0] + load4(h1 + i) * w[1]) + (load4(h2 + i) * w[2] + load4(h3 + i) * w[3]);
+                out[g] = cf32(v[0], v[1]); out[g + 4] = cf32(v[2], v[3]);
+            }
+        }
+        for (; g < out.size(); g += 4) out[g] = timeInterp(r, g, m);
     }
     // the pilot above the band (a pilot in every symbol) at symbol m: the mean of the symbols m - 1 .. m + 1
     cf32 edgeAt(const Run& r, int64_t m, cf32 fallback) const {
@@ -652,6 +704,10 @@ struct Demod::Impl {
             const int k0 = r.p0 * cps;
             const int top = runTopPilot(r.p1);
             const int carriers = (r.p1 - r.p0 + 1) * cps + (top ? 1 : 0);
+            const int oldest = r.histAt[sp];
+            cf32* const newest = &r.hv[(size_t)(sp * kHist + oldest) * r.row];
+            r.ht[sp][oldest] = now;
+            r.histAt[sp] = (oldest + 1) % kHist;
             for (int pos = r.p0; pos <= r.p1; pos++) {
                 const int s = kSegmentAtPosition[pos];
                 const auto& w = prbsW(mode, s);
@@ -669,9 +725,7 @@ struct Demod::Impl {
                         const float a = (float)std::max(ceAlpha, 1.0 / r.cnt[g]);
                         r.grid[g] += a * (v - r.grid[g]);
                     }
-                    cf32* hv = &r.hv[g * kHist]; int64_t* ht = &r.ht[g * kHist];
-                    for (int j = 0; j + 1 < kHist; j++) { hv[j] = hv[j + 1]; ht[j] = ht[j + 1]; }
-                    hv[kHist - 1] = r.grid[g]; ht[kHist - 1] = now;
+                    newest[g / 4] = r.grid[g];   // g % 4 is sp
                     r.gv[g] = 1;
                 }
             }
@@ -749,10 +803,9 @@ struct Demod::Impl {
         const int symIdx = pq.symIdx;
         if (!started && symIdx == 0) started = true;   // the layer decoders begin with a whole frame; tracking and channel estimation run all the time
         outCount++;
-        std::vector<uint8_t> roles((size_t)cps);
-        ceK.resize((size_t)cps);
         for (int s = 0; s < kSegments; s++) segHas[s] = false;
         const int sp = symIdx % 4;
+        const uint16_t* const car = carOf[sp].data();
         winGrid.clear();
         // ---- synchronous segments: channel estimate from the scattered pilots
         for (auto& r : runs) {
@@ -765,7 +818,7 @@ struct Demod::Impl {
             if (ceNoTi) gi = r.grid;
             else {
                 gi.resize(r.grid.size());
-                for (size_t g = 0; g < gi.size(); g++) if (!cubicAt(r, g, pq.t, gi[g])) gi[g] = timeInterp(r, g, pq.t);
+                for (int c = 0; c < 4; c++) interpPoints(r, c, pq.t, gi);
                 if (top) gi[(size_t)(carriers - 1) / 3] = edgeAt(r, pq.t, r.grid[(size_t)(carriers - 1) / 3]);
             }
             if (!ceNoTi && !p.tsb && (outCount == gridAt || (outCount > gridAt && outCount % 16 == 8)) && gi.size() > winGrid.size()) winGrid = gi;
@@ -796,27 +849,15 @@ struct Demod::Impl {
                     for (int i = 3 * sp; i < cps; i += 12) { const int k = pos * cps + i; const cf32 h = r.H[(size_t)(k - k0)]; if (std::norm(h) > 1e-12f) pilotShow.push_back(Y[k] / pilotValue(w[(size_t)i]) / h); }
                 }
             }
-            for (int pos = r.p0; pos <= r.p1; pos++) {
-                const int s = kSegmentAtPosition[pos];
-                segmentRoles(mode, s, false, symIdx, roles.data());
-                cf32* const vs = &val[(size_t)(s * dps)];
-                float* const ns = &nv[(size_t)(s * dps)];
-                segHas[s] = true;
-                int di = 0;
-                for (int i = 0; i < cps; i++) {
-                    if (roles[(size_t)i] != kData) continue;
-                    const int k = pos * cps + i;
-                    const cf32 h = r.H[(size_t)(k - k0)];
-                    const float g2 = std::max(1e-9f, std::norm(h));
-                    const cf32 yk = Y[k];   // y conj(h) / |h|^2
-                    vs[di] = cf32((yk.real() * h.real() + yk.imag() * h.imag()) / g2, (yk.imag() * h.real() - yk.real() * h.imag()) / g2);
-                    ns[di] = (float)(sigma2 / g2);
-                    ceK[(size_t)di] = k;
-                    di++;
-                }
-                if (flatN0 && di > 0) { double m = 0; for (int j = 0; j < di; j++) m += ns[j]; m /= di; for (int j = 0; j < di; j++) ns[j] = (float)m; }   // A/B: the mean for all
-                carrierErase.apply(vs, ns, ceK.data(), di, K);   // carriers hit by a narrowband interferer
+            for (int pos = r.p0; pos <= r.p1; pos++) segHas[kSegmentAtPosition[pos]] = true;
+            divideByChannel(Y + k0, r.H.data(), sigma2, (r.p1 - r.p0 + 1) * cps, &val[(size_t)k0], &nv[(size_t)k0]);
+            if (flatN0) for (int pos = r.p0; pos <= r.p1; pos++) {   // A/B: the mean of the segment for all
+                const uint16_t* const c = car + kSegmentAtPosition[pos] * dps;
+                double m = 0;
+                for (int j = 0; j < dps; j++) m += nv[c[j]];
+                for (int j = 0; j < dps; j++) nv[c[j]] = (float)(m / dps);
             }
+            carrierErase.applyAt(val.data(), nv.data(), r.dataK[sp].data(), (int)r.dataK[sp].size(), K);   // carriers hit by a narrowband interferer
         }
         if (!runs.empty()) {
             // power of the channel against the noise
@@ -824,15 +865,17 @@ struct Demod::Impl {
             for (auto& rr : runs) for (size_t i = 0; i < rr.H.size(); i += 7) { hp += std::norm(rr.H[i]); hn++; }
             if (hn) snr = 10 * std::log10(std::max(1e-9, hp / (double)hn / sigma2));
         }
-        if (getenv("ISDBT_EVM")) {
+        static const bool showEvm = getenv("ISDBT_EVM") != nullptr;
+        if (showEvm) {
             static double evm[13][8]; static long cnt[13][8];
             for (int pos = 0; pos < kSegments; pos++) {
                 const int s = kSegmentAtPosition[pos];
                 if (seg[s].layer < 0 || seg[s].diff || !segHas[s]) continue;
                 const int mod = p.layer[seg[s].layer].mod;
                 for (int i = 0; i < dps; i++) {
-                    const cf32 v = val[(size_t)(s * dps + i)];
-                    if (nv[(size_t)(s * dps + i)] > 1e5f) continue;
+                    const int k = car[s * dps + i];
+                    const cf32 v = val[(size_t)k];
+                    if (nv[(size_t)k] > 1e5f) continue;
                     float best = 1e9f;
                     for (unsigned lab = 0; lab < (1u << bitsPerCell(mod)); lab++) best = std::min(best, std::norm(v - mapLabel(mod, lab)));
                     // position in the segment in 8 slots of data carriers (to see edge effects)
@@ -852,43 +895,35 @@ struct Demod::Impl {
         for (int pos = 0; pos < kSegments; pos++) {
             const int s = kSegmentAtPosition[pos];
             if (seg[s].layer < 0 || !seg[s].diff) continue;
-            segmentRoles(mode, s, true, symIdx, roles.data());
-            cf32* const vs = &val[(size_t)(s * dps)];
-            float* const ns = &nv[(size_t)(s * dps)];
-            std::fill(vs, vs + dps, cf32(0, 0));   // also for a carrier without power
-            std::fill(ns, ns + dps, kErasure);
             segHas[s] = true;
-            if (!prevOutValid) continue;
-            int di = 0;
-            for (int i = 0; i < cps; i++) {
-                if (roles[(size_t)i] != kData) continue;
-                const int k = pos * cps + i;
-                const cf32 u = Y[k] * std::conj(prevOut[(size_t)k]);
-                const float pw = std::max(1e-9f, 0.5f * (std::norm(Y[k]) + std::norm(prevOut[(size_t)k])) - (float)sigma2);
+            for (int i = 0; i < dps; i++) {
+                const size_t k = car[s * dps + i];
+                val[k] = cf32(0, 0); nv[k] = kErasure;   // stays for a carrier without power
+                if (!prevOutValid) continue;
+                const cf32 u = Y[k] * std::conj(prevOut[k]);
+                const float pw = std::max(1e-9f, 0.5f * (std::norm(Y[k]) + std::norm(prevOut[k])) - (float)sigma2);
                 const float mag = std::abs(u);
-                if (mag > 1e-12f) { vs[di] = u / mag; ns[di] = (float)(2.0 * sigma2 / pw + sigma2 * sigma2 / (pw * pw)) ; }
-                di++;
+                if (mag > 1e-12f) { val[k] = u / mag; nv[k] = (float)(2.0 * sigma2 / pw + sigma2 * sigma2 / (pw * pw)); }
             }
         }
-        prevOut.assign(Y, Y + K);
-        prevOutValid = true;
+        if (anyDiff) { prevOut.assign(Y, Y + K); prevOutValid = true; }
         DECT2_STAGE("isdbt.timedeint");
         for (int s = 0; s < kSegments; s++) {
             if (seg[s].layer < 0 || segHas[s]) continue;   // no channel estimate yet: erasures
-            std::fill_n(val.begin() + s * dps, dps, cf32(0, 0));
-            std::fill_n(nv.begin() + s * dps, dps, kErasure);
+            std::fill_n(val.begin() + positionOfSegment(s) * cps, cps, cf32(0, 0));
+            std::fill_n(nv.begin() + positionOfSegment(s) * cps, cps, kErasure);
         }
         Job& job = acquire();
         job.symIdx = symIdx;
         for (int li = 0; li < 3; li++) {
             if (!p.layer[li].used()) continue;
             job.cells[li].resize((size_t)ncOf[li]); job.nn[li].resize((size_t)ncOf[li]);
-            deinterleave(ti[li], job.cells[li].data(), job.nn[li].data());
+            deinterleave(ti[li], sp, job.cells[li].data(), job.nn[li].data());
         }
         if (started) submit(job);
         if (outCount % 8 == 0) {
             eq.clear();
-            for (int s = 0; s < kSegments; s++) if (segHas[s] && !seg[s].diff) for (int i = s * dps; i < (s + 1) * dps; i += 4) if (nv[(size_t)i] < 1e6f) eq.push_back(val[(size_t)i]);
+            for (int s = 0; s < kSegments; s++) if (segHas[s] && !seg[s].diff) for (int i = s * dps; i < (s + 1) * dps; i += 4) if (nv[car[i]] < 1e6f) eq.push_back(val[car[i]]);
             if (eq.size() > 1500) { std::vector<cf32> e2; for (size_t i = 0; i < eq.size(); i += eq.size() / 1500 + 1) e2.push_back(eq[i]); eq.swap(e2); }
         }
     }
