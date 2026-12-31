@@ -537,6 +537,7 @@
         <item>Motorola DTR（900 MHz FHSS）</item>
         <item>GOES SD</item>
         <item>HDZero（数字 FPV）</item>
+        <item>未知信号读取器</item>
     </string-array>
     <string-array name="mode_blurbs">
         <item>DVB-T2 / DVB-T，自动检测</item>
@@ -611,7 +612,7 @@
         <item>两个无线电之间的普通 LoRa（点对点，不是 LoRaWAN，不是网状网）：每个帧都是字节（十六进制和文本），带有 SNR、电平和载波偏移。您可以设置扩频因子 (SF5 - SF12)、带宽 (125 / 250 / 500 kHz)、编码率和 CRC（隐式标头）、标头模式和同步字，或者将扩频因子和带宽保留为“自动”，然后搜索每个组合。 EU868、US915 和 433 MHz 预设。仅接收：不发送、解密或解释任何内容</item>
         <item>来自其信标的 2.4 GHz（通道 1 - 14、802.11b 和 OFDM 信标）、5 GHz（通道 36 - 177、带 DFS 的 UNII-1 至 UNII-4）和 6 GHz（Wi-Fi 6E / 7、通道 1 - 233、FILS 发现和主动探测响应）的 Wi-Fi 接入点：SSID、BSSID 和供应商，频段、信道、宽度、标准 (a / n / ac / ax / be)、安全性（开放、WEP、WPA、WPA2、WPA3、OWE、密钥管理、受保护的管理帧）、功能、BSS 颜色、来自简化邻居报告和级别的共置 6 GHz AP，以及频段选择器、信道扫描和信道占用图。 20 MHz 信道需要 20 Msps（被动：仅信标，从不加入或传输）</item>
         <item>气象气球无线电探空仪，400 至 406 MHz（RS41、DFM、M10 等）</item>
-        <item>时间和频率站：DCF77 (77.5 kHz)、MSF 和 WWVB (60 kHz)、JJY (40 / 60 kHz)、WWV / WWVH (2.5 - 20 MHz)：时间、日期、夏令时和闰秒标志、秒数以及路径延迟后计算机时钟偏差</item>
+        <item>时间和频率站：DCF77 (77.5 kHz)、ALS162 (162 kHz)、MSF 和 WWVB (60 kHz)、JJY (40 / 60 kHz)、WWV / WWVH (2.5 - 20 MHz)：时间、日期、夏令时和闰秒标志、秒数以及路径延迟后计算机时钟偏差</item>
         <item>高频线性调频探测器（电离探空仪和倾斜探测器，0 - 30 MHz，100 - 500 kHz/s）：通过去线性调频发现的扫描、其速率、周期和起始偏移、组范围与频率的电离图、时间线、PNG / CSV 导出；无解码器</item>
         <item>射电天文学：21厘米氢线（1420.4058 MHz）和OH线；长积分、开关参考、基线拟合、径向速度、漂移扫描瀑布、CSV 导出；无解码器</item>
         <item>15 s 时隙中的 FT8 弱信号通联，14.074 MHz</item>
@@ -1036,6 +1037,7 @@
         <item>摩托罗拉 DTR / CLR 免许可商用无线电，902 - 928 MHz 跳频（10 个跳频组中 500 个频道，每组 50 个）。宽捕获被切入 50 kHz 网格通道；屏幕显示 10 个跳跃组中的哪一个处于活动状态、它们的驻留和跳跃速率、看到的频道、收听它们的顺序以及相对于频道的时间跳跃图，并区分同步无线电。仅接收：不会解码任何内容，也不会解码语音。只有通道网格是公开的，因此其他所有内容都会被测量，并且仅在模拟信号上进行测试：请发送 IQ 记录。</item>
         <item>1676 MHz 上的 GOES 成像仪传感器数据，EWS-G2（以前的 GOES-15，印度洋上空）发送的 GOES-13 至 15 代的原始仪器流：BPSK 2.621 Msym/s，逐次扫描可见光和四个红外通道。需要一个盘、一个 LNA 和 6 Msps。仅在模拟信号上进行测试：请发送 IQ 记录</item>
         <item>5.8 GHz 上的 HDZero 数字 FPV 视频：实时画面、状态包和屏幕叠加文字，并附竞速信道列表</item>
+        <item>对准任意信号：它会说明这是什么信号，并显示其比特、文字和帧。加密或未知的内容保持为比特</item>
     </string-array>
     <string-array name="mode_subs">
         <item>T2 与 T，自动识别</item>
@@ -1535,6 +1537,7 @@
         <item>跳频电台，902–928 MHz</item>
         <item>GOES 传感器数据，1.7 GHz</item>
         <item>数字 FPV 视频，5.8 GHz</item>
+        <item>识别并读取任意信号</item>
     </string-array>
     <string-array name="mode_keys">
         <item>T2 与 T，自动识别</item>
@@ -1609,7 +1612,7 @@
         <item>lora raw p2p point to point sx127x sx126x sx1276 sx1262 rfm95 ra-02 chirp spread spectrum css 433 868 915 eu868 us915 sf7 sf12 spreading factor implicit header sync word 0x12 arduino esp32 heltec ttgo 物联网，Sub-GHz</item>
         <item>wifi wi-fi wlan 802.11 802.11b 802.11a 802.11n 802.11ac 802.11ax 802.11be wi-fi 6 6e 7 access point ap ssid bssid beacon probe response fils wpa wpa2 wpa3 owe wep scanner 2.4 ghz 5 ghz 6 ghz channel dsss ofdm unii dfs psc rnr 信标，2.4/5/6 GHz</item>
         <item>气球，403 MHz</item>
-        <item>time signal clock dcf77 msf wwvb jjy wwv wwvh atomic clock radio clock time code lf 77.5 khz 60 khz 40 khz utc leap second dst summer time ntp offset 低频与高频时间码</item>
+        <item>time signal clock dcf77 als162 tdf allouis 162 khz msf wwvb jjy wwv wwvh atomic clock radio clock time code lf 77.5 khz 60 khz 40 khz utc leap second dst summer time ntp offset 低频与高频时间码</item>
         <item>ionosonde ionospheric sounder chirp chirpsounder oblique sounding ionogram fmcw sweep hf propagation virtual height group range f layer muf codar 线性调频扫描，0–30 MHz</item>
         <item>radio astronomy hydrogen line 21 cm h1 hi neutral hydrogen oh maser milky way galaxy radial velocity doppler lsr telescope dish horn integration 中性氢谱线，1420 MHz</item>
         <item>ft8 wsjt hf digital WSJT，14.074 MHz</item>
@@ -2034,5 +2037,6 @@
         <item>motorola dtr clr 900 mhz 902 928 fhss frequency hopping hopset business radio license free ism spread spectrum hop map 跳频电台，902–928 MHz</item>
         <item>goes sd sensor data imager raw 1676 ews-g ewsg goes-15 goes-n indian ocean GOES 传感器数据，1.7 GHz</item>
         <item>hdzero hd zero digital fpv video drone first person view vtx race raceband 5.8 5.8ghz goggles osd 数字 FPV 视频，5.8 GHz</item>
+        <item>unknown signal reader identify analyze analyzer what is this fsk psk ook bits demodulate 识别并读取任意信号</item>
     </string-array>
 </resources>
