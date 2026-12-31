@@ -576,10 +576,18 @@ int genChild(const Entry& en, double rate, double secs, double snrDb, const std:
     // the neg file's carrier offset (QA_NEG_HZ, default 2 kHz): the 4.1 sensitivity driver (tools/sens/qa_sens.py) moves it off the channel centre
     Turn tn(-2 * M_PI * (getenv("QA_NEG_HZ") ? atof(getenv("QA_NEG_HZ")) : 2000.0) / r);
     genutil::NoiseSource ns1(7 + seedAdd), ns2(11 + seedAdd), ns3(13 + seedAdd), ns4(17 + seedAdd);
+    // --cpu: noise that never repeats. NoiseSource reads one table of 2^19 values again and again: the spectrum of a long stretch of it has the ripple
+    // of the table's, near a tenth of the level in fine bins, and receivers that search spectra took that for weak carriers.
+    genutil::PortableNormal fresh(sigma);
+    std::mt19937 rng(7 + seedAdd);
     std::vector<cf32> o, tmp;
     auto emit = [&](const std::vector<cf32>& x) {
         w[0].put(x);
-        if (!w[1].f) { o.assign(x.size(), cf32(0, 0)); ns2.add(o.data(), o.size(), sigma); w[4].put(o); return; }
+        if (!w[1].f) {   // --cpu
+            if (w[3].f) { o = x; fresh.add(o.data(), o.size(), rng); w[3].put(o); }
+            o.assign(x.size(), cf32(0, 0)); fresh.add(o.data(), o.size(), rng); w[4].put(o);
+            return;
+        }
         tmp.clear(); rp.push(x.data(), x.size(), tmp);
         tp.run(tmp.data(), tmp.size());
         if (impNoise) ns3.add(tmp.data(), tmp.size(), sigma);
@@ -1076,6 +1084,7 @@ bool cpuRun(const std::string& self, const std::string& id, double rate, double 
     if (cr.timedOut || cr.out.find("HANG ") != std::string::npos) { r.err += noise ? " noise:HANG" : " HANG"; return false; }
     if (cr.status != 0 || jp == std::string::npos) { r.err += (noise ? " noise:" : " ") + (cr.out.find("STARTFAIL") != std::string::npos ? std::string("NOSTART") : "CRASH(" + std::to_string(cr.status) + ")"); return false; }
     const std::string j = cr.out.substr(jp);
+    if (jnum(j, "processed") < 0.5 * s) { r.err += noise ? " noise:SHORT" : " SHORT"; return false; }   // an empty or cut-off file has no cost to speak of
     if (noise) { r.nscost = jnum(j, "scost"); r.ntcost = jnum(j, "tcost"); r.ntname = jstrv(j, "tname"); }
     else { r.scost = jnum(j, "scost"); r.tcost = jnum(j, "tcost"); r.tname = jstrv(j, "tname"); r.top = jstrv(j, "top"); r.good = (uint64_t)jnum(j, "good"); r.locked = jnum(j, "locked") > 0; }
     return true;
