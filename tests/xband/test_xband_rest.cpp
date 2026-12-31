@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The satellite downlink receiver rests while there is only noise, and a weak signal that begins later is still received. Simulated only.
+#include "dect2/common/stable_random.h"
 #include "dect2/xband/xband_gen.h"
 #include "dect2/xband/xband_rx.h"
 #include "dect2/xband/xband_tel.h"
@@ -18,7 +19,7 @@ struct Noise {
     std::vector<cf32> pool;
     std::mt19937 rng{5};
     Noise(float sigma, float shape) : pool(1 << 21) {
-        std::normal_distribution<float> nd(0.f, sigma);
+        dect2::normal_distribution<float> nd(0.f, sigma);
         cf32 y(0, 0);
         for (auto& v : pool) { y = shape * y + cf32(nd(rng), nd(rng)); v = y; }
     }
@@ -47,7 +48,32 @@ static void lateSignal(int p, double snr, uint64_t minOk) {
     CHECK(t.blocksOk >= minOk, "%s: %llu frames after the noise", xbLink(p).id, (unsigned long long)t.blocksOk);
 }
 
+// The signal goes behind a hill and comes back while the transmitter runs on: the loops wander on the noise between, up to hundreds of kHz a second,
+// and the receiver has to find the signal again.
+static void dropout(int p, double sec, double gap) {
+    XbandGenConfig g; g.profile = p; g.rate = xbLink(p).sampleRate; g.snrDb = 12; g.cfoHz = 21000; g.seed = 3;
+    XbandGenerator gen(g); XbandReceiver rx(p); rx.configure(g.rate);
+    Noise nz(sigmaFor(g), 0);
+    std::vector<cf32> b(1 << 16);
+    uint64_t ok[3];
+    for (int part = 0; part < 3; part++) {
+        for (double done = 0; done < (part == 1 ? gap : sec) * g.rate; done += (double)b.size()) {
+            gen.generate(b.data(), b.size());
+            if (part == 1) nz.feed(rx, (double)b.size()); else rx.feed(b.data(), b.size());
+        }
+        ok[part] = last(rx).blocksOk;
+    }
+    const uint64_t before = ok[0], after = ok[2] - ok[1];
+    printf("  %-12s %llu frames, a gap of %.1f s, %llu frames\n", xbLink(p).id, (unsigned long long)before, gap, (unsigned long long)after);
+    CHECK(before > 20 && after * 10 >= before * 8, "%s: %llu frames, after a gap of %.1f s %llu", xbLink(p).id, (unsigned long long)before, gap, (unsigned long long)after);
+}
+
 int main() {
+    dropout(kXbNpp, 0.5, 1.2);
+    dropout(kXbNpp, 0.5, 3);
+    dropout(kXbJpss2, 0.3, 1.2);
+    dropout(kXbLandsatS, 4, 3);
+    dropout(kXbKanopus, 0.2, 1);
     lateSignal(kXbSaralL, 4, 15);
     lateSignal(kXbOceansat3, 4, 40);
     lateSignal(kXbLandsatS, 4, 20);
@@ -76,13 +102,15 @@ int main() {
         const XbTelemetry a = last(rx);
         n.feed(rx, 15 * g.rate);
         const XbTelemetry c = last(rx);
-        n.feed(rx, 30 * g.rate);
-        const XbTelemetry d = last(rx);
-        const double after = (double)(d.idleSkipped - c.idleSkipped) / (30 * g.rate);
+        // Noise looks like a carrier every few minutes, and such a wake lasts 8 s: long enough here that one or two do not decide
+        n.feed(rx, 90 * g.rate);
+        XbTelemetry d = last(rx);
+        const double after = (double)(d.idleSkipped - c.idleSkipped) / (90 * g.rate);
+        if (d.state != 0) { n.feed(rx, 10 * g.rate); d = last(rx); }
         printf("  fade: %llu frames, %llu samples skipped in 15 s, then %.0f %% rested\n", (unsigned long long)a.blocksOk, (unsigned long long)(c.idleSkipped - a.idleSkipped), 100 * after);
         CHECK(a.blocksOk > 5, "frames before the fade: %llu", (unsigned long long)a.blocksOk);
         CHECK(c.idleSkipped == a.idleSkipped, "rested during a fade");
-        CHECK(after > 0.4 && d.state == 0, "%.0f %% rested after the signal went, state %d", 100 * after, d.state);
+        CHECK(after > 0.6 && d.state == 0, "%.0f %% rested after the signal went, state %d", 100 * after, d.state);
     }
     printf("%s\n", fails ? "FAILED" : "ok");
     return fails ? 1 : 0;
