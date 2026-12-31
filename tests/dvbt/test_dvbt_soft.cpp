@@ -7,6 +7,8 @@
 #include "dect2/common/stable_random.h"
 #include "dect2/common/stage_prof.h"
 #include "dect2/dvbt/dvbt_fec.h"
+#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -81,14 +83,16 @@ int main() {
     }
 
     // What the error correction spends on the soft values (its own stages) against the plain way over the same cells, 8K 64-QAM: measured 0.35, and
-    // 1.1 when it went the plain way itself. The smallest of several runs, the two in turn.
+    // 1.1 when it went the plain way itself. The smallest of several runs, the two in turn; they last 0.3 s, so one busy
+    // moment of the machine can cover them all (0.69 on Windows once): then it measures for some seconds more, which does not help a slow way.
     Params p; p.mode = k8K; p.mod = k64Qam;
     const Block b = block(k64Qam, 1, 6048, 5);
     double plain = 1e9, own = 1e9;
     std::vector<cf32> c(6048); std::vector<float> n(6048), llr(6048 * 6), all(6048 * 6 * 16); std::vector<int8_t> q(all.size());
     FecDecoder fec; fec.configure(p);
     prof::stageProfEnable(true);
-    for (int run = 0; run < 15; run++) {
+    for (int run = 0; run < 15 || (run < 300 && own >= 0.6 * plain); run++) {
+        if (run >= 15) std::this_thread::sleep_for(std::chrono::milliseconds(15));
         prof::stageProfReset();
         {
             DECT2_STAGE("test.plain");
