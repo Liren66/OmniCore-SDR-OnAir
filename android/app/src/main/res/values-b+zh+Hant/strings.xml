@@ -420,6 +420,7 @@
     <string name="usb_msg_open_failed">Android 無法打開此電臺。可能另有應用正在使用它（rtl_tcp 驅動、其他 SDR 應用）：請關閉該應用，然後拔下電臺並重新插入。</string>
     <string name="usb_msg_core_refused">電臺已打開，但 OnAir SDR 的驅動無法使用它。請拔下後重新插入；如果再次發生，請分享日志。</string>
     <string name="usb_msg_no_driver">已識別 %1$s，但此版本的 OnAir SDR 尚無它的驅動（請參閱幫助中的 USB 說明）。</string>
+    <string name="usb_msg_unserved">%1$s：OnAir SDR 在 Android 上無法使用此型號。自有驅動僅支援 RSP1、RSP1A 和 MSi2500 電視棒。在電腦上請使用 SDRplay 的 API。</string>
     <string name="usb_msg_unplugged">電臺已拔出（或斷電）。請檢查線纜和 OTG 轉接頭；耗電較大的電臺建議使用帶電源的 USB 集線器。</string>
     <string name="usb_not_ready">電臺尚未就緒：請點擊它並允許 OnAir SDR 使用。</string>
     <string name="usb_no_host_problem">此手機不支援 USB 主機（USB OTG）：請改用網路電臺。</string>

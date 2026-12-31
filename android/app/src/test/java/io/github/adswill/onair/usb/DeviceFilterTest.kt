@@ -48,14 +48,15 @@ class DeviceFilterTest {
         assertTrue("no wildcard entries: ${p.wildcards}", p.wildcards.isEmpty())
         assertTrue("unreadable entries: ${p.errors}", p.errors.isEmpty())
         assertEquals("no duplicates", p.ids.size, p.ids.toSet().size)
-        assertEquals(UsbCatalog.all.keys + UsbCatalog.portapackId, p.ids.toSet())
+        assertEquals(UsbCatalog.all.keys + UsbCatalog.miricsUnserved.keys + UsbCatalog.portapackId, p.ids.toSet())
     }
 
     @Test fun everyFamilyIsInTheFilterAndOfSdrplayOnlyTheRsp1AndRsp1a() {
         val ids = DeviceFilter.parse(filterXml()).ids.toSet()
         for (f in UsbCatalog.Family.entries) assertTrue(f.name, UsbCatalog.all.any { it.value == f && it.key in ids })
-        // SDRplay: the closed API does not exist for Android; only the RSP1 and the RSP1A id of its clones (#1049), which OnAir drives itself, are in the filter
-        assertEquals(setOf(UsbCatalog.UsbId(0x1df7, 0x2500), UsbCatalog.UsbId(0x1df7, 0x3000)), ids.filter { it.vid == 0x1df7 }.toSet())
+        // SDRplay: only the RSP1 and the RSP1A id of its clones (#1049) have a driver; the other ids are in the filter so the app can say so
+        assertEquals(setOf(UsbCatalog.UsbId(0x1df7, 0x2500), UsbCatalog.UsbId(0x1df7, 0x3000)), ids.filter { it.vid == 0x1df7 && it in UsbCatalog.all }.toSet())
+        for (id in UsbCatalog.miricsUnserved.keys) assertTrue("$id", id !in UsbCatalog.all && UsbCatalog.known(id.vid, id.pid))
     }
 
     @Test fun identifiesModels() {

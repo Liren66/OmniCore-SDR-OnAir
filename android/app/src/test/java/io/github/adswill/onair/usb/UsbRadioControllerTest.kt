@@ -91,6 +91,24 @@ class UsbRadioControllerTest {
         assertTrue(core.attached.containsKey(hackrf.name))
     }
 
+    @Test fun anSdrplayModelWithoutADriverSaysSoAndIsNeverOpened() = runTest {
+        val rsp2 = UsbDeviceRef("/dev/bus/usb/001/007", 0x1df7, 0x3010)
+        val unlisted = UsbDeviceRef("/dev/bus/usb/001/008", 0x1df7, 0x9999)
+        val log = ArrayList<String>()
+        val b = FakeBackend(log).apply { plugged[rsp2.name] = rsp2; plugged[unlisted.name] = unlisted }
+        val c = UsbRadioController(b, FakeCore(log))
+        c.rescan(askPermission = true)
+        for (d in listOf(rsp2, unlisted)) {
+            val r = c.radio(d.name)!!
+            assertEquals(UsbRadioStatus.NO_DRIVER, r.status)
+            assertTrue(r.message.contains("cannot use this model"))
+        }
+        assertTrue(c.radio(rsp2.name)!!.message.startsWith("SDRplay RSP2 (1df7:3010)"))
+        c.requestPermission(rsp2.name)
+        assertTrue(b.asked.isEmpty())
+        assertTrue(log.isEmpty())
+    }
+
     @Test fun secondAttachWhileTheDialogShowsAsksOnlyOnce() = runTest {
         val b = FakeBackend(ArrayList()).apply { plugged[hackrf.name] = hackrf }
         val c = UsbRadioController(b, FakeCore(ArrayList()))

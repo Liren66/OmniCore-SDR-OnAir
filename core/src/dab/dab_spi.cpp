@@ -591,12 +591,15 @@ void SpiStore::handleSi(const SpiNode& top) {
     for (const SpiNode* s : svc) {
         std::vector<Bearer> bs;
         for (const SpiNode& k : s->kids) if (k.name == "bearer" || k.name == "serviceID") { Bearer b = parseBearer(k.get("id"), drm_); if (b.ok) bs.push_back(b); }
-        if (bs.empty()) {
-            DIAG_DEBUG_EVERY(493523, 60.0, "An SPI service entry has no matching bearer OnAir SDR can read, so its names and logos are not stored.");
-            continue;
-        }
         SpiService sv;
         fillNames(*s, sv.shortName, sv.mediumName, sv.longName, sv.description, sv.description);
+        if (bs.empty()) {
+            DIAG_DEBUG_EVERY(493523, 60.0, "An SPI service entry has no matching bearer OnAir SDR can read, so only its name is kept and its logos are not stored.");
+            const std::string name = sv.display();
+            auto& names = s_.unkeyedNames;
+            if (!name.empty() && names.size() < 64 && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+            continue;
+        }
         collectMedia(*s, sv.media);
         for (const SpiNode& k : s->kids) if (k.name == "genre") { sv.genre = spiGenreCode(k.get("href")); break; }
         for (const Bearer& b : bs) {

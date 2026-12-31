@@ -226,7 +226,11 @@ of ELAD's own open-source gr-elad (GPL-3.0-or-later, credited in THIRD_PARTY.md)
 correction from its EEPROM, and the 32-bit I/Q stream. The sample rate is the radio's stand-alone 192 kHz; the wider rates (up to 6.144 MHz)
 need FPGA images that only ELAD's closed software carries, so they are not offered. Receive only, no transmit, no gain control (the radio's
 receiver has fixed gain; the level follows the unit's calibration). Desktop only: close ELAD's own software first, and on Windows the I/Q
-interface needs the WinUSB driver (Zadig); on Linux install the udev rules. The FDM-S1 / FDM-S2 samplers need a firmware load and are not
+interface needs the WinUSB driver (Zadig); on Linux install the udev rules. 
+**ELAD FDM-S2: experimental, never tried on a radio.** OnAir lists it and sends the tuning word, the band filter and attenuator, and the start of
+the stream, as ELAD's gr-elad does. It does **not** load the S2's FPGA image and cannot set its sample rate: the radio must already hold an image
+from ELAD's software (keep it powered), and the rate you pick in OnAir must be that image's rate. Without an image expect no samples; OnAir then
+says which step failed, with an [E......] code. Whether an image survives the change from ELAD's software to OnAir is not known. The FDM-S1 is not
 driven.
 
 Earlier route, still useful for a CAT-synchronised front panel: add the radio as a **Hamlib rig** (the DUO's serial port, model **Elad FDM-DUO** or

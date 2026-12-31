@@ -15,6 +15,8 @@
 #include <libusb.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <mutex>
 #include <thread>
@@ -27,6 +29,20 @@ namespace {
 
 constexpr int kCtrlTimeoutMs = 1000;
 constexpr int kTransfers = 16;
+constexpr int kFirstSampleMs = 3000;   // a transfer is full within 8 ms at the slowest rate
+
+// a step the radio can do without: the message goes to the log and, as a note, to the radio panel
+void warn(std::string& note, const std::string& m) {
+    diagLog("%s", m.c_str());
+    addNote(note, m);
+}
+std::string answer(int r, uint8_t got) {
+    if (r < 0) return usbErrorText(r);
+    if (r < 1) return "no answer";
+    char b[32];
+    std::snprintf(b, sizeof b, "it answered 0x%02X", (unsigned)got);
+    return b;
+}
 
 std::mutex gCtxMu;
 libusb_context* gCtx = nullptr;   // made once, never closed (libusb_exit soon after init can hang on macOS)
@@ -47,39 +63,61 @@ public:
         if (!ctx_) { err = DIAG_TEXT(251001, "The USB library did not start for the ELAD radio, so it cannot be opened."); return false; }
         if (!open(err)) return false;
         ring_ = &ring;
-        readCalibration();
+        err.clear();
+        readCalibration(err);
         if (s2_) return startS2(s, err);
         unpack_.setBytes(4);
         unpack_.setScale(elad::sampleScale(globalDb_));
         unpack_.reset();
         // the order matters: stop, initialise the FIFO, tune, then start (gr-elad)
-        gateway(elad::kSubFifoRun, 0);
-        gateway(elad::kSubFifoInit, 0);
+        int r = gateway(elad::kSubFifoRun, 0);
+        if (r < 0) warn(err, DIAG_TEXT(251009, "The ELAD FDM-DUO did not accept the stop of an old sample stream (%s).", usbErrorText(r).c_str()));
+        r = gateway(elad::kSubFifoInit, 0);
+        if (r < 0) warn(err, DIAG_TEXT(251011, "The ELAD FDM-DUO did not accept the initialisation of its sample buffer (%s).", usbErrorText(r).c_str()));
         if (!tune(s, err)) { finish(); return false; }
         uint8_t ack[1] = {0};
-        const int r = libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqGateway, 1, elad::gatewayIndex(elad::kSubFifoRun), ack, 1, kCtrlTimeoutMs);
+        r = libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqGateway, 1, elad::gatewayIndex(elad::kSubFifoRun), ack, 1, kCtrlTimeoutMs);
         if (r < 1 || !elad::fifoStartAcked(ack, r)) {
-            err = DIAG_TEXT(251002, "The ELAD radio did not acknowledge the start of the sample stream (%s): unplug it, plug it in again and retry.", r < 0 ? usbErrorText(r).c_str() : "no answer");
+            err = DIAG_TEXT(251002, "The ELAD radio did not acknowledge the start of the sample stream (%s): unplug it, plug it in again and retry.", answer(r, ack[0]).c_str());
             finish();
             return false;
         }
         if (!startStream(err)) { finish(); return false; }
+        if (!firstSamples()) {
+            err = DIAG_TEXT(251012, "The ELAD FDM-DUO acknowledged the start but sent no samples: unplug it, plug it in again and retry.");
+            finish();
+            return false;
+        }
         return true;
     }
     void stop() override { if (h_ || events_.joinable()) finish(); }
-    bool retune(const TuneSettings& s, std::string& err) override { return h_ ? tune(s, err) : false; }
+    bool retune(const TuneSettings& s, std::string& err) override {
+        if (!h_) return false;
+        err.clear();
+        if (!tune(s, err)) return false;
+        if (s2_ && s.sampleRate > 0) rate_ = s2Rate(s.sampleRate);   // the engine sees the new rate and starts the source again
+        return true;
+    }
     double sampleRate() const override { return s2_ ? rate_ : elad::kRateHz; }
     bool realtimeHardware() const override { return true; }
 
 private:
+    static double s2Rate(double asked) {
+        double best = elad::kS2Rates[0];
+        for (double r : elad::kS2Rates) if (std::fabs(r - asked) < std::fabs(best - asked)) best = r;
+        return best;
+    }
+    bool firstSamples() {
+        for (int ms = 0; ms < kFirstSampleMs && !received_ && !gone_; ms += 5) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return received_;
+    }
     int gateway(uint8_t sub, uint16_t value) {
         uint8_t b[1];
         return libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqGateway, value, elad::gatewayIndex(sub), b, 1, kCtrlTimeoutMs);
     }
     // FDM-S2: the rate is the FPGA image's (the user picks the matching one), tune, its band filter and attenuator, then start (gr-elad's S2 path)
     bool startS2(const TuneSettings& s, std::string& err) {
-        rate_ = elad::kS2Rates[0];
-        for (double r : elad::kS2Rates) if (std::fabs(r - s.sampleRate) < std::fabs(rate_ - s.sampleRate)) rate_ = r;
+        rate_ = s2Rate(s.sampleRate);
         unpack_.setBytes(elad::s2SampleBytes(rate_));
         unpack_.setScale(std::pow(10.0f, globalDb_ / 20.0f));
         unpack_.reset();
@@ -87,11 +125,16 @@ private:
         uint8_t ack[1] = {0};
         const int r = libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqS2Run, 1, 0, ack, 1, kCtrlTimeoutMs);
         if (r < 1 || ack[0] != elad::kReqS2Run) {
-            err = DIAG_TEXT(251007, "The ELAD FDM-S2 did not start its sample stream (%s). It needs its FPGA image loaded by ELAD's software first; this driver is untested on the radio.", r < 0 ? usbErrorText(r).c_str() : "no answer");
+            err = DIAG_TEXT(251007, "The ELAD FDM-S2 did not start its sample stream (%s). It needs its FPGA image loaded by ELAD's software first; this driver is untested on the radio.", answer(r, ack[0]).c_str());
             finish();
             return false;
         }
         if (!startStream(err)) { finish(); return false; }
+        if (!firstSamples()) {
+            err = DIAG_TEXT(251013, "The ELAD FDM-S2 accepted the tuning and the start but sent no samples. It probably has no FPGA image: run ELAD's software with the radio, keep the radio powered, then retry.");
+            finish();
+            return false;
+        }
         return true;
     }
     bool tune(const TuneSettings& s, std::string& err) {
@@ -101,8 +144,9 @@ private:
             uint8_t d[2] = {t.data[0], t.data[1]};
             const int r = libusb_control_transfer(h_, elad::kReqTypeOut, elad::kReqS2Tune, t.value, t.index, d, 2, kCtrlTimeoutMs);
             if (r < 0) { err = DIAG_TEXT(251008, "The ELAD FDM-S2 refused the tuning word (%s).", usbErrorText(r).c_str()); return false; }
-            uint8_t b[1];
-            libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqS2Filter, elad::s2FilterByte(hz, radioFlag(s, "att")), elad::kS2FilterIndex, b, 1, kCtrlTimeoutMs);   // best effort
+            uint8_t b[1] = {0};
+            const int f = libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqS2Filter, elad::s2FilterByte(hz, radioFlag(s, "att")), elad::kS2FilterIndex, b, 1, kCtrlTimeoutMs);
+            if (f < 1 || b[0] != elad::kReqS2Filter) warn(err, DIAG_TEXT(251014, "The ELAD FDM-S2 did not set its band filter and attenuator (%s), so the signal may be weak or absent.", answer(f, b[0]).c_str()));
             return true;
         }
         const elad::TuneRequest t = elad::tuneRequest(elad::tuningWord(hz, elad::kClockHz + clockCorrectionHz_));
@@ -111,11 +155,15 @@ private:
         if (r < 0) { err = DIAG_TEXT(251003, "The ELAD radio refused the tuning word (%s).", usbErrorText(r).c_str()); return false; }
         return true;
     }
-    void readCalibration() {
+    void readCalibration(std::string& note) {
         uint8_t b[4];
         int32_t c = 0; float g = 0;
-        if (libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqEeprom, elad::kEepromRateCorrection.addr, elad::kEepromIndex, b, 4, kCtrlTimeoutMs) == 4 && elad::eepromI32(b, 4, c)) clockCorrectionHz_ = c;
-        if (libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqEeprom, elad::kEepromGlobalDb.addr, elad::kEepromIndex, b, 4, kCtrlTimeoutMs) == 4 && elad::eepromF32(b, 4, g)) globalDb_ = g;
+        int r = libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqEeprom, elad::kEepromRateCorrection.addr, elad::kEepromIndex, b, 4, kCtrlTimeoutMs);
+        if (r != 4) warn(note, DIAG_TEXT(251015, "The ELAD radio did not give its clock correction (%s), so the frequency may be slightly off.", r < 0 ? usbErrorText(r).c_str() : "short answer"));
+        else if (elad::eepromI32(b, 4, c)) clockCorrectionHz_ = c;
+        r = libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqEeprom, elad::kEepromGlobalDb.addr, elad::kEepromIndex, b, 4, kCtrlTimeoutMs);
+        if (r != 4) warn(note, DIAG_TEXT(251016, "The ELAD radio did not give its level calibration (%s), so the shown level may be off.", r < 0 ? usbErrorText(r).c_str() : "short answer"));
+        else if (elad::eepromF32(b, 4, g)) globalDb_ = g;
     }
     bool open(std::string& err) {
         libusb_device** list = nullptr;
@@ -148,7 +196,10 @@ private:
                 if (libusb_kernel_driver_active(h_, 0) == 1) libusb_detach_kernel_driver(h_, 0);
 #endif
                 const int c = libusb_claim_interface(h_, 0);
-                if (c != 0) {
+                if (kOnWindows && (c == LIBUSB_ERROR_NOT_SUPPORTED || c == LIBUSB_ERROR_NOT_FOUND)) {   // no WinUSB driver, not a busy radio
+                    err = DIAG_TEXT(251017, "Windows did not let OnAir SDR claim the ELAD radio (%s): install the WinUSB driver for its I/Q interface with Zadig.", libusb_error_name(c));
+                    libusb_close(h_); h_ = nullptr;
+                } else if (c != 0) {
                     err = DIAG_TEXT(251006, "The ELAD radio is in use by another program (%s): close the ELAD software or SDR program that has it.", usbErrorText(c).c_str());
                     libusb_close(h_); h_ = nullptr;
                 } else ok = true;
@@ -158,7 +209,7 @@ private:
         return ok;
     }
     bool startStream(std::string& err) {
-        stopping_ = false; inflight_ = 0; gone_ = false;
+        stopping_ = false; inflight_ = 0; gone_ = false; received_ = false;
         xfers_.assign(kTransfers, nullptr);
         bufs_.assign(kTransfers, std::vector<uint8_t>(elad::kTransferBytes));
         for (int i = 0; i < kTransfers; i++) {
@@ -179,6 +230,7 @@ private:
         auto* self = static_cast<EladSource*>(t->user_data);
         if (!self) return;
         if (t->status == LIBUSB_TRANSFER_COMPLETED && !self->stopping_ && t->actual_length > 0) {
+            self->received_ = true;
             self->tmp_.clear();
             self->unpack_.feed(t->buffer, (size_t)t->actual_length, self->tmp_);
             if (!self->tmp_.empty()) self->ring_->write(self->tmp_.data(), self->tmp_.size());
@@ -208,8 +260,9 @@ private:
     void finish() {
         stopStream();
         if (h_) {
-            if (s2_) { uint8_t b[1]; libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqS2Run, 0, 0, b, 1, kCtrlTimeoutMs); }
-            else gateway(elad::kSubFifoRun, 0);   // do not leave the radio pushing samples at nobody
+            uint8_t b[1];   // do not leave the radio pushing samples at nobody
+            const int r = s2_ ? libusb_control_transfer(h_, elad::kReqTypeIn, elad::kReqS2Run, 0, 0, b, 1, kCtrlTimeoutMs) : gateway(elad::kSubFifoRun, 0);
+            if (r < 0) DIAG(251018, "The ELAD radio did not accept the stop of its sample stream (%s).", usbErrorText(r).c_str());
             libusb_release_interface(h_, 0);
             libusb_close(h_);
             h_ = nullptr;
@@ -230,7 +283,7 @@ private:
     std::vector<libusb_transfer*> xfers_;
     std::vector<std::vector<uint8_t>> bufs_;
     std::thread events_;
-    std::atomic<bool> stopping_{false}, gone_{false};
+    std::atomic<bool> stopping_{false}, gone_{false}, received_{false};
     std::atomic<int> inflight_{0};
 };
 
