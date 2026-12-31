@@ -125,6 +125,7 @@ SHOTS=(
   "x-light-modes|--light --pick ACARS"
   "x-specdemo|--specdemo --pick FM"
   "m-atv|--pick Analog TV"
+  "m-hdzero|--pick HDZero --autostart --shotdelay 25"
   "m-iridium|--pick Iridium --autostart --shotdelay 10"
   "m-iridium-analysis|--pick Iridium --tab Analysis --autostart --shotdelay 10"
   "r-fm|--pick FM --autostart --shotdelay 12"
@@ -132,7 +133,7 @@ SHOTS=(
   "r-dvb|--pick DVB --tab Receiver --autostart --shotdelay 20"
   "r-dmr-light|--light --pick DMR --autostart --shotdelay 12"
 )
-[ "$SET" = quick ] && SHOTS=("${SHOTS[@]:0:17}" "${SHOTS[@]:27:3}" "d-settings|--settings" "x-light-dvb|--light --pick DVB" "m-fm|--pick FM" "m-atv|--pick Analog TV" "m-iridium|--pick Iridium --autostart --shotdelay 10" "m-iridium-analysis|--pick Iridium --tab Analysis --autostart --shotdelay 10" "r-fm|--pick FM --autostart --shotdelay 12" "r-fm-overload|--pick FM --autostart --synthgain --lna 40 --vga 62 --shotdelay 12" "r-dvb|--pick DVB --tab Receiver --autostart --shotdelay 20" "r-dmr-light|--light --pick DMR --autostart --shotdelay 12")
+[ "$SET" = quick ] && SHOTS=("${SHOTS[@]:0:17}" "${SHOTS[@]:27:3}" "d-settings|--settings" "x-light-dvb|--light --pick DVB" "m-fm|--pick FM" "m-atv|--pick Analog TV" "m-hdzero|--pick HDZero --autostart --shotdelay 25" "m-iridium|--pick Iridium --autostart --shotdelay 10" "m-iridium-analysis|--pick Iridium --tab Analysis --autostart --shotdelay 10" "r-fm|--pick FM --autostart --shotdelay 12" "r-fm-overload|--pick FM --autostart --synthgain --lna 40 --vga 62 --shotdelay 12" "r-dvb|--pick DVB --tab Receiver --autostart --shotdelay 20" "r-dmr-light|--light --pick DMR --autostart --shotdelay 12")
 
 shoot() {   # name, args string
   local name=$1 args=$2 home png
