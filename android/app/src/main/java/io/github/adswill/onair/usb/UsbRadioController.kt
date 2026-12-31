@@ -90,6 +90,10 @@ class UsbRadioController(
 
     /** A device was plugged in. [askPermission]: show the system dialog when there is no permission yet (the user is looking). */
     suspend fun attached(dev: UsbDeviceRef, askPermission: Boolean = true) = mu.withLock {
+        UsbCatalog.unserved(dev.vid, dev.pid)?.let {   // said, not opened: no permission is asked for
+            put(UsbRadio(dev, it, UsbRadioStatus.NO_DRIVER, MSG_UNSERVED.format(it.name)))
+            return@withLock
+        }
         val model = UsbCatalog.identify(dev.vid, dev.pid, dev.manufacturer, dev.product) ?: return@withLock
         val known = radio(dev.name)
         if (known?.ready == true || known?.status == UsbRadioStatus.ASKING) return@withLock   // a second broadcast for the same plug-in must not show a second dialog
@@ -192,6 +196,8 @@ class UsbRadioController(
             "close that app, then unplug the radio and plug it in again."
         const val MSG_CORE_REFUSED = "The radio opened but OnAir SDR's driver could not use it. Unplug it, plug it in again, and share the log if it happens again."
         const val MSG_NO_DRIVER = "%s is recognised, but this build of OnAir SDR has no driver for it yet (see the USB notes in the help)."
+        const val MSG_UNSERVED = "%s: OnAir SDR cannot use this model on Android. Its own driver covers only the RSP1, the RSP1A and MSi2500 sticks. " +
+            "On a computer, use it with SDRplay's API."
         /** A session was using a radio that was unplugged. */
         const val MSG_UNPLUGGED = "The radio was unplugged (or lost power). Check the cable and the OTG adapter; a powered hub helps radios that draw a lot."
     }

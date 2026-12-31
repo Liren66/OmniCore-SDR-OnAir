@@ -2673,6 +2673,7 @@ if(DECT2_BUILD_TESTS)
   # the Mirics MSi2500 / MSi001 (SDRplay RSP1) driver's register maths and sample unpacking, no radio
   add_executable(test_mirics tests/source/test_mirics.cpp)
   target_link_libraries(test_mirics PRIVATE dect2core)
+  target_compile_definitions(test_mirics PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")   # #1049: the Android USB filter is read
   add_test(NAME mirics COMMAND test_mirics)
   # the ELAD FDM-DUO driver's tuning word, requests, EEPROM numbers and sample unpacking, no radio (#251)
   add_executable(test_elad tests/source/test_elad.cpp)
