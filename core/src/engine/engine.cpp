@@ -224,6 +224,7 @@ void Engine::stop() {
     }
     if (!running_ && !src_) return;
     stopReq_ = true;
+    ring_.wake();   // the analysis thread may be waiting for samples: it looks at stopReq_ at once
     if (th_.joinable()) th_.join();
     rxDmr_.finishCalls(); wide_.finishCalls();   // calls still going are logged
     mtvActive_ = false; mtvSat_ = false; mtvOther_ = -1;

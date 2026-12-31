@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include <condition_variable>
 #include <functional>
+#include <mutex>
 #include "dect2/dsp/quant8.h"
 #include "dect2/net/netgate.h"
 #include "dect2/common/diag.h"
@@ -313,7 +315,7 @@ public:
         return true;
     }
     void stop() override {
-        run_ = false;
+        endRun();
         if (th_.joinable()) th_.join();
     }
     bool retune(const TuneSettings&, std::string&) override { return true; }
@@ -348,14 +350,22 @@ protected:
                 continue;
             }
             auto due = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(sent / (rate_ * pace())));
-            std::this_thread::sleep_until(due);
+            std::unique_lock<std::mutex> lk(paceMu_);
+            paceCv_.wait_until(lk, due, [&] { return !run_; });   // stop() does not wait for the next block's time
         }
+    }
+    // run_ = false, and the pacing sleep ends
+    void endRun() {
+        { std::lock_guard<std::mutex> lk(paceMu_); run_ = false; }
+        paceCv_.notify_all();
     }
 
     IqRing* ring_ = nullptr;
     double rate_ = 0;
     std::atomic<bool> run_{false}, ended_{false};
     std::thread th_;
+    std::mutex paceMu_;
+    std::condition_variable paceCv_;
 };
 
 // ---------------------------------------------------------------- file
@@ -468,7 +478,7 @@ public:
     // mode waited for the signal of the mode before (ATSC 3.0: 40 s on a busy machine). run_ goes first: a build that ends after this line sees it
     // and leaves the ring alone
     bool stopLater() override {
-        run_ = false;
+        endRun();
         if (left_ || !building_) return left_;
         left_ = true;
         leftBuilds_++;

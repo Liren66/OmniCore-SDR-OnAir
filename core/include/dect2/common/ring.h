@@ -96,7 +96,7 @@ public:
 
     // Consumer: sleeps until at least `minN` samples are there or `maxWait` has passed; true when samples are there. The producer wakes
     // it, so an idle or slow radio costs no wake-ups (the old 2 ms sleep loop woke 500 times a second whether samples came or not).
-    bool waitData(size_t minN, std::chrono::microseconds maxWait) {
+    bool waitData(size_t minN, std::chrono::microseconds maxWait, const std::atomic<bool>* cancel = nullptr) {
         if (minN < 1) minN = 1;
         if (available() >= minN) return true;
         if (maxWait.count() <= 0) return available() > 0;
@@ -104,9 +104,14 @@ public:
         wantN_.store(minN, std::memory_order_relaxed);
         waiting_.store(true, std::memory_order_release);
         std::atomic_thread_fence(std::memory_order_seq_cst);
-        waitCv_.wait_for(lk, maxWait, [&] { return available() >= minN; });
+        waitCv_.wait_for(lk, maxWait, [&] { return available() >= minN || (cancel && cancel->load()); });
         waiting_.store(false, std::memory_order_relaxed);
         return available() > 0;
+    }
+    // ends a waitData() whose `cancel` flag was just set (the empty lock: the consumer is asleep or has not looked at the flag yet)
+    void wake() {
+        { std::lock_guard<std::mutex> lk(waitMu_); }
+        waitCv_.notify_all();
     }
 
     // Consumer. When the consumer is too slow the ring fills and the producer can only write the few samples that happen to be free,
@@ -203,11 +208,13 @@ public:
     void clear() { onair_ring_clear(hdr_); }
     void resetDropped() { onair_ring_reset_dropped(hdr_); lost_.store(0, std::memory_order_relaxed); }
     // the Rust ring has no wake-up: the old short sleep
-    bool waitData(size_t minN, std::chrono::microseconds maxWait) {
+    // (the sleep is at most 2 ms, so there is nothing to wake: the caller sees its flag in time)
+    bool waitData(size_t minN, std::chrono::microseconds maxWait, const std::atomic<bool>* = nullptr) {
         if (available() >= (minN < 1 ? 1 : minN) || maxWait.count() <= 0) return available() > 0;
         std::this_thread::sleep_for(std::min(maxWait, std::chrono::microseconds(2000)));
         return available() > 0;
     }
+    void wake() {}
 
 private:
     std::vector<cf32> buf_;
