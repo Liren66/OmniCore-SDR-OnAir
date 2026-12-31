@@ -470,24 +470,74 @@ struct Core {
     // The pilot loop only pulls in a few tens of kHz and needs a pilot strong enough for its wide acquisition filter. Before it starts,
     // the pilot line is looked for in an averaged spectrum of the whole sample band: a channel that is not centred (a recording made
     // beside the channel) is then mixed to the centre, and a weak pilot (an echo that notches the band edge) is found to a fraction of a
-    // kHz, so the loop can start narrow. Repeated while nothing locks (a retune, a signal that appears later).
+    // kHz. aimPilot() then measures its frequency to about a hertz and its phase, and the loop starts on it with its narrowest gain: a wider
+    // one needs a tenth of a second to calm down, and the first field sync was often missed or the first field lost, at 40 dB too.
+    // A clear pilot is seen in the first kShort spectra; for a weak one kLong are averaged. Repeated while there is no segment sync (a
+    // retune, a signal that appears later); every second attempt lets the loop pull in by itself, should the measured line mislead it.
     bool acqDone = false, acqPilot = false, mirrorIq = false;
     std::vector<cf32> acqBuf;
     double shiftHz = 0, acqLevel = 0;   // mixer frequency (the channel's offset from the centre), pilot amplitude relative to the signal
     uint64_t mixN = 0, noLockSamples = 0;
     float weakScale = 1.f;
-    void resetAcq() { weakScale = 1.f; acqDone = false; acqPilot = false; mirrorIq = false; acqBuf.clear(); shiftHz = 0; acqLevel = 0; mixN = 0; noLockSamples = 0; }
+    void resetAcq() { weakScale = 1.f; acqDone = false; acqPilot = false; mirrorIq = false; acqBuf.clear(); shiftHz = 0; acqLevel = 0; mixN = 0; noLockSamples = 0; acqStage = 0; acqTries = 0; }
     int acqLog2() const { int lg = 8; while ((double)(1 << lg) < fin / 1000.0) lg++; return lg; }
-    size_t acqNeed() const { return ((size_t)1 << acqLog2()) * 48; }
+    static constexpr int kShort = 12, kLong = 48;
+    int acqStage = 0, acqTries = 0;   // 0: the short look is still to come, 1: it found nothing sure; searches since the last segment sync
+    bool aimed = false;               // the loop started on the measured frequency and phase
+    static constexpr double kSearchEvery = 0.06;   // seconds without a lock before the next look
+    size_t acqNeed() const { return ((size_t)1 << acqLog2()) * (size_t)(acqStage ? kLong : kShort); }
+    // Impulses are limited to three times the median magnitude (the signal's own peaks hardly reach that)
+    float clipLevel() const {
+        std::vector<float> m;
+        const size_t st = std::max<size_t>(1, acqBuf.size() / 4096);
+        for (size_t i = 0; i < acqBuf.size(); i += st) { const float v = std::norm(acqBuf[i]); if (std::isfinite(v)) m.push_back(v); }
+        if (m.empty()) return 0;
+        std::nth_element(m.begin(), m.begin() + (std::ptrdiff_t)(m.size() / 2), m.end());
+        return 9.f * m[m.size() / 2];   // of the squared magnitude
+    }
+    static cf32 clipped(cf32 v, float lim) { const float q = std::norm(v); return q > lim ? v * std::sqrt(lim / q) : v; }
+    // The pilot's line in the buffered samples, known to be near `f` Hz (to half a bin of the search): its frequency, and its phase at sample 0
+    double aimPilot(double f, float lim, bool mirror, double& phase) const {
+        const size_t L = (size_t)(fin / 20e3), n = std::min(acqBuf.size() / L, (size_t)500);   // 50 us sums, 25 ms at most
+        std::vector<std::complex<double>> d(n);
+        const cf32 stepRot = expj(-2.0 * kPi * f / fin);
+        for (size_t b = 0; b < n; b++) {
+            cf32 rt = expj(-std::fmod(2.0 * kPi * f / fin * (double)(b * L), 2.0 * kPi)), sum = 0;
+            for (size_t i = 0; i < L; i++) {
+                const cf32 v = clipped(acqBuf[b * L + i], lim);
+                if (std::isfinite(v.real()) && std::isfinite(v.imag())) sum += (mirror ? std::conj(v) : v) * rt;
+                rt *= stepRot;
+            }
+            d[b] = std::complex<double>(sum);
+        }
+        const double T = (double)L / fin, df = 0.25 / (T * (double)n);
+        auto at = [&](double g, size_t m, bool win) {
+            std::complex<double> a = 0;
+            for (size_t b = 0; b < m; b++) a += d[b] * std::polar(win ? 0.5 - 0.5 * std::cos(2 * kPi * ((double)b + 0.5) / (double)m) : 1.0, -2 * kPi * g * T * ((double)b + 0.5));
+            return a;
+        };
+        const int R = (int)std::ceil(0.6 * fin / (double)(1 << acqLog2()) / df);
+        double best = -1; int bi = 0;
+        std::vector<double> pw2((size_t)(2 * R + 1));
+        for (int i = -R; i <= R; i++) { const double v = std::norm(at(i * df, n, true)); pw2[(size_t)(i + R)] = v; if (v > best) { best = v; bi = i; } }
+        double g = bi * df;
+        if (std::abs(bi) < R && best > 0) {
+            const double a = std::log(std::max(pw2[(size_t)(bi + R - 1)], 1e-300)), b = std::log(best), c = std::log(std::max(pw2[(size_t)(bi + R + 1)], 1e-300)), den = a - 2 * b + c;
+            if (den < 0) g += 0.5 * (a - c) / den * df;
+        }
+        phase = std::arg(at(g, std::min(n, (size_t)40), false));   // from the first 2 ms: the phase wanders
+        return f + g;
+    }
     void acquirePilot() {
         const int lg = acqLog2(), N = 1 << lg, M = (int)(acqBuf.size() / (size_t)N);
+        const float lim = clipLevel();
         std::vector<double> P((size_t)N, 0.0);
         std::vector<float> re((size_t)N), im((size_t)N), win((size_t)N);
         for (int i = 0; i < N; i++) win[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / N));
         for (int m = 0; m < M; m++) {
             bool finite = true;
             for (int i = 0; i < N; i++) {
-                const cf32 v = acqBuf[(size_t)m * N + i];
+                const cf32 v = clipped(acqBuf[(size_t)m * N + i], lim);
                 re[(size_t)i] = v.real() * win[(size_t)i]; im[(size_t)i] = v.imag() * win[(size_t)i];
                 if (!std::isfinite(re[(size_t)i]) || !std::isfinite(im[(size_t)i])) finite = false;
             }
@@ -521,7 +571,7 @@ struct Core {
             const double med = nb[nb.size() / 2];
             if (med <= 0) continue;
             const double score = Q[(size_t)i] / med;
-            if (score < 4.0 || score <= bestScore) continue;
+            if (score < (acqStage ? 4.0 : 16.0) || score <= bestScore) continue;
             // the shape of a VSB channel: data above the pilot, (nearly) nothing just below it
             const double inside = meanP(idx((i - N / 2) * bin + 0.5e6), idx((i - N / 2) * bin + 5.0e6));
             const double below = meanP(idx((i - N / 2) * bin - 0.6e6), idx((i - N / 2) * bin - 0.35e6));
@@ -531,7 +581,9 @@ struct Core {
         }
         if (bestMirror) P.swap(Pm);
         for (int i = 0; i < N; i++) cum[(size_t)i + 1] = cum[(size_t)i] + P[(size_t)i];
-        acqDone = true;
+        if (best < 0 && !acqStage && (acqTries % 8) == 0) { acqStage = 1; return; }   // collect more; in a lasting silence only now and then
+        acqDone = true; acqStage = 0;
+        const bool direct = (acqTries++ & 1) == 0;
         if (best < 0) { if (dbg) fprintf(stderr, "[atsc] pilot search: no pilot line in the band\n"); return; }
         const double a = std::log(P[(size_t)best - 1]), b = std::log(P[(size_t)best]), c = std::log(P[(size_t)best + 1]);
         const double den = a - 2 * b + c, delta = den < 0 ? std::max(-0.5, std::min(0.5, 0.5 * (a - c) / den)) : 0.0;
@@ -542,17 +594,21 @@ struct Core {
         std::nth_element(nb.begin(), nb.begin() + nb.size() / 2, nb.end());
         line -= 5 * nb[nb.size() / 2];
         acqLevel = std::sqrt(std::max(0.0, line) / std::max(cum[(size_t)N], 1e-30));
-        const double newShift = fp - kPilotHz;
+        double phase = 0;
+        const double newShift = aimPilot(fp, lim, bestMirror, phase) - kPilotHz;
         if (dbg) fprintf(stderr, "[atsc] pilot search: line at %.0f Hz (score %.1f, level %.3f), channel offset %.0f Hz\n", fp, bestScore, acqLevel, newShift);
         // a weak pilot has less signal to noise ratio in the loop: the narrow loop is narrowed further, by its power below normal (0.25)
         weakScale = (float)std::max(0.08, std::min(1.0, std::pow(acqLevel / 0.25, 2)));
-        const bool restart = !acqPilot || std::fabs(newShift - shiftHz) > 1000.0 || bestMirror != mirrorIq;
+        // (the loop may have come to the pilot by itself meanwhile: then it stays there)
+        const bool restart = !seg || std::fabs(newShift - shiftHz - (omega - omega0) * fs2 / (2.0 * kPi)) > 1000.0 || bestMirror != mirrorIq;
         if (bestMirror && dbg) fprintf(stderr, "[atsc] pilot search: the spectrum is mirrored (I and Q swapped)\n");
         acqPilot = true;
         if (restart) {
             shiftHz = newShift; mixN = 0; mirrorIq = bestMirror;
             reset();
-            tracking = true;   // the frequency is known to a fraction of a kHz: start with the narrow loop
+            tracking = true;   // the frequency is known: no wide loop
+            aimed = direct;
+            if (direct) ph = expj(-std::fmod(phase + 2.0 * kPi * kPilotHz / fin * pos, 2.0 * kPi));
         }
     }
     // (x conjugated when sgn is -1) * exp(j w n) into the split rows: the phase is exact at the start of every block of 1024 samples, and inside a
@@ -587,7 +643,7 @@ struct Core {
         inRe.clear(); inIm.clear(); inBase = 0; pos = J;
         omega0 = 2.0 * kPi * kPilotHz / fs2; omega = omega0; theta = 0; ph = cf32(1, 0); rot = expj(-omega); pf = cf32(0, 0);
         const double fsym = 0.5 * fs2;
-        pfA = 1.0 - std::exp(-1.0 / (fsym * 5e-6)); pfAt = 1.0 - std::exp(-1.0 / (fsym * 40e-6)); tracking = false; goodRun = badRun = 0;
+        pfA = 1.0 - std::exp(-1.0 / (fsym * 5e-6)); pfAt = 1.0 - std::exp(-1.0 / (fsym * 40e-6)); tracking = false; aimed = false; goodRun = badRun = 0;
         dcInit = false; dc = 0; pw = 0; pilotLock = false; pilotGood = 0; pilotRel = 0; pfPow = 0; faded = 0;
         yR.assign(kSegSyms, 0.f); yI = yR; zR.assign(kHist + kSegSyms, 0.f); zI = zR; halfs.assign(kSegSyms, 0.f);
         accE.assign(kSegSyms, 0.f); accO = accE; lastPeak = -1; peakRun = 0;
@@ -622,11 +678,12 @@ struct Core {
             acqBuf.insert(acqBuf.end(), in.begin(), in.end());
             if (acqBuf.size() < acqNeed()) return;
             acquirePilot();
+            if (!acqDone) return;
             in.swap(acqBuf);
             std::vector<cf32>().swap(acqBuf);
         }
-        if (fieldLock || pilotLock) noLockSamples = 0;
-        else if ((noLockSamples += in.size()) > (uint64_t)(0.5 * fin)) { noLockSamples = 0; acqDone = false; }   // look again on the next block
+        if (fieldLock || (pilotLock && seg)) { noLockSamples = 0; acqTries = 0; }
+        else if ((noLockSamples += in.size()) > (uint64_t)((seg ? 0.5 : kSearchEvery) * fin)) { noLockSamples = 0; acqDone = false; }   // look again on the next block
         DECT2_STAGE_VAR(stMix, "atsc.mix");
         {   // split into the two rows: one resize, then plain stores (a push_back per sample re-checks the capacity twice for every sample), with the
             // mirror (conjugate) and the mixer to the channel centre in the same pass
@@ -658,6 +715,7 @@ struct Core {
             if (good) { goodRun += nUpd; badRun = 0; } else { badRun += nUpd; goodRun = 0; }
             if (!tracking && goodRun > 60000) { tracking = true; }          // ~11 ms of a steady pilot
             if (tracking && badRun > 120000 && !acqPilot && !fieldLock) { tracking = false; }   // a weak pilot found by the search never locks the wide loop
+            if (badRun > 120000 && !fieldLock) aimed = false;
             pilotLock = tracking && goodRun > 20000;
         }
     }
@@ -715,8 +773,8 @@ struct Core {
         // tracking gain of the pilot loop: 0.0035, and 0.0015 once the pilot has been steady for about 0.1 s. The phase jitter of the wider
         // loop leaks the quadrature component into the levels and cost about 0.5 dB at the threshold (15.0 dB: 3.6 % bad packets at 0.0035,
         // none at 0.0015), and the narrow one also copes better with oscillator phase noise (a 20 Hz Wiener linewidth at 25 dB: 20 % bad
-        // packets against 67 %); the wide one is needed to settle (a -1.5 dB echo at 8 us never locked with the narrow loop from the start)
-        const float gain = tracking ? (goodRun > 600000 ? kPaN : kPa) : 0.035f, power = (float)std::max(pw, 1e-12), perPower = 16.f / power;
+        // packets against 67 %); a start on the measured phase needs only that; the wide one is needed to settle (a -1.5 dB echo at 8 us never locked with the narrow loop from the start)
+        const float gain = tracking ? (aimed || goodRun > 600000 ? kPaN : kPa) : 0.035f, power = (float)std::max(pw, 1e-12), perPower = 16.f / power;
 #if defined(__GNUC__) && !defined(DECT2_NO_SIMD)
         typedef float v4 __attribute__((vector_size(16)));
         auto ld = [](const float* q) { v4 v; std::memcpy(&v, q, 16); return v; };
@@ -871,7 +929,7 @@ struct Core {
     // ---------------------------------------------------------------- segment / field level
     static constexpr int kSyW = 14, kSyN = 2 * kSyW + 7, kSyR = 8;   // half samples kept before the sync pattern, in all, and searched for its best place
     float syT[kSyN] = {};
-    static constexpr int64_t kFastSegs = 300;
+    static constexpr int64_t kFastSegs = 60;   // the wide loop: its jitter costs packets when the first field follows at once
     void onSegment() {
         // The clock starts on the ideal sync pattern: the early-late difference of the correlation with +,-,-,+ in a wide loop. From kFastSegs on the
         // timing error is the shift of this segment's sync waveform against the average of the last ones, whatever shape the channel gives it: with
@@ -999,7 +1057,8 @@ struct Core {
 
     void trimRaw() {
         // keep the previous field's tail for the equaliser history plus everything not yet decoded
-        const int64_t keepSeg = (pendingStart >= 0 ? pendingStart : (int64_t)segAbs) - 2;
+        // (before the field lock: from the one field sync seen so far, or the first field would be gone when the second one confirms it)
+        const int64_t keepSeg = (pendingStart >= 0 ? pendingStart : lastFsSeg >= 0 ? lastFsSeg : (int64_t)segAbs) - 2;
         const int64_t dropSegs = keepSeg - (int64_t)(rawBase / kSegSyms);
         if (dropSegs > 40) {
             raw.erase(raw.begin(), raw.begin() + (size_t)dropSegs * kSegSyms);
