@@ -18,7 +18,7 @@ struct ConnectView: View {
                 }
                 Picker("Mode", selection: $radio.mode) { ForEach(ModeKind.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
                 Button("Connect") {
-                    radio.connect(kind: kind, host: host, port: Int(port) ?? (kind == .spyServer ? 5555 : 1234))
+                    radio.connect(kind: kind, host: host, port: port.isEmpty ? (kind == .spyServer ? 5555 : 1234) : (Int(port) ?? 0))
                 }
                 if !radio.error.isEmpty { Text(radio.error).foregroundStyle(.red) }
             }

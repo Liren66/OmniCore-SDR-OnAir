@@ -30,9 +30,16 @@ final class RadioModel: ObservableObject {
     private var timer: Timer?
     private let audio = AVAudioEngine()
 
+    private var sourceNode: AVAudioSourceNode?
+
     init() { _ = onair_init(nil) }
 
     func connect(kind: SourceKind, host: String, port: Int) {
+        guard !connected else { return }
+        guard kind == .synthetic || (1...65535).contains(port) else {
+            error = "Enter a port between 1 and 65535."
+            return
+        }
         error = ""
         _ = onair_set_mode(mode.coreId)
         centreHz = mode.defaultMHz * 1e6
@@ -43,7 +50,13 @@ final class RadioModel: ObservableObject {
         case .spyServer: msg = host.withCString { onair_start_spyserver($0, Int32(port), centreHz) }
         }
         if let m = msg { error = String(cString: m); return }
-        startAudio()
+        do {
+            try startAudio()
+        } catch {
+            disconnect()
+            self.error = error.localizedDescription
+            return
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20, repeats: true) { [weak self] _ in self?.poll() }
         connected = true
     }
@@ -51,6 +64,10 @@ final class RadioModel: ObservableObject {
     func disconnect() {
         timer?.invalidate(); timer = nil
         audio.stop()
+        if let node = sourceNode {
+            audio.detach(node)
+            sourceNode = nil
+        }
         onair_stop()
         rowsData.removeAll(); waterfall = nil
         connected = false
@@ -68,19 +85,20 @@ final class RadioModel: ObservableObject {
         onair_tune(centreHz)
     }
 
-    private func startAudio() {
+    private func startAudio() throws {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback)
-        try? session.setActive(true)
+        try session.setCategory(.playback)
+        try session.setActive(true)
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 2, interleaved: true)!
         let node = AVAudioSourceNode(format: format) { _, _, frames, abl -> OSStatus in
             let list = UnsafeMutableAudioBufferListPointer(abl)
             if let p = list.first?.mData?.assumingMemoryBound(to: Float.self) { _ = onair_audio_pull(p, frames, 2) }
             return noErr
         }
+        sourceNode = node
         audio.attach(node)
         audio.connect(node, to: audio.mainMixerNode, format: format)
-        try? audio.start()
+        try audio.start()
     }
 
     private func poll() {
