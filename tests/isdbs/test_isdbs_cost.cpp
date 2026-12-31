@@ -125,6 +125,29 @@ int main() {
         CHECK(differ == 0 && answers > 0, "%s: %d of %d answers of the byte decoder differ", modName(mod), differ, answers);
         CHECK(mod != kTc8psk23 || silent == 0, "%s: the byte decoder has no answer for %d of 8 whole frames", modName(mod), silent);
     }
+    {   // every length and every pair of states at the ends (the AVX2 decoder keeps the states in five orders in turn); an answer is only
+        // excused where the best path costs more than a byte holds
+        int differ = 0, silent = 0, answers = 0;
+        const auto dear = [&](int most) { return (int16_t)std::min((int)(rng() % 64), most); };
+        for (int i = 0; i < 6000; i++) {
+            const int n = 1 + i % 70, start = i % 3 ? (int)(rng() & 63) : -1, end = i % 5 ? (int)(rng() & 63) : -1, most = 1 << (i % 7);
+            std::vector<Cost> c((size_t)n);
+            std::vector<uint8_t> z((size_t)n), a((size_t)n), b((size_t)n);
+            for (auto& v : c) { v = Cost{{dear(most), dear(most), dear(most), dear(most)}}; v.c[rng() & 3] = 0; }
+            for (auto& v : z) v = rng() & 15;
+            viterbi16All(c.data(), z.data(), n, start, end, b.data());
+            const bool known = viterbi8(c.data(), z.data(), n, start, end, a.data());
+            answers += known;
+            differ += known && a != b;
+            unsigned s = (unsigned)start & 63;
+            int cost = 0;
+            for (int t = 0; t < n; t++) { cost += c[(size_t)t].c[convOut(s, b[(size_t)t] & 1)]; s = convNext(s, b[(size_t)t] & 1); }
+            silent += !known && start >= 0 && (n >= 6 || end < 0) && cost < 255;
+        }
+        printf("  short stretches: %d answers, %d differ, %d missing\n", answers, differ, silent);
+        CHECK(differ == 0, "%d answers of the byte decoder to short stretches differ", differ);
+        CHECK(silent == 0 && answers > 3000, "the byte decoder has no answer to %d short stretches that fit into a byte (%d answers)", silent, answers);
+    }
     {   // a path that costs more than a byte holds has to be noticed
         std::vector<Cost> c(64, Cost{{0, 2000, 2000, 2000}});
         std::vector<uint8_t> z(64, 0), o(64);
