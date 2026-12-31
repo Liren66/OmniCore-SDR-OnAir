@@ -75,6 +75,8 @@ static void codeTable() {
 struct Trial {
     double snr = 40, cfo = 0, ppm = 0, secs = 140, rate = 48000;
     uint32_t seed = 1;
+    double start = 0;    // UTC of the first sample; 0: 2026-10-12 14:00 plus a random part of an hour
+    double drift = 0;    // carrier drift, Hz/s
     std::function<void(std::vector<cf32>&, size_t from)> hit;   // impairment, per block
 };
 struct Result { int correct = 0, wrong = 0, reports = 0; TimeTelemetry last; };
@@ -84,8 +86,7 @@ static Result receive(const Trial& tr) {
     TimeGenConfig c;
     c.station = Als162; c.rate = tr.rate; c.snrDb = tr.snr; c.cfoHz = tr.cfo; c.clockPpm = tr.ppm; c.seed = tr.seed;
     c.dialOffsetHz = -timeTuning().tuneOffsetHz;
-    // 2026-10-12 14:00:00 UTC plus a random part of an hour
-    c.startUtc = (double)(daysFromCivil(2026, 10, 12) * 86400 + 14 * 3600) + (double)(rng() % 3600000u) / 1000.0;
+    c.startUtc = tr.start != 0 ? tr.start : (double)(daysFromCivil(2026, 10, 12) * 86400 + 14 * 3600) + (double)(rng() % 3600000u) / 1000.0;
     double la, lo;
     stationSite(Als162, la, lo);
     c.delayMs = propagationMs(Als162, distanceKm(54.687, 25.280, la, lo));
@@ -101,6 +102,12 @@ static Result receive(const Trial& tr) {
     uint64_t seq = 0;
     for (size_t done = 0; done < (size_t)(tr.secs * c.rate); done += buf.size()) {
         g.generate(buf.data(), buf.size());
+        if (tr.drift != 0)
+            for (size_t i = 0; i < buf.size(); i++) {
+                const double s = (double)(done + i) / c.rate;
+                const double ph = std::remainder(3.14159265358979 * tr.drift * s * s, 2 * 3.14159265358979);
+                buf[i] *= cf32((float)std::cos(ph), (float)std::sin(ph));
+            }
         if (tr.hit) tr.hit(buf, done);
         r.feed(buf.data(), buf.size());
         TimeTelemetry t;
@@ -143,8 +150,24 @@ static void clean() {
     CHECK(t.fields.dst == 1 && t.fields.utcOffsetMin == 120 && t.fields.weekday == 1 && t.fields.day == 12 && t.fields.month == 10 && t.fields.year == 2026, "fields");
 }
 
+// reception across local midnight: minute, hour, day and weekday turn over; in winter the year too
+static void rollover() {
+    struct C { const char* what; int y, m, d, utcHour, year, month, day, weekday, dst, offset; };
+    for (const C k : {C{"summer midnight", 2026, 10, 12, 21, 2026, 10, 13, 2, 1, 120}, C{"winter new year", 2026, 12, 31, 22, 2027, 1, 1, 5, 0, 60}}) {
+        Trial tr;
+        tr.snr = 20; tr.secs = 240;
+        tr.start = (double)(daysFromCivil(k.y, k.m, k.d) * 86400 + k.utcHour * 3600 + 58 * 60) + 30.25;
+        const Result r = receive(tr);
+        const Fields& f = r.last.fields;
+        printf("%s: %s\n", k.what, fieldsText(f, Als162).c_str());
+        CHECK(r.last.timeValid && r.wrong == 0 && r.last.blocksBad == 0, "%s: reception", k.what);
+        CHECK(f.year == k.year && f.month == k.month && f.day == k.day && f.hour == 0 && f.weekday == k.weekday, "%s: date and hour", k.what);
+        CHECK(f.dst == k.dst && f.utcOffsetMin == k.offset, "%s: summer / winter flag", k.what);
+    }
+}
+
 static void noiseAndErrors() {
-    const int n = testLongPick(4, 40);
+    const int n = testLongPick(10, 40);
     Trial tr;
     for (double snr : {10.0, 3.0, 0.0}) {
         tr.snr = snr;
@@ -158,13 +181,21 @@ static void noiseAndErrors() {
         snprintf(w, sizeof w, "%.0f dB in 1 kHz", snr);
         starts(w, tr, n);
     }
-    // 50 ppm: 8.1 Hz at 162 kHz, and the sample clock of a sound card; 700 Hz stands for a converter in front of the radio
+    // +-50 Hz of tuning error, 50 ppm of the sample clock of a sound card, and the sample clock of a sound card; 700 Hz stands for a converter in front of the radio
     struct E { double cfo, ppm; };
-    for (const E e : {E{8.1, 50}, E{-8.1, -50}, E{700, 50}, E{-850, -50}}) {
+    for (const E e : {E{50, 50}, E{-50, -50}, E{700, 50}, E{-850, -50}}) {
         Trial t;
         t.snr = 10; t.cfo = e.cfo; t.ppm = e.ppm;
         char w[64];
         snprintf(w, sizeof w, "10 dB, %+.1f Hz, %+.0f ppm", e.cfo, e.ppm);
+        const int m = testLongPick(2, 40);
+        CHECK(starts(w, t, m) == m, "%s", w);
+    }
+    for (double drift : {0.05, -0.05}) {   // a radio warming up: 10 Hz over the run
+        Trial t;
+        t.snr = 10; t.secs = 200; t.drift = drift;
+        char w[64];
+        snprintf(w, sizeof w, "10 dB, drift %+.2f Hz/s", drift);
         const int m = testLongPick(2, 40);
         CHECK(starts(w, t, m) == m, "%s", w);
     }
@@ -245,6 +276,7 @@ int main() {
     CHECK(stationForKhz(162, Msf) == Als162 && std::string(stationName(Als162)) == "ALS162" && stationKhz(Als162) == 162, "station by frequency");
     codeTable();
     clean();
+    rollover();
     noiseAndErrors();
     impairments();
     nothing();
