@@ -4415,6 +4415,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_psip tests/tv/test_psip.cpp)   # ATSC PSIP: MGT, EIT, ETT, STT
   target_link_libraries(test_psip PRIVATE dect2core)
   add_test(NAME psip COMMAND test_psip)
+  add_executable(test_atsc_start tests/atsc/test_atsc_start.cpp)   # 8-VSB: time to the first good packet
+  target_link_libraries(test_atsc_start PRIVATE dect2core)
+  add_test(NAME atsc_start COMMAND test_atsc_start)
   add_executable(test_atsc_mh tests/atsc/test_atsc_mh.cpp)   # ATSC-M/H presence (not decoded)
   target_link_libraries(test_atsc_mh PRIVATE dect2core)
   add_test(NAME atsc_mh COMMAND test_atsc_mh)
