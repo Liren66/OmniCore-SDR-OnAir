@@ -224,7 +224,7 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
         return lineDb(S, k, std::max<long>(24, (long)N / 512));
     };
     double c2 = 0, c4 = 0, c8 = 0;
-    bool oqHint = false;
+    bool oqHint = false, oqPair = false;   // offset QPSK likely; and c2 is the middle of its line pair, twice the carrier
     a.line2 = powLine(S2, N2, c2); a.line4 = powLine(S4, N4, c4); a.line8 = powLine(S8, N8, c8);
     if (o.forceBaud > 0) {
         a.baud = o.forceBaud; a.baudConf = 1; a.rateFound = true;
@@ -267,7 +267,7 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
             const double mid = lineDb(S2, bk, std::max<long>(24, NN / 512));
             if (db2 > 9 && mid < db2 - 6) {
                 a.rates.push_back({(double)bd * fsc / (double)N2, db2, "x^2 line pair without a carrier line (offset QPSK)", false});
-                oqHint = true; c2 = binHz(bk, N2, fsc);
+                oqHint = oqPair = true; c2 = binHz(bk, N2, fsc);
             }
         }
         // OQPSK with a small roll-off: its envelope is nearly constant, so take the carrier phase from x^4 block by block (Viterbi and
@@ -342,7 +342,8 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
     std::snprintf(line, sizeof line, "symbol rate line at %.2f Bd (%s)%s", a.baudRaw, a.rates.empty() ? "" : a.rates[0].how.c_str(), a.baudSnapped ? ", near a standard rate" : "");
     a.log.push_back(line);
     // 4. order: a trial demodulation per order; a lower order wins unless a higher one is clearly better
-    auto initFor = [&](Order od) { if (od == Order::Oqpsk && oqHint) return c2 / 2; return od == Order::Bpsk ? (a.line2 > 10 ? c2 / 2 : 0) : od == Order::Psk8 ? (a.line8 > 10 ? c8 / 8 : 0) : (a.line4 > 10 ? c4 / 4 : 0); };
+    // (a small roll-off has no line pair in x^2: its strongest line is any peak of the data then, but the one of x^4 is four times the carrier)
+    auto initFor = [&](Order od) { if (od == Order::Oqpsk && oqPair) return c2 / 2; return od == Order::Bpsk ? (a.line2 > 10 ? c2 / 2 : 0) : od == Order::Psk8 ? (a.line8 > 10 ? c8 / 8 : 0) : (a.line4 > 10 ? c4 / 4 : 0); };
     const double alpha0 = o.forceAlpha >= 0 ? o.forceAlpha : o.forceAlpha == -1 ? 0.0 : 0.35;
     std::vector<Order> orders;
     if (o.forceOrder != Order::Auto) orders = {o.forceOrder}; else orders = {Order::Bpsk, Order::Qpsk, Order::Oqpsk, Order::Psk8};

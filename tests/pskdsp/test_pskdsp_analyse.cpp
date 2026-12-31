@@ -58,6 +58,26 @@ int main() {
         const Analysis a = analyse(x.data(), x.size(), g.fs);
         CHECK(a.locked && std::fabs(a.dopplerHzPerSec - dop) < 5, "Doppler %.0f Hz/s, draw %u: %.1f Hz/s", dop, (unsigned)seed, a.dopplerHzPerSec);
     }
+    // offset QPSK with a small roll-off, all over the band: its x^2 has no line to take the carrier from, only x^4 has (a third of these started
+    // from a wrong carrier and did not lock)
+    {
+        std::mt19937 r(2176);
+        std::uniform_real_distribution<double> u(0, 1);
+        int good = 0;
+        const int n = 40;
+        for (int i = 0; i < n; i++) {
+            GenSpec g;
+            g.order = Order::Oqpsk; g.alpha = 0.2; g.fs = 96000; g.baud = std::round(g.fs / (6 + 40 * u(r))); g.offsetHz = (u(r) - 0.5) * 0.5 * g.fs;
+            g.esn0Db = 14 + 5 * u(r); g.payloadBits = 512; g.frames = 10; g.seed = 100 + (uint32_t)i;
+            const std::vector<cf> x = generate(g);
+            AnalyseOptions o;
+            o.snapStandard = false;
+            const Analysis a = analyse(x.data(), x.size(), g.fs, o);
+            good += a.locked && a.order == g.order && std::fabs(a.baud - g.baud) < 0.005 * g.baud && std::fabs(a.carrierHz - g.offsetHz) < 0.02 * g.baud;
+        }
+        printf("OQPSK, roll-off 0.20: %d of %d right\n", good, n);
+        CHECK(good >= n - 4, "OQPSK, roll-off 0.20: only %d of %d right", good, n);
+    }
     // the carrier picked by a click: a weaker signal next to a stronger one
     {
         GenSpec g1, g2;
