@@ -57,6 +57,7 @@ ModeTuning dvbsTuning() {
 namespace {
 using clk = std::chrono::steady_clock;
 constexpr size_t kHuntWindow = 49152;       // (DVB-S)        // symbols a DVB-S attempt looks at: 16384 for the carrier loop to settle, 32768 to find the code
+constexpr size_t kPllPiece = 4096;           // ... in pieces of this many for the levels of the loop
 constexpr size_t kHuntKeep = 294912;        // symbols kept for the frame search of DVB-S2: up to eight long frames, the more the weaker a signal it finds
 // After an attempt that found nothing, the next one comes after 0.15 s or more of symbols but looks only at the last kHuntKeep: the
 // input before those (less kHuntWarm for the timing loop) goes by without the front end.
@@ -318,6 +319,10 @@ struct DvbsReceiver::Impl {
     uint64_t huntSinceTry = 0;
     double rsNominal = 0;                       // the rate the spectrum (or the user) gave; hunts that fail try rates a little either side of it
     int huntFails = 0, ditherIdx = 0, huntCycles = 0;     // failed attempts at one rate, the rate in the dither list, complete lists tried
+    // A signal that was received comes back at the symbol rate it had. In noise the clock loop wanders by thousands of ppm, more than the narrow loop of
+    // a locked receiver pulls in: the headers were found again and the frames lost again, for seconds. It starts again from that rate.
+    bool hadFrames = false;                                // frames were decoded since the last lock
+    bool returning = false;                                // the hunt is for a signal that was received
     bool huntSkipped = false;                              // input went by since the last symbols: the hunt buffer starts again
     int keptCycles = 0;                                    // huntCycles of the carrier hunted before the spectrum was measured again
     double keptCenterHz = 0, keptRate = 0;
@@ -624,6 +629,7 @@ struct DvbsReceiver::Impl {
         foundFine = nspec.averaged(); foundFineSegs = nspec.segments();
         spec.setReference({}, 0);
         rose = huntSpectrum = false;
+        hadFrames = returning = false;
         sliding = false; awayLooks = 0;
         raw.clear();
         mode = kHunt;
@@ -725,6 +731,18 @@ struct DvbsReceiver::Impl {
         retry = false;
         spec.reset(); nspec.reset(); raw.clear(); quietLooks = 0; setNarrowRest(false);
         huntBuf.clear(); huntSinceTry = 0;
+    }
+
+    // the receiver of either standard lost its frames
+    void huntForLost() {
+        mode = kHunt; huntBuf.clear(); huntSinceTry = 0;
+        if (hadFrames) {
+            hadFrames = false;
+            returning = true;
+            rsNominal = rsUsed; rateSure = true;
+            ditherIdx = huntCycles = 0;
+        }
+        if (returning) huntAt(rsNominal);       // now, while no symbols are collected: at a low rate they take a second
     }
 
     // the hunt goes on at another symbol rate
@@ -866,7 +884,7 @@ struct DvbsReceiver::Impl {
             s2.stop();
             front.unfreezeEqualizer();
             tsLockFlag = false;
-            mode = kHunt; huntBuf.clear(); huntSinceTry = 0;
+            huntForLost();
         }
     }
 
@@ -880,7 +898,9 @@ struct DvbsReceiver::Impl {
         p.start(e.freq, e.phase, 0.02);
         p.process(w, 16384, yy.data());
         p.setBandwidth(0.005);
-        p.process(w + 16384, kHuntWindow - 16384, yy.data() + 16384);
+        // in pieces: the loop works its levels out once per call. When the signal came up inside the window, the mix of noise and signal gave a level
+        // of zero, and with that the loop stood still for all the rest: it turned out of the quadrant the code was found in, and no packets followed
+        for (size_t i = 16384; i < kHuntWindow; i += kPllPiece) p.process(w + i, kPllPiece, yy.data() + i);
         const S1Hypothesis h = s1Search(yy.data() + 16384, kHuntWindow - 16384);
         if (!h.ok) return false;
         pll = p;
@@ -938,7 +958,7 @@ struct DvbsReceiver::Impl {
         if (s1Lost.load()) {
             s1th.stop();
             s1Lost = false;
-            mode = kHunt; huntBuf.clear(); huntSinceTry = 0;
+            huntForLost();
         }
     }
 
@@ -1083,7 +1103,10 @@ struct DvbsReceiver::Impl {
         } else {
             spec.push(x, n);
             // received: the spectra it was found in are not a false carrier's. A frame header seen in noise, lost at once, does not count.
-            if (foundSegs + foundFineSegs > 0 && (tsLockFlag.load() || (mode == kS2 && (double)s2Symbols > rsUsed))) forgetCandidate();
+            if (tsLockFlag.load() || (mode == kS2 && (double)s2Symbols > rsUsed)) {
+                hadFrames = true;
+                if (foundSegs + foundFineSegs > 0) forgetCandidate();
+            }
             if (lineWanted) {
                 if (mode == kHunt) findLine(x, n);
                 else { lineWanted = false; std::vector<cf32>().swap(raw); }

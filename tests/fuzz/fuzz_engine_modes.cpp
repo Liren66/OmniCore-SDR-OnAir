@@ -109,6 +109,7 @@ void tuneFor(const Entry& en, double rate, TuneSettings& t) {
     if (en.kind == 4) t.synth.dab = true;
     if (en.kind == 6) { t.isdbtBwMhz = 6; t.synth.isdbtBwMhz = 6; }
     if (en.sub) applySubModeSynth(t.synth, *en.sub);
+    if (t.synth.mode == 903) t.synth.modeOpt[0] = 1;   // CMMB: the receiver is told the modulation and starts with QPSK, the generator with BPSK
 }
 
 void quiet(Engine& e) {
