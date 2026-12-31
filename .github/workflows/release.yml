@@ -761,7 +761,8 @@ jobs:
           set -euo pipefail
           # add the Windows checksums to the SHA256SUMS the publish job attached
           mkdir -p sums
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -D sums || : > sums/SHA256SUMS
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -D sums
+          test -s sums/SHA256SUMS
           (cd dist && sha256sum *) >> sums/SHA256SUMS
           gh release upload "$TAG" dist/* sums/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
 
