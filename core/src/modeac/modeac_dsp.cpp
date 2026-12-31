@@ -6,6 +6,7 @@
 #include "dect2/modeac/modeac_proto.h"
 #include "dect2/dsp/simd.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -15,6 +16,7 @@ using namespace modeac;
 
 namespace {
 typedef float Vec4f __attribute__((vector_size(16)));
+typedef int32_t Vec4i __attribute__((vector_size(16)));
 inline Vec4f load4(const float* p) { Vec4f v; std::memcpy(&v, p, sizeof v); return v; }
 
 // 64 samples: the offset dc is moved on by their mean and taken out (half way through the move, as if it had followed every sample); the power of
@@ -146,20 +148,59 @@ double ModeAcDemod::win(double x, double w) const {
     return s / w;
 }
 
-double ModeAcDemod::nextStart(double s, double end, float thr) const {
-    const double w = 0.5 * spus_, step = 0.125 * spus_, d2 = 20.3 * spus_;
-    const float* top = top_.data();
-    // whether one of the samples from a to b may belong to a pulse
-    const auto hot = [&](int64_t a, int64_t b) {
-        for (int64_t g = a / kGroup; g <= b / kGroup; g++) if (top[g] >= thr) return true;
-        return false;
+// One bit for every sample from lookBase_ to end: whether it reaches thr. Only groups with such a sample are read.
+void ModeAcDemod::markStrong(double from, double end, float thr) {
+    lookBase_ = (int64_t)from / 64 * 64;
+    maskAt_ = -1;
+    const int64_t last = std::min((int64_t)end, (int64_t)pw_.size() - 1);
+    strong_.assign((size_t)(std::max<int64_t>(last - lookBase_, 0) / 64 + 3), 0);
+    const Vec4f t = {thr, thr, thr, thr};
+    const Vec4i weight = {1, 2, 4, 8};
+    for (int64_t g = lookBase_ / kGroup; g <= last / kGroup; g++) {
+        if (top_[(size_t)g] < thr) continue;
+        const float* p = pw_.data() + g * kGroup;
+        uint64_t m = 0;
+        for (int k = 0; k < kGroup; k += 4) {
+            const Vec4i h = (Vec4i)(load4(p + k) >= t) & weight;
+            m |= (uint64_t)((h[0] | h[1]) | (h[2] | h[3])) << k;
+        }
+        const int64_t at = g * kGroup - lookBase_;
+        strong_[(size_t)(at >> 6)] |= m << (at & 63);
+    }
+}
+
+// Bit i: a strong sample among those from at + i to at + i + reach
+uint64_t ModeAcDemod::strongFrom(int64_t at, int reach) const {
+    const auto get = [&](int64_t p) {
+        const size_t w = (size_t)(p >> 6);
+        const int o = (int)(p & 63);
+        if (w + 1 >= strong_.size()) return (uint64_t)0;
+        return o ? strong_[w] >> o | strong_[w + 1] << (64 - o) : strong_[w];
     };
-    const int64_t reach = (int64_t)w + 1, lag = (int64_t)d2;
+    uint64_t m = 0;
+    for (int64_t p = at; p < at + 64 + reach; p += 64) m |= get(p);
+    if (!m) return 0;
+    m = get(at);
+    for (int k = 1; k <= reach; k++) m |= get(at + k);
+    return m;
+}
+
+double ModeAcDemod::nextStart(double s, double end) {
+    const double w = 0.5 * spus_, step = 0.125 * spus_, d2 = 20.3 * spus_;
+    const int reach = (int)w + 1;
     while (s < end) {
-        // all the windows that start inside this group
-        const int64_t a = (int64_t)s, b = a | (kGroup - 1);
-        if (hot(a, b + reach) && hot(a + lag, b + lag + 1 + reach)) return s;
-        s += std::max(1.0, std::ceil(((double)(b + 1) - s) / step)) * step;
+        const int64_t i = (int64_t)s;
+        if (maskAt_ < 0 || i >= maskAt_ + 64) {
+            // the windows that start in the next 64 samples, and those 20.3 us later
+            maskAt_ = i;
+            mask64_ = strongFrom(i - lookBase_, reach);
+            if (mask64_) mask64_ &= strongFrom(i - lookBase_ + (int64_t)d2, reach + 1);
+        }
+        const uint64_t m = mask64_ >> (i - maskAt_);
+        if (m & 1) return s;
+        // not past the end: the samples behind it are not marked yet
+        const int64_t to = std::min(m ? i + std::countr_zero(m) : maskAt_ + 64, (int64_t)end + 1);
+        s += std::max(1.0, std::ceil(((double)to - s) / step)) * step;
     }
     return s;
 }
@@ -170,8 +211,9 @@ void ModeAcDemod::scan() {
     const double w = 0.5 * spus_, step = 0.125 * spus_, d2 = 20.3 * spus_;
     const double thr = kPulse_ * n0_;
     const float look = (float)(thr * 0.99999);          // the largest sample of a window that reaches thr is not below this
+    if (scanPos_ < endLimit) markStrong(scanPos_, endLimit + d2 + w + 2.0, look);
     while (scanPos_ < endLimit) {
-        const double s = nextStart(scanPos_, endLimit, look);
+        const double s = nextStart(scanPos_, endLimit);
         scanPos_ = s;
         if (s >= endLimit) break;
         if (win(s, w) < thr || win(s + d2, w) < thr) { scanPos_ += step; continue; }

@@ -6,7 +6,7 @@
 // Like the ADS-B demodulator it works on the power of the samples only, integrated over fractional windows (so 2.4 or 10 samples per
 // microsecond work the same way). The samples are taken in chunks of 512, whatever the size of the blocks fed: their power, and the largest
 // power in every 16 of them. A window can only reach the pulse threshold when one of its samples does, so the search looks at the 16-sample
-// groups first and measures windows only where a group and the one 20.3 us later both hold a sample that strong; on noise that is almost never.
+// groups first, marks the strong samples of those that hold any, and measures windows only where one and the one 20.3 us later both have a mark.
 // A candidate is a pair of pulses 20.3 us apart (F1 and F2); its timing is refined in 0.05 us
 // steps, then the fifteen pulse positions and the SPI position are measured against the weaker framing pulse. A reply must also be clean
 // where it should be: the two positions after F2 and the position before F1 empty, X empty, and little energy between the pulses (a Mode S
@@ -52,7 +52,9 @@ private:
     double win(double x, double w) const;          // mean power in [x, x + w) (samples from the start of pw_)
     void chunk(const cf32* x);                     // the power of the next kChunk samples
     void scan();
-    double nextStart(double s, double end, float thr) const;   // the first search position from s on whose two windows may reach thr
+    void markStrong(double from, double end, float thr);   // strong_ for the samples of one search
+    uint64_t strongFrom(int64_t at, int reach) const;
+    double nextStart(double s, double end);        // the first search position from s on whose two windows both hold a strong sample
     bool testAt(double s0, Raw& out);
     void compact();
     void updateNoise(float mean);
@@ -65,6 +67,9 @@ private:
     int64_t base_ = 0;                              // global index of pw_[0]
     std::vector<float> pw_;                         // power per sample; it starts with a stretch of zeros after a reset
     std::vector<float> top_;                        // top_[i]: the largest of pw_[16 i .. 16 i + 15]
+    std::vector<uint64_t> strong_;                  // one bit per sample from lookBase_ on: strong enough for a pulse
+    int64_t lookBase_ = 0;
+    int64_t maskAt_ = -1; uint64_t mask64_ = 0;     // the positions maskAt_ .. + 63 whose two windows may be strong enough
     float dc_[2] = {}; bool dcInit_ = false;
     double scanPos_ = 0;                            // samples from the start of pw_
     float blocks_[24] = {}; int blockN_ = 0, blockPos_ = 0;
