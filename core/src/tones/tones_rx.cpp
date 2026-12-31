@@ -204,12 +204,14 @@ struct TonesReceiver::Impl {
     SsbFront ssb;
     ExactResampler rs;
     hfdig::Listen listen;
-    dmr::Fir<float> audio48, audio8;
-    std::vector<float> a48, a8, lis;
+    dmr::Fir<float> audio48, audio8, below2k;
+    std::vector<float> a48, a8, aLow, lis;
     std::vector<cf32> rsIn, rsOut;
 
     // audio history
-    std::vector<float> ring = std::vector<float>(kRing, 0.f), ring1k = std::vector<float>(kRing1k, 0.f);
+    // ringLow: without what lies above the DTMF and SELCAL tones (1633 and 1558 Hz), for their detectors. They compare the tones with all there is, and
+    // the noise of an FM channel grows with the frequency. On AM, SSB and audio inputs the same as ring.
+    std::vector<float> ring = std::vector<float>(kRing, 0.f), ringLow = std::vector<float>(kRing, 0.f), ring1k = std::vector<float>(kRing1k, 0.f);
     int64_t n8 = 0, n1k = 0;
     Biquad lp1, lp2, hpListen;
     int decimCnt = 0;
@@ -281,6 +283,7 @@ struct TonesReceiver::Impl {
             if (!fe.configure(fs, tonesTuning().minSampleRate)) return;
             audio48.design(dmr::lowpassTaps(3300.0, 8000.0, pktdemod::kMidRate, 50, 9), 2);
             audio8.design(dmr::lowpassTaps(3200.0, 4800.0, 48000.0, 50, 9), 6);
+            below2k.design(dmr::lowpassTaps(1650.0, 2350.0, kRate, 50, 9), 1);
         }
         isReady = true;
         resetState();
@@ -289,9 +292,9 @@ struct TonesReceiver::Impl {
     void resetState() {
         const double off = fe.offsetHz;
         fe.reset(); fe.offsetHz = off;
-        rs.reset(); audio48.reset(); audio8.reset(); listen.reset();
+        rs.reset(); audio48.reset(); audio8.reset(); below2k.reset(); listen.reset();
         if (ssb.ready) { ssb.offsetHz = off; ssb.reset(); }
-        std::fill(ring.begin(), ring.end(), 0.f); std::fill(ring1k.begin(), ring1k.end(), 0.f);
+        std::fill(ring.begin(), ring.end(), 0.f); std::fill(ringLow.begin(), ringLow.end(), 0.f); std::fill(ring1k.begin(), ring1k.end(), 0.f);
         lp1.reset(); lp2.reset(); hpListen.reset();
         n8 = n1k = 0; decimCnt = 0; sumsq = 0; cntsq = 0; audioDb = -200;
         cPend = -1; cPendRun = cMiss = 0; ctcssIdx = -1; ctcssHz = 0; ctcssDb = -200; std::fill(ctcssPow.begin(), ctcssPow.end(), -120.f);
@@ -464,7 +467,7 @@ struct TonesReceiver::Impl {
     void dtmfHop() {
         if (n8 < kDtmfN) return;
         win.resize(kDtmfN);
-        tail(ring, n8, kDtmfN, win.data());
+        tail(ringLow, n8, kDtmfN, win.data());
         double e = 0;
         for (float v : win) e += (double)v * v;
         int cand = -1;
@@ -540,7 +543,7 @@ struct TonesReceiver::Impl {
     void selcalHop() {
         if (n8 < kSelN) return;
         win.resize(kSelN); tmp.resize(kSelN);
-        tail(ring, n8, kSelN, win.data());
+        tail(ringLow, n8, kSelN, win.data());
         double ew = 0;
         for (int i = 0; i < kSelN; i++) { tmp[(size_t)i] = (float)(win[(size_t)i] * hann800[(size_t)i]); ew += (double)tmp[(size_t)i] * tmp[(size_t)i]; }
         int pair = -1;
@@ -550,7 +553,7 @@ struct TonesReceiver::Impl {
             // SELCAL 32 first, on a longer window (its tones are as close as 16 Hz); the 16-tone plan on the short window is the fallback
             if (n8 >= kSel32N) {
                 win32.resize(kSel32N); tmp32.resize(kSel32N);
-                tail(ring, n8, kSel32N, win32.data());
+                tail(ringLow, n8, kSel32N, win32.data());
                 double ew32 = 0;
                 for (int i = 0; i < kSel32N; i++) { tmp32[(size_t)i] = (float)(win32[(size_t)i] * (0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / kSel32N))); ew32 += (double)tmp32[(size_t)i] * tmp32[(size_t)i]; }
                 // 5 Hz bins: a tone 3 Hz off the plan loses a lot of its energy between two Goertzel points, so search in 2.5 Hz steps, at least +-5 Hz
@@ -682,11 +685,12 @@ struct TonesReceiver::Impl {
     }
 
     // ---- the stream
-    void process8(const float* a, size_t n) {
+    void process8(const float* a, const float* low, size_t n) {
         for (size_t i = 0; i < n; i++) {
             const float x = a[i];
             sumsq += (double)x * x; cntsq++;
             ring[(size_t)n8 & (kRing - 1)] = x;
+            ringLow[(size_t)n8 & (kRing - 1)] = low[i];
             n8++;
             const float y = lp2.step(lp1.step(x));
             if (++decimCnt == 8) {
@@ -738,7 +742,13 @@ struct TonesReceiver::Impl {
             fe.commit();
         }
         if (a8.empty()) return;
-        process8(a8.data(), a8.size());
+        const float* low = a8.data();
+        if (!audioIn && demod == TonesFm) {
+            aLow.clear();
+            below2k.process(a8.data(), a8.size(), aLow);
+            if (aLow.size() == a8.size()) low = aLow.data();
+        }
+        process8(a8.data(), low, a8.size());
         if (listen.on.load()) listenOut(a8.data(), a8.size());
     }
 };
