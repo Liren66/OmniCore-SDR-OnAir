@@ -2,61 +2,131 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // The loops of the DVB-T receiver's channel estimate, each compiled for the baseline and for AVX2 (dect2/dsp/simd.h). Real and imaginary parts
-// in rows of their own: a filter runs over a row of outputs, tap by tap, so nothing is summed across the lanes and every output is the same sum
-// in the same order as in the plain loop. Checked against plain code in tests/dvbt/test_dvbt_simd.cpp.
+// in rows of their own: a filter runs over a row of outputs, tap by tap, so nothing is summed across the lanes. Checked against plain code in tests/dvbt/test_dvbt_simd.cpp.
 #pragma once
 #include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstring>
 #include <vector>
 
 namespace dect2::dvbt {
 
-// (yr, yi)[m] = sum over i < taps of w[i] (xr, xi)[m + i], for m < n; w: real and imaginary part side by side
-DECT2_SIMD_BODY void firRowBody(const float* __restrict xr, const float* __restrict xi, const float* __restrict w, int taps, float* __restrict yr, float* __restrict yi, int n) {
+// The loops below are written for vectors of any width: four floats in the baseline (one register everywhere: eight of them in two registers cost
+// a compiler without AVX2 far more than twice as much), eight in the AVX2 copy.
+typedef float Vec4 __attribute__((vector_size(16)));
+template <class V> DECT2_SIMD_BODY void loadV(V& v, const float* p) { std::memcpy(&v, p, sizeof(V)); }
+template <class V> DECT2_SIMD_BODY void storeV(float* p, const V& v) { std::memcpy(p, &v, sizeof(V)); }
+#ifdef DECT2_X86_DISPATCH
+#define DVBT_KERNEL(name, params, args) \
+    DECT2_AVX2_TARGET static void name##Avx2 params { name##Body<Vec8f> args; } \
+    inline void name params { if (::dect2::cpuHasAvx2()) name##Avx2 args; else name##Body<Vec4> args; }
+#else
+#define DVBT_KERNEL(name, params, args) inline void name params { name##Body<Vec4> args; }
+#endif
+#if defined(__aarch64__)
+inline constexpr bool kWideSum = true;    // 32 registers and four multipliers: sixteen sums at a time keep them busy
+#else
+inline constexpr bool kWideSum = false;   // 16 registers
+#endif
+
+// The sums of one vector of outputs, the four products of a complex one apart: each sum waits for one addition per term, not for two
+template <class V> struct ProductSums { V ac{}, bd{}, ad{}, bc{}; };
+template <class V> DECT2_SIMD_BODY void addTerm(ProductSums<V>& s, const float* xr, const float* xi, float u, float v) {
+    V a, b; loadV(a, xr); loadV(b, xi);
+    s.ac += a * u; s.bd += b * v; s.ad += a * v; s.bc += b * u;
+}
+template <class V> DECT2_SIMD_BODY void storeSums(const ProductSums<V>& s, float* yr, float* yi) { storeV<V>(yr, s.ac - s.bd); storeV<V>(yi, s.ad + s.bc); }
+// (yr, yi)[m] = sum over i < terms of w[i] (re(i), im(i))[m], for m < n; w: real and imaginary part side by side
+template <class V, class Re, class Im> DECT2_SIMD_BODY void sumTerms(Re re, Im im, const float* __restrict w, int terms, float* __restrict yr, float* __restrict yi, int n) {
+    constexpr int L = (int)(sizeof(V) / sizeof(float));
     int m = 0;
-    for (; m + 16 <= n; m += 16) {
-        Vec8f r0{}, r1{}, i0{}, i1{};
-        for (int i = 0; i < taps; i++) {
-            Vec8f a0, a1, b0, b1;
-            DECT2_VEC_LOAD(a0, xr + m + i); DECT2_VEC_LOAD(a1, xr + m + i + 8); DECT2_VEC_LOAD(b0, xi + m + i); DECT2_VEC_LOAD(b1, xi + m + i + 8);
-            const float u = w[2 * i], v = w[2 * i + 1];
-            r0 += a0 * u; r1 += a1 * u; i0 += b0 * u; i1 += b1 * u;
-            r0 -= b0 * v; r1 -= b1 * v; i0 += a0 * v; i1 += a1 * v;
+    if constexpr (kWideSum) for (; m + 4 * L <= n; m += 4 * L) {
+        ProductSums<V> a, b, c, d;
+        for (int i = 0; i < terms; i++) {
+            const float* const x = re(i) + m; const float* const y = im(i) + m; const float u = w[2 * i], v = w[2 * i + 1];
+            addTerm(a, x, y, u, v); addTerm(b, x + L, y + L, u, v); addTerm(c, x + 2 * L, y + 2 * L, u, v); addTerm(d, x + 3 * L, y + 3 * L, u, v);
         }
-        DECT2_VEC_STORE(yr + m, r0); DECT2_VEC_STORE(yr + m + 8, r1); DECT2_VEC_STORE(yi + m, i0); DECT2_VEC_STORE(yi + m + 8, i1);
+        storeSums(a, yr + m, yi + m); storeSums(b, yr + m + L, yi + m + L); storeSums(c, yr + m + 2 * L, yi + m + 2 * L); storeSums(d, yr + m + 3 * L, yi + m + 3 * L);
+    }
+    for (; m + 2 * L <= n; m += 2 * L) {
+        ProductSums<V> a, b;
+        for (int i = 0; i < terms; i++) {
+            const float* const x = re(i) + m; const float* const y = im(i) + m; const float u = w[2 * i], v = w[2 * i + 1];
+            addTerm(a, x, y, u, v); addTerm(b, x + L, y + L, u, v);
+        }
+        storeSums(a, yr + m, yi + m); storeSums(b, yr + m + L, yi + m + L);
     }
     for (; m < n; m++) {
-        float r = 0, q = 0;
-        for (int i = 0; i < taps; i++) { const float u = w[2 * i], v = w[2 * i + 1]; r += xr[m + i] * u; q += xi[m + i] * u; r -= xi[m + i] * v; q += xr[m + i] * v; }
-        yr[m] = r; yi[m] = q;
+        float ac = 0, bd = 0, ad = 0, bc = 0;
+        for (int i = 0; i < terms; i++) { const float a = re(i)[m], b = im(i)[m], u = w[2 * i], v = w[2 * i + 1]; ac += a * u; bd += b * v; ad += a * v; bc += b * u; }
+        yr[m] = ac - bd; yi[m] = ad + bc;
     }
 }
-DECT2_AVX2_DISPATCH(inline void, firRow, (const float* __restrict xr, const float* __restrict xi, const float* __restrict w, int taps, float* __restrict yr, float* __restrict yi, int n), (xr, xi, w, taps, yr, yi, n))
+
+// (yr, yi)[m] = sum over i < taps of w[i] (xr, xi)[m + i], for m < n; w: real and imaginary part side by side
+template <class V> DECT2_SIMD_BODY void firRowBody(const float* __restrict xr, const float* __restrict xi, const float* __restrict w, int taps, float* __restrict yr, float* __restrict yi, int n) {
+    sumTerms<V>([&](int i) { return xr + i; }, [&](int i) { return xi + i; }, w, taps, yr, yi, n);
+}
+DVBT_KERNEL(firRow, (const float* __restrict xr, const float* __restrict xi, const float* __restrict w, int taps, float* __restrict yr, float* __restrict yi, int n), (xr, xi, w, taps, yr, yi, n))
 
 // (yr, yi)[m] = sum over i < rows of w[i] (xr[i], xi[i])[m], for m < n
-DECT2_SIMD_BODY void rowSumBody(const float* const* xr, const float* const* xi, const float* __restrict w, int rows, float* __restrict yr, float* __restrict yi, int n) {
+template <class V> DECT2_SIMD_BODY void rowSumBody(const float* const* xr, const float* const* xi, const float* __restrict w, int rows, float* __restrict yr, float* __restrict yi, int n) {
+    sumTerms<V>([&](int i) { return xr[i]; }, [&](int i) { return xi[i]; }, w, rows, yr, yi, n);
+}
+DVBT_KERNEL(rowSum, (const float* const* xr, const float* const* xi, const float* __restrict w, int rows, float* __restrict yr, float* __restrict yi, int n), (xr, xi, w, rows, yr, yi, n))
+
+// n values of each of three rows, one after the other in turn
+inline void weave3(const float* a, const float* b, const float* c, float* out, int n) {
     int m = 0;
-    for (; m + 16 <= n; m += 16) {
-        Vec8f r0{}, r1{}, i0{}, i1{};
-        for (int i = 0; i < rows; i++) {
-            Vec8f a0, a1, b0, b1;
-            DECT2_VEC_LOAD(a0, xr[i] + m); DECT2_VEC_LOAD(a1, xr[i] + m + 8); DECT2_VEC_LOAD(b0, xi[i] + m); DECT2_VEC_LOAD(b1, xi[i] + m + 8);
-            const float u = w[2 * i], v = w[2 * i + 1];
-            r0 += a0 * u; r1 += a1 * u; i0 += b0 * u; i1 += b1 * u;
-            r0 -= b0 * v; r1 -= b1 * v; i0 += a0 * v; i1 += a1 * v;
-        }
-        DECT2_VEC_STORE(yr + m, r0); DECT2_VEC_STORE(yr + m + 8, r1); DECT2_VEC_STORE(yi + m, i0); DECT2_VEC_STORE(yi + m + 8, i1);
+    for (; m + 4 <= n; m += 4) {
+        Vec4 x, y, z; loadV(x, a + m); loadV(y, b + m); loadV(z, c + m);
+        const Vec4 xy = __builtin_shufflevector(x, y, 0, 4, 1, 5), yz = __builtin_shufflevector(y, z, 1, 5, 2, 6), zx = __builtin_shufflevector(z, x, 2, 7, 3, 3), hi = __builtin_shufflevector(y, z, 3, 7, 3, 7);
+        const Vec4 z0 = __builtin_shufflevector(z, x, 0, 5, 0, 5), x2 = __builtin_shufflevector(x, y, 2, 6, 2, 6);
+        storeV<Vec4>(out + 3 * m, __builtin_shufflevector(xy, z0, 0, 1, 4, 5));
+        storeV<Vec4>(out + 3 * m + 4, __builtin_shufflevector(yz, x2, 0, 1, 4, 5));
+        storeV<Vec4>(out + 3 * m + 8, __builtin_shufflevector(zx, hi, 0, 1, 4, 5));
     }
-    for (; m < n; m++) {
-        float r = 0, q = 0;
-        for (int i = 0; i < rows; i++) { const float u = w[2 * i], v = w[2 * i + 1]; r += xr[i][m] * u; q += xi[i][m] * u; r -= xi[i][m] * v; q += xr[i][m] * v; }
-        yr[m] = r; yi[m] = q;
+    for (; m < n; m++) { out[3 * m] = a[m]; out[3 * m + 1] = b[m]; out[3 * m + 2] = c[m]; }
+}
+// the same with four rows
+inline void weave4(const float* const* r, float* out, int n) {
+    int m = 0;
+    for (; m + 4 <= n; m += 4) {
+        Vec4 a, b, c, d; loadV(a, r[0] + m); loadV(b, r[1] + m); loadV(c, r[2] + m); loadV(d, r[3] + m);
+        const Vec4 ab0 = __builtin_shufflevector(a, b, 0, 4, 1, 5), ab1 = __builtin_shufflevector(a, b, 2, 6, 3, 7), cd0 = __builtin_shufflevector(c, d, 0, 4, 1, 5), cd1 = __builtin_shufflevector(c, d, 2, 6, 3, 7);
+        storeV<Vec4>(out + 4 * m, __builtin_shufflevector(ab0, cd0, 0, 1, 4, 5)); storeV<Vec4>(out + 4 * m + 4, __builtin_shufflevector(ab0, cd0, 2, 3, 6, 7));
+        storeV<Vec4>(out + 4 * m + 8, __builtin_shufflevector(ab1, cd1, 0, 1, 4, 5)); storeV<Vec4>(out + 4 * m + 12, __builtin_shufflevector(ab1, cd1, 2, 3, 6, 7));
+    }
+    for (; m < n; m++) for (int q = 0; q < 4; q++) out[4 * m + q] = r[q][m];
+}
+
+// a, b: real and imaginary part side by side -> apart, and back
+template <class V> DECT2_SIMD_BODY void split(const V& a, const V& b, V& re, V& im) {
+    if constexpr (sizeof(V) == 16) { re = __builtin_shufflevector(a, b, 0, 2, 4, 6); im = __builtin_shufflevector(a, b, 1, 3, 5, 7); }
+    else { re = __builtin_shufflevector(a, b, 0, 2, 4, 6, 8, 10, 12, 14); im = __builtin_shufflevector(a, b, 1, 3, 5, 7, 9, 11, 13, 15); }
+}
+template <class V> DECT2_SIMD_BODY void join(const V& re, const V& im, V& a, V& b) {
+    if constexpr (sizeof(V) == 16) { a = __builtin_shufflevector(re, im, 0, 4, 1, 5); b = __builtin_shufflevector(re, im, 2, 6, 3, 7); }
+    else { a = __builtin_shufflevector(re, im, 0, 8, 1, 9, 2, 10, 3, 11); b = __builtin_shufflevector(re, im, 4, 12, 5, 13, 6, 14, 7, 15); }
+}
+// out[k] = in[k] c t[k] for k < n; in, out: real and imaginary part side by side, t in two rows
+template <class V> DECT2_SIMD_BODY void turnRowBody(const float* __restrict in, float cr, float ci, const float* __restrict tr, const float* __restrict ti, float* __restrict out, int n) {
+    constexpr int L = (int)(sizeof(V) / sizeof(float));
+    int k = 0;
+    for (; k + L <= n; k += L) {
+        V a, b, x, y, u, v; loadV(a, in + 2 * k); loadV(b, in + 2 * k + L); split(a, b, x, y); loadV(u, tr + k); loadV(v, ti + k);
+        const V r = u * cr - v * ci, i = u * ci + v * cr, p = x * r - y * i, q = x * i + y * r;
+        join(p, q, a, b); storeV<V>(out + 2 * k, a); storeV<V>(out + 2 * k + L, b);
+    }
+    for (; k < n; k++) {
+        const float r = tr[k] * cr - ti[k] * ci, i = tr[k] * ci + ti[k] * cr, x = in[2 * k], y = in[2 * k + 1];
+        out[2 * k] = x * r - y * i; out[2 * k + 1] = x * i + y * r;
     }
 }
-DECT2_AVX2_DISPATCH(inline void, rowSum, (const float* const* xr, const float* const* xi, const float* __restrict w, int rows, float* __restrict yr, float* __restrict yi, int n), (xr, xi, w, rows, yr, yi, n))
+DVBT_KERNEL(turnRow, (const float* __restrict in, float cr, float ci, const float* __restrict tr, const float* __restrict ti, float* __restrict out, int n), (in, cr, ci, tr, ti, out, n))
 
 // out[0] + j out[1] = sum over i < n of x[i] conj(y[i]); x, y: n real parts, then n imaginary parts
 DECT2_SIMD_BODY void rowCorrBody(const float* x, const float* y, int n, float* out) {
@@ -114,6 +184,39 @@ DECT2_SIMD_BODY void equaliseRowBody(const CellRows& c, float s2, bool watch, in
     }
 }
 DECT2_AVX2_DISPATCH(inline void, equaliseRow, (const CellRows& c, float s2, bool watch, int n), (c, s2, watch, n))
+
+// equaliseRow with watch, once every carrier has been a data carrier for 32 symbols: the averages have their full length, nothing is counted, and
+// one division per carrier is left. The channel in two rows.
+struct SettledRows { const float* y; const float* hr; const float* hi; const float* he; const float* data; float* pp; float* pq; float* eq; float* n0; };
+template <class V> DECT2_SIMD_BODY void settledStep(const V& yr, const V& yi, const V& hr, const V& hi, const V& he, const V& data, V& pp, V& pq, V& er, V& ei, V& n0, float s2) {
+    const V zero{}, least = zero + 1e-9f;
+    const V h2 = hr * hr + hi * hi, r = 1.f / (h2 > least ? h2 : least);
+    er = (yr * hr + yi * hi) * r; ei = (yi * hr - yr * hi) * r;
+    const V q = h2 + s2 + he, y2 = yr * yr + yi * yi, top = 40.f * q, p = y2 < top ? y2 : top, a = data * (1.f / 32);
+    pp += a * (p - pp); pq += a * (q - pq);
+    const V more = pp - 1.6f * pq, add = 0.5f * (pp - pq);
+    n0 = (0.5f * s2 + 0.5f * he + (more > zero ? add : zero)) * r;
+}
+template <class V> DECT2_SIMD_BODY void equaliseSettledBody(const SettledRows& c, float s2, int n) {
+    constexpr int L = (int)(sizeof(V) / sizeof(float));
+    const float* __restrict y = c.y; float* __restrict pp = c.pp; float* __restrict pq = c.pq; float* __restrict eq = c.eq; float* __restrict n0 = c.n0;
+    int k = 0;
+    for (; k + L <= n; k += L) {
+        V a, b, yr, yi, hr, hi, he, data, p, q, er, ei, nz;
+        loadV(a, y + 2 * k); loadV(b, y + 2 * k + L); split(a, b, yr, yi);
+        loadV(hr, c.hr + k); loadV(hi, c.hi + k); loadV(he, c.he + k); loadV(data, c.data + k); loadV(p, pp + k); loadV(q, pq + k);
+        settledStep(yr, yi, hr, hi, he, data, p, q, er, ei, nz, s2);
+        storeV(pp + k, p); storeV(pq + k, q); storeV(n0 + k, nz);
+        join(er, ei, a, b); storeV(eq + 2 * k, a); storeV(eq + 2 * k + L, b);
+    }
+    for (; k < n; k++) {   // the last ones: the same in the first lane
+        V yr{}, yi{}, hr{}, hi{}, he{}, data{}, p{}, q{}, er, ei, nz;
+        yr[0] = y[2 * k]; yi[0] = y[2 * k + 1]; hr[0] = c.hr[k]; hi[0] = c.hi[k]; he[0] = c.he[k]; data[0] = c.data[k]; p[0] = pp[k]; q[0] = pq[k];
+        settledStep(yr, yi, hr, hi, he, data, p, q, er, ei, nz, s2);
+        pp[k] = p[0]; pq[k] = q[0]; n0[k] = nz[0]; eq[2 * k] = er[0]; eq[2 * k + 1] = ei[0];
+    }
+}
+DVBT_KERNEL(equaliseSettled, (const SettledRows& c, float s2, int n), (c, s2, n))
 
 // The interpolation filters between the pilots: position p (0 .. 3 T - 3 carriers after the first of T pilots, 3 carriers apart) from the T
 // pilots, x = A^-1 b with A[i][j] = r(3 (i - j)) + ridge (i = j) and b[i] = r(3 i - p); r(-m) = conj r(m). Out: conj x in w (T per position, real
