@@ -15,6 +15,8 @@
 namespace dect2 {
 namespace atsc3 {
 
+class BootstrapGate;   // core/src/atsc3/atsc3_bootgate.h
+
 struct BootstrapFind {
     bool found = false;
     double start = 0;          // index of the first sample of the bootstrap (6.144 Msamples/s domain)
@@ -99,9 +101,9 @@ private:
     double predNext_ = -1, predFrom_ = -1;  // where the next bootstrap should start (stream index), and the bootstrap that predicted it
     double bsExact_ = 0, frameExact_ = 0;   // the bootstrap's start and the frame's length (after the bootstrap), not rounded
     int sroCount_ = 0;
-    double coarse_ = 0;                  // the channel's centre from the spectrum, before the first bootstrap
     double rateEff() const { return rate_ * (1.0 + sroPpm_ * 1e-6); }
-    double centreOfChannel(const cf32* x, size_t n) const;
+    double centreOfChannel(const cf32* x, size_t n, int lg, size_t maxBlocks, double leastDb) const;
+    std::unique_ptr<BootstrapGate> gate_;   // made by the first search without a hint
 };
 
 } // namespace atsc3

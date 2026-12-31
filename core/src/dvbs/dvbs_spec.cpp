@@ -4,6 +4,7 @@
 #include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <cstring>
 
 namespace dect2 {
@@ -218,6 +219,54 @@ namespace {
 // Weakest carrier the search takes, plateau over noise floor less one: -12 dB. The weakest DVB-S2X frame needs an Es/N0 of -9.9 dB (EN 302 307-2 table
 // 20b). The floor is known to a few percent only, and over a large part of the band that alone is many standard deviations: noise passed for a carrier.
 constexpr double kLeastExcess = 0.06;
+constexpr double kMostScatter = 0.15;       // relative, of the smoothed spectrum: more is not the noise's own
+
+// The rectangle that stands out of the floor most, in units of the scatter of an average over so many bins (z), among those of every width and position.
+// cs: the sums of the spectrum up to each bin
+struct WeakPeak { double z = 0; int width = 0, at = 0; };
+WeakPeak weakPeak(const std::vector<double>& cs, double floorLin, int segments) {
+    const int n = (int)cs.size() - 1;
+    WeakPeak best;
+    for (double w = 24; w < 0.92 * n; w *= 1.02) {
+        const int wi = (int)w;
+        const int stp = std::max(1, wi / 48), h = wi / 2, first = h + 2;
+        if (first + h + 2 >= n) continue;
+        const int count = (n - first - h - 3) / stp + 1;       // positions first, first + stp ...
+        double top = -1e300;
+        if (stp == 1) top = topDifference(&cs[(size_t)(first + h)], &cs[(size_t)(first - h)], count);
+        else for (int q = 0, k0 = first; q < count; q++, k0 += stp) top = std::max(top, cs[(size_t)(k0 + h)] - cs[(size_t)(k0 - h)]);
+        const double mean = top / wi;
+        if (mean <= floorLin * (1 + kLeastExcess)) continue;
+        const double z = (mean - floorLin) / floorLin * std::sqrt(std::max(1, segments) * wi / 2.0);
+        if (z <= best.z) continue;
+        best.z = z; best.width = wi;
+        for (best.at = first; cs[(size_t)(best.at + h)] - cs[(size_t)(best.at - h)] != top;) best.at += stp;
+    }
+    return best;
+}
+
+// Relative scatter (standard deviation) of the values of x, from the median difference of two that are `lag` apart: the levels of carriers and a floor
+// that slopes make a few large differences or many tiny ones. Stretches that were blanked out (all the same) do not count.
+double scatterAt(const std::vector<double>& x, int lag) {
+    std::vector<double> d;
+    d.reserve(x.size());
+    for (size_t k = (size_t)lag; k < x.size(); k++)
+        if (x[k] != x[k - (size_t)lag]) d.push_back(2 * std::fabs(x[k] - x[k - (size_t)lag]) / std::max(1e-30, x[k] + x[k - (size_t)lag]));
+    return d.size() < 16 ? 0.0 : medianOf(std::move(d)) / (0.6745 * 1.4142);
+}
+
+// The bins of x beside a peak and its slopes, or beside the peak alone when the slopes leave less than a thirtieth of the band
+std::vector<double> beside(const std::vector<double>& x, const WeakPeak& peak) {
+    const int n = (int)x.size();
+    for (int half = peak.width / 2 + peak.width / 8;; half = peak.width / 2) {
+        const int lo = std::max(0, peak.at - half), hi = std::min(n, peak.at + half);
+        if (lo + n - hi < n / 30 && half > peak.width / 2) continue;
+        std::vector<double> r(x.begin(), x.begin() + lo);
+        r.insert(r.end(), x.begin() + hi, x.end());
+        return r;
+    }
+}
+
 // `region` (when given) receives the bins around the strongest peak, so that a caller can blank out a candidate that could not be measured (a carrier
 // cut by the edge of the band)
 SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segments, std::pair<int, int>* region = nullptr) {
@@ -235,7 +284,8 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
     // noise floor: a low percentile of the spectrum (corrected for the bias of a percentile of a noisy average)
     std::vector<double> s(sm);
     std::nth_element(s.begin(), s.begin() + (std::ptrdiff_t)(n * 0.15), s.end());
-    double floorLin = s[(size_t)(n * 0.15)] / (1.0 - 1.04 / std::sqrt(4.0 * std::max(1, segments)));
+    const double low = s[(size_t)(n * 0.15)];
+    double floorLin = low / (1.0 - 1.04 / std::sqrt(4.0 * std::max(1, segments)));
     // the carrier: the strongest region of the wide average
     int kpk = n / 2;
     for (int k = 4; k < n - 4; k++) if (wide[k] > wide[kpk]) kpk = k;
@@ -255,22 +305,29 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
         // in units of the scatter of an average over that many bins
         std::vector<double> cs(n + 1, 0.0);
         for (int i = 0; i < n; i++) cs[i + 1] = cs[i] + p[i];
-        double bestZ = 0; int bw = 0, bk = 0;
-        for (double w = 24; w < 0.92 * n; w *= 1.02) {
-            const int wi = (int)w;
-            const int stp = std::max(1, wi / 48), h = wi / 2, first = h + 2;
-            if (first + h + 2 >= n) continue;
-            const int count = (n - first - h - 3) / stp + 1;       // positions first, first + stp ...
-            double top = -1e300;
-            if (stp == 1) top = topDifference(&cs[(size_t)(first + h)], &cs[(size_t)(first - h)], count);
-            else for (int q = 0, k0 = first; q < count; q++, k0 += stp) top = std::max(top, cs[(size_t)(k0 + h)] - cs[(size_t)(k0 - h)]);
-            const double mean = top / wi;
-            if (mean <= floorLin * (1 + kLeastExcess)) continue;
-            const double z = (mean - floorLin) / floorLin * std::sqrt(std::max(1, segments) * wi / 2.0);
-            if (z <= bestZ) continue;
-            bestZ = z; bw = wi;
-            for (bk = first; cs[(size_t)(bk + h)] - cs[(size_t)(bk - h)] != top;) bk += stp;
+        WeakPeak best = weakPeak(cs, floorLin, segments);
+        // That is for noise as even as an average over so many segments is. The noise of a radio has ripple beside it, and so has any noise that repeats: the
+        // low percentile then lies further under the floor, and a stretch a little over that passed for a carrier, whose hunt takes ten times what the search
+        // does. The scatter is measured, on scales well below the width found, and what is found again with the floor and the scatter as they are is a carrier.
+        // Measured beside the candidate, not in it: an echo ripples the carrier, and its floor would go up with that.
+        for (int round = 0; round < 3 && best.z >= 8.0; round++) {
+            const double rel = 1.0 / std::sqrt(4.0 * std::max(1, segments));
+            const double seen = std::min(kMostScatter, scatterAt(beside(sm, best), std::max(8, std::min(best.width / 4, n / 256))));
+            const double truer = seen > 1.25 * rel ? low / (1.0 - 1.04 * seen) : floorLin;
+            if (truer > 1.005 * floorLin) { floorLin = truer; best = weakPeak(cs, floorLin, segments); continue; }
+            const std::vector<double> rest = beside(p, best);
+            double worse = 1;
+            for (int div = 2; div <= 8; div *= 2) {
+                const int part = std::max(8, std::min({best.width / div, n / 64, (int)rest.size() / 32}));
+                std::vector<double> means(rest.size() / (size_t)part);
+                for (size_t i = 0; i < means.size(); i++) means[i] = std::accumulate(rest.begin() + (std::ptrdiff_t)(i * (size_t)part), rest.begin() + (std::ptrdiff_t)((i + 1) * (size_t)part), 0.0) / part;
+                worse = std::max(worse, scatterAt(means, 1) * std::sqrt(std::max(1, segments) * part / 2.0));
+            }
+            if (worse > 1.5) best.z /= worse;
+            break;
         }
+        const double bestZ = best.z;
+        const int bw = best.width, bk = best.at;
         r.zscore = (float)bestZ;
         if (bestZ < 8.0 || bw < 24) return r;
         lo = bk - bw / 2.0; hi = bk + bw / 2.0;

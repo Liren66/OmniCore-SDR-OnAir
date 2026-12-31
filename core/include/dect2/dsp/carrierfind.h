@@ -125,7 +125,7 @@ public:
     void process(const cf32* x, size_t n, std::vector<cf32>& out);
     double shiftHz() const { return shift_; }
     // follows a drifting carrier or a retune: the mixer moves, the phase and the filter state stay (no gap in the output)
-    void setShift(double hz) { shift_ = hz; }
+    void setShift(double hz);
     double outRate() const { return outRate_; }
 
 private:
@@ -138,6 +138,7 @@ private:
     double inRate_ = 0, outRate_ = 0, shift_ = 0;
     double phRe_ = 1, phIm_ = 0, stepRe_ = 1, stepIm_ = 0;
     size_t pos_ = 0;
+    void fillTable();   // the mixer's steps for shift_
 };
 
 } // namespace dect2
