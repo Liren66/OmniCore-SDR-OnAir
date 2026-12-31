@@ -12,6 +12,7 @@
 #include <arm_neon.h>
 #endif
 #include "dect2/atsc3/atsc3_sync.h"
+#include "atsc3_bootgate.h"
 #include "dect2/dsp/dsp_compat.h"
 #include <algorithm>
 #include <atomic>
@@ -32,8 +33,6 @@ namespace atsc3 {
 
 namespace {
 const double kFs = kBootstrapRate;
-
-cf32 expj(double ph) { return cf32((float)std::cos(ph), (float)std::sin(ph)); }
 }
 
 namespace {
@@ -617,26 +616,48 @@ bool Atsc3Sync::search() {
     if (avail < need * 2) return false;
     // with a hint (the previous frame) a short window is enough; without one, look at a quarter of a second
     const int64_t take = std::min<int64_t>(avail, (int64_t)(rate * (haveHint_ ? 0.01 : 0.25)));
-    // the expected offset is removed at the radio's rate, before the band is cut to the bootstrap's: a channel recorded off centre would
-    // otherwise lose an edge in the resampler. Without a hint the centre comes from the spectrum.
-    std::vector<cf32> seg(raw_.begin() + (from - rawStart_), raw_.begin() + (from - rawStart_) + take);
-    if (!haveHint_) coarse_ = centreOfChannel(seg.data(), seg.size());
+    const cf32* const look = raw_.data() + (from - rawStart_);
     st_.searches++;
-    // one attempt with the offset removed and the bootstrap searched within `range` of it
-    auto attempt = [&](double pre, double range) {
+    // one attempt on m samples from place lo of the look: the expected offset is removed at the radio's rate, before the band is cut to the
+    // bootstrap's (a channel recorded off centre would otherwise lose an edge in the resampler), and the bootstrap searched within `range` of it
+    auto attempt = [&](int64_t lo, int64_t m, double pre, double range) {
         std::vector<cf32> y;
-        resampleExactRot(seg.data(), seg.size(), rate, kBootstrapRate, y, pre, (double)from);
+        resampleExactRot(look + lo, (size_t)m, rate, kBootstrapRate, y, pre, (double)(from + lo));
         BootstrapFind r = findBootstrap(y.data(), y.size(), range);
         r.cfoHz += pre;   // the reported offset includes what was removed
         return r;
     };
     BootstrapFind bf;
+    int64_t bfFrom = from;   // stream index of the first sample of the attempt that found it
     if (haveHint_) {
-        bf = attempt(cfo_, 2500.0);
+        bf = attempt(0, take, cfo_, 2500.0);
     } else {
-        bf = attempt(coarse_, 20000.0);
-        // a filter that cuts one edge of the channel skews the estimate of its centre: try once more around zero
-        if ((!bf.found || !bf.det.valid) && std::fabs(coarse_) >= 15000.0) bf = attempt(0.0, 20000.0);
+        // Without a hint a cheap look over everything names the places, and only there the full search runs.
+        if (!gate_) gate_ = std::make_unique<BootstrapGate>(rate_);
+        gate_->look(look, (size_t)take, 0.0);
+        // a wrong centre costs one more look and nothing else, so far weaker edges count here than below
+        const double roughCentre = centreOfChannel(look, (size_t)take, 8, 64, 6.0);
+        if (std::fabs(roughCentre) > 0.5e6) gate_->lookAlso(look, (size_t)take, roughCentre);
+        const double sym = kBootstrapSymbolLen * rate / kBootstrapRate;
+        double wholeCentre = 0;
+        bool haveWhole = false;
+        int64_t tries = 1 + take / (int64_t)(rate * 0.01);   // when most places are false (interference with a repetition of its own) the rest is searched in one go
+        for (int64_t p = gate_->next(0); p >= 0 && p < take; tries--) {
+            const int64_t hi = tries > 0 ? std::min<int64_t>(take, p + (int64_t)(8.2 * sym)) : take;   // a bootstrap has up to eight symbols
+            const int64_t lo = std::max<int64_t>(0, std::min<int64_t>(p - (int64_t)(1.1 * sym), hi - (int64_t)(6.0 * sym)));
+            const int64_t c = std::max<int64_t>(0, std::min<int64_t>(p, take - 2 * need));   // from the place on, with as much of the signal as there is
+            // the centre comes from the spectrum: that of the whole look has the least noise, that from the place on is right when the signal
+            // has just come up; and a filter that cuts one edge of the channel skews both, so the last try is around zero
+            if (!haveWhole) { wholeCentre = centreOfChannel(look, (size_t)take, 10, 256, 10.0); haveWhole = true; }
+            const double centres[3] = {wholeCentre, c > 0 ? centreOfChannel(look + c, (size_t)(take - c), 10, 256, 10.0) : wholeCentre, 0.0};
+            for (int k = 0; k < 3; k++) {
+                if ((k > 0 && std::fabs(centres[k] - centres[0]) < 5000.0) || (k > 1 && std::fabs(centres[k] - centres[1]) < 5000.0)) continue;
+                bf = attempt(lo, hi - lo, centres[k], 20000.0);
+                if (bf.found && bf.det.valid) break;
+            }
+            if (bf.found && bf.det.valid) { bfFrom = from + lo; break; }
+            p = gate_->next((size_t)std::max<int64_t>(p + (int64_t)(0.5 * sym), hi - (int64_t)(4.1 * sym)));   // up to there a bootstrap would have been found
+        }
     }
     if (haveHint_ && !bf.found && ++hintMisses_ > 100) {   // lost: search widely again
         DIAG_DEBUG(418626, "No ATSC 3.0 bootstrap was found at the predicted position for 100 searches in a row, so the receiver lost frame timing and searches the whole capture again.");
@@ -653,7 +674,7 @@ bool Atsc3Sync::search() {
     }
     bs_ = bf.det.info;
     cfo_ = bf.cfoHz;
-    const double bsExact = (double)from + bf.start * rate / kBootstrapRate;
+    const double bsExact = (double)bfFrom + bf.start * rate / kBootstrapRate;
     bsStart_ = (int64_t)std::llround(bsExact);
     // the clock: the previous frame said where this bootstrap starts; the difference over the frame's length is the clock error left
     if (predNext_ > 0 && predFrom_ >= 0 && predNext_ > predFrom_) {
@@ -682,18 +703,20 @@ bool Atsc3Sync::search() {
 }
 
 // The centre of the strongest 5.83 MHz wide block of the spectrum (an ATSC 3.0 channel of 6 MHz, the bootstrap's band and more), in Hz
-// from the middle of the sample band; 0 when nothing stands out.
-double Atsc3Sync::centreOfChannel(const cf32* x, size_t n) const {
-    const int lg = 10, N = 1 << lg;
+// from the middle of the sample band; 0 when nothing stands out: the two edges together have less than leastDb decibels. From at most maxBlocks transforms of 2^lg samples.
+double Atsc3Sync::centreOfChannel(const cf32* x, size_t n, int lg, size_t maxBlocks, double leastDb) const {
+    DECT2_STAGE("a3.centre");
+    const int N = 1 << lg;
     if (n < (size_t)N * 8) return 0.0;
     std::vector<double> P((size_t)N, 0.0);
-    std::vector<float> re((size_t)N), im((size_t)N);
-    const size_t blocks = std::min<size_t>(n / N, 256), stride = n / blocks;
+    std::vector<float> re((size_t)N), im((size_t)N), win((size_t)N);
+    for (int i = 0; i < N; i++) win[(size_t)i] = 0.5f - 0.5f * std::cos(2.0f * (float)M_PI * (i + 0.5f) / N);
+    const size_t blocks = std::min<size_t>(n / N, maxBlocks), stride = n / blocks;
     for (size_t b = 0; b < blocks; b++) {
         const cf32* p = x + b * stride;
         bool finite = true;
         for (int i = 0; i < N; i++) {
-            const float w = 0.5f - 0.5f * std::cos(2.0f * (float)M_PI * (i + 0.5f) / N);
+            const float w = win[(size_t)i];
             re[(size_t)i] = p[i].real() * w; im[(size_t)i] = p[i].imag() * w;
             if (!std::isfinite(re[(size_t)i]) || !std::isfinite(im[(size_t)i])) finite = false;
         }
@@ -720,7 +743,7 @@ double Atsc3Sync::centreOfChannel(const cf32* x, size_t n) const {
             const double score = rise[(size_t)a] + fall[(size_t)b];
             if (score > best) { best = score; bi = a + b; }   // twice the centre, in bins
         }
-    if (bi < 0 || best < std::log(10.0)) return 0.0;   // edges of less than 5 dB each: no channel shape, leave the search at the centre
+    if (bi < 0 || best < std::log(10.0) * 0.1 * leastDb) return 0.0;   // no channel shape, leave the search at the centre
     return (0.5 * bi - N / 2) * bin;
 }
 
