@@ -75,6 +75,20 @@ int main() {
         const WxsatTelemetry p = telOf(one), q = telOf(fresh);
         CHECK((int64_t)q.blocksOk >= k.frames && p.blocksOk == q.blocksOk && p.cfoHz == q.cfoHz, "%s after a reset: %llu frames, a new receiver %llu", id, (unsigned long long)p.blocksOk, (unsigned long long)q.blocksOk);
     }
+    // A fade of a tenth of a second: the carrier loop does not wander off on the noise, the frames after it all arrive
+    for (uint32_t r = 0; r < 8; r++) {
+        const Link k{kWxAws, 6e6, 0.3, 4, -600e3, 0};
+        WxsatReceiver rx(k.profile); rx.configure(k.rate);
+        uint64_t before = 0;
+        for (uint32_t part = 0; part < 2; part++) {
+            const std::vector<cf32> n = noiseOf(k, (size_t)(0.11 * k.rate) + 11003 * r, 200 + 2 * r + part), s = signalOf(k, 5 + 2 * r + part);
+            rx.feed(n.data(), n.size());
+            if (part) { WxsatTelemetry t; rx.telemetry(t, 0); before = t.blocksOk; }
+            rx.feed(s.data(), s.size());
+        }
+        const uint64_t back = telOf(rx).blocksOk - before;
+        CHECK(back >= 48, "awsl after a fade (%u): %llu frames of 52", r, (unsigned long long)back);
+    }
     // Impulses of 20 us, far over the signal, in every look, and a steady carrier: taking the carrier out of the look must not spread the
     // impulses over the signal. RDAS has the same look.
     for (const Link& k : {Link{kWxAws, 6e6, 0.4, 5, 40e3, 10}, Link{kWxElektroRdas, 45e6, 0.06, 6, 150e3, 20}}) {
