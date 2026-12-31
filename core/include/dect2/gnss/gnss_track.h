@@ -184,6 +184,8 @@ private:
     uint64_t ecount_ = 0;
     uint64_t locked_epochs_ = 0;
     uint64_t pullEpochs_ = 0;
+    std::vector<cf32> pull_;           // the prompts of the pull-in with the replica's own turning put back: the signal's carrier, one value per epoch
+    double lineHz(double T) const;     // the carrier offset from fcar_ they show; 0 when no line stands out
     double lockIdx_ = 0;          // EMA of the phase lock indicator
     double m2_ = 0, m4_ = 0;
     int cnInit_ = 0;

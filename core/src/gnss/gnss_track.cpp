@@ -119,6 +119,32 @@ void GnssTracker::start(const GnssSignalSpec& sp, const uint8_t* chips, int prn_
     codeHz_ = rc * sp.fsOut;
 }
 
+// Squaring removes the data signs and leaves a line at twice the offset. A weak signal's frequency loop wanders over a hundred hertz and more, and the
+// phase loop would hold on to any place there for seconds; the line of 0.3 s of prompts gives the carrier to about a hertz.
+double GnssTracker::lineHz(double T) const {
+    const size_t K = std::min(pull_.size(), std::max<size_t>(24, (size_t)std::lround(0.3 / T)));
+    if (K < 24 || pull_.size() < K) return 0;
+    std::vector<std::complex<double>> z(K);
+    double power = 0;
+    for (size_t k = 0; k < K; k++) {
+        const cf32 v = pull_[pull_.size() - K + k];
+        const double turns = -2 * fcar_ * T * (double)k;
+        z[k] = std::complex<double>(v) * std::complex<double>(v) * std::polar(1.0, 2 * M_PI * (turns - std::floor(turns)));
+        power += std::norm(z[k]);
+    }
+    const auto at = [&](double turnsPerEpoch) {
+        const std::complex<double> w = std::polar(1.0, -2 * M_PI * turnsPerEpoch);
+        std::complex<double> s = 0;
+        for (size_t k = K; k-- > 0;) s = s * w + z[k];
+        return std::norm(s);
+    };
+    double best = 0, f = 0;
+    const int M = 2 * (int)K;
+    for (int i = -M / 2; i < M / 2; i++) { const double p = at((double)i / M); if (p > best) { best = p; f = (double)i / M; } }
+    for (double d = 0.25 / M; d > 0.02 / M; d *= 0.5) for (double g : {f - d, f + d}) { const double p = at(g); if (p > best) { best = p; f = g; } }
+    return best > 12 * power ? f / (2 * T) : 0;   // (noise alone reaches ln(2 K) = 6 times)
+}
+
 void GnssTracker::setDataCode(const uint8_t* chips) {
     chipsD_.resize((size_t)spec.codeLen);
     for (int i = 0; i < spec.codeLen; i++) chipsD_[(size_t)i] = chips[i] ? -1.f : 1.f;
@@ -233,9 +259,12 @@ void GnssTracker::epoch(const GnssBand& band, int N, double startIdx) {
             fcar_ += 0.12 * fe;
             fllErr_ += (fe - fllErr_) * 0.02;
         }
-        pullEpochs_++;
+        if (pullEpochs_++ == 0) pull_.clear();
+        const double mid = cycles_ + 0.5 * fUsed * Tn;
+        pull_.push_back(cf32((float)I, (float)Q) * std::polar(1.f, (float)(2 * M_PI * (mid - std::floor(mid)))));
         // frequency settled: try the phase lock loop
         if (pullEpochs_ > 300 && std::fabs(fllErr_) < 10.0 && cnInit_ >= 50 && cn0Db_ > 20.0) {
+            fcar_ += lineHz(Tn); pull_.clear();
             locked_ = true; pllInt_ = 0; pllF0_ = fcar_; lockIdx_ = 0; locked_epochs_ = 0;
         } else if ((pullEpochs_ > 1500 && cnInit_ >= 50 && cn0Db_ < 20.0) || pullEpochs_ > 6000 || std::fabs(fcar_ - fcar0_) > 3000.0) {
             lost_ = true; pullInTimeout_ = true;
