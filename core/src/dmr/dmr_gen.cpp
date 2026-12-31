@@ -10,6 +10,7 @@
 #include "dect2/nxdn/nxdn_proto.h"
 #include "dect2/voicekeys/motorola_bp.h"
 #include "dect2/voicekeys/voice_decrypt.h"
+#include <random>
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -621,6 +622,7 @@ struct DmrSignal::Impl {
     DmrGenConfig c;
     Rng rng;
     Rng noiseRng;
+    std::mt19937 errRng{1};     // DmrGenConfig::bitErrorRate
     std::vector<DmrTruth> truth;
     SlotScript s1, s2;
     Shaper shaper;
@@ -690,7 +692,10 @@ struct DmrSignal::Impl {
             cachPhase = (cachPhase + 1) & 3;
         }
         std::vector<int8_t> sy;
-        bitsToSymbols(b.bits, sy);
+        Bits bits = b.bits;
+        if (c.bitErrorRate > 0)
+            for (auto& v : bits) if (errRng() < c.bitErrorRate * 4294967296.0) v ^= 1;
+        bitsToSymbols(bits, sy);
         for (int8_t s : sy) symQ.push_back({(float)s, 1});
     }
 

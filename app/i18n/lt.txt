@@ -2893,8 +2893,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Dekoduoti pasirinktus MF/HF kanalus tame pačiame įraše
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Vienu metu dekoduoja visus pasirinktus kanalus, patenkančius į imtuvo juostą (grupės kanalai yra per 0,5 kHz, pagalbos kanalai – per MHz). Reikia bent 250 kHz diskretizavimo dažnio.
 scanning:	skenuojama:
-extra channels:	papildomi kanalai:
-none inside the capture	nė vieno įraše
 Ship and coast station names	Laivų ir pakrantės stočių pavadinimai
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	įrašų; laivų pavadinimai, šaukiniai ir tipai išmokstami iš AIS (statiniai duomenys), taip pat galima importuoti savo sąrašą.
 Export list	Eksportuoti sąrašą

@@ -68,6 +68,9 @@ public:
     void rewind(uint64_t k);
     void shiftOffset(double hz);                    // the front end moved its oscillator by this much (up): the symbol levels move down by it
     // the call log and the messages stay through reset() (their times move back as the clock starts again); Clear and a loaded file set them
+    std::function<void(const DmrCall&)> onCall;   // every call or entry, once, when it has ended
+    void setFreq(double hz) { freqHz_ = hz; }
+    void finishCalls() { for (auto& t : tr_) if (t.inCall) endCall(t, false); }   // the receiver stops: calls still going are over
     void setLogs(std::vector<DmrCall> calls, std::vector<DmrMessage> msgs, uint64_t calls0) { tel_.callLog = std::move(calls); tel_.messages = std::move(msgs); tel_.calls = calls0; }
 
 private:
@@ -180,7 +183,7 @@ private:
     void startCall(Track& t, int kind, uint32_t src, uint32_t dst, uint8_t svc, bool late, bool idsKnown);
     void endCall(Track& t, bool terminated);
     void finishMessage(Track& t);
-    void addLog(const DmrCall& c);
+    void addLog(DmrCall c);
     void addMessage(const DmrMessage& m);
     void say(const std::string& s) { if (log_) log_(s); }
     void noteFec(Track& t, double errors, double bits, bool toCall = true);   // bit error statistics; `toCall`: the errors also count for the call
@@ -196,6 +199,7 @@ private:
     DmrTelemetry tel_;                              // counters and logs accumulate here
     std::vector<float> eye_;
     int cc_ = -1;
+    double freqHz_ = 0;
     int linkFamily_ = -1;
     double snrEma_ = 0;
     bool snrValid_ = false;

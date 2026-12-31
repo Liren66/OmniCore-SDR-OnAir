@@ -3082,8 +3082,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.
 scanning:
-extra channels:
-none inside the capture
 Ship and coast station names
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.
 Export list

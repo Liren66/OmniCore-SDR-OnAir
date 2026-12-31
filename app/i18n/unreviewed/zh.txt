@@ -1,4 +1,8 @@
 # Machine-translated, not yet reviewed by a native speaker. One English key per line; delete a line once the translation was checked.
+Dots and outlines: the positions and areas read from the message texts. Click one to read its message.
+Write each call to CSV
+Keep calls
+Add every finished call to %s (a new file each day: name-YYYY-MM-DD).\nber_percent: bits repaired out of the protected bits of the call (vocoder, embedded signalling, slot type, data blocks).
 OnAir SDR was still in use. Close every OnAir window and the OnAir Web server, then try again, or run the setup program from the download page.
 Saves the xHE-AAC stream as received, not encoded again, in an .m4a file (players need an xHE-AAC decoder, e.g. VLC with FFmpeg 7 or newer).
 Only xHE-AAC services: the AAC of DRM is a variant other programs cannot play. The record button beside the volume saves the sound.
@@ -4644,6 +4648,11 @@ Test signal: a moving picture, a status packet and two rows of text
 HDZero digital FPV video on 5.8 GHz: the live picture, the status packet and the on-screen text, with a channel list of the race channels
 HDZero digital FPV video on 5.8 GHz, receive only: the picture is decoded and shown live, with the status packet and the on-screen text rows the transmitter sends, the modulation error and the pictures that arrived whole or damaged. The wide signal needs 27 Msps or more (bladeRF, USRP), the narrow one 17 Msps or more (a HackRF at 20 Msps is enough for it). Tested with our own test signal only, no real transmitter yet.
 Digital FPV video, 5.8 GHz
+outside
+%d of %d channels are inside the span
+Tune to fit the most
+Tunes the radio so that as many of the chosen channels as possible lie inside its bandwidth.
+paused while the scanner runs
 About the PR100
 A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its address (command port 5555). OnAir SDR sets the frequency, the bandwidth and the gain, and takes the IQ stream over UDP, or over TCP if you choose that under Radio settings. A PR100 gives up to 500 kHz. This is new and has not been tried on a real receiver yet.
 About NetSDR

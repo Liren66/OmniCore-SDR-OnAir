@@ -2875,8 +2875,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Decodificar os canais MF/HF escolhidos na mesma captura
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Decodifica ao mesmo tempo todos os canais escolhidos dentro da largura de banda do rádio (os canais de um grupo distam 0,5 kHz, os de socorro MHz). Requer taxa de amostragem de 250 kHz ou mais.
 scanning:	a varrer:
-extra channels:	canais adicionais:
-none inside the capture	nenhum dentro da captura
 Ship and coast station names	Nomes de navios e estações costeiras
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	entradas; nomes, indicativos e tipos de navios são aprendidos do AIS (dados estáticos) e pode importar a sua própria lista.
 Export list	Exportar lista

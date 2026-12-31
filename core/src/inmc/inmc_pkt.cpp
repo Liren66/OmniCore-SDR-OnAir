@@ -3,6 +3,7 @@
 
 #include "dect2/inmc/inmc_pkt.h"
 #include "dect2/inmc/inmc_egc.h"
+#include "dect2/inmc/inmc_area.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -368,7 +369,7 @@ void FrameParser::egc(const uint8_t* p, int len, int64_t rxUnix) {
         bool differs = false;   // a first packet that differs from the one kept: another message under the same number (the numbers wrap), not more of the old one
         for (auto& q : s->parts) if (q.first == key && q.second != std::vector<uint8_t>(p + hdr, p + len - 2)) differs = true;
         if (differs) {
-            s->parts.clear(); s->lastKey = -1; s->msg.packets = 0; s->msg.text.clear(); s->msg.complete = false; s->msg.seen = 0; s->passKeys.clear(); s->counted = false;
+            s->parts.clear(); s->lastKey = -1; s->msg.packets = 0; s->msg.text.clear(); s->msg.areas.clear(); s->msg.complete = false; s->msg.seen = 0; s->passKeys.clear(); s->counted = false;
             s->msg.rxUnix = rxUnix; s->msg.rxTime = utcText(rxUnix); s->msg.frameNo = curFrame_;
         } else if (s->msg.complete) {   // the next broadcast of a message we have: a new pass. The text of the last one stays shown until this one is whole
             s->passKeys.clear(); s->counted = false;
@@ -408,6 +409,7 @@ void FrameParser::finish(Slot& s) {
     }
     s.msg.text = text;
     { const EgcInfo i = classifyEgc(s.msg.serviceCode, s.msg.priority, text); s.msg.navarea = i.area; s.msg.subject = i.subject; s.msg.ident = i.ident; }
+    s.msg.areas = areasFromText(text);
     s.msg.complete = done;
     if (done && !s.counted) {   // every part was heard in this broadcast
         bool all = true;

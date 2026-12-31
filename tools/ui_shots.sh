@@ -101,6 +101,8 @@ SHOTS=(
   "w-setup|--open setup"
   "w-hamlibadd|--open hamlibAdd"
   "w-tmcmap|env:DECT2_TMCDEMO=1 --pick FM"
+  "w-dscchannels|env:DECT2_DSCDEMO=1 --pick DSC"
+  "t-inmc-map|env:DECT2_SUBNAV=inmcv=4 --pick Inmarsat-C --autostart --shotdelay 75"
   "d-trunk|--trunk-pool"
   "e00-settings-cat0|env:DECT2_SETTINGS=0 --settings"
   "e01-settings-cat1|env:DECT2_SETTINGS=1 --settings"
@@ -133,7 +135,7 @@ SHOTS=(
   "r-dvb|--pick DVB --tab Receiver --autostart --shotdelay 20"
   "r-dmr-light|--light --pick DMR --autostart --shotdelay 12"
 )
-[ "$SET" = quick ] && SHOTS=("${SHOTS[@]:0:17}" "${SHOTS[@]:27:3}" "d-settings|--settings" "x-light-dvb|--light --pick DVB" "m-fm|--pick FM" "m-atv|--pick Analog TV" "m-hdzero|--pick HDZero --autostart --shotdelay 25" "m-iridium|--pick Iridium --autostart --shotdelay 10" "m-iridium-analysis|--pick Iridium --tab Analysis --autostart --shotdelay 10" "r-fm|--pick FM --autostart --shotdelay 12" "r-fm-overload|--pick FM --autostart --synthgain --lna 40 --vga 62 --shotdelay 12" "r-dvb|--pick DVB --tab Receiver --autostart --shotdelay 20" "r-dmr-light|--light --pick DMR --autostart --shotdelay 12")
+[ "$SET" = quick ] && SHOTS=("${SHOTS[@]:0:17}" "${SHOTS[@]:27:3}" "d-settings|--settings" "x-light-dvb|--light --pick DVB" "m-fm|--pick FM" "m-atv|--pick Analog TV" "m-hdzero|--pick HDZero --autostart --shotdelay 25" "m-iridium|--pick Iridium --autostart --shotdelay 10" "t-inmc-map|env:DECT2_SUBNAV=inmcv=4 --pick Inmarsat-C --autostart --shotdelay 75" "m-iridium-analysis|--pick Iridium --tab Analysis --autostart --shotdelay 10" "r-fm|--pick FM --autostart --shotdelay 12" "r-fm-overload|--pick FM --autostart --synthgain --lna 40 --vga 62 --shotdelay 12" "r-dvb|--pick DVB --tab Receiver --autostart --shotdelay 20" "r-dmr-light|--light --pick DMR --autostart --shotdelay 12")
 
 shoot() {   # name, args string
   local name=$1 args=$2 home png

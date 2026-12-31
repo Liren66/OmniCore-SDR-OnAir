@@ -2893,8 +2893,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	選択したMF/HFチャンネルを同じ受信帯域で同時にデコード
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	無線機の帯域内にある選択チャンネルをすべて同時にデコードします(同じグループのチャンネルは0.5 kHz間隔、遭難チャンネルは数MHz離れています)。サンプルレートは250 kHz以上が必要です。
 scanning:	スキャン中:
-extra channels:	追加チャンネル:
-none inside the capture	帯域内になし
 Ship and coast station names	船舶・海岸局の名前
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	件。船名・コールサイン・種類はAIS(静的データ)から学習され、独自のリストも取り込めます。
 Export list	リストを書き出す
