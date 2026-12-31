@@ -252,23 +252,21 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots, bool vlSnr) {
         if (seen) continue;
         HdrFit f = fitHeader(z + cd.p, 0.0, 0.14, 0.012, true);
         // The grid covers +-0.14 radians per symbol (2 % of the symbol rate) around the carrier the spectrum gave. An echo or the tilt of a long cable
-        // bends the spectrum and moves that further off: the products of neighbouring SOF symbols give the frequency without that limit (in either
-        // sense of the spectrum), and when the grid around zero finds no header the grid is searched around that frequency (only then: a second
-        // search would also find more false headers in noise)
+        // bends the spectrum and moves that further off: the products of neighbouring SOF symbols give the frequency without that limit, and when the
+        // grid around zero finds no header the grid is searched around that frequency (only then: a second search would also find more false headers
+        // in noise). A header alone does not tell the sense of the spectrum there: a header at the frequency g is, symbol for symbol, the mirrored
+        // one at pi - g, so both fit equally well and the rounding would choose. No carrier is found a quarter of the symbol rate off (the matched
+        // filter would have cut half of it away), so the sense is the one that puts the frequency closer to zero.
         if (f.code < 0 || f.rho < 0.36f || f.rho2 > 0.88f * f.rho) {
-            cf32 a(0, 0), b(0, 0);
-            for (int k = 0; k < 25; k++) {
-                const cf32 d = z[cd.p + (size_t)k + 1] * std::conj(z[cd.p + (size_t)k]);
-                a += d * std::conj(R.rs[k]);
-                b += std::conj(d) * std::conj(R.rs[k]);
-            }
-            for (int inv = 0; inv < 2; inv++) {
-                const double g0 = std::arg(inv ? b : a);
-                if (std::fabs(g0) < 0.12) continue;
+            cf32 a(0, 0);
+            for (int k = 0; k < 25; k++) a += z[cd.p + (size_t)k + 1] * std::conj(z[cd.p + (size_t)k]) * std::conj(R.rs[k]);
+            const bool inv = a.real() < 0;
+            const double g0 = std::arg(inv ? -std::conj(a) : a);
+            if (std::fabs(g0) >= 0.12) {
                 cf32 u[90];
                 for (int k = 0; k < 90; k++) u[k] = inv ? std::conj(z[cd.p + (size_t)k]) : z[cd.p + (size_t)k];
                 HdrFit t = fitHeader(u, g0, 0.14, 0.012, false);
-                t.inv = inv != 0;
+                t.inv = inv;
                 if (t.code >= 0 && t.rho > f.rho) f = t;
             }
         }
