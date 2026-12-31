@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // What the general receiver costs on AM at 2 Msps, with a station and on noise alone: its thread's time against a chain of dependent products
-// timed in the same program. The ratio says little about the machine and much about the code.
+// timed in the same program; and what the sound processing (Auto quality, which the app switches on) adds. The ratio says little about the machine and much about the code.
 #include "dect2/common/stable_random.h"
 #include "dect2/common/mathconst.h"
 #include "dect2/general/general_rx.h"
@@ -34,7 +34,7 @@ static double chainNs() {
 struct Result { double ns = 0, tone = 0; };   // ns for each sample; the amplitude of the station's 1 kHz tone
 
 // 1 s to settle, then 4 s measured; the channel is 220 kHz beside the radio's centre
-static Result receive(bool station) {
+static Result receive(bool station, bool autoQuality = false) {
     const double rate = 2e6;
     std::mt19937 rng(7);
     dect2::normal_distribution<float> g(0.f, 0.02f);
@@ -46,6 +46,7 @@ static Result receive(bool station) {
     rx.setDemod(GenAm);
     rx.setWidthHz(generalDefaultWidth(GenAm));
     rx.setChannelOffsetHz(220e3);
+    if (autoQuality) rx.setAmAuto(true);
     double c = 0, s = 0;
     size_t audio = 0;
     rx.setAudioTap([&](const float* x, size_t n) {
@@ -73,8 +74,11 @@ static Result receive(bool station) {
 
 int main() {
     const double chain = chainNs();
-    const Result st = receive(true), idle = receive(false);
+    const Result st = receive(true), idle = receive(false), stAuto = receive(true, true), idleAuto = receive(false, true);
+    // for each sample of sound: 2 Msps against 48 kHz
+    const double add = (stAuto.ns - st.ns) / chain * (2e6 / 48e3), addIdle = (idleAuto.ns - idle.ns) / chain * (2e6 / 48e3);
     printf("  one product %.2f ns; a sample costs %.2f products with a station (tone %.3f), %.2f on noise (%.3f)\n", chain, st.ns / chain, st.tone, idle.ns / chain, idle.tone);
+    printf("  Auto quality adds %.0f products for each sample of sound with a station (tone %.3f), %.0f on noise (%.3f)\n", add, stAuto.tone, addIdle, idleAuto.tone);
     CHECK(st.tone > 0.2, "the station's tone has an amplitude of %.3f", st.tone);
     CHECK(idle.tone < 0.05, "a tone of %.3f out of noise", idle.tone);
 #ifdef __APPLE__
@@ -84,5 +88,9 @@ int main() {
 #endif
     CHECK(st.ns / chain < 6 * room, "a sample with a station costs %.2f products", st.ns / chain);
     CHECK(idle.ns / chain < 6 * room, "a sample of noise costs %.2f products", idle.ns / chain);
+    CHECK(stAuto.tone > 0.1, "with Auto quality the station's tone has an amplitude of %.3f", stAuto.tone);
+    CHECK(idleAuto.tone < 0.05, "with Auto quality a tone of %.3f out of noise", idleAuto.tone);
+    CHECK(add < 210 * room, "Auto quality adds %.0f products for each sample of sound with a station", add);
+    CHECK(addIdle < 210 * room, "Auto quality adds %.0f products for each sample of sound on noise", addIdle);
     return testSummary("general am cost");
 }
