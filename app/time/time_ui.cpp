@@ -344,7 +344,7 @@ void receiver(App& a) {
     kvRow(a, "state", "%s", dect2::timeSummary(t).c_str());
     kvRow(a, "carrier", "%.1f dBFS, offset %+.2f Hz from the dial", t.levelDb, t.cfoHz);
     if (t.station == Als162) {
-        kvRow(a, N_("phase code"), "swing %.2f rad, SNR %.1f dB", t.depth, t.snrDb);
+        kvRow(a, N_("phase code"), "depth %.2f, SNR %.1f dB", t.depth, t.snrDb);
         if (t.alsExtraRad >= 0) kvRow(a, N_("other data"), "%.2f rad rms between the second marks; the format is not published, so it is not decoded", t.alsExtraRad);
     } else
         kvRow(a, stationIsHf(t.station) ? "ticks" : "keying", stationIsHf(t.station) ? "%.2f of the tick above the background, SNR %.1f dB" : "depth %.2f, SNR %.1f dB", t.depth, t.snrDb);

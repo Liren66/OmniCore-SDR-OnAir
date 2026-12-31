@@ -17160,7 +17160,6 @@ set (second 15, reserved for abnormal operation)	已置位（第 15 秒，为异
 clear (second 15)	未置位（第 15 秒）
 three parity bits and the count of ones pass	三个奇偶校验位和 1 的个数校验通过
 phase code	相位码
-swing %.2f rad, SNR %.1f dB	相位摆幅 %.2f rad，信噪比 %.1f dB
 other data	其他数据
 %.2f rad rms between the second marks; the format is not published, so it is not decoded	秒标记之间有效值 %.2f rad；格式未公开，因此不解码
 Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way	收听电台：WWV 的 AM 音频（滴答声、语音），长波台（DCF77、MSF、WWVB、JJY）为载波键控的单音，ALS162 在每个相位标记处发出单音；两种情况下解码相同
