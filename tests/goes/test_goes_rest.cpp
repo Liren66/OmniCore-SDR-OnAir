@@ -8,6 +8,7 @@
 #include "dect2/goes/goes_rx.h"
 #include "dect2/goes/goes_tel.h"
 #include "dect2/common/stable_random.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -24,12 +25,12 @@ struct Bench {
     const Link& l;
     double snr;
     GoesReceiver rx;
-    std::mt19937 rng{11};
+    std::mt19937 rng;
     std::vector<cf32> pool, b;
     int64_t at = 0;
     double first = -1;                                   // when the first frame came
     std::vector<cf32> damage;                            // put into every block
-    Bench(const Link& link, double snrDb) : l(link), snr(snrDb), pool((size_t)1 << 20), b(kBlock) {
+    Bench(const Link& link, double snrDb, unsigned seed = 11) : l(link), snr(snrDb), rng(seed), pool((size_t)1 << 20), b(kBlock) {
         dect2::normal_distribution<float> nd(0.f, 1.f);
         for (auto& v : pool) v = cf32(nd(rng), nd(rng));
         rx.setSymbolRate(l.sym);
@@ -41,6 +42,11 @@ struct Bench {
         GoesGenConfig g;
         g.rate = l.rate; g.symbolRate = l.sym; g.snrDb = 100; g.cfoHz = off; g.sroPpm = 10; g.qpsk = l.qpsk; g.oqpsk = l.oqpsk; g.fillFrames = 4; g.seed = 3;
         return g;
+    }
+    // the frames begin somewhere else with every start, and so does the symbol clock
+    void skip(GoesGenerator& gen) {
+        std::vector<cf32> s(1 + rng() % (size_t)(2 * 16384 * l.rate / (l.sym * (l.qpsk ? 2 : 1))));
+        gen.generate(s.data(), s.size());
     }
     uint64_t sent(double sec) const { return (uint64_t)(sec * l.sym * (l.qpsk ? 2 : 1) / 16384); }
     // the noise beside a signal of the generator's level (0.2); slope: a first-order filter's; tone: a steady carrier's amplitude
@@ -74,26 +80,40 @@ static void noise(const Link& l) {
     }
 }
 
+// One start says little: 1 dB above the threshold the worst links miss 3 frames on average, single starts up to 16 (80 starts, every version).
+// So the mean of 16 starts counts.
 static void starts(const Link& l) {
+    const int n = 16;
     for (double start : {0.0, 1.05}) for (double off : {0.0, l.off}) {
-        Bench r(l, l.threshold + 1);
-        r.run(start, nullptr);
-        GoesGenerator gen(r.signal(off));
-        r.run(l.sec, &gen);
-        r.run(0.3, nullptr);   // the last reports
-        const GoesTelemetry t = r.now();
-        const uint64_t sent = r.sent(l.sec), want = sent - 5;
-        printf("  %-14s Es/N0 %.1f dB from %.2f s, %+.0f kHz: %llu of %llu frames\n", l.name, r.snr, start, off / 1e3, (unsigned long long)t.blocksOk, (unsigned long long)sent);
-        CHECK(t.blocksOk >= want, "%s from %.2f s, %+.0f kHz: %llu of %llu frames", l.name, start, off / 1e3, (unsigned long long)t.blocksOk, (unsigned long long)sent);
+        double missed = 0, most = 0;
+        for (int i = 0; i < n; i++) {
+            Bench r(l, l.threshold + 1, (unsigned)(101 + i));
+            r.run(start, nullptr);
+            GoesGenerator gen(r.signal(off));
+            r.skip(gen);
+            r.run(l.sec, &gen);
+            r.run(0.3, nullptr);   // the last reports
+            const double m = (double)r.sent(l.sec) - (double)r.now().blocksOk;
+            missed += m / n; most = std::max(most, m);
+        }
+        printf("  %-14s Es/N0 %.1f dB from %.2f s, %+.0f kHz: %.1f of %llu frames missed, at most %.0f\n", l.name, l.threshold + 1, start, off / 1e3, missed, (unsigned long long)Bench(l, 0).sent(l.sec), most);
+        CHECK(missed <= 6, "%s from %.2f s, %+.0f kHz: %.1f frames missed", l.name, start, off / 1e3, missed);
     }
-    // two frames of a clear signal are enough to find where the frames start
-    Bench r(l, 8);
-    r.run(0.5, nullptr);
-    const double from = (double)r.at / l.rate, two = 2 * 16384 / (l.sym * (l.qpsk ? 2 : 1));
-    GoesGenerator gen(r.signal(0));
-    r.run(two + 0.3, &gen);
-    printf("  %-14s first frame after %.3f s\n", l.name, r.first - from);
-    CHECK(r.first > 0 && r.first - from < two + 0.1, "%s: first frame after %.3f s", l.name, r.first - from);
+    // the first two whole frames of a clear signal are enough to find where the frames start
+    const double frame = 16384 / (l.sym * (l.qpsk ? 2 : 1));
+    std::vector<double> after;
+    for (int i = 0; i <= n; i++) {
+        Bench r(l, 8, (unsigned)(201 + i));
+        r.run(0.5, nullptr);
+        const double from = (double)r.at / l.rate;
+        GoesGenerator gen(r.signal(0));
+        r.skip(gen);
+        r.run(4 * frame + 0.3, &gen);
+        after.push_back(r.first > 0 ? r.first - from : 99);
+    }
+    std::sort(after.begin(), after.end());
+    printf("  %-14s first frame after %.3f s (at most %.3f)\n", l.name, after[n / 2], after.back());
+    CHECK(after[n / 2] < 3 * frame + 0.1 && after.back() < 5 * frame + 0.2, "%s: first frame after %.3f s, at most %.3f", l.name, after[n / 2], after.back());
 }
 
 static void threshold(const Link& l) {
