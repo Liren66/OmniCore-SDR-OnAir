@@ -560,6 +560,13 @@ void blockDeinterleave(const Params& p, bool odd, const cf32* in, const float* n
     symbolDeinterleave(k8K, odd ? 1 : 0, in, n0in, out, n0out);   // in-depth: 6048 cells, the native 8K permutation (F.3.1.1.2.3)
 }
 
+void cellDeinterleave(const Params& p, bool odd, const uint64_t* in, uint64_t* out) {
+    const int mode = interleaverSymbols(p) == 1 ? p.mode : (int)k8K, N = dataCarriers(mode);
+    const int* H = symbolPermutation(mode).data();
+    if (odd) for (int q = 0; q < N; q++) out[H[q]] = in[q];
+    else for (int q = 0; q < N; q++) out[q] = in[H[q]];
+}
+
 void bitDeinterleave(const float* in, int mod, int words, float* out) {
     const int v = bitsPerCell(mod);
     // output element i*v+k of a 126-word block comes from input element w*v+e with e the interleaver branch of bit k and

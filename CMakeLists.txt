@@ -4306,6 +4306,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_dvbt_simd tests/dvbt/test_dvbt_simd.cpp)   # the loops of the channel estimate against plain code
   target_link_libraries(test_dvbt_simd PRIVATE dect2core)
   add_test(NAME dvbt_simd COMMAND test_dvbt_simd)
+  add_executable(test_dvbt_soft tests/dvbt/test_dvbt_soft.cpp)   # the soft values straight from the cells against the plain way, and their cost
+  target_link_libraries(test_dvbt_soft PRIVATE dect2core)
+  add_test(NAME dvbt_soft COMMAND test_dvbt_soft)
   add_executable(test_dvbh tests/dvbt/test_dvbh.cpp)
   target_link_libraries(test_dvbh PRIVATE dect2core)
   add_test(NAME dvbh COMMAND test_dvbh)
