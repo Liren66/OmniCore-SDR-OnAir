@@ -3,16 +3,21 @@
 
 // 5G NR cells: SSB search and PBCH decoding in a block of samples (nr_phy.h searchDecode).
 //
-// One candidate SS_REF and one subcarrier spacing at a time: the block is brought down to 128 x SCS for the PSS search (three N_ID2, a few
-// carrier offset hypotheses, correlation energy folded over the 20 ms SSB period), then each PSS peak is taken at 256 x SCS: fine timing
+// The spectrum of the block is worked out once (SearchBlock). For each candidate SS_REF the PSS (three N_ID2, a few carrier offset
+// hypotheses) is first correlated over the middle of its band only, 48 to 96 % of 128 x SCS, straight from that spectrum, the correlation
+// energy folded over the 20 ms SSB period. The few places that stand out are correlated again over the whole PSS at 128 x SCS, and that
+// value decides. Then each PSS peak is taken at 256 x SCS: fine timing
 // and carrier offset from the PSS, N_ID1 from the SSS (equalised by the PSS), the SSB index from the PBCH DMRS, the channel from the DMRS,
 // and the PBCH polar decoded (CRC24C) into the MIB. SS-RSRP, SS-RSRQ and SS-SINR come from the SSS and the DMRS.
 #include "dect2/cell/cell_dsp.h"
+#include "dect2/common/stage_prof.h"
 #include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/nr/nr_phy.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <memory>
 
 namespace dect2::nr {
@@ -21,36 +26,14 @@ namespace {
 
 constexpr int kNd = 128;        // FFT size of the detection rate
 constexpr int kNs = 256;        // FFT size of the SSB rate
-constexpr int kFft = 4096;      // correlation block
+constexpr int kSub = 1024;      // the first look at the PSS: bins of the block's spectrum taken for one candidate
+constexpr int kSubLog = 10;
+constexpr int kSubGuard = 128;  // of these outputs the first ones that the template's length spoils, with room for its filter on both sides
+constexpr int kSubLead = 24;
+constexpr float kSubMin = 4.3f; // energy over the mean at which a place is looked at again (a peak that counts has 10 over the whole PSS)
+constexpr size_t kSubMax = 48;  // places looked at again for each N_ID2
 constexpr double kPeriod = 0.020;
 constexpr int kDelta = 4;       // the FFT window starts this far into the cyclic prefix (SSB rate samples)
-
-// PSS useful part at 128 x SCS, unit energy, and its spectrum over a kFft block (conjugated, / kFft)
-struct PssTpl { std::vector<cf32> t; std::vector<cf32> spec; };
-const std::array<PssTpl, 3>& pssTpl() {
-    static const std::array<PssTpl, 3> T = [] {
-        std::array<PssTpl, 3> r;
-        Fft f(kNd), g(kFft);
-        for (int n2 = 0; n2 < 3; n2++) {
-            float d[127];
-            pss(n2, d);
-            std::vector<cf32> b((size_t)kNd, cf32(0, 0));
-            for (int n = 0; n < 127; n++) b[(size_t)((n - 64 + kNd) % kNd)] = d[n];   // k = 56 + n, bin k - 120
-            f.inverse(b.data());
-            float e = 0;
-            for (auto& v : b) e += std::norm(v);
-            for (auto& v : b) v /= std::sqrt(e);
-            r[(size_t)n2].t = b;
-            std::vector<cf32> s((size_t)kFft, cf32(0, 0));
-            for (int i = 0; i < kNd; i++) s[(size_t)i] = b[(size_t)i];
-            g.forward(s.data());
-            for (auto& v : s) v = std::conj(v) / (float)kFft;
-            r[(size_t)n2].spec = s;
-        }
-        return r;
-    }();
-    return T;
-}
 
 // PSS useful part at 256 x SCS (unit energy)
 const std::array<std::vector<cf32>, 3>& pssTplS() {
@@ -84,63 +67,30 @@ const std::vector<float>& sssTable() {   // [nid2][nid1][127]
 
 struct Peak { int nid2 = 0; double cfo = 0; long t = 0; float db = 0; };
 
-// PSS peaks of the folded correlation energy: per N_ID2 up to `per` peaks (the beams of a burst, other cells), strongest first
-std::vector<Peak> pssPeaks(const std::vector<cf32>& y, double fsD, double scs, double maxCfo, float minDb, int per) {
-    std::vector<Peak> out;
-    const long P = std::lround(kPeriod * fsD);
-    if ((long)y.size() < kNd * 4) return out;
-    const int shift = 16;   // a carrier offset of scs / 2 is 16 bins of the kFft block
-    const int nh = std::max(0, (int)std::ceil(maxCfo / (scs / 2) - 0.3));
-    const int step = kFft - kNd;
-    const size_t nc = y.size() - (size_t)kNd + 1;
-    static thread_local std::unique_ptr<Fft> f;
-    if (!f) f.reset(new Fft(kFft));
-    const int nhyp = 2 * nh + 1;
-    std::vector<std::vector<float>> fold((size_t)(3 * nhyp), std::vector<float>((size_t)std::min<long>(P, (long)nc), 0.f));
-    const size_t FL = fold[0].size();
-    std::vector<cf32> B((size_t)kFft), C((size_t)kFft);
-    for (size_t s = 0; s < nc; s += (size_t)step) {
-        for (int i = 0; i < kFft; i++) B[(size_t)i] = s + (size_t)i < y.size() ? y[s + (size_t)i] : cf32(0, 0);
-        f->forward(B.data());
-        for (int n2 = 0; n2 < 3; n2++) {
-            const auto& T = pssTpl()[(size_t)n2].spec;
-            for (int h = -nh; h <= nh; h++) {
-                // template at carrier offset h * scs / 2: its spectrum moved up by h * 16 bins
-                const int sh = h * shift;
-                for (int i = 0; i < kFft; i++) C[(size_t)i] = B[(size_t)i] * T[(size_t)((i - sh + 4 * kFft) % kFft)];
-                f->inverse(C.data());
-                auto& fo = fold[(size_t)(n2 * nhyp + h + nh)];
-                for (int t = 0; t <= step && s + (size_t)t < nc; t++) fo[(s + (size_t)t) % FL] += std::norm(C[(size_t)t]);
-            }
-        }
+// c = b * t (split complex)
+DECT2_SIMD_BODY void mulSplitBody(const float* br, const float* bi, const float* tr, const float* ti, float* cr, float* ci, int n) {
+    float* __restrict r = cr;
+    float* __restrict m = ci;
+    for (int i = 0; i < n; i++) {
+        r[i] = br[i] * tr[i] - bi[i] * ti[i];
+        m[i] = br[i] * ti[i] + bi[i] * tr[i];
     }
-    for (int n2 = 0; n2 < 3; n2++) {
-        std::vector<double> mean((size_t)nhyp);
-        for (int h = 0; h < nhyp; h++) {
-            double m = 0;
-            for (float v : fold[(size_t)(n2 * nhyp + h)]) m += v;
-            mean[(size_t)h] = std::max(1e-30, m / (double)FL);
-        }
-        for (int k = 0; k < per; k++) {
-            int bh = 0; long bt = 0; float bdb = -100;
-            for (int h = 0; h < nhyp; h++) {
-                const auto& fo = fold[(size_t)(n2 * nhyp + h)];
-                const long pk = (long)(std::max_element(fo.begin(), fo.end()) - fo.begin());
-                const float db = (float)(10 * std::log10(std::max(1e-30, (double)fo[(size_t)pk]) / mean[(size_t)h]));
-                if (db > bdb) { bdb = db; bh = h; bt = pk; }
-            }
-            if (bdb < minDb) break;
-            Peak p; p.nid2 = n2; p.cfo = (bh - nh) * scs / 2; p.t = bt; p.db = bdb;
-            out.push_back(p);
-            for (int h = 0; h < nhyp; h++) {
-                auto& fo = fold[(size_t)(n2 * nhyp + h)];
-                for (long d = -kNd; d <= kNd; d++) fo[(size_t)((bt + d + (long)FL * 4) % (long)FL)] = 0;
-            }
-        }
-    }
-    std::sort(out.begin(), out.end(), [](const Peak& a, const Peak& b) { return a.db > b.db; });
-    return out;
 }
+DECT2_AVX2_DISPATCH(void, mulSplit, (const float* br, const float* bi, const float* tr, const float* ti, float* cr, float* ci, int n), (br, bi, tr, ti, cr, ci, n))
+
+// f += |c|^2
+DECT2_SIMD_BODY void addPowerBody(const float* cr, const float* ci, float* fo, int n) {
+    float* __restrict f = fo;
+    for (int i = 0; i < n; i++) f[i] += cr[i] * cr[i] + ci[i] * ci[i];
+}
+DECT2_AVX2_DISPATCH(void, addPower, (const float* cr, const float* ci, float* fo, int n), (cr, ci, fo, n))
+
+// m = max(m, f * g)
+DECT2_SIMD_BODY void maxScaledBody(const float* f, float g, float* mo, int n) {
+    float* __restrict m = mo;
+    for (int i = 0; i < n; i++) { const float v = f[i] * g; m[i] = v > m[i] ? v : m[i]; }
+}
+DECT2_AVX2_DISPATCH(void, maxScaled, (const float* f, float g, float* mo, int n), (f, g, mo, n))
 
 cf32 dotConj(const cf32* y, const cf32* t, int L) {
     cf32 a(0, 0);
@@ -148,18 +98,221 @@ cf32 dotConj(const cf32* y, const cf32* t, int L) {
     return a;
 }
 
+} // namespace
+
+// The spectrum of a block in overlapping pieces, for one subcarrier spacing: piece m starts at input sample m * hop
+struct SearchBlock::Spectrum {
+    int n1 = 0;               // transform length; kSub of its bins are at least 48 % of 128 x SCS
+    size_t hop = 0, pieces = 0;
+    std::vector<float> re, im;
+    std::vector<double> power;   // mean power of each bin (their sum is the mean power of the block)
+    std::array<std::vector<float>, 3> tr, ti;   // conjugated PSS spectra over kSub bins, the lowest frequency first
+};
+
+SearchBlock::SearchBlock(const cf32* x, size_t n, double fs) : x_(x), n_(n), fs_(fs) {}
+SearchBlock::~SearchBlock() = default;
+
+const SearchBlock::Spectrum& SearchBlock::spectrum(int scsKhz) {
+    auto& u = spec_[scsKhz == 30 ? 1 : 0];
+    if (u) return *u;
+    DECT2_STAGE("nr.spectrum");
+    u.reset(new Spectrum);
+    Spectrum& S = *u;
+    const double scs = scsKhz * 1e3;
+    S.n1 = kSub;
+    while (fs_ * kSub / (2.0 * S.n1) >= 0.48 * kNd * scs) S.n1 *= 2;
+    int lg = 0;
+    while ((1 << lg) < S.n1) lg++;
+    const size_t N = (size_t)S.n1;
+    S.hop = (size_t)(kSub - kSubGuard) * (N / kSub);
+    S.pieces = (n_ + S.hop - 1) / S.hop;
+    S.re.assign(S.pieces * N, 0.f); S.im.assign(S.pieces * N, 0.f); S.power.assign(N, 0.0);
+    const float* v = reinterpret_cast<const float*>(x_);
+    for (size_t m = 0; m < S.pieces; m++) {
+        float* __restrict r = &S.re[m * N];
+        float* __restrict i = &S.im[m * N];
+        const size_t a = m * S.hop, len = std::min(N, n_ - a);
+        for (size_t k = 0; k < len; k++) { r[k] = v[2 * (a + k)]; i[k] = v[2 * (a + k) + 1]; }
+        fftSplit(r, i, lg, false);
+        for (size_t k = 0; k < N; k++) S.power[k] += (double)(r[k] * r[k] + i[k] * i[k]);
+    }
+    for (double& p : S.power) p /= (double)n_ * (double)N * ((double)N / (double)S.hop);
+    // the PSS as sent (its subcarriers over one useful part) at each bin, the outer eighths of the band faded out; time 0 is kSubLead outputs
+    // into the piece, so that what the fading spreads ahead of it stays clear of the piece's end
+    const double bin = fs_ / S.n1, tu = 1 / scs, lead = kSubLead * (double)(N / kSub) / fs_;
+    for (int n2 = 0; n2 < 3; n2++) {
+        float d[127];
+        pss(n2, d);
+        auto &tr = S.tr[(size_t)n2], &ti = S.ti[(size_t)n2];
+        tr.resize(kSub); ti.resize(kSub);
+        double e = 0;
+        for (int k = 0; k < kSub; k++) {
+            const double f = (k - kSub / 2) * bin;
+            std::complex<double> a(0, 0);
+            for (int j = 0; j < 127; j++) {
+                const double u = (j - 64) - f * tu;   // the PSS is on subcarriers -64 .. 62 around SS_REF
+                a += d[j] * (std::fabs(u) < 1e-9 ? 1.0 : std::sin(M_PI * u) / (M_PI * u)) * std::polar(1.0, M_PI * u);
+            }
+            const double edge = std::min(k + 0.5, kSub - k - 0.5) / (kSub / 8);
+            const double g = edge >= 1 ? 1.0 : 0.5 - 0.5 * std::cos(M_PI * edge);
+            const std::complex<double> c = std::conj(a) * g * std::polar(1.0, -2 * M_PI * f * lead);
+            tr[(size_t)k] = (float)c.real(); ti[(size_t)k] = (float)c.imag();
+            e += std::norm(c);
+        }
+        const float q = (float)(1 / std::sqrt(e));
+        for (int k = 0; k < kSub; k++) { tr[(size_t)k] *= q; ti[(size_t)k] *= q; }
+    }
+    return S;
+}
+
+namespace {
+
+// the block brought to a rate of 128 or 256 x SCS a stretch at a time, with one filter for all of them
+struct Taker {
+    const cf32* x; size_t n; double fs, fsOut;
+    cell::Resampler rs;
+    std::vector<cf32> m;
+    Taker(const cf32* x_, size_t n_, double fs_, double fsOut_, double bw) : x(x_), n(n_), fs(fs_), fsOut(fsOut_), rs(std::min(0.5, 0.5 * bw / fs_), 0) {}
+    std::vector<cf32> operator()(double from, double shift, size_t len) {
+        const double step = fs / fsOut;
+        const long a = std::max(0L, (long)std::floor(from) - rs.halfLen() - 2), b = std::min((long)n, (long)std::ceil(from + step * (double)len) + rs.halfLen() + 2);
+        std::vector<cf32> out(len);
+        if (b <= a) return out;
+        m.assign(x + a, x + b);
+        cell::mixDown(m.data(), m.size(), shift, fs, std::fmod(-2 * M_PI * shift / fs * (double)a, 2 * M_PI));
+        rs.run(m.data(), m.size(), from - (double)a, step, out.data(), len);
+        return out;
+    }
+};
+
+// PSS peaks of the folded correlation energy: per N_ID2 up to `per` peaks (the beams of a burst, other cells), strongest first. Times are
+// samples at 128 x SCS (fsD).
+std::vector<Peak> pssPeaks(const SearchBlock::Spectrum& S, const cf32* x, size_t n, double fs, double offsetHz, double scs, double maxCfo, float minDb, int per) {
+    std::vector<Peak> out;
+    const double fsD = kNd * scs, bin = fs / S.n1, fsC = fs * kSub / S.n1, toD = fsD / fsC;
+    const int nh = std::max(0, (int)std::ceil(maxCfo / (scs / 2) - 0.3)), nhyp = 2 * nh + 1;
+    const long P = std::lround(kPeriod * fsD), nD = (long)std::floor((double)n * fsD / fs);
+    const double pC = kPeriod * fsC;
+    const int use = kSub - kSubGuard, mask = S.n1 - 1;
+    const long nC = (long)std::min<double>(std::ceil(pC), std::floor((double)n * fsC / fs) - kNd * fsC / fsD);
+    if (nC < kNd) return out;
+    DECT2_STAGE("nr.pss");
+    const size_t N = (size_t)S.n1;
+    std::vector<float> br(kSub), bi(kSub), cr(kSub), ci(kSub), fold((size_t)nC + (size_t)use), best((size_t)nC);
+    Taker take(x, n, fs, fsD, std::min(fsD, 130 * scs));
+    // the mean correlation energy over the whole PSS: the block's power in 128 subcarriers around the candidate
+    // as they come out of the resampler, whose filter lowers the edges of the band (by about 0.4 dB in all)
+    float gain[18] = {};
+    std::vector<cf32> tone((size_t)(2 * take.rs.halfLen() + 4));
+    for (int j = 0; j <= 16; j++) {
+        for (size_t i = 0; i < tone.size(); i++) tone[i] = std::polar(1.f, (float)std::fmod(2 * M_PI * j / 16 * (kNd / 2) * scs / fs * (double)i, 2 * M_PI));
+        cf32 o;
+        take.rs.run(tone.data(), tone.size(), take.rs.halfLen() + 1, 1, &o, 1);
+        gain[j] = std::norm(o);
+    }
+    gain[17] = gain[16];
+    double mean = 0;
+    const int half = (int)(kNd / 2 * scs / bin);
+    for (int k = -half; k <= half; k++) {
+        const float at = 16.f * (float)std::abs(k) / (float)half, fr = at - std::floor(at);
+        mean += S.power[(size_t)(((int)std::lround(offsetHz / bin) + k) & mask)] * (gain[(int)at] * (1 - fr) + gain[(int)at + 1] * fr);
+    }
+    mean = std::max(1e-30, mean);
+    static const std::vector<cf32>* const tpl = [] {   // the PSS at 128 x SCS (unit energy)
+        static std::vector<cf32> t[3];
+        Fft f(kNd);
+        for (int n2 = 0; n2 < 3; n2++) {
+            float d[127];
+            pss(n2, d);
+            t[n2].assign((size_t)kNd, cf32(0, 0));
+            for (int k = 0; k < 127; k++) t[n2][(size_t)((k - 64 + kNd) % kNd)] = d[k] / std::sqrt(127.f * kNd);
+            f.inverse(t[n2].data());
+        }
+        return t;
+    }();
+    for (int n2 = 0; n2 < 3; n2++) {
+        std::fill(best.begin(), best.end(), 0.f);
+        for (int h = -nh; h <= nh; h++) {
+            const int k0 = ((int)std::lround((offsetHz + h * scs / 2) / bin) - kSub / 2) & mask;
+            std::fill(fold.begin(), fold.end(), 0.f);
+            for (size_t m = 0; m < S.pieces; m++) {
+                const float *r = &S.re[m * N], *i = &S.im[m * N];
+                if (k0 + kSub <= S.n1) mulSplit(r + k0, i + k0, S.tr[(size_t)n2].data(), S.ti[(size_t)n2].data(), cr.data(), ci.data(), kSub);
+                else {
+                    for (int k = 0; k < kSub; k++) { br[(size_t)k] = r[(k0 + k) & mask]; bi[(size_t)k] = i[(k0 + k) & mask]; }
+                    mulSplit(br.data(), bi.data(), S.tr[(size_t)n2].data(), S.ti[(size_t)n2].data(), cr.data(), ci.data(), kSub);
+                }
+                fftSplit(cr.data(), ci.data(), kSubLog, true);
+                // output kSubLead + t: a PSS starting t outputs into the piece
+                const double at = (double)(m * (size_t)use);
+                long w = std::lround(at - std::floor(at / pC) * pC);
+                if (w >= nC) w -= nC;
+                addPower(&cr[kSubLead], &ci[kSubLead], &fold[(size_t)w], (int)std::min<long>(use, std::lround((double)n * fsC / fs - at)));
+            }
+            for (int t = 0; t < use; t++) fold[(size_t)(t % nC)] += fold[(size_t)nC + (size_t)t];
+            double mc = 0;
+            for (long t = 0; t < nC; t++) mc += fold[(size_t)t];
+            maxScaled(fold.data(), (float)((double)nC / std::max(1e-30, mc)), best.data(), (int)nC);
+        }
+        std::vector<std::pair<float, long>> at;
+        for (long t = 0; t < nC; t++) {
+            const float v = best[(size_t)t];
+            if (v >= kSubMin && v >= best[(size_t)((t + 1) % nC)] && v > best[(size_t)((t + nC - 1) % nC)]) at.push_back({v, t});
+        }
+        const size_t keep = std::min(at.size(), kSubMax);
+        std::partial_sort(at.begin(), at.begin() + (long)keep, at.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        std::vector<Peak> pk;
+        DECT2_STAGE("nr.pss again");
+        for (size_t q = 0; q < keep; q++) {
+            const int reach = 1 + (int)std::ceil(toD / 2), np = 2 * reach + 1;
+            const long t0 = std::lround((double)at[q].second * toD) - reach;
+            bool taken = false;   // beside a peak that counts: what surrounds a strong PSS
+            for (const Peak& p : pk) { const long d = std::labs(t0 + reach - p.t); if (std::min(d, P - d) <= kNd - 2 * reach) taken = true; }
+            if (taken) continue;
+            std::vector<double> e((size_t)(np * nhyp), 0.0);
+            for (long t = t0; t + kNd <= nD; t += P) {
+                const std::vector<cf32> y = take((double)t * fs / fsD, offsetHz, (size_t)(kNd + np));
+                for (int d = 0; d < np; d++) {
+                    // eighths of the PSS: 16 samples turn by less than a twentieth of a cycle against the nearest hypothesis' half step
+                    cf32 part[8];
+                    for (int b = 0; b < 8; b++) part[b] = dotConj(&y[(size_t)(d + 16 * b)], &tpl[n2][(size_t)(16 * b)], 16);
+                    for (int h = 0; h < nhyp; h++) {
+                        cf32 a(0, 0);
+                        for (int b = 0; b < 8; b++) a += part[b] * std::polar(1.f, (float)(-M_PI * (h - nh) * (b * 16 + 7.5) / kNd));
+                        e[(size_t)(h * np + d)] += std::norm(a);
+                    }
+                }
+            }
+            const size_t w = (size_t)(std::max_element(e.begin(), e.end()) - e.begin());
+            const int periods = (int)std::ceil((double)nD / (double)P);
+            Peak p; p.nid2 = n2; p.cfo = ((int)w / np - nh) * scs / 2; p.t = std::max(0L, t0 + (long)w % np);
+            p.db = (float)(10 * std::log10(std::max(1e-30, e[w] / periods) / mean));
+            if (p.db >= minDb) pk.push_back(p);
+        }
+        std::sort(pk.begin(), pk.end(), [](const Peak& a, const Peak& b) { return a.db > b.db; });
+        const size_t first = out.size();
+        for (const Peak& p : pk) {
+            if (out.size() - first >= (size_t)per) break;
+            bool clear = true;
+            for (size_t q = first; q < out.size(); q++) { const long d = std::labs(p.t - out[q].t); if (std::min(d, P - d) <= kNd) clear = false; }
+            if (clear) out.push_back(p);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Peak& a, const Peak& b) { return a.db > b.db; });
+    return out;
+}
+
 // One SSB taken out of the input: the four symbols' subcarriers 0..239 (power normalised: per RE)
 struct Ssb { cf32 Y[4][240]; bool ok = false; };
 
 struct Ctx {
-    const cf32* x; size_t n; double fs, off, scs, fsS;
+    double off;
+    Taker taker;
     Numerology nm;
 };
 
 // the samples at 256 x SCS starting `from` (input sample position), mixed down by off + cfo
-std::vector<cf32> take(const Ctx& c, double from, double cfo, size_t len) {
-    return cell::resampleBlock(c.x, c.n, c.fs, c.fsS, c.off + cfo, std::min(c.fsS, 248 * c.scs), from, len);
-}
+std::vector<cf32> take(Ctx& c, double from, double cfo, size_t len) { return c.taker(from, c.off + cfo, len); }
 
 Ssb ssbAt(const std::vector<cf32>& w, long u0) {   // u0: PSS useful start within w
     Ssb s;
@@ -240,15 +393,20 @@ float dmrsMetric(const Ssb& s, int pci, int issb) {
 
 } // namespace
 
-std::vector<CellResult> searchDecode(const cf32* x, size_t n, double fs, double offsetHz, const SearchOpts& o) {
+std::vector<CellResult> searchDecode(const cf32* x, size_t n, double fs, double offsetHz, const SearchOpts& o) { return SearchBlock(x, n, fs).search(offsetHz, o); }
+
+std::vector<CellResult> SearchBlock::search(double offsetHz, const SearchOpts& o) {
+    DECT2_STAGE("nr.ssb");
+    const cf32* const x = x_;
+    const size_t n = n_;
+    const double fs = fs_;
     std::vector<CellResult> out;
     const double scs = o.scsKhz * 1e3, fsD = kNd * scs, fsS = kNs * scs;
     if (fs < fsS * 0.97 || n < (size_t)(fs * 0.012)) return out;
-    Ctx c{x, n, fs, offsetHz, scs, fsS, Numerology{}};
+    Ctx c{offsetHz, Taker(x, n, fs, fsS, std::min(fsS, 248 * scs)), Numerology{}};
     c.nm.scsKhz = o.scsKhz; c.nm.nfft = kNs;
     const size_t nD = (size_t)std::floor((double)n * fsD / fs);
-    const std::vector<cf32> y = cell::resampleBlock(x, n, fs, fsD, offsetHz, std::min(fsD, 130 * scs), 0, nD);
-    const std::vector<Peak> peaks = pssPeaks(y, fsD, scs, o.maxCfoHz, o.minPssDb, 10);
+    const std::vector<Peak> peaks = pssPeaks(spectrum(o.scsKhz), x, n, fs, offsetHz, scs, o.maxCfoHz, o.minPssDb, 10);
     const long P = std::lround(kPeriod * fsD);
     const double toIn = fs / fsD;
     const size_t wlen = 4 * (kNs + 18) + 2 * 40;
