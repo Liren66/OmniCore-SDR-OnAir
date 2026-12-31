@@ -2879,8 +2879,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	A kiválasztott MF/HF csatornák dekódolása ugyanabból a felvételből
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Egyszerre dekódolja a rádió sávján belül eső minden kiválasztott csatornát (egy csoport csatornái 0,5 kHz-re vannak, a vészcsatornák MHz-ekre). Legalább 250 kHz mintavételi frekvencia kell.
 scanning:	pásztázás:
-extra channels:	további csatornák:
-none inside the capture	nincs a felvételen belül
 Ship and coast station names	Hajók és parti állomások nevei
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	bejegyzés; a hajónevek, hívójelek és típusok az AIS-ből (statikus adatok) tanulódnak, saját lista is importálható.
 Export list	Lista exportálása

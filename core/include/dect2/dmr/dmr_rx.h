@@ -21,6 +21,7 @@
 
 namespace dect2 {
 namespace voice { class Monitor; struct CallInfo; }
+namespace dmrcsv { class Queue; }
 
 class DmrReceiver {
 public:
@@ -39,6 +40,9 @@ public:
     std::string saveResults() const;                     // for the results file (results_io.h)
     bool loadResults(const std::string& blob);           // false: not this build's format, nothing changes
     void setLogCallback(std::function<void(const std::string&)> cb);   // events for the log pane; may be called from the receiver thread
+    // Finished calls also go to this queue (the CSV log, dmr_csv.h). Set before feed().
+    void setCallQueue(dmrcsv::Queue* q);
+    void finishCalls();                                  // the receiver stops (not while feed() runs): calls still going end and are logged
     // Sound (volume, mute) as in FmReceiver; the app pushes its shared controls here. The AMBE+2 voice of one time slot is played (mbelib, as in NXDN).
     void setVolume(float v);                             // 0 .. 1
     void setMuted(bool m);

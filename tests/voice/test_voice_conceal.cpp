@@ -133,6 +133,39 @@ int main() {
             CHECK(d.data == data);
         }
     }
+    // the search over the code words finds what a plain sum over the wrong bits finds, whatever the reliabilities
+    for (int i = 0; i < 400; i++) {
+        const int n = i & 1 ? 24 : 23;
+        const uint32_t rx = g() & ((1u << n) - 1);
+        uint8_t rel[24];
+        for (uint8_t& r : rel) r = (uint8_t)(i % 5 ? g() & 255 : 128);
+        int best = 1 << 30, second = 1 << 30;
+        uint32_t data = 0;
+        for (uint32_t d = 0; d < 4096; d++) {
+            const uint32_t diff = (n == 24 ? golay24Encode(d) : golay23Encode(d)) ^ rx;
+            int c = 0;
+            for (int b = 0; b < n; b++) if (diff >> b & 1) c += rel[b];
+            if (c < best) { second = best; best = c; data = d; } else if (c < second) second = c;
+        }
+        const Decoded d = golaySoft(rx, rel, n);
+        CHECK(d.data == data && d.cost == best && d.margin == second - best);
+    }
+    // the count of wrong bits: exact up to 3 in each of the two words
+    for (int i = 0; i < 400; i++) {
+        char fr[4][24];
+        makeGood(g, fr);
+        const int e0 = i % 4, e1 = i / 4 % 4;
+        for (int w = 0; w < 2; w++) {
+            uint32_t used = 0;
+            for (int k = 0; k < (w ? e1 : e0); k++) {
+                uint32_t at;
+                do at = g() % (w ? 23u : 24u); while (used >> at & 1);
+                used |= 1u << at;
+                fr[w][at] ^= 1;
+            }
+        }
+        CHECK(hardErrors(fr) == e0 + e1);
+    }
     printf("%s\n", fails ? "voice_conceal FAILED" : "voice_conceal ok");
     return fails ? 1 : 0;
 }

@@ -6,6 +6,7 @@
 #include "dect2/channels/freq_db.h"
 #include "dect2/ale/ale_channels.h"
 #include "dect2/dmr/dmr_rx.h"
+#include "dect2/dmr/dmr_csv.h"
 #include "dect2/dpmr/dpmr_rx.h"
 #include "dect2/dstar/dstar_rx.h"
 #include "dect2/edacs/edacs_rx.h"
@@ -275,11 +276,13 @@ struct WideModes::Impl {
             for (DmrCall c : s.callLog) { c.carrierId = 1; c.carrierHz = hz; t.callLog.push_back(c); }
             for (DmrMessage m : s.messages) { m.carrierId = 1; m.carrierHz = hz; t.messages.push_back(m); }
             dmrMergeLocations(t, s, hz);
-            if (t.callLog.size() > kLogCap) t.callLog.erase(t.callLog.begin(), t.callLog.end() - (long)kLogCap);
+            const size_t keep = std::max(kLogCap, (size_t)dmrCallLimit().load());
+            if (t.callLog.size() > keep) t.callLog.erase(t.callLog.begin(), t.callLog.end() - (long)keep);
             if (t.messages.size() > kLogCap) t.messages.erase(t.messages.begin(), t.messages.end() - (long)kLogCap);
         };
         d.info = [](const DmrTelemetry& t) { return t.cc >= 0 ? fmt("CC %d", t.cc) + (t.link.empty() ? "" : " " + t.link) : t.link; };
         d.voice = dmrTalking;
+        d.setup = [s = d.setup](DmrReceiver& r) { if (s) s(r); r.setCallQueue(&dmrcsv::queue()); };
         dmr = put(10, d, &RxTelemetry::dmr);
 
         auto m = baseOps<M17Receiver, M17Telemetry>(300000);
@@ -561,6 +564,7 @@ void WideModes::configure(int m, double rate, double origin) {
     p_->priors();
 }
 
+void WideModes::finishCalls() { p_->dmr->forEach([](DmrReceiver& r) { r.finishCalls(); }); }
 void WideModes::reset() { p_->drmFind.reset(); p_->drmRel.clear(); p_->hdrFind.reset(); p_->hdrRel.clear(); for (auto& [m, b] : p_->banks) b->reset(); }
 void WideModes::clearResults() { for (auto& [m, b] : p_->banks) b->clearResults(); }
 void WideModes::feed(int m, const cf32* x, size_t n) {

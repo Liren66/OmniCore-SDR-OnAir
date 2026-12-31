@@ -110,5 +110,21 @@ std::vector<double> dscInCapture(const std::vector<double>& want, double centre,
     return r;
 }
 
+double dscBestCentre(const std::vector<double>& channels, double rate) {
+    std::vector<double> f = channels;
+    std::sort(f.begin(), f.end());
+    f.erase(std::unique(f.begin(), f.end()), f.end());
+    const double width = rate - 16000.0 - 2.0;      // 2 Hz short, so that a dial rounded on the way does not drop an edge channel
+    double centre = 0, spread = 0;
+    size_t best = 0;
+    for (size_t i = 0, j = 0; width >= 0 && i < f.size(); i++) {
+        while (j < f.size() && f[j] - f[i] <= width) j++;
+        const size_t n = j - i;
+        const double w = f[j - 1] - f[i];
+        if (n > best || (n == best && w < spread)) { best = n; spread = w; centre = 0.5 * (f[i] + f[j - 1]); }
+    }
+    return centre;
+}
+
 } // namespace marine
 } // namespace dect2

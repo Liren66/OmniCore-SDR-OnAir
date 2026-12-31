@@ -2893,8 +2893,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	De gekozen MF/HF-kanalen in dezelfde opname decoderen
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Decodeert alle gekozen kanalen binnen de bandbreedte van de radio tegelijk (kanalen in een groep liggen 0,5 kHz uit elkaar, de noodkanalen MHz). Vereist een samplerate van 250 kHz of meer.
 scanning:	scannen:
-extra channels:	extra kanalen:
-none inside the capture	geen binnen de opname
 Ship and coast station names	Namen van schepen en kuststations
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	items; scheepsnamen, roepletters en types worden geleerd uit AIS (statische gegevens) en je kunt een eigen lijst importeren.
 Export list	Lijst exporteren

@@ -5,6 +5,7 @@
 #ifdef __linux__
 #include <unistd.h>
 #endif
+#include "../dmr/dmr_csv_pump.h"
 #include "app.h"
 #include "../station/station_loc.h"
 #include "window_groups.h"
@@ -46,6 +47,7 @@ static void tickReceiver(App& a) {
     dabHistory(a);
     fmHistory(a);
     if (const ModeUi* mu = modeUi(a.family)) if (mu->tick) { modeset::Scope ms(a.family); mu->tick(a); }
+    dmrCsvPump(a);   // finished DMR calls go to the CSV file, whatever mode is shown now
     modeSettingsFrame(a);
     sondePredict40FeedFollow();   // in every mode: the radiosonde network feed drops at once when Offline or its switch goes off
     horusListenLeave(a);
