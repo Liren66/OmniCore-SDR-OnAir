@@ -17150,3 +17150,4 @@ Sends the callsign, position, altitude and speed of each CATS balloon you receiv
 SondeHub reports	SondeHub 报告
 %llu sent, %llu not sent%s%s	已发送 %llu，未发送 %llu%s%s
 %llu packets kept back (last: %s)	%llu 个数据包未上报（最近原因：%s）
+Dots and outlines: the positions and areas read from the message texts. Click one to read its message.	点和轮廓：从报文文本中读出的位置和区域。点击即可阅读对应报文。

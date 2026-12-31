@@ -1,4 +1,5 @@
 # Machine-translated, not yet reviewed by a native speaker. One English key per line; delete a line once the translation was checked.
+Dots and outlines: the positions and areas read from the message texts. Click one to read its message.
 OnAir SDR was still in use. Close every OnAir window and the OnAir Web server, then try again, or run the setup program from the download page.
 Saves the xHE-AAC stream as received, not encoded again, in an .m4a file (players need an xHE-AAC decoder, e.g. VLC with FFmpeg 7 or newer).
 Only xHE-AAC services: the AAC of DRM is a variant other programs cannot play. The record button beside the volume saves the sound.
