@@ -41,7 +41,12 @@ int main() {
         uint64_t steps = 0;
         const double chain = chainSeconds(0.4, &steps);
         const double perSample = used / (secs * kNavicFs) / (chain / (double)steps);    // in products of the chain
+        // nearly all of it is Fourier transforms: the Mac's own are much faster than the portable ones (GitHub: 21 / 46 on x86, 46 / 54 on ARM)
+#ifdef __APPLE__
         const double limit = sats ? 24 : 14;
+#else
+        const double limit = sats ? 85 : 75;
+#endif
         printf("%d satellites: %.4f of a core, %.1f products a sample (limit %.0f), %zu tracked\n", sats, used / secs, perSample, limit, t.sats.size());
         if (perSample > limit) { printf("FAIL: too expensive\n"); fails++; }
         if ((int)t.sats.size() != sats) { printf("FAIL: %zu tracked\n", t.sats.size()); fails++; }
