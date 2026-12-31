@@ -8,6 +8,7 @@
 #include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 #if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
 #include <arm_neon.h>
@@ -19,9 +20,12 @@ namespace {
 
 constexpr double kTwoPi = 6.283185307179586476925286766559;
 
-// Eight values of q per pass in the AVX2 copy, else four (eight of them are slow outside AVX2 with g++); aligned like a float
-typedef float Vec4 __attribute__((vector_size(16), aligned(4)));
-typedef float Vec8 __attribute__((vector_size(32), aligned(4)));
+// Eight values of q per pass in the AVX2 copy, else four (eight of them are slow outside AVX2 with g++). Loaded and stored by copy: g++ forgets an
+// aligned(4) on a type that is a template argument, and its aligned instructions then crash on ordinary memory
+typedef float Vec4 __attribute__((vector_size(16)));
+typedef float Vec8 __attribute__((vector_size(32)));
+template <class V> DECT2_SIMD_BODY void loadVec(V& v, const float* p) { std::memcpy(&v, p, sizeof v); }
+template <class V> DECT2_SIMD_BODY void storeVec(float* p, const V& v) { std::memcpy(p, &v, sizeof v); }
 
 // r point DFT on split values (forward sign), values held in small arrays so that the compiler keeps them in registers; V: float or a vector
 template <int R>
@@ -100,15 +104,16 @@ DECT2_SIMD_BODY void butterfly(const V* xr, const V* xi, V* yr, V* yi) {
 template <int R, class V, bool Turn>
 DECT2_SIMD_BODY void columns(const float* const* ir, const float* const* ii, float* const* orr, float* const* oi, const float* wr, const float* wi, int q) {
     V xr[R], xi[R], yr[R], yi[R];
-    xr[0] = *(const V*)(ir[0] + q); xi[0] = *(const V*)(ii[0] + q);
+    loadVec(xr[0], ir[0] + q); loadVec(xi[0], ii[0] + q);
     for (int k = 1; k < R; k++) {
-        const V a = *(const V*)(ir[k] + q), b = *(const V*)(ii[k] + q);
+        V a, b;
+        loadVec(a, ir[k] + q); loadVec(b, ii[k] + q);
         if constexpr (!Turn) { xr[k] = a; xi[k] = b; continue; }
         xr[k] = a * wr[k] - b * wi[k];
         xi[k] = a * wi[k] + b * wr[k];
     }
     butterfly<R, V>(xr, xi, yr, yi);
-    for (int k = 0; k < R; k++) { *(V*)(orr[k] + q) = yr[k]; *(V*)(oi[k] + q) = yi[k]; }
+    for (int k = 0; k < R; k++) { storeVec(orr[k] + q, yr[k]); storeVec(oi[k] + q, yi[k]); }
 }
 
 // One level: p < m, q < s. W: the widest vector
