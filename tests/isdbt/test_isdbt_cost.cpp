@@ -83,7 +83,7 @@ int main() {
 #ifdef __APPLE__
     const double room = 1;
 #else
-    const double room = 3;
+    const double room = 5;   // x86 on GitHub: 184, 225 and 15
 #endif
     // measured on a Mac: 29, 44 and 2
     CHECK(good.ns / chain < 58 * room, "a sample with a good signal costs %.1f products", good.ns / chain);
