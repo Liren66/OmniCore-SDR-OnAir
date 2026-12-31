@@ -5,9 +5,9 @@
 #include "dect2/dvbs/dvbs_testkit.h"
 #include "dect2/dvbs/dvbs_s2.h"
 #include "dect2/common/stable_random.h"
-#include "core/src/dvbs/dvbs_s2hunt.h"
-#include "core/src/dvbs/dvbs_spec.h"
-#include "tests/common/jobs.h"
+#include "../../core/src/dvbs/dvbs_s2hunt.h"
+#include "../../core/src/dvbs/dvbs_spec.h"
+#include "../common/jobs.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
