@@ -39,6 +39,22 @@ int main() {
         for (int k = 0; k < n; k++) { e2 += std::norm(y[(size_t)k] / (float)n - x[(size_t)k]); p2 += std::norm(x[(size_t)k]); }
         CHECK(std::sqrt(e2 / p2) < 2e-6, "n=%d round trip error %g", n, std::sqrt(e2 / p2));
     }
+    // forwardEnds: values at both ends only, rubbish between them that must not count
+    const int ends[][3] = {{3780, 217, 217}, {3780, 434, 0}, {3780, 0, 300}, {3780, 1000, 900}, {4096, 229, 100}, {4096, 1, 1}, {4096, 1500, 40}, {4, 1, 2}};
+    for (const auto& e : ends) {
+        const int n = e[0], head = e[1], tail = e[2];
+        MixedFft f(n);
+        std::vector<cf32> x((size_t)n), y((size_t)n);
+        for (int t = 0; t < n; t++) {
+            x[(size_t)t] = cf32{nd(rng), nd(rng)};
+            y[(size_t)t] = t < head || t >= n - tail ? x[(size_t)t] : cf32(0, 0);
+        }
+        f.forwardEnds(x.data(), head, tail);
+        f.forward(y.data());
+        double err = 0, pw = 0;
+        for (int k = 0; k < n; k++) { err += std::norm(x[(size_t)k] - y[(size_t)k]); pw += std::norm(y[(size_t)k]); }
+        CHECK(std::sqrt(err / pw) < 1e-6, "n=%d, %d and %d values: error %g", n, head, tail, std::sqrt(err / pw));
+    }
     bool threw = false;
     try { MixedFft bad(11); } catch (const std::invalid_argument&) { threw = true; }
     CHECK(threw, "size 11 must be refused");
