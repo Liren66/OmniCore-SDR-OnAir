@@ -8,6 +8,7 @@
 #include "dect2/common/thread_name.h"
 #include "dect2/ofdm/csi_erase.h"
 #include "dect2/isdbt/isdbt_demod.h"
+#include "dect2/dsp/fast_phase.h"
 #include "dect2/dsp/spin.h"
 #include "dect2/dvbt/clean_viterbi.h"
 #include "dect2/dvbt/dvbt_fec.h"
@@ -138,16 +139,14 @@ struct LayerDecoder {
         const int skip = (int)std::min<long>(skipCells, nc);
         for (int r = 0; r < m; r++) {
             auto& rg = ring[(size_t)r];
-            size_t pos = ringPos[(size_t)r];
             const size_t len = rg.size();
             float* d = symLlr.data() + r;
-            if (len) {
-                for (int c = 0; c < nc; c++) {
-                    const float o = rg[pos];
-                    rg[pos] = d[(size_t)c * m];
-                    d[(size_t)c * m] = o;
-                    if (++pos == len) pos = 0;
-                }
+            for (size_t c = 0, pos = ringPos[(size_t)r]; len && c < (size_t)nc;) {   // as far as the ring goes without a turn
+                const size_t e = std::min((size_t)nc, c + len - pos);
+                float* o = rg.data() + pos;
+                pos += e - c;
+                for (; c < e; c++, o++) std::swap(*o, d[c * (size_t)m]);
+                if (pos == len) pos = 0;
                 ringPos[(size_t)r] = pos;
             }
         }
@@ -471,33 +470,20 @@ struct Demod::Impl {
         return cf32(pilotValue(prbsW(mode, kSegmentAtPosition[pos])[0]), 0);
     }
 
+    struct Point { int k; cf32 r; bool decided; };   // against a pilot or a known bit of the TMCC
+    std::vector<Point> pts;
     void track(const cf32* Yraw, int symIdx) {
         DECT2_STAGE("isdbt.track");
         const int kc = K / 2;
         const int sp = symIdx % 4;
-        double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, tot = 0;
-        std::complex<double> acc(0, 0);
-        auto addPoint = [&](int k, cf32 z, cf32 ref) {
-            // z: pilot-normalised value after the previous correction, ref: its expected value (the channel)
-            const double a = accPhi + accSlope * (double)(k - kc);
-            const std::complex<double> r = std::complex<double>(z.real(), z.imag()) * std::polar(1.0, -a) * std::conj(std::complex<double>(ref.real(), ref.imag()));
-            const double w = std::abs(r);
-            if (w < 1e-12) return;
-            acc += r / w;
-            tot += 1;
-            sw += w;
-            (void)sx; (void)sy; (void)sxx; (void)sxy;
-        };
-        (void)addPoint; (void)sp; (void)tot; (void)acc; (void)sw;
-        // two passes: a common phase first, then a ramp from the residual
-        struct P { int k; double ph; double w; bool decided; };
-        std::vector<P> pts;
+        // the symbol with the correction of the one before; the points are what is left against the pilots, weighted by their power
+        Yd.resize((size_t)K);
+        dsp::spin(Yraw, Yd.data(), (size_t)K, accSlope * kc - accPhi, -accSlope);
+        pts.clear();
         auto collect = [&](int k, cf32 z, cf32 ref, bool decided = false) {
-            const double a = accPhi + accSlope * (double)(k - kc);
-            const std::complex<double> r = std::complex<double>(z.real(), z.imag()) * std::polar(1.0, -a) * std::conj(std::complex<double>(ref.real(), ref.imag()));
-            const double w = std::abs(r);
-            if (w < 1e-12) return;
-            pts.push_back({k, std::arg(r), w, decided});
+            const cf32 r(z.real() * ref.real() + z.imag() * ref.imag(), z.imag() * ref.real() - z.real() * ref.imag());
+            if (std::norm(r) < 1e-24f) return;
+            pts.push_back({k, r, decided});
         };
         for (auto& r : runs) {
             if (r.filled < 4) continue;
@@ -508,23 +494,23 @@ struct Demod::Impl {
                     const int k = pos * cps + i;
                     // against the same pilot four symbols ago (the equaliser's estimate belongs to a symbol kTiDelay back)
                     const size_t g = (size_t)(k - k0) / 3;
-                    if (r.rawN[g]) collect(k, Yraw[k] / pilotValue(w[(size_t)i]), r.raw1[g]);
+                    if (r.rawN[g]) collect(k, Yd[(size_t)k] / pilotValue(w[(size_t)i]), r.raw1[g]);
                 }
             }
         }
         // the TMCC carriers: their sign flips are known once the TMCC is decoded, so against the preceding symbol they are pilots at fixed places
         if (haveTmcc && prevValid && symIdx >= 17)
-            for (const auto& tc : tmccCar) collect(tc.first, Yraw[tc.first], prevY[(size_t)tc.first] * (tmccBits[tc.second][symIdx] ? -1.f : 1.f), true);
+            for (const auto& tc : tmccCar) collect(tc.first, Yd[(size_t)tc.first], prevY[(size_t)tc.first] * (tmccBits[tc.second][symIdx] ? -1.f : 1.f), true);
         if (cpRefValid && runs.empty()) for (size_t j = 0; j < cpK.size(); j++) {
             // a continual pilot that belongs to a differential segment (or the last carrier)
             const int k = cpK[j];
-            if (k == kEdge || (seg[kSegmentAtPosition[k / cps]].diff)) collect(k, Yraw[k] / cpPilot(k), cpRef[j]);
+            if (k == kEdge || (seg[kSegmentAtPosition[k / cps]].diff)) collect(k, Yd[(size_t)k] / cpPilot(k), cpRef[j]);
         }
         // Samples lost inside the symbol turn the pilots by many whole turns across the band: nothing agrees with the pilots of four symbols ago any
         // more. The phase is held, and the second symbol like that starts the channel estimate and the window's placement again.
         {
             std::complex<double> s(0, 0); double w = 0;
-            for (auto& q : pts) if (!q.decided) { s += std::polar(q.w, q.ph); w += q.w; }
+            for (auto& q : pts) if (!q.decided) { s += std::complex<double>(q.r); w += std::sqrt(std::norm(q.r)); }
             if (w > 0) {
                 const double coh = std::abs(s) / w;
                 if (coh < 0.3 && cohAvg > 0.6) {
@@ -546,29 +532,26 @@ struct Demod::Impl {
             // tracking away and with it the TMCC that would bring the new word
             {
                 std::complex<double> ps(0, 0);
-                for (auto& q : pts) if (!q.decided) ps += std::polar(q.w, q.ph);
+                for (auto& q : pts) if (!q.decided) ps += std::complex<double>(q.r);
                 if (std::abs(ps) > 0) {
-                    const double ref = std::arg(ps);
-                    pts.erase(std::remove_if(pts.begin(), pts.end(), [&](const P& q) { return q.decided && std::cos(q.ph - ref) < 0; }), pts.end());
+                    pts.erase(std::remove_if(pts.begin(), pts.end(), [&](const Point& q) { return q.decided && q.r.real() * ps.real() + q.r.imag() * ps.imag() < 0; }), pts.end());
                 }
             }
-            for (auto& q : pts) sum += std::polar(q.w, q.ph);
+            for (auto& q : pts) sum += std::complex<double>(q.r);
             const double phi0 = std::arg(sum);
             double Sw = 0, Sx = 0, Sy = 0, Sxx = 0, Sxy = 0;
+            const float ur = (float)std::cos(phi0), ui = (float)std::sin(phi0);
             for (auto& q : pts) {
-                double d = q.ph - phi0;
-                while (d > M_PI) d -= 2 * M_PI;
-                while (d < -M_PI) d += 2 * M_PI;
+                const double d = fastAtan2(q.r.imag() * ur - q.r.real() * ui, q.r.real() * ur + q.r.imag() * ui), w = std::sqrt(std::norm(q.r));
                 const double x = (double)(q.k - kc);
-                Sw += q.w; Sx += q.w * x; Sy += q.w * d; Sxx += q.w * x * x; Sxy += q.w * x * d;
+                Sw += w; Sx += w * x; Sy += w * d; Sxx += w * x * x; Sxy += w * x * d;
             }
             double dSlope = 0, dPhi = phi0;
             const double det = Sw * Sxx - Sx * Sx;
             if (pts.size() >= 6 && det > 1e-12 * Sw * Sw) { dSlope = (Sw * Sxy - Sx * Sy) / det; dPhi = phi0 + (Sy - dSlope * Sx) / Sw; }
             accPhi += dPhi; accSlope += dSlope;
+            dsp::spin(Yd.data(), Yd.data(), (size_t)K, dSlope * kc - dPhi, -dSlope);
         }
-        Yd.resize((size_t)K);
-        dsp::spin(Yraw, Yd.data(), (size_t)K, accSlope * kc - accPhi, -accSlope);
         for (size_t j = 0; j < cpK.size(); j++) {
             const int k = cpK[j];
             const cf32 v = Yd[(size_t)k] / cpPilot(k);
@@ -598,6 +581,19 @@ struct Demod::Impl {
         }
         const double f = (double)(m - ht[j1 - 1]) / (double)(ht[j1] - ht[j1 - 1]);
         return hv[j1 - 1] + (hv[j1] - hv[j1 - 1]) * (float)f;
+    }
+    // the usual case of timeInterp: the pilots of a grid point come every four symbols, m lies between the second and the third of the last
+    // four or the first four, and the weights of the cubic depend only on how far behind the second it is
+    bool cubicAt(const Run& r, size_t g, int64_t m, cf32& out) const {
+        static const struct Weights { float w[4][4]; Weights() { for (int d = 0; d < 4; d++) for (int a = 0; a < 4; a++) { double v = 1; for (int b = 0; b < 4; b++) if (b != a) v *= (4.0 + d - 4 * b) / (4.0 * (a - b)); w[d][a] = (float)v; } } } W;
+        const int64_t* ht = &r.ht[g * kHist];
+        const int j = ht[2] > m ? 0 : 1;
+        const int64_t d = m - ht[j + 1];
+        if (ht[j] < 0 || d < 0 || d > 3 || ht[j + 1] - ht[j] != 4 || ht[j + 2] - ht[j + 1] != 4 || ht[j + 3] - ht[j + 2] != 4) return false;
+        const float* w = W.w[d];
+        const cf32* h = &r.hv[g * kHist + (size_t)j];
+        out = cf32((h[0].real() * w[0] + h[1].real() * w[1]) + (h[2].real() * w[2] + h[3].real() * w[3]), (h[0].imag() * w[0] + h[1].imag() * w[1]) + (h[2].imag() * w[2] + h[3].imag() * w[3]));
+        return true;
     }
     // the pilot above the band (a pilot in every symbol) at symbol m: the mean of the symbols m - 1 .. m + 1
     cf32 edgeAt(const Run& r, int64_t m, cf32 fallback) const {
@@ -735,7 +731,7 @@ struct Demod::Impl {
             if (ceNoTi) gi = r.grid;
             else {
                 gi.resize(r.grid.size());
-                for (size_t g = 0; g < gi.size(); g++) gi[g] = timeInterp(r, g, pq.t);
+                for (size_t g = 0; g < gi.size(); g++) if (!cubicAt(r, g, pq.t, gi[g])) gi[g] = timeInterp(r, g, pq.t);
                 if (top) gi[(size_t)(carriers - 1) / 3] = edgeAt(r, pq.t, r.grid[(size_t)(carriers - 1) / 3]);
             }
             if (!ceNoTi && !p.tsb && (outCount == gridAt || (outCount > gridAt && outCount % 16 == 8)) && gi.size() > winGrid.size()) winGrid = gi;
