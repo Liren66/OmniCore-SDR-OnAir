@@ -4,12 +4,49 @@
 // Mode A / C reply detector (see modeac_dsp.h).
 #include "dect2/modeac/modeac_dsp.h"
 #include "dect2/modeac/modeac_proto.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace dect2 {
 
 using namespace modeac;
+
+namespace {
+typedef float Vec4f __attribute__((vector_size(16)));
+inline Vec4f load4(const float* p) { Vec4f v; std::memcpy(&v, p, sizeof v); return v; }
+
+// 64 samples: the offset dc is moved on by their mean and taken out (half way through the move, as if it had followed every sample); the power of
+// each sample, the largest power of every 16. Returns the sum of the powers.
+DECT2_SIMD_BODY float powerBlockBody(const float* x, float* dc, float* pw, float* top) {
+    Vec4f s0 = {}, s1 = {};
+    for (int j = 0; j < 128; j += 8) { s0 += load4(x + j); s1 += load4(x + j + 4); }
+    s0 += s1;
+    constexpr float k = 0.0155041f;                      // 1 - (1 - 1/4096)^64
+    const float mr = k * ((s0[0] + s0[2]) * (1.f / 64.f) - dc[0]), mi = k * ((s0[1] + s0[3]) * (1.f / 64.f) - dc[1]);
+    const float dr = dc[0] + 0.5f * mr, di = dc[1] + 0.5f * mi;
+    dc[0] += mr; dc[1] += mi;
+    const Vec4f vr = {dr, dr, dr, dr}, vi = {di, di, di, di};
+    Vec4f sp = {};
+    for (int g = 0; g < 4; g++) {
+        Vec4f m = {};
+        for (int j = 0; j < 16; j += 4) {
+            const Vec4f u = load4(x), v = load4(x + 4);
+            x += 8;
+            const Vec4f re = __builtin_shufflevector(u, v, 0, 2, 4, 6), im = __builtin_shufflevector(u, v, 1, 3, 5, 7);
+            const Vec4f a = re - vr, b = im - vi, p = a * a + b * b;
+            sp += p;
+            m = p > m ? p : m;
+            std::memcpy(pw, &p, sizeof p);
+            pw += 4;
+        }
+        top[g] = std::max(std::max(m[0], m[1]), std::max(m[2], m[3]));
+    }
+    return (sp[0] + sp[1]) + (sp[2] + sp[3]);
+}
+DECT2_AVX2_DISPATCH(float, powerBlock, (const float* x, float* dc, float* pw, float* top), (x, dc, pw, top))
+}  // namespace
 
 void ModeAcDemod::configure(double rate) {
     rate_ = rate;
@@ -18,21 +55,22 @@ void ModeAcDemod::configure(double rate) {
 }
 
 void ModeAcDemod::reset() {
-    pw_.clear(); cum_.assign(1, 0.0);
-    base_ = (int64_t)samples_;
-    scanPos_ = (double)base_;
+    // the refinement and the test look up to 2 us before the search position: zeros before the first sample
+    const int pad = ((int)(4.0 * spus_) / kChunk + 1) * kChunk;
+    pw_.assign((size_t)pad, 0.f);
+    top_.assign((size_t)pad / kGroup, 0.f);
+    part_.clear();
+    base_ = (int64_t)samples_ - pad;
+    scanPos_ = pad;
     dcInit_ = false;
-    blockSum_ = 0; blockCount_ = 0; blockN_ = 0; blockPos_ = 0; n0_ = 0; noiseReady_ = false;
+    blockN_ = 0; blockPos_ = 0; n0_ = 0; noiseReady_ = false;
 }
 
 double ModeAcDemod::noiseDbfs() const { return n0_ > 0 ? 10.0 * std::log10((double)n0_) : -120.0; }
 
-void ModeAcDemod::updateNoise(float p) {
-    blockSum_ += p;
-    if (++blockCount_ < 512) return;
-    blocks_[blockPos_] = (float)(blockSum_ / blockCount_);
+void ModeAcDemod::updateNoise(float mean) {
+    blocks_[blockPos_] = mean;
     blockPos_ = (blockPos_ + 1) % 24; blockN_ = std::min(blockN_ + 1, 24);
-    blockSum_ = 0; blockCount_ = 0;
     if (blockN_ < 8) return;
     float v[24];
     std::copy(blocks_, blocks_ + blockN_, v);
@@ -43,53 +81,99 @@ void ModeAcDemod::updateNoise(float p) {
 
 void ModeAcDemod::feed(const cf32* x, size_t n) {
     if (!ready() || n == 0) return;
-    pw_.reserve(pw_.size() + n);
-    cum_.reserve(cum_.size() + n);
-    for (size_t i = 0; i < n; i++) {
-        float re = x[i].real(), im = x[i].imag();
-        if (!std::isfinite(re) || !std::isfinite(im)) re = im = 0;
-        if (!dcInit_) { dcRe_ = re; dcIm_ = im; dcInit_ = true; }
-        dcRe_ += (re - dcRe_) * (1.f / 4096.f); dcIm_ += (im - dcIm_) * (1.f / 4096.f);
-        const float a = re - dcRe_, b = im - dcIm_;
-        const float p = a * a + b * b;
-        pw_.push_back(p);
-        cum_.push_back(cum_.back() + p);
-        updateNoise(p);
-    }
     samples_ += n;
+    if (!part_.empty()) {
+        const size_t m = std::min(n, (size_t)kChunk - part_.size());
+        part_.insert(part_.end(), x, x + m);
+        x += m; n -= m;
+        if (part_.size() < (size_t)kChunk) return;
+        chunk(part_.data());
+        part_.clear();
+    }
+    for (; n >= (size_t)kChunk; x += kChunk, n -= kChunk) chunk(x);
+    part_.assign(x, x + n);
+}
+
+// The power of the samples with the radio's DC offset taken out (a time constant of 4096 samples, moved on every 64), the noise, the search.
+void ModeAcDemod::chunk(const cf32* x) {
+    const size_t at = pw_.size();
+    pw_.resize(at + kChunk);
+    top_.resize((at + kChunk) / kGroup);
+    const float* xf = reinterpret_cast<const float*>(x);
+    float fixed[128];
+    double sum = 0;
+    for (int i = 0; i < kChunk; i += 64) {
+        const float* b = xf + 2 * i;
+        float* pw = &pw_[at + (size_t)i];
+        float* top = &top_[(at + (size_t)i) / kGroup];
+        if (!dcInit_) {
+            dcInit_ = true;
+            const bool ok = std::isfinite(b[0]) && std::isfinite(b[1]);
+            dc_[0] = ok ? b[0] : 0; dc_[1] = ok ? b[1] : 0;
+        }
+        const float dc0[2] = {dc_[0], dc_[1]};
+        float s = powerBlock(b, dc_, pw, top);
+        if (!std::isfinite(s)) {                      // broken samples count as zeros
+            for (int k = 0; k < 64; k++) {
+                const bool ok = std::fabs(b[2 * k]) < 1e15f && std::fabs(b[2 * k + 1]) < 1e15f;
+                fixed[2 * k] = ok ? b[2 * k] : 0.f; fixed[2 * k + 1] = ok ? b[2 * k + 1] : 0.f;
+            }
+            dc_[0] = dc0[0]; dc_[1] = dc0[1];
+            s = powerBlock(fixed, dc_, pw, top);
+        }
+        sum += s;
+    }
+    updateNoise((float)(sum / kChunk));
     scan();
     compact();
 }
 
 void ModeAcDemod::compact() {
-    const double keepFrom = scanPos_ - 40.0 * spus_ - 4;   // the refinement looks a little before the scan position
-    const int64_t drop = (int64_t)std::floor(keepFrom) - base_;
-    if (drop < 65536) return;
-    const double c0 = cum_[(size_t)drop];
+    const int64_t drop = (int64_t)(scanPos_ - 4.0 * spus_) / kChunk * kChunk;   // the refinement looks a little before the search position
+    if (drop < 16384) return;
     pw_.erase(pw_.begin(), pw_.begin() + drop);
-    cum_.erase(cum_.begin(), cum_.begin() + drop);
-    for (double& c : cum_) c -= c0;
+    top_.erase(top_.begin(), top_.begin() + drop / kGroup);
     base_ += drop;
+    scanPos_ -= (double)drop;
 }
 
 double ModeAcDemod::win(double x, double w) const {
-    auto C = [&](double pos) {
-        double l = pos - (double)base_;
-        if (l <= 0) return cum_.front();
-        const size_t i = (size_t)l;
-        if (i >= pw_.size()) return cum_.back();
-        return cum_[i] + (l - (double)i) * pw_[i];
+    const double y = x + w;
+    const int i = (int)x, j = (int)y;
+    const float* p = pw_.data();
+    double s = (y - j) * p[j] - (x - i) * p[i];
+    for (int k = i; k < j; k++) s += p[k];
+    return s / w;
+}
+
+double ModeAcDemod::nextStart(double s, double end, float thr) const {
+    const double w = 0.5 * spus_, step = 0.125 * spus_, d2 = 20.3 * spus_;
+    const float* top = top_.data();
+    // whether one of the samples from a to b may belong to a pulse
+    const auto hot = [&](int64_t a, int64_t b) {
+        for (int64_t g = a / kGroup; g <= b / kGroup; g++) if (top[g] >= thr) return true;
+        return false;
     };
-    return (C(x + w) - C(x)) / w;
+    const int64_t reach = (int64_t)w + 1, lag = (int64_t)d2;
+    while (s < end) {
+        // all the windows that start inside this group
+        const int64_t a = (int64_t)s, b = a | (kGroup - 1);
+        if (hot(a, b + reach) && hot(a + lag, b + lag + 1 + reach)) return s;
+        s += std::max(1.0, std::ceil(((double)(b + 1) - s) / step)) * step;
+    }
+    return s;
 }
 
 void ModeAcDemod::scan() {
-    if (!noiseReady_) { scanPos_ = std::max(scanPos_, (double)(base_ + (int64_t)pw_.size()) - (kLagUs + 30.0) * spus_); return; }
-    const double endLimit = (double)(base_ + (int64_t)pw_.size()) - (kLagUs + 30.0) * spus_;
+    const double endLimit = (double)pw_.size() - (kLagUs + 30.0) * spus_;
+    if (!noiseReady_) { scanPos_ = std::max(scanPos_, endLimit); return; }
     const double w = 0.5 * spus_, step = 0.125 * spus_, d2 = 20.3 * spus_;
+    const double thr = kPulse_ * n0_;
+    const float look = (float)(thr * 0.99999);          // the largest sample of a window that reaches thr is not below this
     while (scanPos_ < endLimit) {
-        const double thr = kPulse_ * n0_;
-        const double s = scanPos_;
+        const double s = nextStart(scanPos_, endLimit, look);
+        scanPos_ = s;
+        if (s >= endLimit) break;
         if (win(s, w) < thr || win(s + d2, w) < thr) { scanPos_ += step; continue; }
         candidates_++;
         // timing: the offset that makes the weaker of the two framing pulses strongest
@@ -132,7 +216,7 @@ bool ModeAcDemod::testAt(double s0, Raw& out) {
     uint16_t bits = 0; double psum = 0; int pn = 0;
     for (int s = 1; s <= 13; s++) if (e[s] > on) { bits = setSlot(bits, s, true); psum += e[s]; pn++; }
     psum += e[0] + e[14]; pn += 2;
-    const double t0 = (s0 / rate_), t1 = t0 + (kReplyUs + 1.0) * 1e-6;
+    const double t0 = ((double)base_ + s0) / rate_, t1 = t0 + (kReplyUs + 1.0) * 1e-6;
     if (mask_ && mask_(t0 - 1.5e-6, t1)) { masked_++; return false; }
     out.timeSec = t0;
     out.bits = bits;
