@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 #include <string>
 #if defined(__linux__)
@@ -40,11 +41,31 @@ static void printThreadNames() {
 }
 
 // threads of this process (-1 where it cannot be counted)
+static int gListed = 0;   // Linux: the entries seen, with those of threads that are ending
 static int threadCount() {
 #if defined(__linux__)
-    int n = 0;
-    if (DIR* d = opendir("/proc/self/task")) { while (dirent* e = readdir(d)) if (e->d_name[0] != '.') n++; closedir(d); return n; }
-    return -1;
+    // A joined thread stays listed until the kernel has taken it apart, which on a busy machine takes longer than the next service changes (18 listed, 5 a
+    // moment later). The kernel marks it (PF_EXITING, 4, in the 9th field of stat) before a join can return: such a thread runs nothing any more.
+    int n = 0; gListed = 0;
+    DIR* d = opendir("/proc/self/task");
+    if (!d) return -1;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        char path[80], line[512] = "";
+        snprintf(path, sizeof path, "/proc/self/task/%s/stat", e->d_name);
+        FILE* f = fopen(path, "r");
+        if (!f) continue;   // gone since the listing
+        const bool got = fgets(line, sizeof line, f) != nullptr;
+        fclose(f);
+        if (!got) continue;
+        gListed++;
+        const char* q = strrchr(line, ')');   // the name may hold spaces; after it: state ppid pgrp session tty tpgid flags
+        unsigned flags = 0;
+        if (q && sscanf(q + 1, " %*c %*d %*d %*d %*d %*d %u", &flags) == 1 && (flags & 4u)) continue;
+        n++;
+    }
+    closedir(d);
+    return n;
 #elif defined(__APPLE__)
     thread_act_array_t th; mach_msg_type_number_t n = 0;
     if (task_threads(mach_task_self(), &th, &n) != KERN_SUCCESS) return -1;
@@ -116,23 +137,22 @@ int main(int argc, char** argv) {
 
     // "--threads": many service changes in a row on one thread; the threads of the old services must end with them (each change used to leave a
     // demuxer thread per component behind, and macOS ran out of threads in the long run above). The leak came and went between runs, so the
-    // check is repeated five times in one run, each with a new receiver; a count that grows lists the threads by name.
+    // check is repeated five times in one run, each with a new receiver; a count that grows lists the threads by name, at that moment.
     if (argc > 3 && std::string(argv[3]) == "--threads") {
         for (int rep = 0; rep < 5; rep++) {
             Atsc3Receiver rx;
             for (auto& p : lls) rx.pushIp(p.data(), p.size());
-            int base = -1, peak = 0;
+            int base = -1, peak = 0, listed = 0;
             for (int i = 0; i < 200; i++) {
                 rx.selectService(i % 2 ? 1002 : 1001);
                 for (auto& p : (i % 2 ? s2 : s1)) rx.pushIp(p.data(), p.size());
                 const int n = threadCount();
                 if (i == 3) base = n;
-                if (i > 3) peak = std::max(peak, n);
+                if (i > 3) { if (n > base + 8 && n > peak) printThreadNames(); peak = std::max(peak, n); listed = std::max(listed, gListed); }
             }
-            printf("  run %d: threads %d after 4 switches, at most %d after 200\n", rep + 1, base, peak);
+            printf("  run %d: threads %d after 4 switches, at most %d after 200 (with ending ones %d)\n", rep + 1, base, peak, listed);
             if (base < 0) { rx.stop(); printf("atsc3_service_switch_threads SKIPPED (threads cannot be counted here)\n"); return 0; }
             CHECK(peak <= base + 8, "the thread count stays bounded over 200 service changes");
-            if (peak > base + 8) printThreadNames();   // the threads alive now, by name
             rx.stop();
         }
         printf(fails ? "FAILED\n" : "atsc3_service_switch_threads OK\n");
