@@ -763,7 +763,9 @@ jobs:
           mkdir -p sums
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS -D sums
           test -s sums/SHA256SUMS
-          (cd dist && sha256sum *) >> sums/SHA256SUMS
+          (cd dist && sha256sum *) > sums/windows
+          # A retry replaces the older hashes for the same Windows filenames.
+          LC_ALL=C sort -s -u -k2 sums/windows sums/SHA256SUMS -o sums/SHA256SUMS
           gh release upload "$TAG" dist/* sums/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
 
   # the night's new caches replace the last night's at once: two copies of each (4 GB) pushed the test builds' warm caches out of the 10 GB
