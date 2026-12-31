@@ -74,6 +74,7 @@ void Engine::followRetune(const TuneSettings& tune, bool moved) {
     if (lastDev_.kind == DeviceInfo::File) { rxWs_.setDialHz(tune.centerHz); rxZw_.setDialHz(tune.centerHz); setVoiceChannel(stdMode_.load() == 0 ? activeStd_.load() : activeStdFor(stdMode_.load()), tune.centerHz); return; }   // a recording's centre does not move
     const int m = stdMode_.load();
     const int a = m == 0 ? activeStd_.load() : activeStdFor(m);
+    if (a == 916) rxSr_.setWidthHz(tune.signalBwMhz() * 1e6);   // Unknown signal reader: a new bandwidth moves nothing, the receiver still has to hear of it
     // a retune that does not move (the gain, the AGC) leaves the receiver alone, unless the mode changed since it was last placed
     if (!moved && (a == placedAct_.load() || a == secAct_.load())) return;
     placeReceiverAsPrimary(a, false);

@@ -314,6 +314,7 @@ void Engine::configureReceiver(int a, double r) {
     case 912: rxThuraya_.configure(r); break;
     case 913: rxDtr_.configure(r); break;
     case 915: rxHd_.configure(r); break;
+    case 916: rxSr_.configure(r); break;
     case 905: rxDvbNip_.configure(r); break;
     case 904: rxLrfhss_.configure(r); break;
     case 903: { double c; { std::lock_guard<std::mutex> lk(tuneMu_); c = lastTune_.centerHz; } rxAuracast_.configure(r, c); break; }   // Auracast: the capture's RF centre
@@ -584,6 +585,12 @@ void Engine::placeReceiver(int a, double o, double centreHz, double dialHz, doub
     case 912: off(rxThuraya_); rxThuraya_.setDialFreqHz(dialHz > 0 ? dialHz : centreHz); break;
     case 913: off(rxDtr_); rxDtr_.setDialFreqHz(dialHz > 0 ? dialHz : centreHz); break;
     case 915: break;   // HDZero finds the carrier itself
+    case 916: {   // Unknown signal reader: the tuned channel, as wide as the user set it
+        double w;
+        { std::lock_guard<std::mutex> lk(tuneMu_); w = lastTune_.signalBwMhz() * 1e6; }
+        off(rxSr_); rxSr_.setWidthHz(stdMode_.load() == 917 ? w : sigReaderTuning().bandwidthMhz * 1e6); rxSr_.setTunedHz(dialHz > 0 ? dialHz : centreHz);   // as a second mode the width is the mode's own
+        break;
+    }
     case 904: off(rxLrfhss_); break;
     case 903: off(rxAuracast_); break;
     case 907: off(rxXf_); rxXf_.setCenterHz(centreHz); break;
