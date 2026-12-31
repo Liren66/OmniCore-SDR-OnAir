@@ -156,6 +156,7 @@ std::unique_ptr<IqSource> makeNativeSource(const DeviceInfo& d) {
     if (d.board == "spyserver") return native::makeSpyServer(d);
     if (d.board == "sdrpp") return native::makeSdrpp(d);
     if (d.board == "tci") return native::makeTci(d);
+    if (d.board == "netsdr") return native::makeNetSdr(d);
     if (d.board == "nrspst") return native::makeNrspSt(d);
     if (d.board == "kiwisdr") return native::makeKiwiSdr(d);
     if (d.board == "simtx") return native::makeSimTx(d);
