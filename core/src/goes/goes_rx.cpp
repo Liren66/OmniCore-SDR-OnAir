@@ -64,9 +64,11 @@ template<int N> DECT2_SIMD_BODY float sum(const float* v) {   // N: 8 or 1. In l
 
 // The loops over N symbols whose strobes were taken: m half a symbol before a (m[N]: behind the last one), not yet turned by the carrier
 template<int N, Keying K> DECT2_SIMD_BODY void loopSymbols(Loops& l, float* mr, float* mi, float* ar, float* ai, float* I, float* Q) {
-    const float g = 1.f / std::sqrt(std::max(1e-12f, l.agc));
     float pw[N];
-    for (int k = 0; k < N; k++) { pw[k] = ar[k] * ar[k] + ai[k] * ai[k]; ar[k] *= g; ai[k] *= g; }
+    for (int k = 0; k < N; k++) pw[k] = ar[k] * ar[k] + ai[k] * ai[k];
+    // An impulse far above the signal: the gain falls at once. The loops would swing on errors that large, summed over the block
+    const float g = 1.f / std::sqrt(std::max(std::max(1e-12f, l.agc), sum<N>(pw) * (1.f / (3 * N))));
+    for (int k = 0; k < N; k++) { ar[k] *= g; ai[k] *= g; }
     for (int k = 0; k < N; k++) { mr[k] *= g; mi[k] *= g; }
     mr[N] *= g; mi[N] *= g;
     // the carrier at each symbol
@@ -120,7 +122,8 @@ template<int N, Keying K> DECT2_SIMD_BODY void loopSymbols(Loops& l, float* mr, 
     l.meanAbs += 0.002f * (sum<N>(ab) - N * l.meanAbs);
     float& v = K == Bpsk ? l.meanIm2 : l.meanErr2;
     v += 0.002f * (sum<N>(var) - N * v);
-    l.cPhase = std::remainder(l.cPhase + N * l.cFreq + l.cAlpha * c, 2 * kPi);
+    const double turns = (l.cPhase + N * l.cFreq + l.cAlpha * c) / (2 * kPi);
+    l.cPhase = 2 * kPi * (turns - (double)ifloor(turns + 0.5));
     l.cFreq += l.cBeta * c;
     l.spsEst = std::max(l.sps * 0.995, std::min(l.sps * 1.005, l.spsEst + l.tBeta * e));
     l.pos += N * l.spsEst + l.tAlpha * e * l.sps;   // kMostTiming: always forward
