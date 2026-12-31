@@ -124,7 +124,7 @@ int main() {
         PulsarResult two;
         for (int part = 0; part < 30; part++) {   // a part is a whole number of periods, so the pulses go on across its edge
             const size_t want = (size_t)std::llround(168 * P / c9.sampleSec);
-            const std::vector<float> rows = pulsarRenderRows(c9, 168 * P + 1, 0.04, 900 + (uint32_t)part, 0.03, -1, P);
+            const std::vector<float> rows = pulsarRenderRows(c9, 168 * P + 1, 0.03, 900 + (uint32_t)part, 0.03, -1, P);
             for (size_t r = 0; r < want; r++) f.pushRow(&rows[r * 8]);
             if (part == 0) two = f.search();
         }
@@ -223,6 +223,33 @@ int main() {
         for (int k = 0; k < 430; k++) slow.feed(x.data(), x.size());
         const dect2::HamsciTelemetry u = settled(slow, 1.0e6, 4);
         CHECK(!u.pulsar.profile.empty(), "a 3 s period: no search after %.0f s", u.pulsarObservedSec);
+    }
+    // 14. weak pulsars in the 20 s of the first search, where version 5.8 found 31 of 40 and dividing by the scatter of 10 parts found 7; the same records
+    // without the pulsar, and with a level that wanders, are not reported
+    {
+        int found = 0, noise = 0, wandering = 0;
+        double worst = 0;
+        for (uint32_t seed = 1; seed <= 40; seed++) {
+            const size_t C = (size_t)c.channels;
+            TRng rng(seed + 90000);
+            const size_t skip = (size_t)(rng.uni() * c.periodS / c.sampleSec) * C;   // the pulse is anywhere in the period, so on the edge of two bins too
+            for (int kind = 0; kind < 3; kind++) {
+                std::vector<float> rows = pulsarRenderRows(c, 20.72, kind == 0 ? 0.022 : 0.0, 7000 + seed, 0.03);
+                rows.erase(rows.begin(), rows.begin() + (long)skip);
+                double wander = 0, slow = 0;
+                if (kind == 2) for (size_t r = 0; r < rows.size() / C; r++) {
+                    wander += 0.002 * rng.gauss() - wander * c.sampleSec / 1.0; slow += (wander - slow) * c.sampleSec / 0.03;
+                    for (size_t k = 0; k < C; k++) rows[r * C + k] *= (float)(1 + slow);
+                }
+                const PulsarResult r = fold(c, rows);
+                if (kind == 0) { found += r.ok; continue; }
+                (kind == 1 ? noise : wandering) += r.ok;
+                worst = std::max(worst, r.snr);
+            }
+        }
+        std::printf("pulsar weak, 20 s: %d of 40 found; without it %d, with a wandering level %d reported, worst S/N %.1f\n", found, noise, wandering, worst);
+        CHECK(found >= 28, "weak pulsars in 20 s: %d of 40 found", found);
+        CHECK(noise == 0 && wandering == 0, "reported without a pulsar: %d in noise, %d with a wandering level", noise, wandering);
     }
     std::printf(g_fails ? "pulsar: %d failures\n" : "pulsar: all passed\n", g_fails);
     return g_fails ? 1 : 0;
