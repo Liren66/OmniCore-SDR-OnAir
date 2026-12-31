@@ -279,7 +279,7 @@ int main(int argc, char** argv) {
     { Cond c = C("impulsive noise 100 us +15 dB at 100 Hz", 0, 0); c.snrDb = 18; c.impEvery = 0.01; c.impLen = 100e-6; c.impDb = 15; add(c); }
     { Cond c = C("RTL-SDR: 8 bit, +25 kHz, 80 Hz/s drift, 60 ppm", 0, 0); c.snrDb = 12; c.q8 = 2.5; c.cfoHz = 25000; c.cfoRampHzPerSec = 80; c.sroPpm = 60; add(c); }
     { Cond c = C("MP2 service, Doppler 20 Hz, 10 dB", 3.2, 0.5); c.sub = 4; c.snrDb = 10; c.taps = {{0, 0, 20}, {60, -3, 20}, {200, -6, 20}}; add(c); }
-    { Cond c = C("MP2 service, deep fade 250 ms every 4 s", 10, 1.5); c.sub = 4; c.snrDb = 18; c.blankEvery = 4; c.blankLen = 0.25; add(c); }
+    { Cond c = C("MP2 service, deep fade 250 ms every 4 s", 4, 1.5); c.sub = 4; c.snrDb = 18; c.blankEvery = 4; c.blankLen = 0.25; add(c); }
     std::vector<Result> res(cs.size());
     testjobs::Jobs jobs;
     for (size_t i = 0; i < cs.size(); i++) {

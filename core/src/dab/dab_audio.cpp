@@ -631,6 +631,7 @@ void DabAudio::select(int sub, bool dabPlus, int bitrate) {
     I.st.sub = sub; I.st.dabPlus = dabPlus; I.st.bitrate = bitrate;
     if (!dabPlus && sub >= 0) I.openMp2();
     I.play.reset();
+    I.play.setFade(dabPlus ? DabPlayout::kFadeFrames : DabPlayout::kMp2FadeFrames);
     I.pout.clear();
     I.everFull = false; I.filling = false;
     I.auFrames = dabPlus ? 1920 : 1152; I.lastNau = 3;

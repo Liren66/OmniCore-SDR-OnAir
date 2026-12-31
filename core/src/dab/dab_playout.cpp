@@ -28,14 +28,14 @@ void DabPlayout::reset() {
 }
 
 // the level of the concealment after ct frames of it
-static float concealGain(int64_t ct) {
+static float concealGain(int64_t ct, int fade) {
     if (ct < DabPlayout::kHoldFrames) return 1.f;
     const int64_t t = ct - DabPlayout::kHoldFrames;
-    if (t >= DabPlayout::kFadeFrames) return 0.f;
-    return (float)(0.5 * (1.0 + std::cos(kPi * (double)t / DabPlayout::kFadeFrames)));
+    if (t >= fade) return 0.f;
+    return (float)(0.5 * (1.0 + std::cos(kPi * (double)t / fade)));
 }
 
-bool DabPlayout::quiet() const { return conceal_ && concealGain(ct_) == 0.f; }
+bool DabPlayout::quiet() const { return conceal_ && concealGain(ct_, fade_) == 0.f; }
 
 void DabPlayout::remember(const float* st, int n) {
     hist_.insert(hist_.end(), st, st + 2 * (size_t)n);
@@ -75,7 +75,7 @@ void DabPlayout::lost(int n, std::vector<float>& out) {
     }
     tmp_.resize((size_t)n * 2);
     for (int i = 0; i < n; i++) {
-        const float g = concealGain(ct_);
+        const float g = concealGain(ct_, fade_);
         tmp_[(size_t)i * 2] = g * concealSample(0);
         tmp_[(size_t)i * 2 + 1] = g * concealSample(1);
         if (segLen_ > 0 && ++segPos_ >= segLen_) segPos_ = 0;
@@ -92,11 +92,11 @@ void DabPlayout::good(const float* st, int n, std::vector<float>& out) {
     if (conceal_) {
         // the splice: the concealment goes on under the first frames of the new audio and is faded out against it (over 2 ms, or 10 ms when
         // the concealment had gone quiet, so the audio fades in)
-        const bool quiet = concealGain(ct_) < 0.5f;
+        const bool quiet = concealGain(ct_, fade_) < 0.5f;
         const int m = std::min(n, quiet ? kFadeIn : kXfade);
         for (int i = 0; i < m; i++) {
             const float a = ((float)i + 0.5f) / (float)m;
-            const float g = concealGain(ct_) * (1.f - a);
+            const float g = concealGain(ct_, fade_) * (1.f - a);
             v[(size_t)i * 2] = v[(size_t)i * 2] * a + g * concealSample(0);
             v[(size_t)i * 2 + 1] = v[(size_t)i * 2 + 1] * a + g * concealSample(1);
             if (segLen_ > 0 && ++segPos_ >= segLen_) segPos_ = 0;
