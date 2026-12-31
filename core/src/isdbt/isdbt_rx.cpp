@@ -4,7 +4,9 @@
 #include "dect2/isdbt/isdbt_rx.h"
 #include "dect2/engine/mode_tuning.h"
 #include "dect2/isdbt/isdbt_resample.h"
+#include "dect2/common/stage_prof.h"
 #include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/spin.h"
 #include "dect2/isdbt/isdbt.h"
 #include "dect2/isdbt/isdbt_demod.h"
 #include "dect2/ofdm/echo_window.h"
@@ -293,6 +295,7 @@ struct IsdbtReceiver::Impl {
 
     // input conditioning: the guess of the channel's place, the resampler, and I and Q the right way round
     void condition(const cf32* x, size_t n) {
+        DECT2_STAGE("isdbt.resample");
         const cf32* src = x;
         if (mixHz != 0) {
             pre.resize(n);
@@ -600,6 +603,7 @@ struct IsdbtReceiver::Impl {
 
     // ------------------------------------------------------------------ one symbol
     void transform(int64_t s) {
+        DECT2_STAGE("isdbt.fft");
         const int64_t w = s + G - back;
         // once the whole-carrier part of the offset is known it is removed here as well: it makes the carriers turn by 2 pi * shift * G / N
         // from one symbol to the next, which the differential detection must not see
@@ -609,30 +613,19 @@ struct IsdbtReceiver::Impl {
         if (cfoPhaseValid) cfoPhase -= 2.0 * M_PI * eps * (double)(w - cfoPhaseW) / N;
         cfoPhaseW = w; cfoPhaseValid = true;
         cfoPhase = std::fmod(cfoPhase, 2.0 * M_PI);
-        const double ph0 = cfoPhase;
-        cd cur(std::cos(ph0), std::sin(ph0));
-        const cd rot(std::cos(-2.0 * M_PI * eps / N), std::sin(-2.0 * M_PI * eps / N));
-        for (int i = 0; i < N; i++) {
-            const cf32 v = at(w + i);
-            const cd o = cd(v.real(), v.imag()) * cur;
-            fbuf[(size_t)i] = cf32((float)o.real(), (float)o.imag());
-            cur *= rot;
-            if ((i & 255) == 255) cur /= std::abs(cur);
-        }
+        dsp::spin(&at(w), fbuf.data(), (size_t)N, cfoPhase, -2.0 * M_PI * eps / N);
         fft->forward(fbuf.data());
         // Every whole-sample step of the timing loop moved the window and gave the carriers a phase ramp of 2 pi k / N; take the steps back out so
         // that the carriers stay comparable from one symbol to the next (the slope that remains is the clock drift, which the demodulator follows)
         if (cumStep != 0 && !getenv("ISDBT_NOCOMP")) {
             const double stepPh = -2.0 * M_PI * (double)(cumStep % N) / N;   // a window d samples later sees X[k] e^{+j 2 pi k d / N}
-            const cd rot2(std::cos(stepPh), std::sin(stepPh));
-            cd c2(1, 0);
-            for (int i = 0; i < N / 2; i++) { fbuf[(size_t)i] *= cf32((float)c2.real(), (float)c2.imag()); c2 *= rot2; if ((i & 255) == 255) c2 /= std::abs(c2); }
-            cd c3 = std::polar(1.0, -stepPh * (N / 2));
-            for (int i = N / 2; i < N; i++) { fbuf[(size_t)i] *= cf32((float)c3.real(), (float)c3.imag()); c3 *= rot2; if ((i & 255) == 255) c3 /= std::abs(c3); }
+            dsp::spin(fbuf.data(), fbuf.data(), (size_t)N / 2, 0, stepPh);
+            dsp::spin(fbuf.data() + N / 2, fbuf.data() + N / 2, (size_t)N / 2, -stepPh * (N / 2), stepPh);
         }
     }
 
     void cpTrack(int64_t s, double& err, double& epsRaw, double& mag) {
+        DECT2_STAGE("isdbt.guard");
         double bestM = -1; int bestD = 0; cd bestC = 0;
         double ms[13];
         for (int d = -6; d <= 6; d++) {
@@ -1088,6 +1081,7 @@ struct IsdbtReceiver::Impl {
 
     // ------------------------------------------------------------------ telemetry
     void publish() {
+        DECT2_STAGE("isdbt.telemetry");
         unseen = false;
         RxTelemetry t;
         t.standard = tsb ? 731 : 5;   // ISDB-TSB: family 730 (engine standard 732)

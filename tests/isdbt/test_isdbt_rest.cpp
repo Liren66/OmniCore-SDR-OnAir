@@ -8,11 +8,13 @@
 #include "dect2/isdbt/isdbt_rx.h"
 #include "../common/cpu_time.h"
 #include "../common/impair.h"
+#include "../common/test_env.h"
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -304,30 +306,39 @@ int main() {
         printf("  %s in the callback: %d times, %ld packets after\n", how ? "configure" : "reset", starts, after);
         CHECK(starts == 2 && after > 0, "the receiver goes on after a start from its own callback");
     }
-    // flush() itself hands over what the last symbols and the decoder thread still have, wherever the recording ends
+    // flush() itself hands over what the last symbols and the decoder thread still have, wherever the recording ends. How much that is depends on
+    // how far the decoder thread is behind at that moment, which may be nothing at all. So the count to reach comes from a receiver without a
+    // decoder thread, which has decoded everything when feed() returns.
     {
         const auto whole = lead(0, sig, 20);
-        long before = 0, all = 0, again = 0, expected = 0;
+        const char* const given = std::getenv("DECT2_ISDBT_THREADS");
+        const std::string threads = given ? given : "";
+        long before = 0;
         for (int cut = 0; cut < 8; cut++) {
             const std::vector<cf32> x(whole.begin(), whole.begin() + (long)(2600000 + 6007 * cut));
+            long none = 0, got = 0;
+            {
+                testSetEnv("DECT2_ISDBT_THREADS", "0");
+                IsdbtReceiver rx;
+                rx.configure(kRate);
+                rx.setPacketCallback([&](const uint8_t*, size_t n, double) { none += (long)n; });
+                rx.feed(x.data(), x.size());
+                testSetEnv("DECT2_ISDBT_THREADS", threads.c_str());
+            }
             IsdbtReceiver rx;
             rx.configure(kRate);
-            long got = 0;
             rx.setPacketCallback([&](const uint8_t*, size_t n, double) { got += (long)n; });
             rx.feed(x.data(), x.size());
             before += got;
             rx.flush();
-            all += got;
+            const long all = got;
             rx.flush();
-            again += got;
             const Result r = receive(x, 4096);
-            expected += r.good + r.bad;
+            printf("  flush, end %d: %ld packets, at least %ld\n", cut, all, none);
+            CHECK(none > 0 && all >= none && all == r.good + r.bad, "flush() delivers what is left");
+            CHECK(got == all, "a second flush() has nothing more");
         }
-        printf("  flush: %ld packets, %ld before it\n", all, before);
-        const char* threads = std::getenv("DECT2_ISDBT_THREADS");
-        const bool alone = (threads && threads[0] == '0') || std::thread::hardware_concurrency() < 2;   // no decoder thread: nothing is left
-        CHECK((alone || all > before) && all == expected, "flush() delivers what is left");
-        CHECK(again == all, "a second flush() has nothing more");
+        printf("  before the flush: %ld packets\n", before);
     }
     printf(fails ? "isdbt rest: FAILED\n" : "isdbt rest: ok\n");
     return fails ? 1 : 0;

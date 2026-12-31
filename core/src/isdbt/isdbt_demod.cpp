@@ -4,9 +4,12 @@
 #include "dect2/dsp/gpu_viterbi.h"
 #include "dect2/dsp/gpu_policy.h"
 #include <cstdlib>
+#include "dect2/common/stage_prof.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/ofdm/csi_erase.h"
 #include "dect2/isdbt/isdbt_demod.h"
+#include "dect2/dsp/spin.h"
+#include "dect2/dvbt/clean_viterbi.h"
 #include "dect2/dvbt/dvbt_fec.h"
 #include "dect2/t2/t2ofdm.h"
 #include <algorithm>
@@ -28,11 +31,34 @@ constexpr int kSwitchAfter = 64;   // packets in a row that fail before the othe
 constexpr float kErasure = 1e9f;   // noise variance given to cells that have not been received
 constexpr double kNoiseCal = 1.0;  // correction of the pilot-based noise estimate (calibrated against simulations)
 
-struct Prbs {
-    unsigned r = 0;
-    void reset() { r = 0x4A80; }
-    unsigned bit() { const unsigned b = (r ^ (r >> 1)) & 1; r = (r >> 1) | (b << 14); return b; }
-};
+// the energy dispersal by whole bytes from the start of a frame: a register of 15 bits repeats after 2^15 - 1 bits, and so do its bytes
+constexpr size_t kPrbsLen = 32767;
+const uint8_t* prbsBytes() {
+    static const std::vector<uint8_t> t = [] {
+        std::vector<uint8_t> v(kPrbsLen);
+        unsigned r = 0x4A80;
+        for (uint8_t& x : v) for (int j = 0; j < 8; j++) { const unsigned b = (r ^ (r >> 1)) & 1; r = (r >> 1) | (b << 14); x = (uint8_t)(x << 1 | b); }
+        return v;
+    }();
+    return t.data();
+}
+
+double meanAbs(const float* v, size_t n) {
+    typedef float V4 __attribute__((vector_size(16)));
+    typedef int32_t I4 __attribute__((vector_size(16)));
+    const I4 noSign = {0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF};
+    double sum = 0;
+    size_t i = 0;
+    while (i + 16 <= n) {   // pieces short enough for sums in single precision
+        V4 a[4] = {};
+        for (const size_t e = i + std::min<size_t>(1024, (n - i) / 16 * 16); i < e; i += 16)
+            for (int k = 0; k < 4; k++) { I4 x; std::memcpy(&x, v + i + 4 * k, 16); a[k] += (V4)(x & noSign); }
+        const V4 t = (a[0] + a[1]) + (a[2] + a[3]);
+        sum += (double)(t[0] + t[1] + t[2] + t[3]);
+    }
+    for (; i < n; i++) sum += std::fabs(v[i]);
+    return n ? sum / (double)n : 0;
+}
 }
 
 // ---------------------------------------------------------------- one layer: cells to transport stream packets
@@ -52,13 +78,13 @@ struct LayerDecoder {
     bool waitFrame = false;         // after a restart: the layer begins again at the next frame
     long holdoff = 0;               // symbols before failures count: the time de-interleaver is still filling with erasures
     std::vector<float> llrQ;
-    std::vector<int8_t> carry;
-    std::vector<uint8_t> bits;
-    std::vector<uint8_t> byteQ;
+    std::vector<int8_t> window;     // soft values as they were sent: the last ones of the frame before, and the new ones behind them
+    dvbt::CleanViterbi clean;
+    std::vector<uint8_t> dec, by, di;   // bytes: decoded, waiting for the de-interleaver, behind it
+    std::vector<uint8_t> bits;          // one to a byte, from the GPU
     dvbt::ConvInterleaver deint{true};
     uint64_t t = 0;                 // bytes that went through the de-interleaver
     uint64_t u = 0;                 // bytes of the aligned stream (u = 0 starts a frame)
-    Prbs prbs;
     std::vector<uint8_t> block;     // bytes of the Reed-Solomon block being collected
     std::vector<uint8_t> out;       // decoded packets
     std::deque<std::pair<double, std::vector<uint8_t>>> merged;   // with their position in time (frames)
@@ -77,7 +103,7 @@ struct LayerDecoder {
         ringPos.assign((size_t)m, 0);
         for (int r = 0; r < m; r++) ring[(size_t)r].assign((size_t)(120 - kBranchDelay[l.mod][r]), 0.f);
         skipCells = twoSymbols ? 2 * nc : 0;   // the bit interleaving with its delay adjustment takes a whole frame or, in the other model, two symbols
-        llrQ.clear(); carry.clear(); bits.clear(); byteQ.clear(); out.clear(); merged.clear(); block.clear();
+        llrQ.clear(); window.clear(); clean.reset(); by.clear(); out.clear(); merged.clear(); block.clear();
         deint = dvbt::ConvInterleaver(true);
         t = u = 0; packetsOut = 0; failStreak = 0;
         st = LayerStats();
@@ -105,6 +131,7 @@ struct LayerDecoder {
     void pushSymbol(const cf32* cells, const float* n0, int symIdx) {
         if (waitFrame) { if (symIdx != 0) return; waitFrame = false; }
         if (holdoff > 0) holdoff--;
+        DECT2_STAGE("isdbt.demap");
         symLlr.resize((size_t)nc * (size_t)m);
         demapCells(cfg.mod == kDqpsk ? kQpsk : cfg.mod, cells, n0, nc, symLlr.data());
         // the delay of each bit branch (the bit interleaving), then the cells in order
@@ -135,57 +162,72 @@ struct LayerDecoder {
     }
 
     void processFrame(const float* llr, size_t n) {
-        static const int kRateK[5] = {1, 2, 3, 5, 7};
-        double mean = 0;
-        for (size_t i = 0; i < n; i++) mean += std::fabs(llr[i]);
-        mean /= (double)n;
-        const float scale = (float)std::min(40.0, 22.0 / std::max(1e-6, mean));
+        DECT2_STAGE("isdbt.depuncture");
+        const float scale = (float)std::min(40.0, 22.0 / std::max(1e-6, meanAbs(llr, n)));
         llrScale = scale;
-        std::vector<int8_t> soft;
-        dvbt::Viterbi::depuncture(llr, n, cfg.rate, 0, soft, scale);
-        constexpr size_t L = 192;
-        std::vector<int8_t> window = carry;
-        window.insert(window.end(), soft.begin(), soft.end());
-        const size_t steps = window.size() / 2;
-        std::vector<uint8_t> dec;
+        // the soft values in the order they were sent, behind the last ones of the frame before (whole puncturing periods, which a frame has too)
+        constexpr size_t L = 192, kKeep = 840;   // steps; 840 is a multiple of every period and of 8
+        const size_t per = (size_t)dvbt::CleanViterbi::period(cfg.rate), had = window.size();
+        window.resize(had + n);
+        dvbt::Viterbi::quantise(llr, n, scale, window.data() + had);
+        const size_t steps = window.size() / (per + 1) * per;
+        const size_t fromStep = had ? had / (per + 1) * per - L : 0;
+        const size_t toStep = steps > L ? steps - L : 0;
         long metric = 0;
         // the GPU Viterbi gives the exact CPU decoder's bits and metric (viterbi_gpu test); Auto stays on the CPU (measured 5 to 15 times slower on the GPU, GPU-AUDIT-3.7.md): only when GPU is chosen
         static const bool noGpu = getenv("DECT2_NOGPU") != nullptr;
         const int gm = gpupol::liveMode(gpupol::IsdbT);
-        const bool gpu = !noGpu && gm != 0 && gm == 1 && GpuViterbi::instance().available() && GpuViterbi::instance().decode(window, dec, &metric);
+        bool gpu = !noGpu && gm == 1 && GpuViterbi::instance().available();
+        if (gpu) {
+            std::vector<int8_t> pairs(2 * steps + 2 * per + 16);
+            pairs.resize(dvbt::Viterbi::spread(window.data(), window.size(), cfg.rate, 0, pairs.data()));
+            gpu = GpuViterbi::instance().decode(pairs, bits, &metric);
+        }
+        size_t decided = steps;   // the steps the metric is of
         gpupol::reportGpu(gpupol::IsdbT, gpu);
-        if (!gpu) dvbt::Viterbi::decode(window, dec, 4, &metric);
-        st.viterbiMargin = steps ? (double)metric / (double)(steps * 2 * 22) : 0;
-        const size_t fromStep = carry.empty() ? 0 : L;
-        const size_t toStep = steps > L ? steps - L : 0;
-        for (size_t s = fromStep; s < toStep; s++) bits.push_back(dec[s]);
-        const size_t keep = std::min(window.size() / 2, 2 * L);
-        carry.assign(window.end() - 2 * (long)keep, window.end());
-        (void)kRateK;
-        // bits to bytes, byte de-interleaving, energy dispersal removal, Reed-Solomon
-        const size_t nb = bits.size() / 8 / 12 * 12;
+        if (gpu) {
+            clean.reset();
+            dec.clear();
+            for (size_t i = fromStep; i + 8 <= toStep; i += 8) { unsigned c = 0; for (size_t j = 0; j < 8; j++) c = (c << 1) | bits[i + j]; dec.push_back((uint8_t)c); }
+        } else {
+            clean.decode(window.data(), window.size(), cfg.rate, fromStep, toStep, dec, &metric);
+            decided = toStep > fromStep ? toStep - fromStep : 0;
+        }
+        st.viterbiMargin = decided ? (double)metric / (double)(decided * 2 * 22) : 0;
+        window.erase(window.begin(), window.end() - (ptrdiff_t)std::min(window.size(), kKeep / per * (per + 1)));
+        DECT2_STAGE("isdbt.bytes");
+        // byte de-interleaving, energy dispersal removal, Reed-Solomon (a frame is a whole number of packets, so all the pieces are whole bytes)
+        by.insert(by.end(), dec.begin(), dec.end());
+        const size_t nb = by.size() / 12 * 12;
         if (!nb) return;
-        std::vector<uint8_t> by(nb), di(nb);
-        for (size_t i = 0; i < nb; i++) { unsigned c = 0; for (int j = 0; j < 8; j++) c = (c << 1) | bits[8 * i + (size_t)j]; by[i] = (uint8_t)c; }
-        bits.erase(bits.begin(), bits.begin() + (long)(nb * 8));
+        di.resize(nb);
         deint.process(by.data(), di.data(), nb);
-        for (size_t i = 0; i < nb; i++, t++) {
-            if (t < (uint64_t)K * 204) continue;   // the byte interleaving and its delay adjustment take one frame: the output before it is empty memory
-            uint8_t b = di[i];
-            if (u % (uint64_t)(K * 204) == 0) prbs.reset();
-            unsigned x = 0;
-            for (int j = 0; j < 8; j++) x = (x << 1) | prbs.bit();
-            const bool sync = u % 204 == 203;
-            if (!sync) b ^= (uint8_t)x;
+        by.erase(by.begin(), by.begin() + (ptrdiff_t)nb);
+        size_t i = 0;
+        const uint64_t frame = (uint64_t)K * 204;
+        if (t < frame) { i = (size_t)std::min<uint64_t>(nb, frame - t); }   // the byte interleaving and its delay adjustment take one frame: the output before it is empty memory
+        t += nb;
+        // whole stretches up to the end of a packet: byte 0 of a frame stands alone in front, the packet 1 .. 203 and the sync byte of the next
+        const uint8_t* const seq = prbsBytes();
+        while (i < nb) {
+            const size_t want = u < 203 ? (size_t)(203 - u) : 204 - block.size(), n = std::min(want, nb - i);
             if (u >= 203) {
-                block.push_back(b);
-                if (block.size() == 204) { finishBlock(); block.clear(); if (restart) return; }
+                size_t at = (size_t)(u % frame), q = at % kPrbsLen;
+                const size_t old = block.size();
+                block.resize(old + n);
+                for (size_t k = 0; k < n; k++) {
+                    block[old + k] = (u + k) % 204 == 203 ? di[i + k] : (uint8_t)(di[i + k] ^ seq[q]);
+                    if (++q == kPrbsLen) q = 0;
+                    if (++at == frame) { at = 0; q = 0; }
+                }
             }
-            u++;
+            u += n; i += n;
+            if (block.size() == 204) { finishBlock(); block.clear(); if (restart) return; }
         }
     }
 
     void finishBlock() {
+        DECT2_STAGE("isdbt.rs");
         const bool syncOk = block[0] == 0x47;
         const int r = dvbt::rsDecode(block.data());
         st.packets++;
@@ -430,6 +472,7 @@ struct Demod::Impl {
     }
 
     void track(const cf32* Yraw, int symIdx) {
+        DECT2_STAGE("isdbt.track");
         const int kc = K / 2;
         const int sp = symIdx % 4;
         double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, tot = 0;
@@ -525,7 +568,7 @@ struct Demod::Impl {
             accPhi += dPhi; accSlope += dSlope;
         }
         Yd.resize((size_t)K);
-        for (int k = 0; k < K; k++) { const double a = -(accPhi + accSlope * (double)(k - kc)); Yd[(size_t)k] = Yraw[k] * cf32((float)std::cos(a), (float)std::sin(a)); }
+        dsp::spin(Yraw, Yd.data(), (size_t)K, accSlope * kc - accPhi, -accSlope);
         for (size_t j = 0; j < cpK.size(); j++) {
             const int k = cpK[j];
             const cf32 v = Yd[(size_t)k] / cpPilot(k);
@@ -567,6 +610,7 @@ struct Demod::Impl {
         symbols++;
         const cf32* Y;
         if (trackOn) { track(Yraw, symIdx); Y = Yd.data(); } else Y = Yraw;
+        DECT2_STAGE("isdbt.chanest");
         const int sp = symIdx % 4;
         const int64_t now = (int64_t)symbols;
         // ---- the scattered pilots of this symbol refresh a quarter of each run's grid
@@ -667,6 +711,7 @@ struct Demod::Impl {
     }
 
     void equalise(const Pend& pq) {
+        DECT2_STAGE("isdbt.equalise");
         const cf32* Y = pq.Y.data();
         const int symIdx = pq.symIdx;
         if (!started && symIdx == 0) started = true;   // the layer decoders begin with a whole frame; tracking and channel estimation run all the time
@@ -694,6 +739,7 @@ struct Demod::Impl {
                 if (top) gi[(size_t)(carriers - 1) / 3] = edgeAt(r, pq.t, r.grid[(size_t)(carriers - 1) / 3]);
             }
             if (!ceNoTi && !p.tsb && (outCount == gridAt || (outCount > gridAt && outCount % 16 == 8)) && gi.size() > winGrid.size()) winGrid = gi;
+            DECT2_STAGE_VAR(si, "isdbt.interp");
             if (!ceNoTi && pathsKnown) {   // the order of the paths is known: the centroid of a long strong echo would take it for an early one
                 const double half = 0.5 * (pathHi - pathLo) * 1.4 + 48;
                 interpN.run(gi, 3, carriers, N, 0.5 * (pathLo + pathHi), r.H, std::min(1.0, half / ((double)N / 6.0)));
@@ -712,6 +758,7 @@ struct Demod::Impl {
                     r.dlyRel = (double)c + centre - tauRun; r.dlyHalf = half;
                 } else r.dlyKnown = false;
             }
+            si.stop();
             if (outCount % 4 == 0) {
                 if (&r == &runs.front()) pilotShow.clear();
                 for (int pos = r.p0; pos <= r.p1; pos++) {
@@ -791,6 +838,7 @@ struct Demod::Impl {
         }
         prevOut.assign(Y, Y + K);
         prevOutValid = true;
+        DECT2_STAGE("isdbt.timedeint");
         // ---- frequency de-interleaving, time de-interleaving, back to the layers
         std::vector<std::vector<cf32>> dv(kSegments);
         std::vector<std::vector<float>> dn(kSegments);
