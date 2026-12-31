@@ -157,9 +157,10 @@ public:
         agc = 0.1f; carrierLock = 0; meanAbs_ = 0; varAbs_ = 0; acqPeak = 0;
         cons.clear(); consPos = 0;
     }
-    // A good frame: the carrier is where the loop has it. From then on the loop stays within kHoldBy of the symbol rate around it, until another
+    // A good frame: the carrier is where the loop has it. From then on the loop stays within kHoldBy of the symbol rate (kHoldHz for the slow
+    // links: the Doppler shift moves on between two frames) around it, until another
     // search: on the noise of a fade it wanders off, and the frames after the fade are lost until it is back.
-    void goodFrame() { const double f = currentCfo(); heldHz_ = std::isnan(heldHz_) ? f : heldHz_ + 0.125 * (f - heldHz_); }
+    void goodFrame() { const double f = currentCfo(); heldHz_ = std::isnan(heldHz_) ? f : heldHz_ + 0.25 * (f - heldHz_); }
     void reacquire() { heldHz_ = NAN; acquired = false; acq_.clear(); acq_.reserve(kAcq + kChunk); cfoCoarse = 0; updateStep(); startTracking(); holdLen_ = blockIn(); }
     double currentCfo() const { return cfoCoarse + freq_ * decRate / (2 * kPi); }
     float snrDb() const { return meanAbs_ == 0 && varAbs_ == 0 ? 0.f : 10.f * (float)std::log10(std::max(1e-3f, meanAbs_ * meanAbs_ / std::max(1e-6f, 2 * varAbs_))); }
@@ -215,7 +216,7 @@ public:
 
 private:
     static constexpr size_t kChunk = 1024;
-    static constexpr double kHoldBy = 0.0015;
+    static constexpr double kHoldBy = 0.0015, kHoldHz = 300;
     static constexpr int kAcqLog = 15, kAcq = 1 << kAcqLog;
     static constexpr double kLineMin = 40;
     static constexpr double kRestLine = 18;    // the same for a link that rests: noise alone gets there once in a thousand looks
@@ -408,7 +409,10 @@ private:
 #endif
         n = steady ? steadyBody() : trackBody();
         if (lineGate && synced && !steady) held_ += (int)n;
-        if (!std::isnan(heldHz_)) freq_ = (std::clamp(currentCfo(), heldHz_ - kHoldBy * sym, heldHz_ + kHoldBy * sym) - cfoCoarse) * 2 * kPi / decRate;
+        if (!std::isnan(heldHz_)) {
+            const double by = std::max(kHoldBy * sym, kHoldHz);
+            freq_ = (std::clamp(currentCfo(), heldHz_ - by, heldHz_ + by) - cfoCoarse) * 2 * kPi / decRate;
+        }
         for (size_t k = 0; k < n; k += M) sink(&outI_[k], &outQ_[k]);
         const int64_t cut = std::clamp<int64_t>((int64_t)pos_ - bank_.half - 1, 0, (int64_t)buf_.size());
         buf_.erase(buf_.begin(), buf_.begin() + (std::ptrdiff_t)cut);
