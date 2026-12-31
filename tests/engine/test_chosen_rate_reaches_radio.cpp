@@ -106,5 +106,21 @@ int main() {
         CHECK(ok && std::fabs(e.radioRate() - 5e6) < 1.0, "a capped driver: radioRate %.3f Msps (should show the real 5)", e.radioRate() / 1e6);
         e.stop();
     }
+    // "Decimate in OnAir" never asks for more than the radio has (#1133): 2 Msps times 8 is 16 Msps, an RSPdx runs at 10 at most
+    capped = false;
+    DeviceInfo rsp; rsp.kind = DeviceInfo::Native; rsp.board = "sdrplay"; rsp.name = "SDRplay (fake)"; rsp.maxRateHz = 10e6; rsp.minRateHz = 62.5e3;
+    const struct { double hz; const char* decim; double asked; } kDecims[] = {{2e6, "8", 8e6}, {2e6, "4", 8e6}, {8e6, "2", 8e6}, {5e6, "16", 10e6}, {500e3, "16", 8e6}};
+    for (const auto& c : kDecims) {
+        { std::lock_guard<std::mutex> lk(gSeen.mu); gSeen.starts.clear(); gSeen.retunes.clear(); }
+        Engine e; e.setAutoOffset(false); e.setStandard(52);
+        TuneSettings t = planFor(*modeTuning(52), c.hz);
+        t.radio["decim"] = c.decim;
+        const bool ok = e.start(rsp, t, FileOptions());
+        double asked = 0;
+        { std::lock_guard<std::mutex> lk(gSeen.mu); asked = gSeen.starts.empty() ? 0 : gSeen.starts.back(); }
+        CHECK(ok && std::fabs(asked - c.asked) < 1.0, "%.1f Msps decimated by %s: the radio was asked for %.1f Msps, not %.1f", c.hz / 1e6, c.decim, asked / 1e6, c.asked / 1e6);
+        CHECK(std::fabs(e.sampleRate() - c.hz) < 1.0, "%.1f Msps decimated by %s: the receiver gets %.3f Msps", c.hz / 1e6, c.decim, e.sampleRate() / 1e6);
+        e.stop();
+    }
     return testSummary("chosen rate reaches the radio");
 }
