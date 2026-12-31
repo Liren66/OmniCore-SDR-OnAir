@@ -147,12 +147,10 @@ bool validUploader(const std::string& call) {
     return true;
 }
 
-namespace {
 std::string positionJson(const SondeHubConfig& c, const SondeHubStation& st) {
     if (!c.sharePos || !st.set || !(std::fabs(st.lat) <= 90) || !(std::fabs(st.lon) <= 180)) return "null";
     return "[" + num(st.lat, 5) + "," + num(st.lon, 5) + "," + num(finite(st.altM) ? st.altM : 0, 1) + "]";
 }
-}  // namespace
 
 std::string telemetryJson(const SondeHubConfig& c, const SondeHubStation& st, const SondeInfo& s, double wallUtc, std::string* why, Ident* idOut) {
     auto no = [&](const std::string& r) { if (why) *why = r; return std::string(); };
