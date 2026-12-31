@@ -52,6 +52,18 @@ int main() {
     check(nextWaterfallRate(0) == 5.f && nextWaterfallRate(10) == 5.f && nextWaterfallRate(5) == 2.f && nextWaterfallRate(2) == 1.f && nextWaterfallRate(1) == -1.f, "waterfall ladder");
     check(nextFft(32768) == 16384 && nextFft(8192) == 4096 && nextFft(4096) == 0 && nextFft(5000) == 4096, "fft ladder");
 
+    {   // a mode without meters of its own (HDZero): "Weak" until its receiver has good data
+        Signal m;
+        m.running = m.haveLevel = true; m.levelDb = -13;
+        fromReceiver(m, false, 29);
+        check(classify(m) == Quality::Weak && !m.haveSnr, "no good data: still weak");
+        Signal n = m;
+        fromReceiver(m, true, 29);
+        check(classify(m) == Quality::Good && m.haveSnr && m.snrDb == 29.f, "good data at 29 dB");
+        fromReceiver(n, true, 0);
+        check(classify(n) == Quality::Locked && !n.haveSnr, "good data, no SNR measured");
+    }
+
     float wf = 0; int fft = 32768;   // the ladder with fake settings: waterfall first, then FFT, then nothing
     auto steps = [&]() {
         std::vector<Step> v;
