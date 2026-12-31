@@ -81,6 +81,7 @@ Link::Link() {
 }
 
 void Link::reset() {
+    finishCalls();   // they go into the log that is kept, on the frequency they were heard on
     uint64_t seq = tel_.seq;
     const double t0 = nowSec();          // the clock starts again: the kept calls and messages move back by the time it had reached
     std::vector<DmrCall> calls = std::move(tel_.callLog);
@@ -367,7 +368,11 @@ void payloadReliability(const float* z, float rel[196]) {
 } // namespace
 
 void Link::noteFec(Track& t, double errors, double bits, bool toCall) {
-    if (toCall && t.inCall) t.call.fecErrors += (int)std::lround(errors);
+    if (toCall && t.inCall) {
+        t.call.fecErrors += (int)std::lround(errors);
+        t.call.bitErrors += (int)std::lround(errors);
+        t.call.bitsChecked += (int)bits;
+    }
     t.berNum = t.berNum * 0.995 + errors;
     t.berDen = t.berDen * 0.995 + bits;
     berNum_ = berNum_ * 0.995 + errors;
@@ -424,6 +429,22 @@ static int bptcAssisted(const Bits& burst, const float* z, const Validator& val,
 
 // how good a burst with this sync word is, judged by the codes in it (less is better): the bits they have to change in a voice burst (the Golay
 // words of its three vocoder frames); of a data burst the slot type, and above all whether the payload passes its own check. 200 and more: not usable
+// the bits the Golay words of the three vocoder frames of a voice burst needed changed: 47 protected bits each (C0 24, C1 23)
+static void countVoiceBits(DmrCall& call, const Bits& burst) {
+    Bits vs;
+    burstVoicePayload(burst, vs);
+    voicefec::AmbeProtector p;
+    for (int k = 0; k < 3; k++) {
+        char fr[4][24] = {}, out[4][24];
+        uint8_t b[72];
+        for (int i = 0; i < 72; i++) b[i] = (uint8_t)vs[(size_t)(72 * k + i)];
+        nxdn::ambeFrame(b, fr);
+        const voicefec::FrameInfo fi = p.processHard(fr, out);
+        call.bitErrors += fi.c0Flips + fi.c1Flips;
+        call.bitsChecked += 47;
+    }
+}
+
 static int codeErrors(const Bits& burst, const float* z, int sync, int colourCode) {
     if (syncIsVoice(sync)) {
         Bits vs;
@@ -707,7 +728,7 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
 
     auto countBptc = [&](int corrected) {
         if (corrected < 0) { tel_.bptcFail++; tel_.blocksBad++; if (t.inCall) t.call.fecErrors++; }
-        else if (corrected == 0) { tel_.bptcOk++; tel_.blocksOk++; }
+        else if (corrected == 0) { tel_.bptcOk++; tel_.blocksOk++; if (t.inCall) t.call.bitsChecked += 196; }
         else { tel_.bptcFixed++; tel_.blocksOk++; noteFec(t, corrected, 196); }
     };
     auto endVoiceByData = [&]() {
@@ -761,7 +782,10 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
                 break;
             }
             if (!t.inCall) startCall(t, kind, f.src, f.dst, f.svc, true, true);
-            else if (!t.call.idsKnown) { t.call.src = f.src; t.call.dst = f.dst; t.call.idsKnown = true; t.call.kind = kind; }
+            else if (!t.call.idsKnown) {
+                t.call.src = f.src; t.call.dst = f.dst; t.call.idsKnown = true; t.call.kind = kind;
+                t.call.emergency = f.svc & 0x80; t.call.privacy = t.call.privacy || (f.svc & 0x40);
+            }
             endCall(t, true);
             t.lastTermKey = key;
             t.lastTermSec = now;
@@ -1121,7 +1145,10 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
     if (t.confirmed || t.hits >= 2) {
         // a call starts at a voice sync, or after two voice bursts in a row (joining in the middle)
         if (!t.inCall && (hadSync || t.voiceRun >= 2)) startCall(t, 0, 0, 0, 0, true, false);
-        if (t.inCall) t.call.voiceFrames += 3;
+        if (t.inCall) {
+            t.call.voiceFrames += 3;
+            countVoiceBits(t.call, burst);
+        }
     }
     if (pos == 0 && hadSync && t.lcAt && std::lround((double)(n_ - t.lcAt) / 2880.0) == 1) t.noPi = true;
     miStep(t, pos);
@@ -1153,6 +1180,7 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
         } else {
             tel_.embLcOk++; tel_.blocksOk++;
             if (e > 0) noteFec(t, e, 128);
+            else if (t.inCall) t.call.bitsChecked += 128;
             FullLc f;
             parseFullLc(lc, f);
             if (f.flco == kFlcoGroupVoice || f.flco == kFlcoUnitVoice) {
@@ -1199,6 +1227,8 @@ void Link::startCall(Track& t, int kind, uint32_t src, uint32_t dst, uint8_t svc
     DmrCall c;
     c.slot = slotOf(t);
     c.startSec = nowSec() - (late ? 0.06 : 0.0);
+    c.unixSec = (double)std::time(nullptr) - (late ? 0.06 : 0.0);
+    c.freqHz = freqHz_;
     c.endSec = c.startSec;
     c.active = true;
     c.cc = t.cc;
@@ -1234,9 +1264,13 @@ void Link::endCall(Track& t, bool terminated) {
     t.forgetPi();
 }
 
-void Link::addLog(const DmrCall& c) {
+void Link::addLog(DmrCall c) {
+    if (c.unixSec <= 0) c.unixSec = (double)std::time(nullptr) - (c.endSec - c.startSec);
+    if (c.freqHz <= 0) c.freqHz = freqHz_;
+    c.system = tel_.trunk.type;
     tel_.callLog.push_back(c);
-    if (tel_.callLog.size() > 100) tel_.callLog.erase(tel_.callLog.begin());
+    if (onCall) onCall(c);
+    while ((int)tel_.callLog.size() > dmrCallLimit().load()) tel_.callLog.erase(tel_.callLog.begin());
 }
 
 void Link::addMessage(const DmrMessage& m) {
@@ -1322,7 +1356,8 @@ void Link::snapshot(DmrTelemetry& out) const {
         d.bursts = t.bursts;
         if (t.inCall) out.callLog.push_back(t.call);
     }
-    if (out.callLog.size() > 100) out.callLog.erase(out.callLog.begin(), out.callLog.end() - 100);
+    const size_t keep = (size_t)dmrCallLimit().load();
+    if (out.callLog.size() > keep) out.callLog.erase(out.callLog.begin(), out.callLog.end() - (long)keep);
     out.slotsLocked = locked;
     out.state = decoding ? 2 : (locked || partial) ? 1 : 0;
     out.dataValid = decoding;

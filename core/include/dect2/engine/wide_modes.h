@@ -63,6 +63,7 @@ public:
     // Sets the span rate; gridOriginHz: the tuned channel's offset from the span centre (a reported row snaps to a known channel; else, if the tuned channel is known, to the raster through it; else to the absolute raster)
     void configure(int stdMode, double spanRate, double gridOriginHz);
     void reset();
+    void finishCalls();   // the radio stops (not while feed() runs): DMR calls still going end and are logged
     void clearResults();
     void feed(int stdMode, const cf32* x, size_t n);
     // fills t (standard, seq, state, the mode's telemetry, t.wide, t.wideStatus) when something changed since lastSeq

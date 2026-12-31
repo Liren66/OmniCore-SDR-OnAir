@@ -3,6 +3,7 @@
 
 // Engine::start(): opens the source, plans offset tuning, configures every receiver for the new sample rate and channel, and
 // starts the worker threads. The long body is split into small steps called in the original order.
+#include "dect2/dmr/dmr_csv.h"
 #include "dect2/engine/wide_freq.h"
 #include "dect2/engine/engine.h"
 #include "dect2/common/diag.h"
@@ -270,6 +271,7 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
     if (wants(rxAtv_)) rxAtv_.configure(rate_);
     if (wants(rxAtv_)) rxAtv_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDmr_)) rxDmr_.configure(rate_);
+    if (wants(rxDmr_)) rxDmr_.setCallQueue(&dmrcsv::queue());
     if (wants(rxDmr_)) rxDmr_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDrm_)) rxDrm_.configure(rate_);
     if (wants(rxDrm_)) rxDrm_.setLogCallback([this](const std::string& s) { rxLog(s); });

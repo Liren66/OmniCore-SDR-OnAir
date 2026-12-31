@@ -6,6 +6,7 @@
 #include "dect2/dmr/dmr_xpt.h"
 #include "dect2/dmr/dmr_trunk.h"
 #include "dect2/common/ring.h"
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -13,7 +14,10 @@
 
 namespace dect2 {
 
-// One call or message in the log (the last 100 are kept)
+// How many calls the log keeps (the interface's setting)
+inline std::atomic<int>& dmrCallLimit() { static std::atomic<int> v{100}; return v; }
+
+// One call or message in the log (the last dmrCallLimit() are kept)
 struct DmrCall {
     int carrierId = 0; double carrierHz = 0;   // whole-span decoding: the carrier it came from (id 0: single channel), its frequency relative to the span centre
     int slot = 0;                // 1 or 2; 0 when the slot could not be told
@@ -31,6 +35,10 @@ struct DmrCall {
     bool terminated = false;     // the end was announced by a terminator (otherwise the signal just stopped)
     std::string alias;           // talker alias
     std::string note;            // for data and control: what it was
+    double unixSec = 0;          // wall clock (UTC) at the start
+    double freqHz = 0;           // the channel it was heard on, absolute (0: not known)
+    int system = 0;              // trunked system heard by then, DmrTrunkType (0: none detected)
+    int bitErrors = 0, bitsChecked = 0;   // the bit error rate: bits repaired out of the protected bits looked at (vocoder, EMB, slot type, data blocks)
 };
 
 struct DmrMessage {
@@ -115,7 +123,7 @@ struct DmrTelemetry {
     uint32_t levelHist[40] = {};
     uint64_t levelCount[4] = {}; // decisions by level: -3, -1, +1, +3
     std::vector<float> spectrumDb;   // power spectrum of the channel, 128 bins from -12 to +12 kHz, in dB relative to the strongest
-    std::vector<DmrCall> callLog;    // oldest first, at most 100
+    std::vector<DmrCall> callLog;    // oldest first, at most dmrCallLimit()
     std::vector<DmrMessage> messages;   // oldest first, at most 16
     std::vector<DmrLocation> locations;   // oldest first, at most 512 (LRRP fixes and NoFix reports)
     XptState xpt;                    // Hytera XPT (dmr_xpt.h), when its control blocks are heard

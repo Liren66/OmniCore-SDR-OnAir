@@ -241,6 +241,7 @@ private:
 class CallChannel {
 public:
     void set(double hz) { hz_.store(hz); }
+    double requested() const { return hz_.load(); }   // leaves the monitor still to be told by at()
     double at(Monitor* m) {
         const double hz = hz_.load();
         if (hz != asked_) { cur_ = m && cur_ > 0 ? m->moveCarrier(cur_, hz) : hz; if (cur_ == hz || !m) asked_ = hz; }
