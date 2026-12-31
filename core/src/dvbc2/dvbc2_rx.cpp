@@ -11,6 +11,7 @@
 #include "dect2/dsp/resampler.h"
 #include "dect2/dsp/clock_correct.h"
 #include "dect2/common/mathconst.h"
+#include "dect2/common/stage_prof.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -324,6 +325,7 @@ struct Dvbc2Receiver::Impl : Reception {
     }
     double ratio() const { return useRr ? (double)rr.M() / rr.L() : 1.0; }   // input samples per sample at 64/7 Msample/s
     void take(const std::vector<cf32>& in) {
+        DECT2_STAGE("dvbc2.take");
         const size_t old = raw.size();
         raw.resize(old + in.size());
         const float* x = reinterpret_cast<const float*>(in.data());
@@ -355,6 +357,7 @@ struct Dvbc2Receiver::Impl : Reception {
         if (rawHead > raw.size() / 2) { raw.erase(raw.begin(), raw.begin() + (ptrdiff_t)rawHead); rawHead = 0; }
     }
     void frontEnd(const cf32* src, size_t n) {
+        DECT2_STAGE("dvbc2.front");
         if (mixStep) { mix(src, n, rawPos, mixed); src = mixed.data(); }
         if (useClock) { corrected.clear(); clock.setPpm(frontPpm); clock.process(src, n, corrected); src = corrected.data(); n = corrected.size(); }
         // (no time-domain clock correction: the sample clock error is followed as a timing drift, a phase slope per symbol and a whole
@@ -371,6 +374,7 @@ struct Dvbc2Receiver::Impl : Reception {
     // is not lost.
     size_t lookWindow(int symbols = kLookSymbols) const { return (size_t)std::ceil((double)((symbols + 1) * (kFft + 64)) * ratio()); }
     Look look(uint64_t at, int symbols = kLookSymbols) {
+        DECT2_STAGE("dvbc2.look");
         Look r;
         r.at = at; r.symbols = symbols;
         const size_t W = lookWindow(symbols);
@@ -572,6 +576,7 @@ struct Dvbc2Receiver::Impl : Reception {
     // Before the preamble nothing else follows the sample clock (20 ppm are 37 samples a frame): the guard interval's place is taken from the
     // correlation around it every 16 symbols. Returns false for a symbol without a guard interval.
     bool trackGuard() {
+        DECT2_STAGE("dvbc2.guard");
         const cf32* x = &buf[bufPos];
         float e = 0;
         for (int k = 0; k < gs; k++) e += 0.5f * (std::norm(x[k]) + std::norm(x[k + kFft]));
@@ -639,6 +644,7 @@ struct Dvbc2Receiver::Impl : Reception {
         return true;
     }
     void extractSymbol(std::vector<cf32>& Y) {
+        DECT2_STAGE("dvbc2.symbol");
         const int winOff = gs / 2;   // the window starts in the middle of the guard interval: room for echoes and pre-echoes
         const cf32* x = buf.data() + bufPos + (size_t)winOff;
         std::vector<cf32> t(x, x + kFft);
@@ -729,6 +735,7 @@ struct Dvbc2Receiver::Impl : Reception {
         return den > 0 ? (float)(num / den) : 0.f;
     }
     bool findKBase(const std::vector<cf32>& Y) {
+        DECT2_STAGE("dvbc2.kbase");
         std::vector<cf32> prod((size_t)kFft, cf32(0, 0));
         for (int b = 6; b < kFft; b++) prod[(size_t)b] = Y[(size_t)b] * std::conj(Y[(size_t)(b - 6)]);
         float best = 0; int64_t bestK = 0;
@@ -807,6 +814,7 @@ struct Dvbc2Receiver::Impl : Reception {
 
     // ---------------------------------------------------------------- channel estimation from a pilot grid (spacing S, first bin b0)
     void interpolateGrid(int S, int b0, std::vector<cf32>& out) {
+        DECT2_STAGE("dvbc2.chanest");
         const int M = (kFft - b0 + S - 1) / S;
         std::vector<cf32> grid((size_t)M);
         std::vector<float> pw;
@@ -839,6 +847,7 @@ struct Dvbc2Receiver::Impl : Reception {
     // ---------------------------------------------------------------- preamble symbol lp
     // returns false when the symbol does not decode as a preamble
     bool preambleSymbol(std::vector<cf32>& Y, int lp) {
+        DECT2_STAGE("dvbc2.preamble");
         const int b0 = (int)floorMod(-kBase, 6);
         const float app = preamblePilotAmp(gi);
         // re-centre the FFT window: the useful part should start gs / 2 samples after it (the timing drifted while the preamble was
@@ -964,6 +973,7 @@ struct Dvbc2Receiver::Impl : Reception {
 
     // ---------------------------------------------------------------- data symbol ld
     void dataSymbol(std::vector<cf32>& Y, int ld) {
+        DECT2_STAGE("dvbc2.data");
         if (!l1Ok) return;
         const int64_t kmin = l1.kMin(), kmax = l1.kMax();
         // the pilots of this symbol inside the system
@@ -1128,6 +1138,7 @@ struct Dvbc2Receiver::Impl : Reception {
         }
     }
     void decodeOne() {
+        DECT2_STAGE("dvbc2.block");
         std::vector<cf32> c(stream.begin(), stream.begin() + curCells);
         std::vector<float> n0(streamN0.begin(), streamN0.begin() + curCells);
         dropCells((size_t)curCells);
@@ -1262,6 +1273,7 @@ struct Dvbc2Receiver::Impl : Reception {
 
     // ---------------------------------------------------------------- telemetry
     void publish() {
+        DECT2_STAGE("dvbc2.publish");
         std::lock_guard<std::mutex> lk(telMu);
         Dvbc2Telemetry& t = tel;
         t.seq = ++seq;
