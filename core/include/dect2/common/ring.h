@@ -143,6 +143,7 @@ private:
         if (m > first) std::memcpy(&buf_[0], src + first, (m - first) * sizeof(cf32));
     }
     void copyOut(size_t pos, cf32* dst, size_t m) const {
+        if (m == 0) return;   // dst may be null then, which memcpy does not allow
         const size_t at = pos & mask_, first = std::min(m, buf_.size() - at);
         std::memcpy(dst, &buf_[at], first * sizeof(cf32));
         if (m > first) std::memcpy(dst + first, &buf_[0], (m - first) * sizeof(cf32));
