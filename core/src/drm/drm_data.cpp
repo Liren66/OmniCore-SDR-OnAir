@@ -652,6 +652,9 @@ bool DrmDataService::fillEpg(uint32_t sid, DrmEpgView& out) const {
     out.expectedObjects = (int)mot_.directory().size();
     out.receivedObjects = (int)mot_.receivedInDirectory();
     const auto service = snap.services.find(sid);
+    // #1123: a service list that identifies no service at all (ids of the broadcaster's own) still names its stations: list them
+    if (snap.services.empty())
+        for (const std::string& name : snap.unkeyedNames) out.serviceName += (out.serviceName.empty() ? "" : "\n") + name;
     if (service == snap.services.end()) return true;
     out.serviceName = service->second.display();
     int best = -1;

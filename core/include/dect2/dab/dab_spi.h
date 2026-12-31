@@ -92,6 +92,7 @@ struct SpiGroup {
 struct SpiSnapshot {
     uint64_t seq = 0;
     std::map<uint32_t, SpiService> services;
+    std::vector<std::string> unkeyedNames;   // names of SI service entries that give no readable service identifier (at most 64)
     std::map<std::string, SpiProgramme> programmes;
     std::vector<SpiEvent> events;       // sorted by sid, start
     std::vector<SpiGroup> groups;
