@@ -96,6 +96,8 @@ struct MarineTelemetry {
     bool dscVhfActive = false;
     struct ParInfo { double hz = 0; bool fsk = false, locked = false; uint32_t calls = 0; };
     std::vector<ParInfo> parallel;           // extra DSC channels monitored inside the same capture
+    struct DscChan { double hz = 0; bool inSpan = false, fsk = false, locked = false; float levelDb = 0; uint32_t calls = 0; };
+    std::vector<DscChan> dscChannels;        // every chosen DSC channel: inside the capture or not, its level and calls
     // signal
     double toneHighHz = 0, toneLowHz = 0;   // FSK tones measured relative to the carrier (0 Hz = the tuned frequency); 0 when no FSK signal
     double shiftHz = 0;                      // measured shift
