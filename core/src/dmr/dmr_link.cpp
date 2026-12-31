@@ -782,7 +782,10 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
                 break;
             }
             if (!t.inCall) startCall(t, kind, f.src, f.dst, f.svc, true, true);
-            else if (!t.call.idsKnown) { t.call.src = f.src; t.call.dst = f.dst; t.call.idsKnown = true; t.call.kind = kind; }
+            else if (!t.call.idsKnown) {
+                t.call.src = f.src; t.call.dst = f.dst; t.call.idsKnown = true; t.call.kind = kind;
+                t.call.emergency = f.svc & 0x80; t.call.privacy = t.call.privacy || (f.svc & 0x40);
+            }
             endCall(t, true);
             t.lastTermKey = key;
             t.lastTermSec = now;

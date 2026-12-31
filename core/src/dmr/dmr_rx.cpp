@@ -440,7 +440,7 @@ struct DmrReceiver::Impl {
     void feed(const cf32* x, size_t n) {
         if (!ready || n == 0) return;
         takeRequests();
-        link.setFreq(channel.at(monSet));
+        link.setFreq(channel.requested());
         // not-a-number or absurd values (a damaged file, a driver fault) would poison the filters for good: they become zero
         bool bad = false;
         for (size_t i = 0; i < n; i++) {

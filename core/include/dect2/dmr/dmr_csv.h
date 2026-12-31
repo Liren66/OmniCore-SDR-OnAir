@@ -58,7 +58,7 @@ inline std::vector<std::string> row(const DmrCall& c, double mhz, timefmt::Zone 
     return {utc, shown, f > 0 ? fixed(f, 5) : "", c.cc >= 0 ? std::to_string(c.cc) : "", c.slot ? std::to_string(c.slot) : "", kindName(c.kind),
             group ? dst : "", src, safeText(c.alias), voice || c.endSec > c.startSec ? fixed(dur, 1) : "",
             c.bitsChecked > 0 ? fixed(100.0 * c.bitErrors / c.bitsChecked, 2) : "", c.system ? dmrTrunkTypeName(c.system) : "",
-            c.kind <= 3 ? (c.privacy ? "yes" : "no") : "", safeText(names.source.empty() ? src : names.source),
+            c.privacy ? "yes" : voice && c.idsKnown ? "no" : "", safeText(names.source.empty() ? src : names.source),
             safeText(names.target.empty() ? dst : names.target), safeText(c.note), fixed(c.startSec, 1), voice ? std::to_string(c.voiceFrames) : "",
             std::to_string(c.fecErrors), flags};
 }
@@ -85,7 +85,7 @@ private:
     std::mutex m_;
     std::deque<DmrCall> q_;
 };
-inline Queue& queue() { static Queue q; return q; }
+inline Queue& queue() { static Queue* q = new Queue; return *q; }   // never destroyed: a receiver's destructor may still push
 
 // Appends calls to base-YYYY-MM-DD.csv, the header first when the file is new.
 class File {
