@@ -78,15 +78,22 @@ static double equaliserNs() {
     return best / (4000.0 * kBody) * 1e9;
 }
 
-// The least time of two jobs run in turn, a over b
+// The least time of two jobs run in turn, a over b; each stretch is long enough for the clock it is read from
 template <class A, class B>
 static double timeRatio(int times, A a, B b) {
+    const double stretch = cpuClockCoarse() ? 0.5 : 0;
     double best[2] = {1e9, 1e9};
     for (int run = 0; run < 7; run++)
         for (int k = 0; k < 2; k++) {
             const double t0 = processCpuSecs();
-            for (int i = 0; i < times; i++) { if (k == 0) a(); else b(); }
-            best[k] = std::min(best[k], processCpuSecs() - t0);
+            double took = 0;
+            int rounds = 0;
+            do {
+                for (int i = 0; i < times; i++) { if (k == 0) a(); else b(); }
+                rounds++;
+                took = processCpuSecs() - t0;
+            } while (took < stretch);
+            best[k] = std::min(best[k], took / rounds);
         }
     return best[0] / best[1];
 }
