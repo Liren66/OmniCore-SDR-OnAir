@@ -15,6 +15,10 @@
 #include <arm_neon.h>
 #endif
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && (defined(__clang__) || __GNUC__ >= 12)
+#define DECT2_BYTE_VECTORS 1   // the compiler's own vectors, with the shuffles
+#endif
+
 namespace dect2::dsp {
 
 // A metric is a cost: the sum of the soft values that contradict the path, less the cost of the best path (taken off every eighth step), in a
@@ -36,7 +40,7 @@ void stepCosts(const int8_t* soft, int steps, uint32_t* w) {
     typedef uint16_t U8 __attribute__((vector_size(16)));
     typedef int8_t S16 __attribute__((vector_size(16)));
     int i = 0;
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && (defined(__clang__) || __GNUC__ >= 12)
+#if defined(DECT2_BYTE_VECTORS)
     for (; i + 8 <= steps; i += 8) {
         S16 x;
         std::memcpy(&x, soft + 2 * i, 16);
@@ -133,6 +137,45 @@ void acsBase(uint8_t* metric, const uint32_t* w, int steps, uint64_t* dec) {
         }
     }
     vst1q_u8(metric, m0); vst1q_u8(metric + 16, m1); vst1q_u8(metric + 32, m2); vst1q_u8(metric + 48, m3);
+}
+#elif defined(DECT2_BYTE_VECTORS)
+// The same in the compiler's vectors: WebAssembly
+typedef uint8_t B16 __attribute__((vector_size(16)));
+inline B16 pick(B16 mask, B16 yes, B16 no) { return (mask & yes) | (~mask & no); }
+inline B16 addSat(B16 a, B16 b) { const B16 t = a + b; return t | (B16)(t < a); }
+inline uint64_t firstBits(const B16& v) {   // of 16 bytes, the first one lowest
+    uint64_t x[2];
+    std::memcpy(x, &v, 16);
+    return (x[0] & 0x0101010101010101ull) * 0x0102040810204080ull >> 56 | ((x[1] & 0x0101010101010101ull) * 0x0102040810204080ull >> 56) << 8;
+}
+void acsBase(uint8_t* metric, const uint32_t* w, int steps, uint64_t* dec) {
+    B16 ma[2], mb[2], m[4];
+    for (int j = 0; j < 32; j++) { ma[j / 16][j % 16] = costs().which[j] & 1 ? 255 : 0; mb[j / 16][j % 16] = costs().which[j] & 2 ? 255 : 0; }
+    std::memcpy(m, metric, 64);
+    for (int i = 0; i < steps; i++) {
+        const B16 zero = {}, w0 = zero + (uint8_t)w[i], w1 = zero + (uint8_t)(w[i] >> 8), w2 = zero + (uint8_t)(w[i] >> 16), w3 = zero + (uint8_t)(w[i] >> 24);
+        const B16 all = w0 + w3;
+        B16 to[4];
+        uint64_t won = 0;
+        for (int g = 0; g < 2; g++) {
+            const B16 c = pick(mb[g], pick(ma[g], w3, w2), pick(ma[g], w1, w0)), d = all - c;
+            const B16 p0 = addSat(m[g], c), p1 = addSat(m[g + 2], d), q0 = addSat(m[g], d), q1 = addSat(m[g + 2], c);
+            const B16 up = (B16)(p1 < p0), uq = (B16)(q1 < q0), e = pick(up, p1, p0), o = pick(uq, q1, q0);
+            to[2 * g] = __builtin_shufflevector(e, o, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
+            to[2 * g + 1] = __builtin_shufflevector(e, o, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31);
+            won |= (firstBits(__builtin_shufflevector(up, uq, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23))
+                | firstBits(__builtin_shufflevector(up, uq, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31)) << 16) << (32 * g);
+        }
+        dec[i] = won;
+        std::memcpy(m, to, 64);
+        if ((i & 7) == 7 || i + 1 == steps) {
+            uint8_t v[64];
+            std::memcpy(v, m, 64);
+            const uint8_t best = *std::min_element(v, v + 64);
+            for (auto& x : m) x -= best;   // no metric is below the best one
+        }
+    }
+    std::memcpy(metric, m, 64);
 }
 #else
 void acsBase(uint8_t* metric, const uint32_t* w, int steps, uint64_t* dec) {
