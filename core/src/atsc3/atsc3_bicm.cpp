@@ -4,7 +4,6 @@
 #include "dect2/common/diag.h"
 #include "dect2/common/stage_prof.h"
 #include "dect2/atsc3/atsc3_bicm.h"
-#include "dect2/atsc3/atsc3_ldpc_q16.h"
 #include "atsc3_data_tables.h"
 #include "atsc3_demap.h"
 #include "atsc3_ldpc.h"
@@ -231,16 +230,14 @@ bool Bicm::decode(const cf32* cells, float noiseVar, std::vector<uint8_t>& paylo
     return finish(hard, payload);
 }
 
-// One code word from float LLRs. Type B codes on the quasi-cyclic decoder of dect2::LdpcCode with the two-minimum correction (8-bit first for the
-// high rates of the small constellations, which falls back to float itself); Type A on the general decoder, also with the correction. Against the
-// layered 8-bit offset min-sum and the plain float fallback this gains 0.2 to 0.4 dB (16200 rate 8/15 at 1.4 dB on an ideal channel: 1 failed word
-// of 30 instead of 29) and runs far faster than the general float decoder.
+// One code word from float LLRs. Type B codes on the quasi-cyclic decoder of dect2::LdpcCode with the two-minimum correction: 8-bit first, which
+// goes on to float itself when it is close. Type A on the general float decoder, also with the correction.
 bool Bicm::decodeLlr(const std::vector<float>& llr, std::vector<uint8_t>& hard, int* iters) const {
     DECT2_STAGE("a3.ldpc");
     if (const dect2::LdpcCode* qc = qcCode(cfg_.nInner, cfg_.rate15)) {
         const float a = qcAlpha(cfg_.nInner, cfg_.rate15);
         int it = 0;
-        const bool ok = cfg_.rate15 >= 10 && cfg_.bitsPerCell <= 4 ? qc->decodeFast8(llr, 50, hard, &it, a, true) : qc->decodeFast(llr, 50, hard, &it, a, true);
+        const bool ok = qc->decodeFast8(llr, 50, hard, &it, a, true);
         if (iters) *iters = it;
         return ok;
     }
@@ -298,54 +295,14 @@ void Bicm::decodeBatch(const std::vector<const cf32*>& cells, float noiseVar, st
         // a GPU with the same check rule has already done what the CPU would: its failures stay failed
         if (gpuRan && GpuLdpc::instance().boxCorrKernels()) return;
 
-        // 16 words side by side in 16-bit integers, where the processor can
-        static const bool noQ16 = getenv("DECT2_ATSC3_NOQ16") != nullptr;
-        if (!noQ16 && dect2_ldpc_q16_available()) {
-            std::vector<int> open;
-            for (int b = 0; b < nb; b++)
-                if (!ok[(size_t)b]) open.push_back(b);
-            if (open.empty()) return;
-            std::vector<float> all(open.size() * n);
-            double sum = 0;
-            for (size_t j = 0; j < open.size(); j++) {
-                llrs(cells[(size_t)open[j]], noiseVar, llr, wOf(open[j]));
-                std::copy(llr.begin(), llr.end(), all.begin() + j * n);
-                for (float v : llr) sum += std::fabs(v);
-            }
-            const float mean = (float)(sum / (double)all.size());
-            if (mean > 0) {
-                const std::vector<int>& start = qc->chkStart();
-                const std::vector<int>& var = qc->chkVar();
-                const int nc = (int)start.size() - 1, edges = start.back();
-                std::vector<uint8_t> bits(all.size()), conv(open.size());
-                std::vector<int32_t> its(open.size()), bad(open.size());
-                std::vector<int16_t> work(n * 16 + (size_t)nc * 48 + (size_t)edges);
-                int32_t err;
-                {
-                    DECT2_STAGE("a3.ldpc");
-                    err = dect2_ldpc_layered_q16(all.data(), (int32_t)open.size(), cfg_.nInner, nc, edges, start.data(), var.data(), 50,
-                                                 qcAlpha(cfg_.nInner, cfg_.rate15), 1024.f / mean, 1, 8, (int32_t)std::lround(0.36 * nc), 0,
-                                                 bits.data(), conv.data(), its.data(), bad.data(), work.data());
-                }
-                if (err == 0) {
-                    for (size_t j = 0; j < open.size(); j++) {
-                        if (!conv[j]) continue;
-                        hard.assign(bits.begin() + j * n, bits.begin() + (j + 1) * n);
-                        ok[(size_t)open[j]] = finish(hard, payload[(size_t)open[j]]);
-                    }
-                    return;
-                }
-            }
-        }
-
-        // word by word, in an order that samples the whole batch early (0, 8, 4, 12, ...). When more than a quarter of 16 words have failed and
-        // not one has decoded, the batch is hopeless and the rest is not tried.
+        // word by word (decodeLlr: 8-bit first, float only for a word that is close), in an order that samples the whole batch early
+        // (0, 8, 4, 12, ...). When more than a quarter of 16 words have failed and not one has decoded, the batch is hopeless and the rest is not tried.
         bool any = std::find(ok.begin(), ok.end(), (char)1) != ok.end();
         int failures = 0;
         for (int i = 0; i < kMaxBlocks && (any || failures * 4 <= kMaxBlocks); i++) {
             const int b = ((i & 1) << 3) | ((i & 2) << 1) | ((i & 4) >> 1) | ((i & 8) >> 3);
             if (b >= nb || ok[(size_t)b]) continue;
-            llrs(cells[(size_t)b], noiseVar, llr, wOf(b));   // the CPU decoder: no GPU, or the GPU did not converge on this word (it also has the 8-bit first pass)
+            llrs(cells[(size_t)b], noiseVar, llr, wOf(b));   // the CPU decoder: no GPU, or the GPU did not converge on this word
             ok[(size_t)b] = decodeLlr(llr, hard) && finish(hard, payload[(size_t)b]);
             if (ok[(size_t)b]) any = true;
             else failures++;
