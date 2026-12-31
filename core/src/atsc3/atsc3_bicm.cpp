@@ -6,13 +6,13 @@
 #include "dect2/atsc3/atsc3_bicm.h"
 #include "dect2/atsc3/atsc3_ldpc_q16.h"
 #include "atsc3_data_tables.h"
+#include "atsc3_demap.h"
 #include "atsc3_ldpc.h"
 #include "dect2/dsp/ldpc.h"
 #include "dect2/dsp/gpu_ldpc.h"
 #include "dect2/dsp/gpu_policy.h"
 #include <cstdlib>
 #include "dect2/atsc3/atsc3_l1.h"
-#include "dect2/dsp/simd.h"
 #include "dect2/t2/t2fec.h"
 #include <algorithm>
 #include <cmath>
@@ -82,77 +82,6 @@ std::vector<int> parityMap(const Ldpc& c) {   // u(K + 360 t + s) = lambda(K + Q
     return m;
 }
 
-// Max-log soft bits for constellations of up to 256 points. kLanes cells are measured side by side, so every inner loop is element by element
-// and the compiler vectorises it.
-constexpr int kLanes = 8;
-
-DECT2_SIMD_BODY void minInto(float* a, const float* b) {
-    for (int l = 0; l < kLanes; l++) a[l] = b[l] < a[l] ? b[l] : a[l];
-}
-
-// d[i] is the squared distance to the point (or group of points) with label i, 2^bits entries; destroyed. For each label bit, most significant
-// first: the best of either half gives the soft bit, then the two halves are merged, which removes that bit from the label.
-DECT2_SIMD_BODY void labelBits(float (*d)[kLanes], int bits, int firstBit, int eta, int cell, int count, float invNv, const int* perm, float* llr) {
-    for (int k = 0; k < bits; k++) {
-        const int h = 1 << (bits - 1 - k);
-        float zero[kLanes], one[kLanes];
-        for (int l = 0; l < kLanes; l++) { zero[l] = d[0][l]; one[l] = d[h][l]; }
-        for (int i = 1; i < h; i++) { minInto(zero, d[i]); minInto(one, d[h + i]); }
-        for (int l = 0; l < count; l++) llr[perm[(cell + l) * eta + firstBit + k]] = (one[l] - zero[l]) * invNv;
-        for (int i = 0; i < h; i++) minInto(d[i], d[h + i]);
-    }
-}
-
-DECT2_SIMD_BODY void llrCellsBody(const float* pr, const float* pi, int eta, const cf32* cells, int nc, float invNv, const int* perm, float* llr) {
-    const int M = 1 << eta;
-    float d[256][kLanes];
-    for (int s = 0; s < nc; s += kLanes) {
-        const int count = nc - s < kLanes ? nc - s : kLanes;
-        float x[kLanes] = {}, y[kLanes] = {};
-        for (int l = 0; l < count; l++) { x[l] = cells[s + l].real(); y[l] = cells[s + l].imag(); }
-        for (int i = 0; i < M; i++)
-            for (int l = 0; l < kLanes; l++) {
-                const float u = x[l] - pr[i], v = y[l] - pi[i];
-                d[i][l] = u * u + v * v;
-            }
-        labelBits(d, eta, 0, eta, s, count, invNv, perm, llr);
-    }
-}
-DECT2_AVX2_DISPATCH(void, llrCells, (const float* pr, const float* pi, int eta, const cf32* cells, int nc, float invNv, const int* perm, float* llr), (pr, pi, eta, cells, nc, invNv, perm, llr))
-// The same when the points are a first quadrant w and its mirror images -conj(w), conj(w), -w: the cell is folded into the first quadrant and
-// only the 2^(eta-2) points there are measured. y0 says that the imaginary part is negative and y1 the real part, so each of those compares the
-// best point with the best one mirrored across the matching axis; the other bits do not depend on the quadrant.
-DECT2_SIMD_BODY void llrCellsQuadBody(const float* qa, const float* qb, int eta, const cf32* cells, int nc, float invNv, const int* perm, float* llr) {
-    const int B = 1 << (eta - 2);
-    float d[64][kLanes];
-    for (int s = 0; s < nc; s += kLanes) {
-        const int count = nc - s < kLanes ? nc - s : kLanes;
-        float x[kLanes] = {}, y[kLanes] = {};
-        for (int l = 0; l < count; l++) { x[l] = std::fabs(cells[s + l].real()); y[l] = std::fabs(cells[s + l].imag()); }
-        float best[kLanes], overReal[kLanes], overImag[kLanes];   // overReal: mirrored across the real axis (imaginary part negated)
-        for (int l = 0; l < kLanes; l++) best[l] = overReal[l] = overImag[l] = 1e30f;
-        for (int i = 0; i < B; i++) {
-            float mr[kLanes], mi[kLanes];
-            for (int l = 0; l < kLanes; l++) {
-                const float u = x[l] - qa[i], v = y[l] - qb[i], um = x[l] + qa[i], vm = y[l] + qb[i];
-                d[i][l] = u * u + v * v;
-                mr[l] = u * u + vm * vm;
-                mi[l] = um * um + v * v;
-            }
-            minInto(best, d[i]);
-            minInto(overReal, mr);
-            minInto(overImag, mi);
-        }
-        for (int l = 0; l < count; l++) {
-            const float g0 = (overReal[l] - best[l]) * invNv, g1 = (overImag[l] - best[l]) * invNv;
-            llr[perm[(s + l) * eta]] = cells[s + l].imag() < 0 ? -g0 : g0;
-            llr[perm[(s + l) * eta + 1]] = cells[s + l].real() < 0 ? -g1 : g1;
-        }
-        labelBits(d, eta - 2, 2, eta, s, count, invNv, perm, llr);
-    }
-}
-DECT2_AVX2_DISPATCH(void, llrCellsQuad, (const float* qa, const float* qb, int eta, const cf32* cells, int nc, float invNv, const int* perm, float* llr), (qa, qb, eta, cells, nc, invNv, perm, llr))
-
 } // namespace
 
 int blockInterleaverType(int n, int eta, int rate15) {
@@ -210,17 +139,6 @@ Bicm::Bicm(const BicmConfig& c) : cfg_(c) {
         DIAG_DEBUG_EVERY(709268, 10.0, "No ATSC 3.0 constellation exists for %d bits per cell at rate %d/15, so its PLP cannot be decoded.", eta, c.rate15);
         return;
     }
-    if (eta <= 8) {
-        const int B = 1 << (eta - 2);
-        const auto same = [](cf32 a, cf32 b) { return std::abs(a - b) <= 1e-6f; };
-        quad_ = true;
-        for (int i = 0; i < B && quad_; i++) {
-            const cf32 w = points_[i];
-            quad_ = w.real() > 0 && w.imag() > 0 && same(points_[B + i], -std::conj(w)) && same(points_[2 * B + i], std::conj(w)) && same(points_[3 * B + i], -w);
-        }
-        if (quad_)
-            for (int i = 0; i < B; i++) { qa_.push_back(points_[i].real()); qb_.push_back(points_[i].imag()); }
-    }
     int type = blockInterleaverType(n, eta, c.rate15);
     const unsigned short* pi = groupPermutation(n, eta, c.rate15);
     if (type < 0 || !pi) {
@@ -236,6 +154,7 @@ Bicm::Bicm(const BicmConfig& c) : cfg_(c) {
         int u = pi[grp] * 360 + off;           // position in the parity-interleaved word
         perm_[j] = m1[u];                      // bit of the LDPC code word
     }
+    demap_ = demapTable(eta, c.rate15, points_);
     ok_ = true;
 }
 
@@ -270,55 +189,11 @@ std::vector<cf32> Bicm::encode(const std::vector<uint8_t>& payload) const {
 
 void Bicm::llrs(const cf32* cells, float noiseVar, std::vector<float>& llr, const float* w) const {
     DECT2_STAGE("a3.demap");
-    const int eta = cfg_.bitsPerCell, nc = this->cells(), M = 1 << eta;
     const float nv = std::max(noiseVar, 1e-5f);
     llr.resize((size_t)cfg_.nInner);
-    if (eta <= 8) {
-        if (quad_) llrCellsQuad(qa_.data(), qb_.data(), eta, cells, nc, 1.f / nv, perm_.data(), llr.data());
-        else {
-            std::vector<float> pr((size_t)M), pi((size_t)M);
-            for (int i = 0; i < M; i++) { pr[(size_t)i] = points_[(size_t)i].real(); pi[(size_t)i] = points_[(size_t)i].imag(); }
-            llrCells(pr.data(), pi.data(), eta, cells, nc, 1.f / nv, perm_.data(), llr.data());
-        }
-    } else {
-        // separable: one dimension at a time over the 2^(eta/2) levels of that dimension
-        const int half = eta / 2, L = 1 << half;
-        std::vector<float> lev(L);
-        // levels of the real dimension for each half-label (bits y1, y3, ...): taken from points whose imaginary label bits are 0
-        std::vector<float> levRe(L), levIm(L);
-        for (int hl = 0; hl < L; hl++) {
-            int labRe = 0, labIm = 0;
-            for (int i = 0; i < half; i++) {
-                int b = (hl >> (half - 1 - i)) & 1;
-                labRe |= b << (eta - 1 - (2 * i + 1));
-                labIm |= b << (eta - 1 - (2 * i));
-            }
-            levRe[hl] = points_[labRe].real();
-            levIm[hl] = points_[labIm].imag();
-        }
-        for (int s = 0; s < nc; s++) {
-            for (int dimI = 0; dimI < 2; dimI++) {
-                float z = dimI == 0 ? cells[s].real() : cells[s].imag();
-                const std::vector<float>& lv = dimI == 0 ? levRe : levIm;
-                float best0[6], best1[6];
-                for (int i = 0; i < half; i++) best0[i] = best1[i] = 1e30f;
-                for (int hl = 0; hl < L; hl++) {
-                    float d = (z - lv[hl]) * (z - lv[hl]);
-                    for (int i = 0; i < half; i++) {
-                        if ((hl >> (half - 1 - i)) & 1) best1[i] = std::min(best1[i], d); else best0[i] = std::min(best0[i], d);
-                    }
-                }
-                for (int i = 0; i < half; i++) {
-                    int k = 2 * i + (dimI == 0 ? 1 : 0);   // real part: y1, y3, ...; imaginary part: y0, y2, ...
-                    llr[perm_[s * eta + k]] = (best1[i] - best0[i]) / nv;
-                }
-            }
-        }
-    }
-    // the channel state of each cell: a cell in a fade carries less, one on a strong carrier more (the soft bits of noise noiseVar / w)
-    if (w) for (int s = 0; s < nc; s++) { const float g = w[s]; if (g == 1.f) continue; for (int k = 0; k < eta; k++) llr[(size_t)perm_[(size_t)(s * eta + k)]] *= g; }
-    // a few soft bits that are very sure and wrong can stop min-sum from converging, so none is allowed to be that sure
-    for (float& v : llr) v = std::min(20.f, std::max(-20.f, v));
+    // w, the channel state of each cell: a cell in a fade carries less, one on a strong carrier more (the soft bits of noise noiseVar / w).
+    // Limited, because a few soft bits that are very sure and wrong can stop min-sum from converging.
+    demapCells(*demap_, cells, this->cells(), 1.f / nv, w, perm_.data(), llr.data());
 }
 
 bool Bicm::finish(const std::vector<uint8_t>& hard, std::vector<uint8_t>& payload) const {

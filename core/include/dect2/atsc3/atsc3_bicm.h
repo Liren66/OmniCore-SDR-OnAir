@@ -6,6 +6,7 @@
 #pragma once
 #include "dect2/common/ring.h"
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace dect2 {
@@ -17,6 +18,8 @@ struct BicmConfig {
     int bitsPerCell = 6;     // 2 = QPSK, 4, 6, 8 (NUC), 10, 12 (1D NUC, 64800 only)
     int outer = 0;           // 0 = BCH, 1 = CRC, 2 = none (L1D_plp_fec_type: BCH = 0/1, CRC = 2/3, none = 4/5)
 };
+
+struct DemapTable;
 
 class Bicm {
 public:
@@ -48,8 +51,7 @@ private:
     bool decodeLlr(const std::vector<float>& llr, std::vector<uint8_t>& hard, int* iters = nullptr) const;   // the LDPC code word from float LLRs
     BicmConfig cfg_;
     bool ok_ = false;
-    bool quad_ = false;            // the constellation is one quadrant and its mirror images
-    std::vector<float> qa_, qb_;   // then: real and imaginary parts of the first quadrant points
+    std::shared_ptr<const DemapTable> demap_;   // the soft demapper's table of this constellation
     int kPayload_ = 0, kLdpc_ = 0;
     std::vector<cf32> points_;
     std::vector<int> perm_;
