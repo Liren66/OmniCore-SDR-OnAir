@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The inner loops of the X-band receiver's demodulator (xband_rx.cpp), which works on up to 220 million symbols a second: the mixer, and the
-// clock and carrier loops with the matched filter. Each has an AVX2 copy picked at run time and a copy in 128-bit vectors (SSE2, NEON);
+// The inner loops of the X-band receiver (xband_rx.cpp), which works on up to 220 million symbols a second: the mixer, the
+// clock and carrier loops with the matched filter, and the soft bits. Each has an AVX2 copy picked at run time and a copy in 128-bit vectors (SSE2, NEON);
 // tests/xband/test_xband_kernels.cpp holds them to plain code.
 #pragma once
 #include "dect2/common/ring.h"
 #include "dect2/dsp/strobe_bank.h"
 #include "dect2/xband/xband_tel.h"
 #include <cstddef>
+#include <cstdint>
 
 namespace dect2::xband {
 
@@ -30,5 +31,8 @@ size_t trackSymbols(TrackState& t, const dsp::StrobeBank& bank, const cf32* x, s
 
 // y[i] = x[i] turned by m.ph + i * m.step, the same values as dsp::BlockMixer::mix; y may be x
 void mixBlock(dsp::BlockMixer& m, const cf32* x, size_t n, cf32* y);
+
+// out[2k] = a[k] * ga and out[2k + 1] = b[k] * gb, rounded and held within -limit .. limit (at most 127)
+void softPairs(const float* a, float ga, const float* b, float gb, int limit, size_t n, int8_t* out);
 
 } // namespace dect2::xband

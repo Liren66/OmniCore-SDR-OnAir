@@ -14,6 +14,7 @@
 #include "dect2/dsp/fast_sincos.h"
 #include "dect2/dsp/rrc.h"
 #include "dect2/dsp/strobe_bank.h"
+#include "dect2/dsp/viterbi27_block.h"
 #include "dect2/hrpt/hrpt_proto.h"
 #include "dect2/wxsat/wxsat_proto.h"
 #include <algorithm>
@@ -277,7 +278,7 @@ private:
         const size_t from = n > kCons ? n - kCons : 0;
         for (size_t k = from; k < n; k++) cons[(consPos + k) % kCons] = {symI_[k], mod == kXbBpsk ? 0.f : symQ_[k]};
         consPos = (consPos + n) % kCons;
-        for (size_t k = 0; k < n; k++) sink(symI_[k], symQ_[k]);
+        if (n > 0) sink(symI_.data(), symQ_.data(), n);
     }
 
     // The matched filter sees the samples before the carrier loop: when the loop has moved (Doppler over a pass), its frequency goes into the
@@ -334,7 +335,10 @@ struct XbandReceiver::Impl {
     float pendingSoft = 0;
     bool havePending = false;
     int prevI = 0, prevQ = 0, nrzPrev = 0;
-    hrpt::Viterbi vit;
+    dsp::BlockViterbi27 vit;
+    std::vector<int8_t> soft;      // the soft pairs of a block
+    std::vector<uint64_t> decided;
+    std::vector<float> half[2];     // the first and the second symbols of the pairs (BPSK)
     wxsat::Deframer def;
     std::vector<uint8_t> frameTmp;
 
@@ -382,10 +386,25 @@ struct XbandReceiver::Impl {
         if (L.nrzm) { const int d = b ^ nrzPrev; nrzPrev = b; b = d; }
         def.push(b);
     }
-    void vitPush(float a, float b) {
-        vit.push(dsp::softBit8(a * 40), dsp::softBit8(-b * 40));   // G2 is inverted on the link and hrpt::Viterbi expects it not inverted
-        auto& o = vit.out();
-        if (o.size() >= 256) { for (uint8_t x : o) outBit(x); o.clear(); }
+    // Coded pairs. G2 is inverted on the link and the decoder expects it not inverted: hence the sign of gb.
+    static constexpr float kSoftGain = 14;
+    void vitPairs(const float* a, float ga, const float* b, float gb, size_t n) {
+        soft.resize(2 * n);
+        xband::softPairs(a, ga * kSoftGain, b, -gb * kSoftGain, dsp::BlockViterbi27::kMax, n, soft.data());
+        decided.clear();
+        vit.push(soft.data(), n, decided);
+        for (uint64_t w : decided) {
+            if (L.nrzm) { const uint64_t d = w ^ (w >> 1 | (uint64_t)nrzPrev << 63); nrzPrev = (int)(w & 1); w = d; }
+            def.pushBits((uint32_t)(w >> 32), 32); def.pushBits((uint32_t)w, 32);
+        }
+    }
+    void vitPush(float a, float b) { vitPairs(&a, 1, &b, 1, 1); }
+    // the end of the signal: the bits that still wait in the decoder
+    void vitFlush() {
+        if (L.fec != kXbFecConv || !locked || resetReq) return;
+        std::vector<uint8_t> rest;
+        vit.flush(rest);
+        for (uint8_t x : rest) outBit(x);
     }
 
     // the symbol path under a hypothesis (t: ambiguity 0..7, align: coded pairing 0 / 1)
@@ -426,6 +445,35 @@ struct XbandReceiver::Impl {
         if (L.railDiff) { const int di = bi ^ prevI, dq = bq ^ prevQ; prevI = bi; prevQ = bq; bi = di; bq = dq; }
         outBit(bi); outBit(bq);
     }
+    // n symbols through pathSymbol; the pairs of the convolutional code a block at a time
+    void pathBlock(const float* I, const float* Q, size_t n) {
+        size_t k = 0;
+        if (L.fec == kXbFecConv && L.mod == kXbBpsk) {
+            while (k < n && (havePending || (hypAlign == 1 && !alignDone))) { pathSymbol(I[k], Q[k]); k++; }
+            const size_t pairs = (n - k) / 2;
+            for (auto& h : half) h.resize(pairs);
+            for (size_t j = 0; j < pairs; j++) { half[0][j] = I[k + 2 * j]; half[1][j] = I[k + 2 * j + 1]; }
+            const float g = hypT & 1 ? -1.f : 1.f;
+            const int first = hypT & 2 ? 1 : 0;
+            vitPairs(half[first].data(), g, half[1 - first].data(), g, pairs);
+            k += 2 * pairs;
+        } else if (L.fec == kXbFecConv) {
+            // the two rails of the hypothesis: which one comes first, and the signs (OQPSK: only signs)
+            const bool oqpsk = L.mod == kXbOqpsk, swap = !oqpsk && (hypT & 1);
+            float gi = 1, gq = 1;
+            if (oqpsk) { gi = hypT & 1 ? -1.f : 1.f; gq = hypT & 2 ? -1.f : 1.f; }
+            else { float a, b; xform(hypT, 1, 1, a, b); gi = swap ? b : a; gq = swap ? a : b; }
+            const float *a = swap ? Q : I, *b = swap ? I : Q;
+            const float ga = swap ? gq : gi, gb = swap ? gi : gq;
+            if (hypAlign == 0) { vitPairs(a, ga, b, gb, n); return; }
+            if (n == 0) return;
+            pathSymbol(I[0], Q[0]);   // completes the pair that waits
+            vitPairs(b, gb, a + 1, ga, n - 1);
+            pendingSoft = b[n - 1] * gb;
+            return;
+        }
+        for (; k < n; k++) pathSymbol(I[k], Q[k]);
+    }
     bool alignDone = false;
     void serialCoded(float v) {
         if (hypAlign == 1 && !alignDone) { alignDone = true; return; }
@@ -434,9 +482,13 @@ struct XbandReceiver::Impl {
         vitPush(pendingSoft, v);
     }
 
-    void symbol(float I, float Q) {
-        if (L.caduBytes == 0) { special(I, Q); return; }
-        if (locked) { pathSymbol(I, Q); return; }
+    void symbols(const float* I, const float* Q, size_t n) {
+        size_t k = 0;
+        if (L.caduBytes == 0) { for (; k < n; k++) special(I[k], Q[k]); return; }
+        for (; k < n && !locked; k++) searchSymbol(I[k], Q[k]);
+        if (k < n) pathBlock(I + k, Q + k, n - k);
+    }
+    void searchSymbol(float I, float Q) {
         symI.push_back(I); symQ.push_back(Q);
         const size_t cap = (size_t)frameSyms * 3 + 800;
         // trim in steps of a frame: cutting one symbol off the front each symbol moved the whole buffer every symbol (on noise, where it
@@ -528,7 +580,7 @@ struct XbandReceiver::Impl {
         const int np = (int)symI.size();
         int start = std::max(0, from - 200);
         if (L.mod == kXbBpsk && L.fec == kXbFecConv) { start = std::max(0, (from - 200) * 2) + al; alignDone = true; }
-        for (int i = start; i < np; i++) pathSymbol(symI[(size_t)i], symQ[(size_t)i]);
+        if (start < np) pathBlock(&symI[(size_t)start], &symQ[(size_t)start], (size_t)(np - start));
         const bool good = tel.blocksOk > okBefore || (L.rsI == 0 && tel.asmHits >= hitsBefore + 2);
         if (!good) { locked = false; tel.blocksBad = badBefore; return false; }
         symI.clear(); symQ.clear();
@@ -606,10 +658,9 @@ struct XbandReceiver::Impl {
         tel.levelDb = (float)(10 * std::log10(std::max(1e-12, e / std::max<size_t>(1, n / st))));
         dem.mayRest = now() - lastGoodT > kStayAwake;
         const bool rested = !dem.acquired;
-        dem.feed(x, n, [this](float I, float Q) { symbol(I, Q); });
+        dem.feed(x, n, [this](const float* I, const float* Q, size_t k) { symbols(I, Q, k); });
         if (P == kXbKanopus && dem.acquired) { kan.flush(); tel.frameLock = kan.locked(); }
         nIn += (int64_t)n;
-        if (L.fec == kXbFecConv) { /* the Viterbi output stays in the buffer until 256 bits, see vitPush */ }
         const double t = now();
         if (rested && dem.acquired) lastFrameT = t;   // a wake has the whole of kGiveUp to find its frames
         if (dem.acquired) tel.state = std::max(tel.state, dem.carrierLock() > 0.5f ? 1 : 0);
@@ -698,7 +749,7 @@ void XbandReceiver::clearResults() { p_->clearReq = true; }
 void XbandReceiver::setLogCallback(std::function<void(const std::string&)> cb) { p_->logCb = std::move(cb); }
 int XbandReceiver::profile() const { return p_->P; }
 void XbandReceiver::pushCadu(const uint8_t* cadu) { p_->pushCaduFrame(cadu); }
-void XbandReceiver::finish() { { std::lock_guard<std::mutex> g(p_->store.mu); p_->inst.finish(); } p_->lastPub = 0; p_->maybePublish(0); }
+void XbandReceiver::finish() { p_->vitFlush(); { std::lock_guard<std::mutex> g(p_->store.mu); p_->inst.finish(); } p_->lastPub = 0; p_->maybePublish(0); }
 std::vector<uint8_t> XbandReceiver::loopGif(const std::vector<XbProductImage>& frames, int delayCs) const {
     std::vector<xband::XbProduct> v;
     for (const auto& f : frames) { xband::XbProduct p; p.width = f.width; p.height = f.height; p.rgba = f.rgba; v.push_back(std::move(p)); }

@@ -160,4 +160,17 @@ void mixBlock(dsp::BlockMixer& m, const cf32* x, size_t n, cf32* y) {
     m.mix(x, n, y);
 }
 
+// ---- soft bits ---------------------------------------------------------------------------------------------------------------------
+DECT2_SIMD_BODY void softPairsBody(const float* a, float ga, const float* b, float gb, int limit, size_t n, int8_t* out) {
+    const float top = (float)limit;
+    const auto soft = [top](float v) __attribute__((always_inline)) {   // rounded as lround does: a half away from zero
+        v = v > top ? top : v; v = v < -top ? -top : v;
+        const int t = (int)v;
+        const float f = v - (float)t;
+        return (int8_t)(t + (f >= 0.5f) - (f <= -0.5f));
+    };
+    for (size_t k = 0; k < n; k++) { out[2 * k] = soft(a[k] * ga); out[2 * k + 1] = soft(b[k] * gb); }
+}
+DECT2_AVX2_DISPATCH(void, softPairs, (const float* a, float ga, const float* b, float gb, int limit, size_t n, int8_t* out), (a, ga, b, gb, limit, n, out))
+
 } // namespace dect2::xband
