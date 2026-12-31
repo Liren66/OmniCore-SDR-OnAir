@@ -54,6 +54,7 @@ struct SigReaderLive::Impl {
         it.frames = (int)last.frames.size(); it.frameBits = last.frameBits;
         std::lock_guard<std::mutex> g(lock);
         addSignal(it);
+        pub.seq++;
         last.state = sr::Telemetry::State::Listening; last.frames.clear();
     }
 
@@ -114,6 +115,10 @@ void SigReaderLive::configure(double inputRateHz) {
     m.apply();
     m.rx.configure(inputRateHz);   // starts over and publishes
     m.take();
+}
+void SigReaderLive::finish() {
+    Impl& m = *p_;
+    m.keepReading();
 }
 bool SigReaderLive::ready() const { return p_->rate > 0; }
 void SigReaderLive::reset() { p_->restart = true; }

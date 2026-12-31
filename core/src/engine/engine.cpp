@@ -226,6 +226,7 @@ void Engine::stop() {
     stopReq_ = true;
     if (th_.joinable()) th_.join();
     rxDmr_.finishCalls(); wide_.finishCalls();   // calls still going are logged
+    rxSr_.finish();   // and the signal the unknown signal reader is still reading
     mtvActive_ = false; mtvSat_ = false; mtvOther_ = -1;
     { std::shared_ptr<MultiTv> m; { std::lock_guard<std::mutex> lk(mtvMu_); m.swap(mtv_); } }   // the channels' receivers stop with the radio
     mtvKeyRate_ = -1;

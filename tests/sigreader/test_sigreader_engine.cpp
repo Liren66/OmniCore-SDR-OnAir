@@ -89,6 +89,19 @@ static void reads(int which, sigreader::Family family, double rate) {
         run.e.clearResults(917);
         CHECK(run.until(5, [&] { return run.tel().results.empty() && run.tel().blocksOk == 0; }), "%zu results after Clear", run.tel().results.size());
     }
+    // a signal still being read at the final stop is kept in the results (asked of the receiver: a stopped engine publishes nothing more)
+    if (which == sigreader::gen::TestSignal::Teletype) {
+        const auto listed = [&] {
+            SigReaderTelemetry k;
+            size_t n = 0;
+            if (run.e.sigReader().telemetry(k, 0)) for (const SigReaderResult& x : k.results) n += !x.frame;
+            return n;
+        };
+        CHECK(listed() == 0, "%zu signals listed while still reading", listed());
+        run.stop();
+        CHECK(listed() == 1, "%zu signals listed after the stop", listed());
+        return;
+    }
     run.stop();
 }
 

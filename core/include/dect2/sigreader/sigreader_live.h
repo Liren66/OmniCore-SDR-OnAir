@@ -18,6 +18,7 @@ public:
     void configure(double inputRateHz);
     bool ready() const;
     void reset();                        // after a retune; the results stay
+    void finish();                       // at the final stop, with feed() no longer running: the signal being read is kept
     void setSignalOffset(double hz);     // where the tuned frequency lies, from the samples' centre
     void setWidthHz(double hz);          // the bandwidth the user set: 100 Hz up to the sample rate
     void setTunedHz(double hz);          // a change of the tuned frequency starts over
