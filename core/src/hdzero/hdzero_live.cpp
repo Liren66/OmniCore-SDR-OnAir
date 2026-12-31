@@ -35,6 +35,8 @@ struct HdzeroLive::Impl {
     uint64_t outSeq = 0, decoded = 0, dropped = 0, gen = 0;
     HdzeroTelemetry pub;
     std::function<void(const std::string&)> logCb;
+    bool saidLocked = false;      // the last line logged said locked
+    size_t sinceLog = (size_t)-1 / 2;
     bool quit = false;
     std::atomic<bool> resetReq{false};
 
@@ -98,6 +100,7 @@ struct HdzeroLive::Impl {
         power = 0;
         sincePublish = 0;
         sincePicture = (size_t)-1 / 2;
+        saidLocked = false;   // the once-in-5-s count (sinceLog) goes on, so retunes do not flood the log
         std::lock_guard<std::mutex> l(mu);
         gen++;
         jobs.clear();
@@ -111,7 +114,7 @@ struct HdzeroLive::Impl {
 
     void publish() {
         const hdzero::Telemetry& r = rx->telemetry();
-        std::lock_guard<std::mutex> l(mu);
+        std::unique_lock<std::mutex> l(mu);
         HdzeroTelemetry& t = pub;
         t.seq++;
         t.state = r.state == hdzero::Telemetry::State::Locked ? 2 : r.state == hdzero::Telemetry::State::TooWide ? 1 : 0;
@@ -136,16 +139,27 @@ struct HdzeroLive::Impl {
         t.status = status;
         t.text.clear();
         for (const auto& kv : rows) t.text.push_back(kv.second);
+        // a line when the lock changes, at most one in 5 s of signal; it is logged outside the lock
+        if (on == saidLocked || (double)sinceLog < 5 * fs || !logCb) return;
+        saidLocked = on;
+        sinceLog = 0;
+        const std::string line = on ? hdzeroSummary(t) : std::string("HDZero: signal lost");
+        const auto cb = logCb;
+        l.unlock();
+        cb(line);
     }
 };
 
-HdzeroLive::HdzeroLive() : p_(std::make_unique<Impl>()) { p_->worker = std::thread([this] { p_->run(); }); }
+HdzeroLive::HdzeroLive() : p_(std::make_unique<Impl>()) {}
 
 HdzeroLive::~HdzeroLive() {
+    if (!p_->worker.joinable()) return;
     { std::lock_guard<std::mutex> l(p_->mu); p_->quit = true; }
     p_->cv.notify_one();
     p_->worker.join();
 }
+
+bool HdzeroLive::threadStarted() const { return p_->worker.joinable(); }
 
 void HdzeroLive::configure(double inputRateHz) {
     Impl& s = *p_;
@@ -156,6 +170,7 @@ void HdzeroLive::configure(double inputRateHz) {
         s.rx->onPicture = [this](const hdzero::Picture& p) { p_->picture(p); };
         s.rx->onStatus = [this](const hdzero::Status& v) { p_->status = v; p_->haveStatus = true; };
         s.rx->onText = [this](const hdzero::TextRow& r) { p_->rows[r.row] = r; };
+        if (!s.worker.joinable()) s.worker = std::thread([this] { p_->run(); });   // only an engine that uses the mode has the thread
     }
     s.resetReq.store(false);
     s.clear();
@@ -177,6 +192,7 @@ void HdzeroLive::feed(const cf32* x, size_t n) {
         for (size_t i = 0; i < m; i += 64) { const float re = x[at + i].real(), im = x[at + i].imag(); sum += (double)re * re + (double)im * im; looked++; }
         s.power += (sum / (double)looked - s.power) * (s.power > 0 ? 0.1 : 1.0);
         s.sincePicture += m;
+        s.sinceLog += m;
         s.rx->push(x + at, m);
         s.sincePublish += m;
         if ((double)s.sincePublish >= 0.1 * s.fs) { s.sincePublish = 0; s.publish(); }
@@ -198,7 +214,10 @@ std::shared_ptr<const VideoFrame> HdzeroLive::frame(uint64_t& lastSeq) {
     return p_->out;
 }
 
-void HdzeroLive::setLogCallback(std::function<void(const std::string&)> cb) { p_->logCb = std::move(cb); }
+void HdzeroLive::setLogCallback(std::function<void(const std::string&)> cb) {
+    std::lock_guard<std::mutex> l(p_->mu);
+    p_->logCb = std::move(cb);
+}
 
 ModeTuning hdzeroTuning() {
     ModeTuning t;

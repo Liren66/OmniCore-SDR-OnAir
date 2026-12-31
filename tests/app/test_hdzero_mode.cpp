@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 #include "dect2/engine/engine.h"
 #include "dect2/engine/mode_tuning.h"
 
@@ -22,6 +23,32 @@ static std::string readFile(const std::string& rel) {
     return ss.str();
 }
 static bool has(const std::string& s, const char* t) { return s.find(t) != std::string::npos; }
+
+// the picture thread exists only once the mode is set up, and the log says locked and lost, at most once in 5 s of signal
+static void threadAndLog() {
+    using namespace dect2;
+    { Engine e; CHECK(!e.hdzero().threadStarted(), "a new engine started the HDZero thread"); }
+    constexpr double kFs = 18e6;   // enough for the narrow signal
+    HdzeroLive live;
+    live.configure(0);
+    CHECK(!live.threadStarted() && !live.ready(), "a thread without a usable rate");
+    std::vector<std::string> lines;
+    live.setLogCallback([&](const std::string& s) { lines.push_back(s); });
+    live.configure(kFs);
+    CHECK(live.threadStarted() && live.ready(), "no picture thread after configure");
+    SynthConfig c;
+    c.snrDb = 25;
+    auto synth = makeHdzeroSynth(c, kFs);
+    std::vector<cf32> sig((size_t)(0.5 * kFs)), quiet(65536, cf32(0, 0));
+    synth->generate(sig.data(), sig.size());
+    live.feed(sig.data(), sig.size());
+    CHECK(lines.size() == 1 && lines[0].find("540p") != std::string::npos, "%zu lines after the signal, first '%s'", lines.size(), lines.empty() ? "" : lines[0].c_str());
+    auto feedQuiet = [&](double sec) { for (double n = 0; n < sec * kFs; n += (double)quiet.size()) live.feed(quiet.data(), quiet.size()); };
+    feedQuiet(3);
+    CHECK(lines.size() == 1, "a second line within 5 s (%zu)", lines.size());
+    feedQuiet(2.5);
+    CHECK(lines.size() == 2 && lines.back() == "HDZero: signal lost", "%zu lines, last '%s'", lines.size(), lines.empty() ? "" : lines.back().c_str());
+}
 
 static void engineRun() {
     using namespace dect2;
@@ -43,6 +70,7 @@ static void engineRun() {
         if (auto f = e.hdzero().frame(frameSeq)) { frames++; w = f->w; h = f->h; }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
+    CHECK(e.hdzero().threadStarted(), "the engine in HDZero mode has no picture thread");
     e.stop();
     const HdzeroTelemetry& z = r.hdzero;
     CHECK(z.state == 2 && z.mode == "720p60" && !z.narrow, "state %d, mode '%s'", z.state, z.mode.c_str());
@@ -60,6 +88,7 @@ int main() {
     { const std::string a = readFile("app/app.h"); const size_t q = a.find("constexpr int kNumFamilies = "); CHECK(q != std::string::npos && atoi(a.c_str() + q + 29) >= 915, "kNumFamilies"); }
     { const std::string e = readFile("core/include/dect2/engine/engine.h"); const size_t q = e.find("kPollSeqSlots = "); CHECK(q != std::string::npos && atoi(e.c_str() + q + 16) >= 915, "kPollSeqSlots"); }
     CHECK(has(readFile("docs/MODE-NUMBERS.md"), "| HDZero (digital FPV video) | 914 | 916 | 915 | 914 |"), "numbers table");
+    threadAndLog();
     engineRun();
     std::printf(fails ? "hdzero mode: %d FAILED\n" : "hdzero mode: all passed\n", fails);
     return fails ? 1 : 0;

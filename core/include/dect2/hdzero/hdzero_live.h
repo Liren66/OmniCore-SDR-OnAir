@@ -20,10 +20,11 @@ public:
     void configure(double inputRateHz);
     void reset();   // after a retune
     bool ready() const;   // false before configure() with a usable rate
+    bool threadStarted() const;   // the picture thread starts with the first usable configure()
     void feed(const cf32* x, size_t n);
     bool telemetry(HdzeroTelemetry& out, uint64_t lastSeq);
     std::shared_ptr<const VideoFrame> frame(uint64_t& lastSeq);   // the newest picture
-    void setLogCallback(std::function<void(const std::string&)> cb);
+    void setLogCallback(std::function<void(const std::string&)> cb);   // locked / lost lines, at most one in 5 s of signal
 
 private:
     struct Impl;
