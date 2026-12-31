@@ -198,7 +198,7 @@ struct IsdbtReceiver::Impl {
     bool widthFits(int w) const { return tsb ? inRate >= occupiedHz(tsb, w) * 1.05 : inRate >= 6.0e6 * w / 6.0 * 0.95; }   // a rate the channel fits in: about 6 Msps per 6 MHz
     bool setWidth(int w) {
         bw = w; fs = sampleRateFor(w) / dec();
-        rateOk = widthFits(w) && resampler.configure(inRate, fs, false);   // never a plain pass-through: the clock tracking works through the resampler's step
+        rateOk = widthFits(w) && resampler.configure(inRate, fs, false, true);   // never a plain pass-through: the clock tracking works through the resampler's step
         decimate = rateOk && !resampler.passthrough();
         buf.clear(); base = 0; resampler.reset(); spec.clear(); searchAgain();
         if (getenv("ISDBT_DEBUG")) fprintf(stderr, "[isdbt] channel width %d MHz (%.4f Msps)\n", w, fs / 1e6);
