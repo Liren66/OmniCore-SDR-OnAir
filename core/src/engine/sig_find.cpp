@@ -647,6 +647,15 @@ std::vector<Region> detectRegions(const cf32* x, size_t n, double fs, double str
         Region g;
         g.loHz = lo; g.hiHz = hi; g.centreHz = m.obwHz > 0 ? m.obwCentreHz : m.centreHz;
         g.bwHz = m.obwHz > 0 ? m.obwHz : m.bw3Hz; g.snrDb = m.snrDb;
+        // measure() smooths over 1/48 of the stretch it is given. The skirts of a very clean signal reach far, and then that is wider than the signal (10 kHz
+        // of DRM without noise around it read 41 kHz at 2.4 Msps): measured again close by.
+        double at = lo, to = hi;
+        for (int i = 0; i < 4 && (to - at) / w.binHz >= 192 && to - at > 8 * g.bwHz; i++) {
+            at = std::max(lo, g.centreHz - 2 * g.bwHz); to = std::min(hi, g.centreHz + 2 * g.bwHz);
+            const specx::Measure c = specx::measure(w, at, to, f ? f : &fl);
+            if (!c.valid || !(c.obwHz > 0)) break;
+            g.bwHz = c.obwHz; g.centreHz = c.obwCentreHz;
+        }
         if (w.n == vf.n && R > 1) { const specx::Measure c = specx::measure(v, lo, hi, &fl); if (c.valid) g.snrDb = std::min(g.snrDb, c.snrDb); }   // all in the same terms: a line gains with every finer resolution
         g.powerDb = m.powerDb + dB(duty) + (f ? fl.at(v.bin(0.5 * (lo + hi))) + dB(toFine) : 0);   // with a floor given the spectrum is relative to it
         // the radio's own DC spike (the offset of a zero-IF or 8-bit converter, the LO leaking in: an RTL-SDR, a HackRF): a line one or two bins wide

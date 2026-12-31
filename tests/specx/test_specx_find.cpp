@@ -138,6 +138,20 @@ int main() {
         const std::vector<Region> r = findRegions(x.data(), n, fs);
         CHECK(r.size() == 1, "carrier with two sidebands: %zu regions, expected 1", r.size());
     }
+    // a very clean signal, whose skirts fill the whole span: its width is its own, at any rate
+    for (const double rate : {240e3, 1e6, 2.4e6}) {
+        const size_t n = 1 << 20;
+        Samples x(n);
+        for (int k = -50; k <= 50; k++) {                          // 10 kHz of carriers 100 Hz apart, noise 120 dB below, skirts of a step at both ends
+            const double w = 2 * 3.14159265358979 * (k * 100.0 + 0.3 * rate / 4) / rate;
+            std::complex<double> z = std::polar(0.1, 0.7 * k * k), t = std::polar(1.0, w);
+            for (size_t i = 0; i < n; i++) { x[i] += std::complex<float>(z); z *= t; }
+        }
+        for (size_t i = 0; i < n; i++) { const float d = 1e-5f / (1 + (float)std::min(i % 65536, 65536 - i % 65536)); x[i] += std::complex<float>(d * 300, 0); }
+        const std::vector<Region> r = findRegions(x.data(), n, rate);
+        if (!r.empty()) std::printf("clean 10 kHz at %.2f Msps: region %.0f kHz, width %.1f kHz\n", rate / 1e6, (r[0].hiHz - r[0].loHz) / 1e3, r[0].bwHz / 1e3);
+        CHECK(!r.empty() && r[0].bwHz > 9e3 && r[0].bwHz < 13e3 && std::fabs(r[0].centreHz - 0.075 * rate) < 1e3, "clean 10 kHz at %.2f Msps: %.1f kHz", rate / 1e6, r.empty() ? 0.0 : r[0].bwHz / 1e3);
+    }
     for (uint32_t s = 0; s < 12; s++) {
         const double rate = s % 3 == 0 ? 48e3 : s % 3 == 1 ? 1e6 : 5e6;
         const Samples x = noise((size_t)std::min(rate * captureSeconds(rate), 1.5e6), 100 + s);
