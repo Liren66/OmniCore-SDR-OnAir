@@ -3,6 +3,7 @@
 
 // Detection only: pulse radars (marine and weather) by their pulses and the beam passing the receiver; OFDM systems (LDACS, AeroMACS, C-V2X) by the cyclic prefix.
 #include "avroad_int.h"
+#include "avroad_prefix.h"
 #include "dect2/avroad/radar_sweeps.h"
 #include <algorithm>
 #include <cstring>
@@ -167,36 +168,39 @@ public:
     explicit OfdmDetect(int k) : k_(k), nu_(kNum[k]) {}
     bool configure(double fs) override {
         fs_ = fs;
-        const double wr = nu_.workRate;
-        if (!ch_.configure(fs, wr, wr * 0.42, wr * 0.5)) return false;
+        const double wr = nu_.workRate, pass = wr * 0.42, stop = wr * 0.5;
+        direct_ = std::fabs(fs - wr) < 0.01;
+        if (direct_) taps_ = dmr::lowpassTaps(pass, std::min(stop, fs * 0.5 - 1000.0), fs, 50, 9);   // the filter Chain would use
+        else if (!ch_.configure(fs, wr, pass, stop)) return false;
         sym_ = nu_.nfft + nu_.ncp;
         reset();
         return true;
     }
     void reset() override {
-        ch_.reset(); line_.assign((size_t)nu_.nfft + nu_.ncp + 2, cf32(0, 0)); w_ = 0; sum_ = cf32(0, 0); sp_ = 0;
-        n_ = 0; fold_.assign((size_t)sym_, 0.f); foldPw_.assign((size_t)sym_, 0.f); foldC_.assign((size_t)sym_, cf32(0, 0)); foldN_ = 0; foldP_ = 0; env_.assign(kEnvBins, 0.f); envN_ = 0;
+        const size_t N = (size_t)nu_.nfft, cp = (size_t)nu_.ncp;
+        if (!direct_) ch_.reset();
+        x_.assign(direct_ ? taps_.size() - 1 + kBlock + prefix::kPad : 0, cf32(0, 0));
+        for (auto* v : {&yr_, &yi_}) v->assign(N + kBlock + prefix::kPad, 0.f);
+        for (auto* v : {&pr_, &pi_, &pw_}) v->assign(cp + kBlock + prefix::kPad, 0.f);
+        n_ = 0; fold_.assign((size_t)sym_, 0.f); foldPw_.assign((size_t)sym_, 0.f); foldRe_.assign((size_t)sym_, 0.f); foldIm_.assign((size_t)sym_, 0.f); foldN_ = 0; before_ = 0; env_.assign(kEnvBins, 0.f); envN_ = 0;
     }
     void feed(const cf32* x, size_t n) override {
-        ch_.process(x, n, y_);
-        const int N = nu_.nfft, cp = nu_.ncp;
-        const size_t L = line_.size();
-        for (const cf32& v : y_) {
-            // x[t] x*[t-N] summed over the last cp samples, updated one sample at a time
-            const cf32 now = v * std::conj(line_[(w_ + L - (size_t)N) % L]);
-            const cf32 oldTerm = line_[(w_ + L - (size_t)cp) % L] * std::conj(line_[(w_ + L - (size_t)cp - (size_t)N + L * 2) % L]);
-            sum_ += now - oldTerm; sp_ += std::norm(v) - std::norm(line_[(w_ + L - (size_t)cp) % L]);
-            line_[w_] = v; w_ = (w_ + 1) % L;
-            const float m = std::abs(sum_);
-            int bin = (int)(n_ % sym_);
-            fold_[(size_t)bin] += m;
-            foldC_[(size_t)bin] += sum_;
-            foldP_ += std::max(sp_, 0.f);
-            foldPw_[(size_t)bin] += std::norm(v);
-            n_++; foldN_++;
-            if (foldN_ == (int64_t)(0.05 * nu_.workRate)) evaluate();
-            // Frame structure from the envelope
-            envAcc_ += std::norm(v); if (++envSub_ == kEnvSub) { const size_t eb = (size_t)((double)envCount_ * kEnvSub / nu_.workRate / nu_.framePeriodSec * kEnvBins) % kEnvBins; env_[eb] += envAcc_; envAcc_ = 0; envSub_ = 0; envCount_++; envN_++; }
+        if (!direct_) {
+            ch_.process(x, n, y_);
+            for (size_t i = 0; i < y_.size(); i += kBlock) {
+                const size_t m = std::min(kBlock, y_.size() - i), N = (size_t)nu_.nfft;
+                for (size_t k = 0; k < m; k++) { yr_[N + k] = y_[i + k].real(); yi_[N + k] = y_[i + k].imag(); }
+                block(m);
+            }
+            return;
+        }
+        const size_t hist = taps_.size() - 1;
+        for (size_t i = 0; i < n; i += kBlock) {
+            const size_t m = std::min(kBlock, n - i);
+            std::copy(x + i, x + i + m, x_.begin() + (ptrdiff_t)hist);
+            prefix::symFir(x_.data(), taps_.data(), (int)taps_.size(), &yr_[(size_t)nu_.nfft], &yi_[(size_t)nu_.nfft], m);
+            std::copy(x_.begin() + (ptrdiff_t)m, x_.begin() + (ptrdiff_t)(m + hist), x_.begin());
+            block(m);
         }
     }
     void fill(AvRoadTelemetry& t) const override {
@@ -209,17 +213,52 @@ public:
     }
 private:
     static constexpr int kEnvBins = 200, kEnvSub = 64;
-    void evaluate() {
-        float peak = 0, mean = 0; int at = 0;
-        for (int i = 0; i < sym_; i++) { mean += fold_[(size_t)i]; if (fold_[(size_t)i] > peak) { peak = fold_[(size_t)i]; at = i; } }
-        mean /= (float)sym_;
+    static constexpr size_t kBlock = 2048;      // samples worked on at a time: everything stays in the first-level cache
+    // m filtered samples stand behind the last nfft older ones: x[t] x*[t-N] summed over the last cp samples and folded over the symbol period
+    void block(size_t m) {
+        const size_t N = (size_t)nu_.nfft, cp = (size_t)nu_.ncp;
+        prefix::lagProduct(&yr_[N], &yi_[N], N, &pr_[cp], &pi_[cp], &pw_[cp], m);
+        const int64_t window = (int64_t)(0.05 * nu_.workRate);
+        for (size_t i = 0; i < m;) {
+            const size_t bin = (size_t)(n_ % sym_);
+            const size_t k = std::min({m - i, (size_t)sym_ - bin, (size_t)(window - foldN_)});
+            const prefix::Fold to{&fold_[bin], &foldRe_[bin], &foldIm_[bin], &foldPw_[bin]};
+            prefix::foldSums(&pr_[cp + i], &pi_[cp + i], &pw_[cp + i], cp, to, k);
+            envelope(&pw_[cp + i], k);
+            i += k; n_ += (int64_t)k; foldN_ += (int64_t)k;
+            if (foldN_ == window) evaluate(&pw_[cp + i]);
+        }
+        for (auto* v : {&yr_, &yi_}) std::memmove(v->data(), v->data() + m, N * sizeof(float));
+        for (auto* v : {&pr_, &pi_, &pw_}) std::memmove(v->data(), v->data() + m, cp * sizeof(float));
+    }
+    // Frame structure from the envelope
+    void envelope(const float* pw, size_t n) {
+        while (n) {
+            const size_t k = std::min(n, (size_t)(kEnvSub - envSub_));
+            envAcc_ += prefix::sum(pw, k);
+            pw += k; n -= k; envSub_ += (int)k;
+            if (envSub_ < kEnvSub) return;
+            const size_t eb = (size_t)((double)envCount_ * kEnvSub / nu_.workRate / nu_.framePeriodSec * kEnvBins) % kEnvBins;
+            env_[eb] += envAcc_; envAcc_ = 0; envSub_ = 0; envCount_++; envN_++;
+        }
+    }
+    void evaluate(const float* pwEnd) {
+        // The power summed over the last cp samples, summed over the window: each sample counts cp times, less at the end of the window, and
+        // the last ones before its start still add their rest (before_)
+        double total = 0, tail = 0;
+        for (float q : foldPw_) total += q;
+        for (int j = 0; j < nu_.ncp; j++) tail += (nu_.ncp - 1 - j) * (double)pwEnd[-1 - j];
+        const float foldP = (float)std::max(0.0, nu_.ncp * total + before_ - tail);
+        before_ = tail;
+        float peak = 0; int at = 0;
+        for (int i = 0; i < sym_; i++) if (fold_[(size_t)i] > peak) { peak = fold_[(size_t)i]; at = i; }
         float others = 0; int no = 0;
         for (int i = 0; i < sym_; i++) if (std::abs(i - at) > nu_.ncp && std::abs(i - at) < sym_ - nu_.ncp) { others += fold_[(size_t)i]; no++; }
         others /= (float)std::max(no, 1);
         const float ratio = peak / std::max(others, 1e-12f);
         const float wasDetected = detected_;
-        corr_ = peak * (float)sym_ / std::max(foldP_, 1e-9f);      // 0 .. 1
-        const bool alive = foldP_ / (float)std::max<int64_t>(foldN_, 1) > 1e-7f;        // silence: the running sums hold only rounding noise
+        corr_ = peak * (float)sym_ / std::max(foldP, 1e-9f);      // 0 .. 1
+        const bool alive = foldP / (float)std::max<int64_t>(foldN_, 1) > 1e-7f;        // silence
         float pmin = 1e30f, psum = 0; for (float q : foldPw_) { pmin = std::min(pmin, q); psum += q; }
         const bool even = pmin > 0.3f * psum / (float)sym_;     // less than a few symbols of signal in this window (an edge of a burst) folds unevenly and proves nothing
         const bool hit = alive && even && ratio > kDetect && corr_ > kMinCorr;
@@ -227,7 +266,7 @@ private:
         detected_ = hit || (wasDetected && n_ - lastHit_ < (int64_t)(nu_.workRate * 2));
         if (hit) {
             peakBin_ = at; hits_++;
-            cfo_ = std::arg(foldC_[(size_t)at]) / (2 * kPi * nu_.nfft / nu_.workRate);
+            cfo_ = std::arg(cf32(foldRe_[(size_t)at], foldIm_[(size_t)at])) / (2 * kPi * nu_.nfft / nu_.workRate);
             out->good(toDb(ratio));
             if (!wasDetected) out->row("Structure", nu_.name, fmt("OFDM symbol %.1f us, prefix %.1f us, %.0f samples/s", sym_ / nu_.workRate * 1e6, nu_.ncp / nu_.workRate * 1e6, nu_.workRate), toDb(ratio));
         } else if (alive && ratio > 1.3f) out->energy();
@@ -240,22 +279,22 @@ private:
             if (emax > 1.6f * meanE && on < kEnvBins * 8 / 10) frame_ = fmt("bursts: on for %.0f%% of each %.1f ms frame", 100.0 * on / kEnvBins, nu_.framePeriodSec * 1e3);
             else frame_ = fmt("continuous over each %.1f ms frame", nu_.framePeriodSec * 1e3);
         }
-        std::fill(fold_.begin(), fold_.end(), 0.f); std::fill(foldPw_.begin(), foldPw_.end(), 0.f); std::fill(foldC_.begin(), foldC_.end(), cf32(0, 0)); foldN_ = 0; foldP_ = 0;
+        std::fill(fold_.begin(), fold_.end(), 0.f); std::fill(foldPw_.begin(), foldPw_.end(), 0.f); std::fill(foldRe_.begin(), foldRe_.end(), 0.f); std::fill(foldIm_.begin(), foldIm_.end(), 0.f); foldN_ = 0;
     }
     static constexpr float kDetect = 2.2f, kMinCorr = 0.05f;
     int k_;
     Numerology nu_;
     double fs_ = 0;
     Chain ch_;
-    std::vector<cf32> y_, line_;
-    size_t w_ = 0;
-    cf32 sum_{0, 0};
-    float sp_ = 0, foldP_ = 0;
+    bool direct_ = false;                                // the input is at the working rate already: taps_ filter it, not ch_
+    std::vector<float> taps_;
+    std::vector<cf32> x_, y_;                            // x_: the last taps - 1 input samples, then the block
+    std::vector<float> yr_, yi_, pr_, pi_, pw_;          // the last nfft filtered samples, the last ncp products and powers, each then the block
+    double before_ = 0;
     int sym_ = 1, peakBin_ = 0;
     int64_t n_ = 0, foldN_ = 0;
-    std::vector<float> fold_, foldPw_, env_;
+    std::vector<float> fold_, foldRe_, foldIm_, foldPw_, env_;
     int64_t lastHit_ = 0;
-    std::vector<cf32> foldC_;
     int envSub_ = 0, envN_ = 0; int64_t envCount_ = 0; float envAcc_ = 0;
     bool detected_ = false;
     float corr_ = 0;
