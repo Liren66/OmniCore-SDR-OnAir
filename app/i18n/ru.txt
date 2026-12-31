@@ -6098,7 +6098,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	наблюдено
 best S/N	лучшее ОСШ
 detected	обнаружено
-not detected: needs 7	не обнаружено: нужно 7
+not detected	не обнаружено
 period, DM	период, DM
 Folded profile (one pulse period)	Свёрнутый профиль (один период импульсов)
 S/N against dispersion measure	ОСШ в зависимости от меры дисперсии

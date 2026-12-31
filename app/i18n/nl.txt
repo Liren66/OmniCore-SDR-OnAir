@@ -6116,7 +6116,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	waargenomen
 best S/N	beste S/N
 detected	gedetecteerd
-not detected: needs 7	niet gedetecteerd: heeft 7 nodig
+not detected	niet gedetecteerd
 period, DM	periode, DM
 Folded profile (one pulse period)	Gevouwen profiel (één pulsperiode)
 S/N against dispersion measure	S/N tegen dispersiemaat

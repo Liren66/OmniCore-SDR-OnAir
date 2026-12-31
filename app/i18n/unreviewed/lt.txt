@@ -2273,7 +2273,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed
 best S/N
 detected
-not detected: needs 7
+not detected
 period, DM
 Folded profile (one pulse period)
 S/N against dispersion measure

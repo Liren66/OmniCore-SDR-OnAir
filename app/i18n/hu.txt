@@ -6097,7 +6097,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	megfigyelt
 best S/N	legjobb S/N
 detected	észlelve
-not detected: needs 7	nem észlelve: 7 kell
+not detected	nem észlelve
 period, DM	periódus, DM
 Folded profile (one pulse period)	Összehajtott profil (egy impulzusperiódus)
 S/N against dispersion measure	S/N a diszperziómérték függvényében

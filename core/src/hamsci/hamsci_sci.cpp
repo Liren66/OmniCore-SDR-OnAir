@@ -662,9 +662,11 @@ PulsarResult PulsarArchive::search() const {
     // The variance over the whole period is known well. That of the pulse comes from S values only and scatters by sqrt(2 / (S - 1)) of itself: it counts as far
     // as it is more than white noise gives in 19 of 20 records. Dividing by it as it is loses most weak pulsars with the 10 parts of the first search.
     const double spread = std::sqrt(std::max({1.0, whole.all, whole.own / (1 + 1.65 * std::sqrt(2.0 / (double)(S - 1)))}));
-    // A pulsar is in both halves of the band: noise makes their difference 1 here
-    const double apart = std::fabs(lower.snr - upper.snr) / std::sqrt(2.0) / spread;
-    res.snr = std::max(0.0, best.snr / spread - 2 * std::max(0.0, apart - 2)); res.periodS = best.period; res.dm = best.dm;
+    // A pulsar is in both halves of the band: noise makes their difference 1 here. Scintillation and a filter's slope make a strong one uneven, and then the
+    // difference grows with it: nothing is taken off once the weaker half shows the pulse by itself (its place is known, so 3.5 is noise once in 4000 times).
+    const double apart = std::fabs(lower.snr - upper.snr) / std::sqrt(2.0) / spread, weaker = std::min(lower.snr, upper.snr) / spread;
+    const double doubt = std::clamp((3.5 - weaker) / 1.5, 0.0, 1.0);
+    res.snr = std::max(0.0, best.snr / spread - 2 * doubt * std::max(0.0, apart - 2)); res.periodS = best.period; res.dm = best.dm;
     const int pk = (best.start + best.width / 2) % (int)B;
     res.phasePeak = (double)pk / (double)B; res.dutyCycle = (double)best.width / (double)B;
     // in units of the scatter of its bins, the peak in the middle

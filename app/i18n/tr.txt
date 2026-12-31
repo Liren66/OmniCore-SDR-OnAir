@@ -6355,7 +6355,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	gözlenen
 best S/N	en iyi S/N
 detected	algılandı
-not detected: needs 7	algılanmadı: 7 gerekir
+not detected	algılanmadı
 period, DM	periyot, DM
 Folded profile (one pulse period)	Katlanmış profil (bir darbe periyodu)
 S/N against dispersion measure	Dağılma ölçüsüne karşı S/N

@@ -7022,7 +7022,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	beobachtet
 best S/N	bestes S/N
 detected	erkannt
-not detected: needs 7	nicht erkannt: braucht 7
+not detected	nicht erkannt
 period, DM	Periode, DM
 Folded profile (one pulse period)	Gefaltetes Profil (eine Pulsperiode)
 S/N against dispersion measure	S/N gegen Dispersionsmaß
