@@ -699,10 +699,11 @@ struct Core {
         float pfbN = 1.f;
         for (int i = kPllN - 1; i >= 0; i--) { pfw[i] = pfa * pfbN; pfbN *= pfb; }
         float phr = ph.real(), phi = ph.imag(), pfr = pf.real(), pfi = pf.imag();
-        // rot: the phase step per symbol. Exact at the start of every segment; the loop's changes of the frequency go into it every kHold blocks
-        // (a few hundredths of a radian at most until then), and with it the phases of the symbols in a block, rot^0 .. rot^3 and rot^4.
+        // rot: the phase step per symbol, exact at the start of every segment, with every change of the frequency in it from the next block on; and
+        // from it the phases of the symbols in a block, rot^0 .. rot^3 and rot^4. The changes must not be kept back for a few blocks to save work: the
+        // loop has little phase margin (its two corners and the pilot filter's lie close together until it is narrowed), and a delay of 4 and 16
+        // blocks made its phase a fifth noisier, which cost three times the packets in the first fields after a lock near the threshold.
         rot = expj(-omega * rate);
-        const int kHold = tracking ? 16 : 4;
         const double lim = 2.0 * kPi * 60e3 / fs2;   // no real carrier offset is larger; keeps the loop from wandering off in noise
         alignas(16) float Rr[4], Ri[4];
         float r4r = 0, r4i = 0;
@@ -716,25 +717,16 @@ struct Core {
         // none at 0.0015), and the narrow one also copes better with oscillator phase noise (a 20 Hz Wiener linewidth at 25 dB: 20 % bad
         // packets against 67 %); the wide one is needed to settle (a -1.5 dB echo at 8 us never locked with the narrow loop from the start)
         const float gain = tracking ? (goodRun > 600000 ? kPaN : kPa) : 0.035f, power = (float)std::max(pw, 1e-12), perPower = 16.f / power;
-        float turned = 0;   // of rot, not applied yet
-        int hold = 0;
 #if defined(__GNUC__) && !defined(DECT2_NO_SIMD)
         typedef float v4 __attribute__((vector_size(16)));
         auto ld = [](const float* q) { v4 v; std::memcpy(&v, q, 16); return v; };
         const v4 w0 = ld(pfw), w1 = ld(pfw + 4);
-        v4 rr4 = {}, ri4 = {};
 #endif
         for (int k = 0; k < kSegSyms; k += kPllN) {
-            if (hold == 0) {
-                if (k) rot *= cf32(1.f - 0.5f * turned * turned, -turned);
-                turned = 0; hold = kHold;
-                omega = std::max(omega0 - lim, std::min(omega0 + lim, omega));
-                powers();
+            powers();
 #if defined(__GNUC__) && !defined(DECT2_NO_SIMD)
-                rr4 = ld(Rr); ri4 = ld(Ri);
+            const v4 rr4 = ld(Rr), ri4 = ld(Ri);
 #endif
-            }
-            hold--;
             const float p1r = phr * r4r - phi * r4i, p1i = phr * r4i + phi * r4r;
             float sr = pfbN * pfr, si = pfbN * pfi;
 #if defined(__GNUC__) && !defined(DECT2_NO_SIMD)
@@ -768,8 +760,10 @@ struct Core {
             if (levelled >= kSettle && pfPow < 0.0036f * power) faded = 54000;   // 40 ms
             if (faded > 0) { faded--; if (fieldLock) xa = std::max(-2.8e-4f, std::min(2.8e-4f, xa)); }
             const float xb = kPllScale * beta * e;   // per half symbol
-            omega += xb;
-            turned += 2.f * xb;
+            const double om = std::max(omega0 - lim, std::min(omega0 + lim, omega + xb));
+            const float dw = (float)(2.0 * (om - omega));
+            omega = om;
+            rot *= cf32(1.f - 0.5f * dw * dw, -dw);
             // on to the next block, turned by xa, the length pulled back to 1
             const float qr = p1r * r4r - p1i * r4i, qi = p1r * r4i + p1i * r4r, len = 1.5f - 0.5f * (qr * qr + qi * qi), c = len * (1.f - 0.5f * xa * xa), t = len * xa;
             phr = qr * c + qi * t; phi = qi * c - qr * t;
