@@ -3836,6 +3836,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_atsc3_sync tests/atsc3/test_atsc3_sync.cpp)
   target_link_libraries(test_atsc3_sync PRIVATE dect2core)
   add_test(NAME atsc3_sync COMMAND test_atsc3_sync)
+  add_executable(test_atsc3_cost tests/atsc3/test_atsc3_cost.cpp)   # processor time with a good signal, as a ratio inside one run
+  target_link_libraries(test_atsc3_cost PRIVATE dect2core)
+  add_test(NAME atsc3_cost COMMAND test_atsc3_cost)
 
   add_executable(test_atsc3_bootgate tests/atsc3/test_atsc3_bootgate.cpp)   # processor time of the search on noise as a ratio inside one run, and weak and off-centre signals
   target_link_libraries(test_atsc3_bootgate PRIVATE dect2core)

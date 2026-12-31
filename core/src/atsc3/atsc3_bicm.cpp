@@ -239,11 +239,19 @@ Bicm::Bicm(const BicmConfig& c) : cfg_(c) {
     ok_ = true;
 }
 
+namespace {
+// the two outer codes, made once: their tables cost far more than checking a word with them
+const BchCode& outerBch(bool shortFrame) {
+    static const BchCode shortCode(true, 12), normalCode(false, 12);
+    return shortFrame ? shortCode : normalCode;
+}
+}
+
 std::vector<cf32> Bicm::encode(const std::vector<uint8_t>& payload) const {
     if (!ok_ || (int)payload.size() != kPayload_) return {};
     std::vector<uint8_t> bits(payload);
     if (cfg_.outer == 0) {
-        const BchCode bch(cfg_.nInner == 16200, 12);
+        const BchCode& bch = outerBch(cfg_.nInner == 16200);
         bch.encode(bits, kPayload_);
     } else if (cfg_.outer == 1) {
         uint32_t crc = l1Crc32(bits.data(), (int)bits.size());
@@ -317,7 +325,7 @@ bool Bicm::finish(const std::vector<uint8_t>& hard, std::vector<uint8_t>& payloa
     DECT2_STAGE("a3.bch");
     std::vector<uint8_t> bits(hard.begin(), hard.begin() + kLdpc_);
     if (cfg_.outer == 0) {
-        const BchCode bch(cfg_.nInner == 16200, 12);
+        const BchCode& bch = outerBch(cfg_.nInner == 16200);
         if (bch.decode(bits) < 0) {
             DIAG_DEBUG_EVERY(104677, 5.0, "An ATSC 3.0 FEC block passed LDPC but failed its BCH check, so the block is lost.");
             return false;
