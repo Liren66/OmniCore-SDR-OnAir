@@ -10,7 +10,9 @@
 #include "dect2/meteor/meteor_proto.h"
 #include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/fast_sincos.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/dsp/strobe_bank.h"
+#include "dect2/dsp/viterbi27_block.h"
 #include "dect2/common/mathconst.h"
 #include "dect2/dsp/scalar_math.h"
 #include <algorithm>
@@ -167,6 +169,105 @@ inline uint64_t spreadBits(uint32_t v) {
 
 constexpr uint32_t kAsm = meteor::kAsm;
 
+// The settled receiver's block of symbols: 32 strobes on the symbols and 16 between them (the clock needs no more), all with the clock and the
+// carrier as they are at the block's start. The even symbols come first in the arrays, then the odd ones.
+constexpr int kSettled = 32, kPairs = kSettled / 2;
+struct SettledIn {
+    const float* taps; const float* x;   // the filter bank; the first sample under the filter at position 0
+    int floats;                          // of one set of taps
+    int64_t at, step;                    // the first symbol and the distance to the next: 1/128 of a sample, 32 more bits below
+    float re, im, stepRe, stepIm;        // the carrier's turn at the first symbol, and from one to the next
+    float gain, conf, soft;
+};
+struct SettledOut { float i[kSettled], q[kSettled]; int si[kSettled], sq[kSettled]; float carrier, clock, mag, lock, p1, p2; };
+
+template<class V> DECT2_SIMD_BODY void strobeOf(const SettledIn& s, int64_t at, float& re, float& im) {
+    typedef float V4 __attribute__((vector_size(16)));
+    constexpr int L = (int)(sizeof(V) / 4);
+    const float* x = s.x + 2 * (at >> 39);
+    const float* h = s.taps + (at >> 32 & (dsp::StrobeBank::kPhases - 1)) * s.floats;
+    V a = {}, b = {}, u, v, g, w;
+    int k = 0;
+    for (; k + 2 * L <= s.floats; k += 2 * L) {
+        std::memcpy(&u, x + k, sizeof u); std::memcpy(&v, x + k + L, sizeof v); std::memcpy(&g, h + k, sizeof g); std::memcpy(&w, h + k + L, sizeof w);
+        a += u * g; b += v * w;
+    }
+    if (k < s.floats) { std::memcpy(&u, x + k, sizeof u); std::memcpy(&g, h + k, sizeof g); a += u * g; }
+    a += b;
+    V4 t[L / 4], z;
+    std::memcpy(t, &a, sizeof a);
+    z = t[0];
+    for (int j = 1; j < L / 4; j++) z += t[j];
+    re = z[0] + z[2]; im = z[1] + z[3];
+}
+
+template<class V, class I> DECT2_SIMD_BODY void settledBody(const SettledIn& s, SettledOut& o) {
+    constexpr int L = (int)(sizeof(V) / 4);
+    float yr[kSettled], yi[kSettled], mr[kPairs], mi[kPairs];
+    const int64_t half = int64_t(1) << 31, at = s.at + half, mid = at + s.step / 2;
+    for (int j = 0; j < kPairs; j++) {
+        const int64_t t = 2 * j * s.step;
+        strobeOf<V>(s, at + t, yr[j], yi[j]); strobeOf<V>(s, at + t + s.step, yr[j + kPairs], yi[j + kPairs]);
+        strobeOf<V>(s, mid + t, mr[j], mi[j]);
+    }
+    const auto get = [](const float* p) { V v; std::memcpy(&v, p, sizeof v); return v; };
+    const auto put = [](float* p, const V& v) { std::memcpy(p, &v, sizeof v); };
+    const auto pick = [](const I& m, const V& a, const V& b) { return (V)((m & (I)a) | (~m & (I)b)); };
+    const auto lim = [&](V v, float top) { const V t = V{} + top; v = pick(v > t, t, v); return pick(v < -t, -t, v); };
+    const auto sum = [](const V& v) { float t = 0; for (int k = 0; k < L; k++) t += v[k]; return t; };
+    // the turns of the first lanes, then on by L pairs a round
+    float c[kSettled], d[kSettled];
+    float tr = s.re, ti = s.im;
+    const float sr2 = s.stepRe * s.stepRe - s.stepIm * s.stepIm, si2 = 2 * s.stepRe * s.stepIm;
+    float jr = 1, ji = 0;
+    for (int k = 0; k < L; k++) {
+        c[k] = tr; d[k] = ti; c[k + L] = tr * s.stepRe - ti * s.stepIm; d[k + L] = tr * s.stepIm + ti * s.stepRe;
+        const float t = tr * sr2 - ti * si2; ti = tr * si2 + ti * sr2; tr = t;
+        const float u = jr * sr2 - ji * si2; ji = jr * si2 + ji * sr2; jr = u;
+    }
+    V eC = {}, eT = {}, mag = {}, lk = {}, p1 = {}, p2 = {};
+    const V g = V{} + s.gain, g2 = V{} + s.gain * s.gain, conf = V{} + s.conf, soft = V{} + s.soft;
+    const auto tanhOf = [&](const V& a) { const V x = lim(a, 3.f), x2 = x * x; return x * (27.f + x2) / (27.f + 9.f * x2); };
+    for (int half2 = 0; half2 < 2; half2++) {
+        V wr = get(c + half2 * L), wi = get(d + half2 * L);
+        for (int k = 0; k < kPairs; k += L) {
+            const int n = half2 * kPairs + k;
+            const V a = get(yr + n), b = get(yi + n), i = a * wr - b * wi, q = a * wi + b * wr;
+            put(o.i + n, i); put(o.q + n, q);
+            const V t = wr * jr - wi * ji; wi = wr * ji + wi * jr; wr = t;
+            const V x = i * g, y = q * g;
+            eC += lim(tanhOf(conf * x) * y - tanhOf(conf * y) * x, 1.f);
+            mag += pick(i < 0.f, -i, i) + pick(q < 0.f, -q, q);
+            const V ii = x * x, qq = y * y, r2 = ii + qq + 1e-9f, e = ii - qq, m = r2 * 0.5f;
+            lk += (4.f * ii * qq - e * e) / (r2 * r2);
+            p1 += m; p2 += m * m;
+            const V u = lim(i * soft, 127.f), v = lim(q * soft, 127.f), up = V{} + 0.5f;
+            const I iu = __builtin_convertvector(u + pick(u < 0.f, -up, up), I), iv = __builtin_convertvector(v + pick(v < 0.f, -up, up), I);
+            std::memcpy(o.si + n, &iu, sizeof iu); std::memcpy(o.sq + n, &iv, sizeof iv);
+        }
+    }
+    // the clock's error does not depend on the carrier's phase: the strobes as they come out of the filter do
+    for (int k = 0; k < kPairs; k += L)
+        eT += lim(((get(yr + k) - get(yr + kPairs + k)) * get(mr + k) + (get(yi + k) - get(yi + kPairs + k)) * get(mi + k)) * g2, 1.f);
+    o.carrier = sum(eC); o.clock = sum(eT); o.mag = 0.5f * sum(mag); o.lock = sum(lk); o.p1 = sum(p1); o.p2 = sum(p2);
+}
+// Eight lanes only where the processor has them: GCC takes vectors of eight apart lane by lane elsewhere
+#if defined(DECT2_X86_DISPATCH)
+DECT2_AVX2_TARGET void settledAvx2(const SettledIn& s, SettledOut& o) {
+    typedef float V __attribute__((vector_size(32)));
+    typedef int I __attribute__((vector_size(32)));
+    settledBody<V, I>(s, o);
+}
+#endif
+void settled(const SettledIn& s, SettledOut& o) {
+#if defined(DECT2_X86_DISPATCH)
+    if (cpuHasAvx2()) { settledAvx2(s, o); return; }
+#endif
+    typedef float V __attribute__((vector_size(16)));
+    typedef int I __attribute__((vector_size(16)));
+    settledBody<V, I>(s, o);
+}
+
 } // namespace
 
 double fy3MinSampleRate(double rs, double alpha) { return rs * (1 + alpha) * 1.04; }
@@ -273,11 +374,12 @@ struct Fy3Receiver::Impl {
     bool railLocked = false;
     int rail_a = 0, rail_t[2] = {0, 0}, hyp = 0;
     int phaseAbs = 0;
-    int8_t firstI = 0, firstQ = 0;
-    bool haveFirst = false;
-    hrpt::Depuncture34 dep[2];           // AHRPT: each rail punctured to 3/4
-    bool depStarted = false;
-    fy3::RailViterbi vit[2];
+    static constexpr int kLive = 256;    // symbols that go to the decoders together
+    int8_t live[2][kLive];
+    int nLive = 0;
+    bool liveStarted = false;            // the first symbol of a pair (AHRPT: of a group of the puncturing) has come
+    dsp::BlockViterbi27 vit[2];
+    std::vector<uint64_t> bitsLive[2];
     uint32_t sr = 0;
     bool inFrame = false, inv = false, frameLock = false;
     int frameBits = 0, misses = 0;
@@ -438,8 +540,8 @@ struct Fy3Receiver::Impl {
 
     void resetChain() {
         sbI.clear(); sbQ.clear(); sbI.reserve(kSearchSyms); sbQ.reserve(kSearchSyms);
-        holdSyms = 0; railLocked = false; haveFirst = false; depStarted = false;
-        vit[0].reset(); vit[1].reset();
+        holdSyms = 0; railLocked = false; liveStarted = false; nLive = 0;
+        for (int k = 0; k < 2; k++) { vit[k].reset(); bitsLive[k].clear(); }
         sr = 0; inFrame = false; frameLock = false; frameBits = 0; misses = 0; sinceFrame = 0;
         railQ[0] = railQ[1] = 0;
         tel.railLock = false; tel.railPhase[0] = tel.railPhase[1] = -1; tel.diffMode = -1;
@@ -684,10 +786,44 @@ struct Fy3Receiver::Impl {
     void track() {
         recentre();
         const double reach = bank.half + 1;
-        while (tau + 9 * spsEst + reach < (double)buf.size()) { if (loopStage == 0) symbols<2>(); else symbols<8>(); }
+        while (settledNow() && tau + (kSettled + 1) * spsEst + reach < (double)buf.size()) settledSymbols();
+        while (!settledNow() && tau + 9 * spsEst + reach < (double)buf.size()) { if (loopStage == 0) symbols<2>(); else symbols<8>(); }
         const int64_t cutAt = std::clamp<int64_t>((int64_t)(tau - spsEst) - bank.half - 1, 0, (int64_t)buf.size());
         buf.erase(buf.begin(), buf.begin() + (std::ptrdiff_t)cutAt);
         tau -= (double)cutAt;
+    }
+
+    // With the code found and the loops at their narrowest the blocks are of 32 symbols, and the clock looks at every second transition
+    bool settledNow() const { return railLocked && loopStage == 2 && !kDebug2; }
+    void settledSymbols() {
+        constexpr int M = kSettled;
+        constexpr double kScale = dsp::StrobeBank::kPhases * 4294967296.0;
+        const double T = spsEst;
+        const cf32 base = FastSinCos::get().polar(1.f, -theta), turn = FastSinCos::get().polar(1.f, -omega);
+        const SettledIn in{bank.h2.data(), reinterpret_cast<const float*>(buf.data()) - 2 * (bank.half - 1), 2 * bank.len, (int64_t)(tau * kScale), (int64_t)(T * kScale),
+            base.real(), base.imag(), turn.real(), turn.imag(), 1 / amp, std::clamp(2.f * snrLin, 1.f, 8.f), 40.f / std::max(ampSlow, 1e-9f)};
+        SettledOut o;
+        settled(in, o);
+        amp = std::max(amp + 0.002f * (o.mag - M * amp), 1e-9f);
+        ampSlow += std::max(2e-5f, 1.f / (float)(nSym + 8 + M)) * (o.mag - M * ampSlow);
+        theta = std::remainder(theta + M * omega + lalpha * o.carrier, 2 * kPi);
+        omega = std::clamp(omega + lbeta * o.carrier, -0.25 - pulled, 0.25 - pulled);
+        tau += M * T + kp * o.clock;
+        spsEst = std::clamp(spsEst + ki * o.clock, sps * 0.99, sps * 1.01);
+        prevI = o.i[M - 1]; prevQ = o.q[M - 1];
+        lockAvg += 0.002f * (o.lock - M * lockAvg);
+        m2 += 0.0005f * (o.p1 - M * m2);
+        m4 += 0.0005f * (o.p2 - M * m4);
+        const float s2 = 2 * m2 * m2 - m4;
+        if (s2 > 1e-9f) { const float S = std::sqrt(s2), N = std::max(m2 - S, 1e-6f); snrLin = std::clamp(S / N, 0.05f, 1000.f); }
+        for (int k = 0; k < M; k += 8) {
+            const std::pair<float, float> p(o.i[k] * in.gain, o.q[k] * in.gain);
+            if (constel.size() < 256) constel.push_back(p); else { constel[constelPos] = p; constelPos = (constelPos + 1) % 256; }
+        }
+        nSym += M; symAbs += M;
+        int8_t i[M], q[M];
+        for (int j = 0; j < kPairs; j++) { i[2 * j] = (int8_t)o.si[j]; i[2 * j + 1] = (int8_t)o.si[j + kPairs]; q[2 * j] = (int8_t)o.sq[j]; q[2 * j + 1] = (int8_t)o.sq[j + kPairs]; }
+        liveSymbols(i, q, M);
     }
 
     template<int M> void symbols() {
@@ -760,7 +896,7 @@ struct Fy3Receiver::Impl {
 
     // --- the two-rail code ---------------------------------------------------------------------------------------------------------------
     void afterSoft(int8_t i, int8_t q) {
-        if (railLocked) { liveSymbol(i, q); return; }
+        if (railLocked) { liveSymbols(&i, &q, 1); return; }
         if (holdSyms > 0) { holdSyms--; return; }
         if (sbI.empty()) bufStartAbs = symAbs - 1;
         sbI.push_back(i); sbQ.push_back(q);
@@ -922,8 +1058,8 @@ struct Fy3Receiver::Impl {
     void goLive(int ba, int t0, int t1, int bestH, int phase) {
         railLocked = true; rail_a = ba; rail_t[0] = t0; rail_t[1] = t1; hyp = bestH;
         phaseAbs = phase;
-        haveFirst = false; depStarted = false;
-        vit[0].reset(); vit[1].reset();
+        liveStarted = false; nLive = 0;
+        for (int k = 0; k < 2; k++) { vit[k].reset(); bitsLive[k].clear(); }
         lastX = lastY = 0; bitCnt = 0;
         for (int k = 0; k < 2; k++) { before[k] = 0; confirm[k] = 0; lastHit[k] = 0; }
         sr = 0; inFrame = false; frameLock = false; frameBits = 0; misses = 0; sinceFrame = 0;
@@ -932,40 +1068,54 @@ struct Fy3Receiver::Impl {
     }
 
 
-    void liveSymbol(int8_t i, int8_t q) {
-        const int64_t k = symAbs - 1;
-        if (prod == 0) {
-            if (!depStarted) {
-                if ((int)(k & 3) != phaseAbs) return;
-                depStarted = true;
-                dep[0].reset(); dep[1].reset();
-            }
-            int x0, y0, x1, y1;
-            const bool step = dep[0].push(i, x0, y0);
-            dep[1].push(q, x1, y1);
-            if (!step) return;
-            vit[0].push(x0, y0); vit[1].push(x1, y1);
-        } else {
-            if ((int)(k & 1) == phaseAbs) { firstI = i; firstQ = q; haveFirst = true; return; }
-            if (!haveFirst) return;
-            haveFirst = false;
-            int oa, ob;
-            fy3::pairXform(rail_t[0], firstI, i, oa, ob); vit[0].push(oa, ob);
-            fy3::pairXform(rail_t[1], firstQ, q, oa, ob); vit[1].push(oa, ob);
+    // the n newest symbols, the last one number symAbs - 1
+    void liveSymbols(const int8_t* i, const int8_t* q, int n) {
+        int k = 0;
+        if (!liveStarted) {
+            const int group = prod ? 2 : 4;
+            k = (int)(((phaseAbs - (symAbs - n)) % group + group) % group);
+            if (k >= n) return;
+            liveStarted = true;
         }
-        if (vit[0].out().size() >= 32) liveBits();
+        while (k < n) {
+            const int m = std::min(n - k, kLive - nLive);
+            std::memcpy(live[0] + nLive, i + k, (size_t)m); std::memcpy(live[1] + nLive, q + k, (size_t)m);
+            nLive += m; k += m;
+            if (nLive == kLive) { nLive = 0; decodeLive(); }
+        }
+    }
+
+    void decodeLive() {
+        for (int r = 0; r < 2; r++) {
+            int8_t v[kLive], pairs[2 * kLive];
+            for (int k = 0; k < kLive; k++) {   // about 40 for a right decision: the decoder wants 14, and 31 at the most
+                const int x = (live[r][k] * 11 + 16) >> 5;
+                v[k] = (int8_t)(x > 31 ? 31 : x < -31 ? -31 : x);
+            }
+            size_t n = kLive / 2;
+            if (prod == 0) {   // punctured to 3/4: four symbols are three steps, with a zero where a bit was not sent
+                n = kLive / 4 * 3;
+                for (int k = 0, o = 0; k < kLive; k += 4, o += 6) {
+                    pairs[o] = v[k]; pairs[o + 1] = v[k + 1]; pairs[o + 2] = 0; pairs[o + 3] = v[k + 2]; pairs[o + 4] = v[k + 3]; pairs[o + 5] = 0;
+                }
+            } else {
+                int a, b;
+                fy3::pairXform(rail_t[r], 1, 2, a, b);   // which symbol each code bit is, and its sign
+                const int ia = std::abs(a) - 1, ib = std::abs(b) - 1, sa = a < 0 ? -1 : 1, sb = b < 0 ? -1 : 1;
+                for (int k = 0; k < kLive; k += 2) { pairs[k] = (int8_t)(sa * v[k + ia]); pairs[k + 1] = (int8_t)(sb * v[k + ib]); }
+            }
+            vit[r].push(pairs, n, bitsLive[r]);
+        }
+        liveBits();
     }
 
     // The eight arrangements of the rails (exchanged, one inverted, the pair the other way round) give only two different streams out of the
     // differential decoder: each of the three exchanges the two bits of a pair, so all that counts is whether their number is odd. Both streams
     // are watched for the sync word, so a slip of the carrier loop by a quarter turn costs the frames of a few milliseconds, not a new search.
     void liveBits() {
-        auto& o0 = vit[0].out();
-        auto& o1 = vit[1].out();
-        const size_t n = std::min(o0.size(), o1.size()) / 32 * 32;
-        for (size_t m = 0; m < n; m += 32) {
-            uint32_t x = 0, y = 0;
-            for (size_t k = 0; k < 32; k++) { x = x << 1 | o0[m + k]; y = y << 1 | o1[m + k]; }
+        for (size_t m = 0; m < 2 * bitsLive[0].size(); m++) {   // the two rails always have the same number of bits
+            const int down = m & 1 ? 0 : 32;
+            const uint32_t x = (uint32_t)(bitsLive[0][m / 2] >> down), y = (uint32_t)(bitsLive[1][m / 2] >> down);
             const uint32_t dx = x ^ (x >> 1 | lastX << 31), dy = y ^ (y >> 1 | lastY << 31), s = x ^ y;
             lastX = x & 1; lastY = y & 1;
             const uint64_t hi = spreadBits((s & dy) | (~s & dx)), lo = spreadBits((s & dx) | (~s & dy));
@@ -978,8 +1128,7 @@ struct Fy3Receiver::Impl {
             }
             bitCnt += 64;
         }
-        o0.erase(o0.begin(), o0.begin() + (std::ptrdiff_t)n);
-        o1.erase(o1.begin(), o1.begin() + (std::ptrdiff_t)n);
+        bitsLive[0].clear(); bitsLive[1].clear();
     }
     static int parity(int h) { return (h ^ h >> 1 ^ h >> 2) & 1; }
 
@@ -1190,7 +1339,7 @@ struct Fy3Receiver::Impl {
     void supervise() {
         const double now = nowSec();
         if (railLocked && now - std::max(lastGoodSec, railSec) > 0.6) {
-            railLocked = false; frameLock = false; inFrame = false; haveFirst = false; depStarted = false;
+            railLocked = false; frameLock = false; inFrame = false;
             sbI.clear(); sbQ.clear(); holdSyms = 0;
             tel.railLock = false; tel.diffMode = -1;
             say("no frames: searching the code again");
