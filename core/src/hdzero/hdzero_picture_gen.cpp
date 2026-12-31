@@ -153,9 +153,16 @@ void transform(const double in[64], double scale, double* out, int count) {
 std::vector<uint8_t> encodePicture(const PictureShape& shape, const PicturePlanes& p) {
     if (!shape.valid() || p.width != shape.width() || p.height != shape.height()) return {};
     std::vector<uint8_t> cells(shape.cells());
+    encodeArea(shape, p, 0, 0, p.width, p.height, cells);
+    return cells;
+}
+
+void encodeArea(const PictureShape& shape, const PicturePlanes& p, int left, int top, int right, int bottom, std::vector<uint8_t>& cells) {
+    if (!shape.valid() || p.width != shape.width() || p.height != shape.height() || cells.size() != shape.cells()) return;
     const int cl = shape.lumaCells(), cc = shape.chromaCells();
     for (size_t u = 0; u < shape.units(); u++) {
         const int ux = (int)(u % (size_t)shape.unitsAcross), uy = (int)(u / (size_t)shape.unitsAcross);
+        if (ux * 16 >= right || ux * 16 + 16 <= left || uy * 8 >= bottom || uy * 8 + 8 <= top) continue;
         uint8_t* out = cells.data() + u * (size_t)shape.cellsPerUnit;
         for (int blk = 0; blk < 4; blk++) {
             const bool luma = blk < 2;
@@ -169,7 +176,6 @@ std::vector<uint8_t> encodePicture(const PictureShape& shape, const PicturePlane
             out += luma ? cl : cc;
         }
     }
-    return cells;
 }
 
 PicturePlanes testPicture(int width, int height, uint32_t seed) {

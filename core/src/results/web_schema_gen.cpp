@@ -109,6 +109,8 @@
 #include "dect2/hamsci/hamsci_evt.h"
 #include "dect2/hamsci/hamsci_tel.h"
 #include "dect2/hdr/hdr_tel.h"
+#include "dect2/hdzero/hdzero_proto.h"
+#include "dect2/hdzero/hdzero_tel.h"
 #include "dect2/hfbeacon/hfbeacon_tel.h"
 #include "dect2/hfdig/hfdig_freedv.h"
 #include "dect2/hfdig/hfdig_ftx.h"
@@ -1045,6 +1047,9 @@ WEB_STRUCT(dect2::ThurayaTelemetry)
 WEB_STRUCT(dect2::DtrHopsetInfo)
 WEB_STRUCT(dect2::DtrBurstPt)
 WEB_STRUCT(dect2::DtrTelemetry)
+WEB_STRUCT(dect2::hdzero::Status)
+WEB_STRUCT(dect2::hdzero::TextRow)
+WEB_STRUCT(dect2::HdzeroTelemetry)
 WEB_STRUCT(dect2::WideCarrier)
 WEB_STRUCT(dect2::WideStatus)
 WEB_STRUCT(dect2::TvChannelRow)
@@ -14478,6 +14483,49 @@ WEB_TABLE(dect2::DtrTelemetry)
     WEB_FIELD(hop, "Hop", "")
     WEB_FIELD(map, "The hop map: the last bursts, time against channel", "")
 WEB_END("", nullptr)
+WEB_TABLE(dect2::hdzero::Status)
+    WEB_FIELD(format, "Format", "")
+    WEB_FIELD(counter, "Counter", "")
+    WEB_FIELD(temperatureLevel, "Temperature Level", "")
+    WEB_FIELD(font, "Font", "")
+    WEB_FIELD(cameraId, "Camera ID", "")
+    WEB_FIELD(controllerLock, "Controller Lock", "")
+    WEB_FIELD(aspect, "43, 169 or 0", "")
+    WEB_FIELD(controller, "Name of the flight controller's firmware", "")
+WEB_END("", nullptr)
+WEB_TABLE(dect2::hdzero::TextRow)
+    WEB_FIELD(row, "Row", "")
+    WEB_FIELD(gridKind, "Grid Kind", "")
+    WEB_FIELD(columns, "Columns", "")
+    WEB_FIELD(chars, "Columns values, -1 empty, bit 8: second font page", "")
+WEB_END("", nullptr)
+WEB_TABLE(dect2::HdzeroTelemetry)
+    WEB_FIELD(seq, "Seq", "")
+    WEB_FIELD(state, "0 searching, 1 the sample rate is too low for the signal found, 2 locked", "")
+    WEB_FIELD(cfoHz, "CFO Hz", "Hz")
+    WEB_FIELD(snrDb, "MER of the data cells", "dB")
+    WEB_FIELD(levelDb, "DBFS of the capture", "dB")
+    WEB_FIELD(dataValid, "A picture has been decoded in the last second", "")
+    WEB_FIELD(blocksOk, "Pictures received whole", "")
+    WEB_FIELD(blocksBad, "Pictures with something missing", "")
+    WEB_FIELD(inputRate, "Input Rate", "")
+    WEB_FIELD(clockPpm, "Clock Ppm", "ppm")
+    WEB_FIELD(narrow, "Narrow", "")
+    WEB_FIELD(swapped, "Swapped", "")
+    WEB_FIELD(mode, "\\\"720p60\\\", or \\\"\\\" while unknown", "")
+    WEB_FIELD(levelRatio, "Level Ratio", "")
+    WEB_FIELD(symbols, "Symbols", "")
+    WEB_FIELD(lostSymbols, "Lost Symbols", "")
+    WEB_FIELD(badPackets, "Bad Packets", "")
+    WEB_FIELD(pictures, "Pictures", "")
+    WEB_FIELD(wholePictures, "Whole Pictures", "")
+    WEB_FIELD(decoded, "Pictures turned into video", "")
+    WEB_FIELD(dropped, "Pictures thrown away because decoding was behind", "")
+    WEB_FIELD(constellation, "Constellation", "")
+    WEB_FIELD(haveStatus, "Have Status", "")
+    WEB_FIELD(status, "Status", "")
+    WEB_FIELD(text, "The newest row of each number, by row", "")
+WEB_END("", nullptr)
 WEB_TABLE(dect2::WideCarrier)
     WEB_FIELD(id, "ID", "")
     WEB_FIELD(hz, "Frequency relative to the centre of the span", "")
@@ -15379,6 +15427,7 @@ const StdEntry kStd[] = {
     STANDARD(912, thuraya)
     STANDARD(913, dtr)
     STANDARD(914, sd3)
+    STANDARD(915, hdzero)
 };
 static const char* const kGroups[] = {"TV", "BROADCAST RADIO", "AIRCRAFT DATALINKS", "NAVAIDS & RADAR", "RADAR", "DRONES & LIGHT AVIATION", "MARITIME", "NAVIGATION", "MOBILE & DATA SATELLITES", "CUBESATS & SMALL SATS", "RESCUE & TRACKING", "WEATHER SATS - LOW RATE", "WEATHER SATS - HIGH RATE", "WEATHER & SONDES", "SCIENCE & SENSING", "TWO-WAY RADIO", "CELLULAR & RAIL", "PAGERS", "SMART DEVICES & RFID", "MESH & LORA", "RADIO CONTROL & DRONES", "WIRELESS NETWORKS", "VEHICLES & ROADS", "AMATEUR - WEAK SIGNAL", "AMATEUR - TEXT MODES", "AMATEUR - IMAGES & DATA", "AMATEUR - VOICE & PACKET", "HF DATA", "HF TELEGRAPH & FSK", "HF MONITORING", "RECEIVERS & ANALYSERS", "METERS", "INTERFERENCE HUNTING", "PLUGINS", "Kris custom modes", "CUSTOM MODES"};
 static const WebModeRow kRows[] = {
@@ -15399,6 +15448,7 @@ static const WebModeRow kRows[] = {
     {40, "DVB-C", 0, "DVB-C digital cable television, needs the cable network as the input (not an antenna)", "", 42, 41, "dvbc"},
     {8, "Analog TV", 0, "Analogue television (PAL, SECAM, NTSC)", "", 10, 9, "atv"},
     {101, "FPV video (analog)", 0, "Analog FPV video (frequency modulated PAL / NTSC, 5.8 GHz bands A / B / E / F / Raceband / Low race and 1.2 GHz): every channel with its level, a scan that tunes to the strongest transmitter, the live picture with its sound subcarrier (6.0 / 6.5 MHz), snapshots and a recording as numbered pictures. The on-screen display of the flight controller is part of the picture, not decoded. Needs a radio with 20 Msps (a HackRF)", "", 103, 102, "fpv"},
+    {914, "HDZero (digital FPV)", 0, "HDZero digital FPV video on 5.8 GHz, receive only: the picture is decoded and shown live, with the status packet and the on-screen text rows the transmitter sends, the modulation error and the pictures that arrived whole or damaged. The wide signal needs 27 Msps or more (bladeRF, USRP), the narrow one 17 Msps or more (a HackRF at 20 Msps is enough for it). Tested with our own test signal only, no real transmitter yet.", "", 916, 915, "hdzero"},
     {47, "MAC", 0, "MAC/packet satellite TV: picture, 4:3 / 16:9, channel name, digital sound, EuroCrypt detected", "", 49, 48, "mac"},
     {908, "MUSE", 0, "MUSE Hi-Vision: the 1125-line 16:9 analogue HDTV of the Japanese BS satellites, FM, about 27 MHz wide; picture and digital sound", "", 910, 909, "muse"},
     {2, "DAB / DAB+", 1, "DAB and DAB+ digital radio", "", 4, 3, ""},

@@ -3179,3 +3179,20 @@ case 913: {
     { Table tb({"T Sec", "Dur Ms", "Db", "Ch"}); int n = 0; for (auto it = t.map.rbegin(); it != t.map.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.tSec), cell(e.durMs), cell(e.db), cell(e.ch)}); } if (n) addTable(o, "Map", tb); }
     break;
 }
+case 915: {
+    const auto& t = rx.hdzero; (void)t;
+    cardIf(o, "Cfo", hzText(t.cfoHz));
+    cardIf(o, "Snr dB", t.snrDb);
+    cardIf(o, "Level dB", t.levelDb);
+    cardIf(o, "Blocks OK", t.blocksOk);
+    cardIf(o, "Blocks Bad", t.blocksBad);
+    cardIf(o, "Input Rate", t.inputRate);
+    cardIf(o, "Clock Ppm", t.clockPpm);
+    cardIf(o, "Mode", t.mode);
+    cardIf(o, "Level Ratio", t.levelRatio);
+    cardIf(o, "Symbols", t.symbols);
+    cardIf(o, "Lost Symbols", t.lostSymbols);
+    cardIf(o, "Bad Packets", t.badPackets);
+    { Table tb({"Row", "Grid Kind", "Columns"}); int n = 0; for (auto it = t.text.rbegin(); it != t.text.rend() && n < 80; ++it, ++n) { const auto& e = *it; tb.row({cell(e.row), cell(e.gridKind), cell(e.columns)}); } if (n) addTable(o, "Text", tb); }
+    break;
+}

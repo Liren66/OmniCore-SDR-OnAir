@@ -536,6 +536,7 @@
         <item>Thuraya</item>
         <item>Motorola DTR (900 MHz FHSS)</item>
         <item>GOES SD</item>
+        <item>HDZero (digital FPV)</item>
     </string-array>
     <string-array name="mode_blurbs">
         <item>DVB-T2 / DVB-T, detected automatically</item>
@@ -1034,6 +1035,7 @@
         <item>Thuraya (GMR-1) satellite phone downlink, 1525 - 1559 MHz: every 31.25 kHz carrier of the capture at once. A spot beam\'s broadcast carrier gives the network, the satellite and beam positions, the neighbour beams, carrier lists and timers; paging (counts only), channel assignments, rejects and cell broadcast texts are decoded; traffic carriers show calls and data per timeslot, and call setup that was sent in the clear. Receive only: never voice, short messages or identities; ciphered blocks are counted, not decoded.</item>
         <item>Motorola DTR / CLR license-free business radios, 902 - 928 MHz frequency hopping (500 channels in 10 hopsets of 50). A wide capture is cut into the 50 kHz grid channels; the screen shows which of the 10 hopsets are active, their dwell and hop rate, the channels seen, the order they were heard in and a hop map of time against channel, and tells simultaneous radios apart. Receive only: nothing is decoded and voice is never decoded. Only the channel grid is public, so everything else is measured, and it is tested on simulated signals only: please send an IQ recording.</item>
         <item>GOES imager sensor data on 1676 MHz, the raw instrument stream of the GOES-13 to 15 generation that EWS-G2 (the former GOES-15, over the Indian Ocean) sends: BPSK 2.621 Msym/s, the visible and the four infrared channels scan by scan. Needs a dish, an LNA and 6 Msps. Tested on simulated signals only: please send an IQ recording</item>
+        <item>HDZero digital FPV video on 5.8 GHz: the live picture, the status packet and the on-screen text, with a channel list of the race channels</item>
     </string-array>
     <string-array name="mode_subs">
         <item>T2 and T, automatic</item>
@@ -1532,6 +1534,7 @@
         <item>Satellite phone, 1.5 GHz</item>
         <item>Frequency hopper, 902 - 928 MHz</item>
         <item>GOES sensor data, 1.7 GHz</item>
+        <item>Digital FPV video, 5.8 GHz</item>
     </string-array>
     <string-array name="mode_keys">
         <item></item>
@@ -2030,5 +2033,6 @@
         <item>thuraya gmr-1 gmr1 satellite phone satphone l-band 1525 1559 1.5 ghz spot beam bcch fcch paging cell broadcast immediate assignment</item>
         <item>motorola dtr clr 900 mhz 902 928 fhss frequency hopping hopset business radio license free ism spread spectrum hop map</item>
         <item>goes sd sensor data imager raw 1676 ews-g ewsg goes-15 goes-n indian ocean</item>
+        <item>hdzero hd zero digital fpv video drone first person view vtx race raceband 5.8 5.8ghz goggles osd</item>
     </string-array>
 </resources>

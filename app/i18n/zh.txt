@@ -17148,6 +17148,34 @@ Sends the callsign, position, altitude and speed of each CATS balloon you receiv
 SondeHub reports	SondeHub 报告
 %llu sent, %llu not sent%s%s	已发送 %llu，未发送 %llu%s%s
 %llu packets kept back (last: %s)	%llu 个数据包未上报（最近原因：%s）
+wide	宽带
+no HDZero signal on this channel	此信道没有 HDZero 信号
+whole pictures	完整画面
+damaged pictures	损坏画面
+decoded pictures	已解码画面
+dropped pictures	丢弃画面
+The signal found is too wide for this sample rate: a wide HDZero signal needs 27 Msps or more, a narrow one 17 Msps or more. Choose a higher sample rate.	发现的信号对当前采样率来说太宽：宽带 HDZero 信号需要 27 Msps 或更高，窄带需要 17 Msps 或更高。请选择更高的采样率。
+no status packet received yet	尚未收到状态包
+flight controller	飞控
+version	版本
+video format code	视频格式代码
+camera code	摄像头代码
+font code	字库代码
+controller lock	飞控锁定
+temperature level	温度等级
+packet counter	包计数
+On-screen text sent by the transmitter	发射机发送的屏幕叠加文字
+no text rows received yet	尚未收到文字行
+Status and text	状态与文字
+clock error	时钟误差
+swapped	频谱翻转
+level ratio	电平比
+damaged packets	损坏的包
+Receive only. Tested with our own test signal only, no real HDZero transmitter yet.	仅接收。目前只用我们自己的测试信号测试过，尚未用真实的 HDZero 发射机测试。
+Test signal: a moving picture, a status packet and two rows of text	测试信号：一幅动态画面、一个状态包和两行文字
+HDZero digital FPV video on 5.8 GHz: the live picture, the status packet and the on-screen text, with a channel list of the race channels	5.8 GHz 上的 HDZero 数字 FPV 视频：实时画面、状态包和屏幕叠加文字，并附竞速信道列表
+HDZero digital FPV video on 5.8 GHz, receive only: the picture is decoded and shown live, with the status packet and the on-screen text rows the transmitter sends, the modulation error and the pictures that arrived whole or damaged. The wide signal needs 27 Msps or more (bladeRF, USRP), the narrow one 17 Msps or more (a HackRF at 20 Msps is enough for it). Tested with our own test signal only, no real transmitter yet.	5.8 GHz 上的 HDZero 数字 FPV 视频，仅接收：解码并实时显示画面，同时显示状态包和发射机发送的屏幕叠加文字、调制误差，以及完整与损坏的画面数。宽带信号需要 27 Msps 或更高（bladeRF、USRP），窄带需要 17 Msps 或更高（HackRF 的 20 Msps 即可）。目前只用我们自己的测试信号测试过，尚未用真实的发射机测试。
+Digital FPV video, 5.8 GHz	数字 FPV 视频，5.8 GHz
 Dots and outlines: the positions and areas read from the message texts. Click one to read its message.	点和轮廓：从报文文本中读出的位置和区域。点击即可阅读对应报文。
 Write each call to CSV	每个通话写入 CSV
 Keep calls	保留通话数

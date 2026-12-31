@@ -82,7 +82,7 @@ private:
     // tracking
     bool tracking_ = false;
     int band_ = 0;             // 0 wide, 1 narrow
-    ExactResampler rs_;
+    ExactResampler rs_, look_[2];   // of the tracking, and of the search in both bands (kept: a new filter bank costs more than a search)
     double step0_ = 1, ppm_ = 0, tau_ = 0, tauSum_ = 0, phase_ = 0, turn_ = 0;   // delay in samples, carrier phase at pos_ and its turn a sample
     int halfIn_ = 16, tauN_ = 0;
     int64_t natBase_ = 0;      // number of nat_[0]

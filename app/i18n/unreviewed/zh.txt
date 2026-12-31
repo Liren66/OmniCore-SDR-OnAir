@@ -4620,6 +4620,34 @@ Sends the callsign, position, altitude and speed of each CATS balloon you receiv
 SondeHub reports
 %llu sent, %llu not sent%s%s
 %llu packets kept back (last: %s)
+wide
+no HDZero signal on this channel
+whole pictures
+damaged pictures
+decoded pictures
+dropped pictures
+The signal found is too wide for this sample rate: a wide HDZero signal needs 27 Msps or more, a narrow one 17 Msps or more. Choose a higher sample rate.
+no status packet received yet
+flight controller
+version
+video format code
+camera code
+font code
+controller lock
+temperature level
+packet counter
+On-screen text sent by the transmitter
+no text rows received yet
+Status and text
+clock error
+swapped
+level ratio
+damaged packets
+Receive only. Tested with our own test signal only, no real HDZero transmitter yet.
+Test signal: a moving picture, a status packet and two rows of text
+HDZero digital FPV video on 5.8 GHz: the live picture, the status packet and the on-screen text, with a channel list of the race channels
+HDZero digital FPV video on 5.8 GHz, receive only: the picture is decoded and shown live, with the status packet and the on-screen text rows the transmitter sends, the modulation error and the pictures that arrived whole or damaged. The wide signal needs 27 Msps or more (bladeRF, USRP), the narrow one 17 Msps or more (a HackRF at 20 Msps is enough for it). Tested with our own test signal only, no real transmitter yet.
+Digital FPV video, 5.8 GHz
 outside
 %d of %d channels are inside the span
 Tune to fit the most

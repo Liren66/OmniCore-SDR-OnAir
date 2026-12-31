@@ -132,7 +132,11 @@ struct VideoTex {
     float aspect() const { return dar > 0.05 ? (float)dar : h > 0 ? (float)w / (float)h : 16.f / 9.f; }
     void update(Player& pl) {
         auto f = pl.videoFrame(seq);
-        if (!f || f->w <= 0) return;
+        if (f) show(*f);
+    }
+    void show(const VideoFrame& fr) {   // a picture from a receiver without a player (HDZero)
+        const VideoFrame* f = &fr;
+        if (f->w <= 0 || !gGfx) return;
         dar = f->dar;
         pts = f->pts;
         const bool yuv = f->rgba.empty();
@@ -169,7 +173,7 @@ using SavedChannel = plat::Channel;
 // parts of the window the tour points at
 enum WizTarget { TgNone = 0, TgSwitch, TgToolbar, TgMain, TgRight, TgConst, TgCount };
 
-constexpr int kNumFamilies = 914;   // App::family runs from 0 to kNumFamilies - 1
+constexpr int kNumFamilies = 915;   // App::family runs from 0 to kNumFamilies - 1
 constexpr int kShortwaveFamily = 212;   // Shortwave (engine standard 213): the general receiver with one-click HF decoders
 // The two modes that listen with the General receiver's screen (app/general): the General receiver and Shortwave
 inline bool isGeneralFamily(int f) { return f == 55 || f == kShortwaveFamily; }

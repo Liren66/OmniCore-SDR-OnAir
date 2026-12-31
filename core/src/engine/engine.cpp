@@ -471,6 +471,7 @@ void Engine::visitReceivers(int a, F&& f) {
     case 910: f(rxP3i_); break;
     case 912: f(rxThuraya_); break;
     case 913: f(rxDtr_); break;
+    case 915: f(rxHd_); break;
     case 905: f(rxDvbNip_); break;
     case 904: f(rxLrfhss_); break;
     case 903: f(rxAuracast_); break;
@@ -789,6 +790,7 @@ void Engine::feedReceiverImpl(int a, const cf32* x, size_t n) {
     if (a == 910) { rxP3i_.feed(x, n); return; }   // PilotAware P3i
     if (a == 912) { rxThuraya_.feed(x, n); return; }   // Thuraya GMR-1
     if (a == 913) { rxDtr_.feed(x, n); return; }   // Motorola DTR
+    if (a == 915) { rxHd_.feed(x, n); return; }   // HDZero
     if (a == 905) { rxDvbNip_.feed(x, n); return; }   // DVB-NIP
     if (a == 904) { rxLrfhss_.feed(x, n); return; }   // LR-FHSS
     if (a == 903) { rxAuracast_.feed(x, n); return; }   // Auracast

@@ -377,7 +377,7 @@ target_sources(dect2core PRIVATE core/src/backup/backup.cpp)   # Backup and rest
   list(APPEND DECT2_MODES auracast)   # Auracast (LE Audio broadcast) metadata receiver core (family 902, engine standard 904): core/src/auracast, tests/auracast
   list(APPEND DECT2_MODES lrfhss)   # LR-FHSS (family 903): core/src/lrfhss, tests/lrfhss
   list(APPEND DECT2_MODES cats)   # CATS balloon packet radio (#643): core/src/cats, tests/cats
-  list(APPEND DECT2_MODES hdzero)   # HDZero digital FPV video, 5.8 GHz: core/src/hdzero, tests/hdzero
+  list(APPEND DECT2_MODES hdzero)   # HDZero digital FPV video, 5.8 GHz (family 914, engine standard 916): core/src/hdzero, app/hdzero, tests/hdzero
   list(APPEND DECT2_MODES thuraya)   # Thuraya GMR-1 satellite phone downlink, 1525 - 1559 MHz (family 911, engine standard 913): core/src/thuraya, app/thuraya, tests/thuraya
   list(APPEND DECT2_MODES dtr)   # Motorola DTR / CLR 900 MHz hop follower (family 912, engine standard 914): core/src/dtr, app/dtr, tests/dtr
   list(APPEND DECT2_MODES p3i)   # PilotAware P3i traffic awareness, 869.525 MHz (family 909, engine standard 911): core/src/p3i, tests/p3i
@@ -2875,34 +2875,38 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_pactorhf_mode PRIVATE dect2core)
     target_compile_definitions(test_pactorhf_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME pactorhf_mode COMMAND test_pactorhf_mode)
-    add_executable(test_crossfire_mode tests/app/test_crossfire_mode.cpp)   # TBS Crossfire: tuning, mode row, engine / panel wiring
+    add_executable(test_crossfire_mode tests/app/test_crossfire_mode.cpp)   # TBS Crossfire: tuning, engine wiring
     target_link_libraries(test_crossfire_mode PRIVATE dect2core)
     target_compile_definitions(test_crossfire_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME crossfire_mode COMMAND test_crossfire_mode)
-    add_executable(test_sidewalk_mode tests/app/test_sidewalk_mode.cpp)   # Amazon Sidewalk: tuning, mode row, engine / panel wiring
+    add_executable(test_sidewalk_mode tests/app/test_sidewalk_mode.cpp)   # Amazon Sidewalk: tuning, engine wiring
     target_link_libraries(test_sidewalk_mode PRIVATE dect2core)
     target_compile_definitions(test_sidewalk_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME sidewalk_mode COMMAND test_sidewalk_mode)
-    add_executable(test_p3i_mode tests/app/test_p3i_mode.cpp)   # PilotAware P3i: tuning, mode row, engine / panel wiring
+    add_executable(test_p3i_mode tests/app/test_p3i_mode.cpp)   # PilotAware P3i: tuning, engine wiring
     target_link_libraries(test_p3i_mode PRIVATE dect2core)
     target_compile_definitions(test_p3i_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME p3i_mode COMMAND test_p3i_mode)
-    add_executable(test_thuraya_mode tests/app/test_thuraya_mode.cpp)   # Thuraya GMR-1: tuning, mode row, engine / panel wiring
+    add_executable(test_thuraya_mode tests/app/test_thuraya_mode.cpp)   # Thuraya GMR-1: tuning, engine wiring
     target_link_libraries(test_thuraya_mode PRIVATE dect2core)
     target_compile_definitions(test_thuraya_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME thuraya_mode COMMAND test_thuraya_mode)
-    add_executable(test_dtr_mode tests/app/test_dtr_mode.cpp)   # Motorola DTR: tuning, mode row, engine / panel wiring
+    add_executable(test_hdzero_mode tests/app/test_hdzero_mode.cpp)   # HDZero: the engine on the test signal, tuning, engine wiring
+    target_link_libraries(test_hdzero_mode PRIVATE dect2core)
+    target_compile_definitions(test_hdzero_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
+    add_test(NAME hdzero_mode COMMAND test_hdzero_mode)
+    add_executable(test_dtr_mode tests/app/test_dtr_mode.cpp)   # Motorola DTR: tuning, engine wiring
     target_link_libraries(test_dtr_mode PRIVATE dect2core)
     target_compile_definitions(test_dtr_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME dtr_mode COMMAND test_dtr_mode)
     add_executable(test_amss tests/amss/test_amss.cpp)   # AMSS: block code, service ID and label from a phase-modulated AM carrier
     target_link_libraries(test_amss PRIVATE dect2core)
     add_test(NAME amss COMMAND test_amss)
-    add_executable(test_cats_mode tests/app/test_cats_mode.cpp)   # CATS: tuning, mode row, engine / panel wiring
+    add_executable(test_cats_mode tests/app/test_cats_mode.cpp)   # CATS: tuning, engine wiring
     target_link_libraries(test_cats_mode PRIVATE dect2core)
     target_compile_definitions(test_cats_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME cats_mode COMMAND test_cats_mode)
-    add_executable(test_mobitex_mode tests/app/test_mobitex_mode.cpp)   # MOBITEX: tuning, mode row, engine / panel wiring
+    add_executable(test_mobitex_mode tests/app/test_mobitex_mode.cpp)   # MOBITEX: tuning, engine wiring
     target_link_libraries(test_mobitex_mode PRIVATE dect2core)
     target_compile_definitions(test_mobitex_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME mobitex_mode COMMAND test_mobitex_mode)
@@ -2910,15 +2914,15 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_dvbnip_mode PRIVATE dect2core)
     target_compile_definitions(test_dvbnip_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME dvbnip_mode COMMAND test_dvbnip_mode)
-    add_executable(test_whart_mode tests/app/test_whart_mode.cpp)   # WirelessHART: tuning, mode row, engine / panel wiring
+    add_executable(test_whart_mode tests/app/test_whart_mode.cpp)   # WirelessHART: tuning, engine wiring
     target_link_libraries(test_whart_mode PRIVATE dect2core)
     target_compile_definitions(test_whart_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME whart_mode COMMAND test_whart_mode)
-    add_executable(test_auracast_mode tests/app/test_auracast_mode.cpp)   # Auracast: tuning, mode row, engine / panel wiring
+    add_executable(test_auracast_mode tests/app/test_auracast_mode.cpp)   # Auracast: tuning, engine wiring
     target_link_libraries(test_auracast_mode PRIVATE dect2core)
     target_compile_definitions(test_auracast_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME auracast_mode COMMAND test_auracast_mode)
-    add_executable(test_lrfhss_mode tests/app/test_lrfhss_mode.cpp)   # LR-FHSS: tuning, mode row, engine / panel wiring
+    add_executable(test_lrfhss_mode tests/app/test_lrfhss_mode.cpp)   # LR-FHSS: tuning, engine wiring
     target_link_libraries(test_lrfhss_mode PRIVATE dect2core)
     target_compile_definitions(test_lrfhss_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME lrfhss_mode COMMAND test_lrfhss_mode)

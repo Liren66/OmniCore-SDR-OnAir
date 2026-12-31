@@ -118,6 +118,23 @@ static void impaired() {
     }
 }
 
+// Another pilot 37 MHz away, 20 dB stronger, in one wide capture
+static void neighbour() {
+    const double rate = 61.44e6;
+    GenConfig g;
+    g.rateHz = rate; g.snrDb = 25;
+    std::vector<cf32> x = make(g, 4);
+    g.snrDb = 100; g.seed = 77;
+    const std::vector<cf32> y = make(g, 4);
+    for (size_t i = 0; i < std::min(x.size(), y.size()); i++) {
+        const double a = 2 * math::kPi * std::fmod(37e6 / rate * (double)i, 1.0);
+        x[i] += y[i] * cf32((float)(10 * std::cos(a)), (float)(10 * std::sin(a)));
+    }
+    const Result r = receive(x, rate, ModeId::P720x60);
+    printf("neighbour 20 dB stronger: %d pictures, %d whole, %.3f %% wrong, MER %.1f dB\n", r.pictures, r.whole, 100 * r.share(), r.t.merDb);
+    CHECK(r.pictures >= 2 && r.whole == r.pictures && r.t.merDb > 13, "neighbour: %d pictures, %d whole, MER %.1f dB", r.pictures, r.whole, r.t.merDb);
+}
+
 // Samples lost in the middle: as zeros (what the drivers pass on) and simply missing, which leaves no trace of how many they were beyond the pilot phase
 static void gaps() {
     const double rate = 30e6;
@@ -207,6 +224,7 @@ int main(int argc, char** argv) {
     const std::string only = argc > 1 ? argv[1] : "";
     if (only.empty() || only == "clean") clean();
     if (only.empty() || only == "path") impaired();
+    if (only.empty() || only == "neighbour") neighbour();
     if (only.empty() || only == "gaps") gaps();
     if (only.empty() || only == "others") others();
     if (only == "cost") cost();
