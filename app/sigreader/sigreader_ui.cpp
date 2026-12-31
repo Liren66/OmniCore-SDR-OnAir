@@ -215,6 +215,10 @@ void receiver(App& a) {
     kvRow(a, tr("state"), "%s", stateText(t.state));
     kvRow(a, tr("width"), "%s", widthText(t.widthHz).c_str());
     char b[64] = "-";
+    // where in that width it looks: the signal's own band once it is found
+    if (t.state != 0 && r.bandWidthHz > 0) snprintf(b, sizeof b, tr("%s wide, at %+.0f Hz"), widthText(std::round(r.bandWidthHz / 10) * 10).c_str(), r.bandOffsetHz);
+    kvRow(a, tr("reads in"), "%s", b);
+    snprintf(b, sizeof b, "-");
     if (on) snprintf(b, sizeof b, "%+.0f Hz", t.cfoHz);
     kvRow(a, tr("offset"), "%s", b);
     snprintf(b, sizeof b, "-");
@@ -242,7 +246,7 @@ void tuner(App&, bool& retune) {
         plat::prefs().setD("sigreaderWidthHz", hz);
         retune = true;
     };
-    helpHint(tr("Width"), tr("The band the reader looks in, around the tuned frequency. It measures best when this is a little wider than the signal. Choose a preset or type any value: 800 Hz, 6.25k, 0.05 MHz."));
+    helpHint(tr("Width"), tr("The band the reader looks in, around the tuned frequency. The strongest signal in it is found by itself and read in its own band. When another signal is stronger, make the width narrower. Choose a preset or type any value: 800 Hz, 6.25k, 0.05 MHz."));
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::BeginCombo("##srwidth", widthText(now).c_str())) {
         for (const auto& w : kWidths)

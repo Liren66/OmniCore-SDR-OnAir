@@ -17215,11 +17215,13 @@ No bits yet.	还没有比特。
 Rows of %d bits, the length of the repeating frame.	每行 %d 比特，即重复帧的长度。
 Rows of 64 bits; no repeating frame found.	每行 64 比特；未发现重复帧。
 Signals that were read and frames that passed their check appear here.	读出的信号和通过校验的帧会显示在这里。
+reads in	读取频带
+%s wide, at %+.0f Hz	宽 %s，位于 %+.0f Hz
 signal width	信号宽度
 how sure	可信度
 point quality	星座点质量
 bit order	比特顺序
-The band the reader looks in, around the tuned frequency. It measures best when this is a little wider than the signal. Choose a preset or type any value: 800 Hz, 6.25k, 0.05 MHz.	读取器在调谐频率周围查看的频带。宽度略大于信号时测量效果最好。可选择预设值，或输入任意值：800 Hz、6.25k、0.05 MHz。
+The band the reader looks in, around the tuned frequency. The strongest signal in it is found by itself and read in its own band. When another signal is stronger, make the width narrower. Choose a preset or type any value: 800 Hz, 6.25k, 0.05 MHz.	读取器在调谐频率周围查看的频带。读取器会自动找到其中最强的信号，并在该信号自身的频带内读取。如果有更强的其他信号，请减小宽度。可选择预设值，或输入任意值：800 Hz、6.25k、0.05 MHz。
 other width	其他宽度
 Teletype text	电传文字
 Packet frames	分组帧

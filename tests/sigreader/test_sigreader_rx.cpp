@@ -71,15 +71,55 @@ static void kinds() {
     }
 }
 
+// The user's width is much wider than the signal: its own band is found and read in, also off the centre and beside a weaker signal
+static void wideWidth() {
+    const double fs = 100000;
+    struct Case { double width, off, second; } cases[] = {{12500, 0, 0}, {25000, 0, 0}, {12500, 4000, 0}, {12500, 0, 5400}, {25000, -4000, 5400}};
+    const int seeds = testLongPick(10, 40);
+    for (const Case& c : cases)
+        for (int w = 0; w < TestSignal::WhichCount; w++)
+            for (double snr : {25.0, 15.0}) {
+                int ok = 0;
+                double latest = 0;
+                for (int s = 0; s < seeds; s++) {
+                    TestSignal sig((TestSignal::Which)w, fs, c.off, snr, 50u + (unsigned)s);
+                    TestSignal other(w == TestSignal::Teletype ? TestSignal::Packet : TestSignal::Teletype, fs, w == TestSignal::Teletype ? 4000 : c.second, 60, 90u + (unsigned)s);
+                    std::vector<cf32> y;
+                    Run r(fs, 0, c.width, (unsigned)(7 * s + w));
+                    const double limit = (w == TestSignal::Teletype ? 4.7 : 2.4) + 2;   // the exact width's time and two seconds
+                    const bool good = r.until(limit, [&](cf32* x, size_t n) {
+                        sig.generate(x, n);
+                        if (c.second == 0) return;
+                        y.resize(n);
+                        other.generate(y.data(), n);
+                        for (size_t i = 0; i < n; i++) x[i] += 0.316f * y[i];   // 10 dB weaker
+                    }, [&](const Telemetry& t) {
+                        const double rate = sig.rate();
+                        if (t.state != Telemetry::State::Reading || std::fabs(t.symbolRate / rate - 1) > 0.01 || std::fabs(t.carrierHz - c.off) > 0.1 * sig.widthHz()) return false;
+                        return w == TestSignal::Teletype ? t.text.size() > 8 : right(t, w);
+                    });
+                    ok += good;
+                    if (good) latest = std::max(latest, r.t.timeSec);
+                    // a teleprinter's or a packet's band is much narrower than the user's; a wide one stays inside it
+                    if (good) CHECK(r.t.bandWidthHz >= 0.6 * sig.widthHz() && r.t.bandWidthHz <= (w <= TestSignal::Packet ? 3.0 * sig.widthHz() : c.width) &&
+                                    std::fabs(r.t.bandOffsetHz - c.off) <= (r.t.bandWidthHz < c.width ? 0.3 * sig.widthHz() : std::fabs(c.off)),
+                                    "%s: band %.0f Hz wide at %.0f Hz", TestSignal::name((TestSignal::Which)w), r.t.bandWidthHz, r.t.bandOffsetHz);
+                }
+                printf("%-22s %2.0f dB, width %5.0f, at %5.0f Hz%s: %d of %d (latest %.1f s)\n", TestSignal::name((TestSignal::Which)w), snr, c.width, c.off,
+                       c.second != 0 ? ", a second signal" : "", ok, seeds, latest);
+                CHECK(ok * 10 >= seeds * 9, "%s at %.0f dB, width %.0f, offset %.0f: %d of %d", TestSignal::name((TestSignal::Which)w), snr, c.width, c.off, ok, seeds);
+            }
+}
+
 // A weak teleprinter is known only after some seconds: its text must still begin with its first words, the samples are kept
-static void firstWords() {
+static void firstWords(double width) {
     const double fs = 48000;
     int read = 0, whole = 0;
     for (int s = 0; s < 10; s++) {
         TestSignal sig(TestSignal::Teletype, fs, 13.0 * s - 60, 100, 100u + (unsigned)s);   // the noise added here: the same everywhere
         std::mt19937 rng(9u + (unsigned)s);
         dect2::normal_distribution<float> g(0.f, (float)std::sqrt(fs / 50 / std::pow(10.0, 1.3) / 2));   // Es/N0 13 dB
-        Run r(fs, 0, widthFor(TestSignal::Teletype), (unsigned)s);
+        Run r(fs, 0, width, (unsigned)s);
         bool text = false, begins = false;
         r.until(11, [&](cf32* x, size_t n) { sig.generate(x, n); for (size_t i = 0; i < n; i++) x[i] += cf32(g(rng), g(rng)); }, [&](const Telemetry& t) {
             text |= !t.text.empty();
@@ -88,8 +128,8 @@ static void firstWords() {
         });
         read += text; whole += begins;
     }
-    printf("weak teleprinter: text in %d of 10, with its first words in %d\n", read, whole);
-    CHECK(read >= 5 && whole * 10 >= read * 8, "first words: %d of %d", whole, read);
+    printf("weak teleprinter, width %.0f: text in %d of 10, with its first words in %d\n", width, read, whole);
+    CHECK(read >= (width > 1000 ? 3 : 5) && whole * 10 >= read * 8, "first words: %d of %d", whole, read);
 }
 
 static void changes() {
@@ -217,7 +257,9 @@ static void cost() {
 int main() {
     const double t0 = threadCpuSecs();
     kinds();
-    firstWords();
+    wideWidth();
+    firstWords(widthFor(TestSignal::Teletype));
+    firstWords(12500);
     changes();
     early();
     signalTimes();
