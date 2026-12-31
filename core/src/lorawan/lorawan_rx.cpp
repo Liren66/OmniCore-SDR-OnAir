@@ -35,6 +35,28 @@ struct Plan {
     std::vector<lorawan::PlanChannel> ch;   // what the settings select, ascending
 };
 
+// Sum of |x|^2 without the samples that are not finite. A block whose plain sum is finite holds none of those.
+double finitePower(const cf32* x, size_t n) {
+    const float* f = reinterpret_cast<const float*>(x);
+    double total = 0;
+    for (size_t i = 0; i < n; i += 1024) {
+        const size_t m = std::min<size_t>(1024, n - i);
+        const float* p = f + 2 * i;
+        float a[8] = {};
+        size_t k = 0;
+        for (; k + 8 <= 2 * m; k += 8) for (size_t l = 0; l < 8; l++) a[l] += p[k + l] * p[k + l];
+        for (; k < 2 * m; k++) a[k & 7] += p[k] * p[k];
+        double s = 0;
+        for (float v : a) s += v;
+        if (!std::isfinite(s)) {
+            s = 0;
+            for (size_t j = 0; j < 2 * m; j += 2) if (std::isfinite(p[j]) && std::isfinite(p[j + 1])) s += (double)p[j] * p[j] + (double)p[j + 1] * p[j + 1];
+        }
+        total += s;
+    }
+    return total;
+}
+
 std::string mhzText(double mhz) { char b[32]; snprintf(b, sizeof b, "%.3f", mhz); return b; }
 } // namespace
 
@@ -437,7 +459,7 @@ void LorawanReceiver::feed(const cf32* x, size_t n) {
     m.takeRequests();
     if (m.dirty.load()) m.rebuild();
     if (m.rate <= 0 || n == 0) return;
-    for (size_t i = 0; i < n; i++) { const float re = x[i].real(), im = x[i].imag(); if (std::isfinite(re) && std::isfinite(im)) m.power += (double)re * re + (double)im * im; }
+    m.power += finitePower(x, n);
     m.nPower += (int64_t)n;
     m.nIn += (int64_t)n;
     if (m.rate >= lorawanTuning().minSampleRate - 1) {

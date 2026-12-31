@@ -9,6 +9,7 @@
 #include "dect2/mesh/mesh_lora.h"
 #include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/gen_util.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -34,6 +35,49 @@ float lnI0(float x) {
     return x - 0.5f * std::log(6.2831853f * x) + 0.125f / x;
 }
 double kaiserBeta(double a) { return a > 50 ? 0.1102 * (a - 8.7) : a > 21 ? 0.5842 * std::pow(a - 21, 0.4) + 0.07886 * (a - 21) : 0; }
+} // namespace
+
+namespace {
+// The two loops every search window runs over all its bins (N a multiple of 8). Plain loops with a running sum or maximum are not vectorised
+// without -ffast-math.
+// pw = re^2 + im^2; returns the sum
+DECT2_SIMD_BODY float binPowersBody(const float* re, const float* im, float* pw, int N) {
+    Vec8f acc = {};
+    for (int k = 0; k < N; k += 8) {
+        Vec8f a, b;
+        DECT2_VEC_LOAD(a, re + k); DECT2_VEC_LOAD(b, im + k);
+        const Vec8f p = a * a + b * b;
+        DECT2_VEC_STORE(pw + k, p);
+        acc += p;
+    }
+    float s = 0;
+    for (int l = 0; l < 8; l++) s += acc[l];
+    return s;
+}
+// replaces the spectrum in hist by pw * inv, keeps sum up to date; returns the largest sum of two neighbouring bins (cyclic)
+DECT2_SIMD_BODY float searchStepBody(const float* pw, float inv, float* hist, float* sum, int N) {
+    for (int k = 0; k < N; k += 8) {
+        Vec8f p, h, s;
+        DECT2_VEC_LOAD(p, pw + k); DECT2_VEC_LOAD(h, hist + k); DECT2_VEC_LOAD(s, sum + k);
+        const Vec8f v = p * inv;
+        s += v - h;
+        DECT2_VEC_STORE(sum + k, s); DECT2_VEC_STORE(hist + k, v);
+    }
+    Vec8f mv = {};
+    int k = 0;
+    for (; k + 9 <= N; k += 8) {
+        Vec8f a, b;
+        DECT2_VEC_LOAD(a, sum + k); DECT2_VEC_LOAD(b, sum + k + 1);
+        const Vec8f q = a + b;
+        mv = q > mv ? q : mv;
+    }
+    float mq = 0;
+    for (int l = 0; l < 8; l++) mq = std::max(mq, mv[l]);
+    for (; k < N; k++) mq = std::max(mq, sum[k] + sum[(k + 1) & (N - 1)]);
+    return mq;
+}
+DECT2_AVX2_DISPATCH(float, binPowers, (const float* re, const float* im, float* pw, int N), (re, im, pw, N))
+DECT2_AVX2_DISPATCH(float, searchStep, (const float* pw, float inv, float* hist, float* sum, int N), (pw, inv, hist, sum, N))
 } // namespace
 
 // ------------------------------------------------------------------ channel buffer and channelizer
@@ -362,9 +406,7 @@ struct Demod::Impl {
         fused = 0;
         if (keep) { yRe = re; yIm = im; }
         fftSplit(re.data(), im.data(), sf, false);
-        double s = 0;
-        for (int k = 0; k < N; k++) { pw[k] = re[k] * re[k] + im[k] * im[k]; s += pw[k]; }
-        return (float)(s / N + 1e-30);
+        return (float)((double)binPowers(re.data(), im.data(), pw.data(), N) / N + 1e-30);
     }
     int argmax() const { return (int)(std::max_element(pw.begin(), pw.end()) - pw.begin()); }
     int wrap(int k) const { return ((k % N) + N) % N; }
@@ -414,22 +456,14 @@ void Demod::Impl::run(const ChanBuf& b, std::vector<RxFrame>& out) {
         fetch(winChip(win), 1);
         const float mean = spectrum(true);
         std::vector<float>& h = hist[(size_t)(win % 3)];
-        {
-            const float inv = 1.f / mean;
-            float* hp = h.data(); float* sp = s3.data(); const float* pp = pw.data();
-            for (int k = 0; k < N; k++) { const float v = pp[k] * inv; sp[k] += v - hp[k]; hp[k] = v; }
-        }
+        const float mq = searchStep(pw.data(), 1.f / mean, h.data(), s3.data(), N);
         histN++;
         if (state == Search) {
             if (histN >= 3) {
                 // three windows in a row with their energy in the same pair of bins
-                const auto& a = hist[0]; const auto& bb = hist[1]; const auto& c = hist[2];
                 int best = 0; float bestQ = 0;
                 {
                     const float* sp = s3.data();
-                    float mq = 0;
-                    for (int k = 0; k < N - 1; k++) { const float q = sp[k] + sp[k + 1]; mq = q > mq ? q : mq; }
-                    { const float q = sp[N - 1] + sp[0]; mq = q > mq ? q : mq; }
                     bestQ = mq / 3.f;
                     if (bestQ > 7.5f) {
                         for (int k = 0; k < N; k++) { const float q = (sp[k] + sp[(k + 1) & (N - 1)]) / 3.f; if (q >= mq / 3.f) { best = k; break; } }

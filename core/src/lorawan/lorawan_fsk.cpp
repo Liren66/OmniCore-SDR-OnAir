@@ -258,6 +258,24 @@ struct Receiver::Impl {
         return d / std::sqrt((tpl ? c.nB : c.nA) * var);
     }
 
+    // Which of the m <= kScreen positions from i on may reach the sync threshold: the two correlations in single precision, for all positions
+    // at once, against a slightly lower threshold. corr() decides on the ones marked.
+    static constexpr int kScreen = 256;
+    void screen(const Chan& c, int64_t i, int m, unsigned char* maybe) const {
+        float sy[kScreen] = {}, syy[kScreen] = {}, dA[kScreen] = {}, dB[kScreen] = {};
+        for (int k = 0; k < kTplBits; k++) {
+            const float* y = c.mf.data() + (i - c.off[(size_t)k] - c.base);
+            const float ta = (float)c.tA[(size_t)k], tb = (float)c.tB[(size_t)k];
+            for (int j = 0; j < m; j++) { const float v = y[j]; sy[j] += v; syy[j] += v * v; dA[j] += ta * v; dB[j] += tb * v; }
+        }
+        constexpr float lim = (float)((kSyncThreshold - 0.02) * (kSyncThreshold - 0.02));
+        const float lA = lim * (float)c.nA, lB = lim * (float)c.nB;
+        for (int j = 0; j < m; j++) {
+            const float var = syy[j] - sy[j] * sy[j] / (float)kTplBits;
+            maybe[j] = (unsigned char)((dA[j] * dA[j] >= lA * var) | (dB[j] * dB[j] >= lB * var));
+        }
+    }
+
     void startCand(Chan& c) {
         const int64_t i = c.bestIdx;
         const int tpl = c.bestTpl;
@@ -302,9 +320,13 @@ struct Receiver::Impl {
         const int64_t first = c.base + c.off[0] + 1;
         if (c.scanAt < first) c.scanAt = first;
         const int64_t e = c.end() - 1;    // corr at i needs i + 1 for the interpolation later
+        unsigned char maybe[kScreen];
+        int64_t from = c.scanAt, to = c.scanAt;    // the positions maybe[] holds
         for (int64_t i = c.scanAt; i < e; i++) {
+            if (i >= to) { from = i; to = std::min(e, i + kScreen); screen(c, from, (int)(to - from), maybe); }
             if (c.inPeak && i > c.peakUntil) { c.inPeak = false; startCand(c); c.holdUntil = c.bestIdx + (int64_t)(8 * c.sps); }
             if (i < c.holdUntil && !c.inPeak) continue;
+            if (!maybe[i - from]) continue;
             for (int tpl = 0; tpl < 2; tpl++) {
                 const double v = corr(c, i, tpl);
                 if (std::fabs(v) < kSyncThreshold) continue;
