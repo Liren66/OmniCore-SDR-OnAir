@@ -59,46 +59,44 @@ uint8_t polyEval(const uint8_t* p, int deg, uint8_t x) {   // p[0] constant term
     return r;
 }
 
-// The remainder of a word divided by the generator: zero for a word without errors, and otherwise all the syndromes need (the generator is zero
-// at their points). One table lookup for each byte instead of one for each byte and syndrome.
-struct Divider {
+// The remainder of a word divided by the generator (as ccsds_tm.cpp has it): zero for a word without errors, and otherwise all the syndromes
+// need. One table lookup for each byte of the word instead of one for each byte and syndrome.
+struct RsDivider {
     uint64_t row[256][4];   // f times the generator below its leading term; the coefficient of the highest degree is the lowest byte
-    Divider() {
+    RsDivider() {
         const Gf& G = gf();
         uint8_t gen[33] = {1};
-        for (int j = 0; j < 32; j++) for (int i = j + 1; i > 0; i--) gen[i] ^= G.mul(gen[i - 1], G.pw(11 * (112 + j)));
-        for (int f = 0; f < 256; f++) for (int w = 0; w < 4; w++) {
-            row[f][w] = 0;
-            for (int b = 0; b < 8; b++) row[f][w] |= (uint64_t)G.mul((uint8_t)f, gen[1 + 8 * w + b]) << (8 * b);
-        }
+        for (int j = 0; j < 32; j++)
+            for (int i = j + 1; i > 0; i--) gen[i] ^= G.mul(gen[i - 1], G.pw(11 * (112 + j)));
+        for (int f = 0; f < 256; f++)
+            for (int w = 0; w < 4; w++) {
+                row[f][w] = 0;
+                for (int b = 0; b < 8; b++) row[f][w] |= (uint64_t)G.mul((uint8_t)f, gen[1 + 8 * w + b]) << (8 * b);
+            }
     }
-    // false when there is no remainder
-    bool operator()(const uint8_t* c, uint8_t rem[32]) const {
-        uint64_t r[4] = {};
+    bool operator()(const uint8_t word[255], uint8_t rem[32]) const {   // false when there is no remainder
+        uint64_t r[4] = {0, 0, 0, 0};
         for (int i = 0; i < 255; i++) {
             const uint64_t* f = row[r[0] & 0xFF];
             for (int w = 0; w < 3; w++) r[w] = (r[w] >> 8 | r[w + 1] << 56) ^ f[w];
-            r[3] = (r[3] >> 8 | (uint64_t)c[i] << 56) ^ f[3];
+            r[3] = (r[3] >> 8 | (uint64_t)word[i] << 56) ^ f[3];
         }
-        for (int i = 0; i < 32; i++) rem[i] = (uint8_t)(r[i / 8] >> (8 * (i % 8)));
+        for (int w = 0; w < 4; w++) for (int b = 0; b < 8; b++) rem[8 * w + b] = (uint8_t)(r[w] >> (8 * b));
         return (r[0] | r[1] | r[2] | r[3]) != 0;
     }
 };
 
 int rsDecodeConv(uint8_t c[255], const int* eras, int ne) {
     const Gf& G = gf();
-    static const Divider divide;
-    uint8_t rem[32];
+    static const RsDivider divide;
+    uint8_t S[32], rem[32];
     if (!divide(c, rem)) return 0;
-    uint8_t S[32];
-    bool any = false;
     for (int j = 0; j < 32; j++) {
         const uint8_t b = G.pw(11 * (112 + j));
         uint8_t s = 0;
         for (int i = 0; i < 32; i++) s = (uint8_t)(G.mul(s, b) ^ rem[i]);
-        S[j] = s; any |= s != 0;
+        S[j] = s;
     }
-    if (!any) return 0;
     // Berlekamp - Massey
     uint8_t C[33] = {1}, B[33] = {1}, T[33];
     int L = ne, m = 1;
