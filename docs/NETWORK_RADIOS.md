@@ -50,6 +50,13 @@ receivers: each one has only a few channels.
 **Web-888** (and other KiwiSDR-compatible receivers): they run the KiwiSDR server on port 8073, so add them as type **KiwiSDR** with their
 address. Same 12 kHz IQ, same HF modes. Not tested on a real Web-888 yet: tell us if the connection works or what the log says.
 
+## Rohde & Schwarz PR100 / EB200
+
+**Not tried on a real device yet**: built from the manuals and checked against a stand-in on the same computer. Also meant for EB500,
+EM100 and DDF255. OnAir sends SCPI commands to port 5555 and takes the IF (IQ) stream over UDP, or over TCP (command port + 10) when a
+firewall or Wi-Fi loses UDP. A PR100 goes up to 500 kHz of IF bandwidth (640 kS/s). If it works for you, or does not, send us the log.
+There is no box for the address in the app yet.
+
 ## Troubleshooting
 
 - **Cannot connect**: the server is not running, the address is wrong, or a firewall blocks the port. Try from the OnAir computer with

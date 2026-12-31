@@ -30,6 +30,8 @@ SpyServerStatus spyServerStatus(const DeviceInfo& d);
 // What an rtl_tcp stream measured over its last second (valid = a window completed), for the status line
 struct RtlTcpThroughput { bool valid = false; double mbitPerSec = 0, achievedHz = 0, askedHz = 0; uint64_t bytes = 0, lostBytes = 0; };
 bool rtlTcpThroughput(const std::string& addr, RtlTcpThroughput& out);   // addr = DeviceInfo::nativeArgs of the rtl_tcp radio
+// The entry of a Rohde & Schwarz PR100 / EB200 / EB500 / EM100 / DDF255 at host:port (command port, 5555 by default): source_eb200.cpp
+DeviceInfo eb200Device(const std::string& host, int port = 5555);
 
 // Whether a running PlutoSDR source has silently upgraded to piiod's fast streaming mode (UDP/TCP on port 30433)
 struct PlutoFastState {
