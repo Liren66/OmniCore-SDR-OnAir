@@ -61,25 +61,30 @@ struct Mod {
     double bt = 0.5;         // FSK and OOK: the Gaussian filter
 };
 
-// the clean signal, mean power 1, n samples; the carrier phase and the timing come from the seed
-inline std::vector<cf> modulate(const Mod& m, size_t n, std::mt19937& rng) {
+// what was sent: symbol k (0 .. M - 1: the phase step, the frequency from low to high, off or on) has its middle at (k - offset) / rate
+struct Sent { double offset = 0; std::vector<int> sym; };
+
+// the clean signal, mean power 1, n samples; the carrier phase and the timing come from the seed. data: the symbols, over and over
+inline std::vector<cf> modulate(const Mod& m, size_t n, std::mt19937& rng, Sent* sent = nullptr, const std::vector<int>* data = nullptr) {
     std::uniform_real_distribution<double> u(0, 1);
     const double sps = m.fs / m.rate, offset = u(rng), ph0 = 2 * kPi * u(rng);
     const size_t ns = (size_t)((double)n / sps) + 24;
     std::vector<cf> sym(ns);
     std::vector<cf> y;
+    const int M = m.kind == Qpsk || m.kind == Fsk4 ? 4 : m.kind == Psk8 ? 8 : 2;
+    std::vector<int> v(ns);
+    for (size_t k = 0; k < ns; k++) v[k] = data ? (*data)[k % data->size()] : (int)(rng() % (unsigned)M);
+    if (sent) *sent = {offset, v};
     if (m.kind == Bpsk || m.kind == Qpsk || m.kind == Psk8) {
-        const int M = m.kind == Bpsk ? 2 : m.kind == Qpsk ? 4 : 8;
-        for (auto& s : sym) { const double a = 2 * kPi * (double)(rng() % (unsigned)M) / M + (M == 4 ? kPi / 4 : 0); s = cf((float)std::cos(a), (float)std::sin(a)); }
+        for (size_t k = 0; k < ns; k++) { const double a = 2 * kPi * v[k] / M + (M == 4 ? kPi / 4 : 0); sym[k] = cf((float)std::cos(a), (float)std::sin(a)); }
         const double b = m.rolloff;
         y = shape(sym, n, sps, offset, 6, [b](double t) { return rrc(t, b) * (0.54 + 0.46 * std::cos(kPi * t / 6)); });
     } else if (m.kind == Ook) {
-        for (auto& s : sym) s = cf((float)(rng() & 1), 0);
+        for (size_t k = 0; k < ns; k++) sym[k] = cf((float)v[k], 0);
         const double bt = m.bt;
         y = shape(sym, n, sps, offset, 3, [bt](double t) { return gaussPulse(t, bt); });
     } else {
-        const int M = m.kind == Fsk4 ? 4 : 2;
-        for (auto& s : sym) s = cf((float)(2 * (int)(rng() % (unsigned)M) - (M - 1)) * 0.5f, 0);
+        for (size_t k = 0; k < ns; k++) sym[k] = cf((float)(2 * v[k] - (M - 1)) * 0.5f, 0);
         const double bt = m.bt;
         const auto f = shape(sym, n, sps, offset, 3, [bt](double t) { return gaussPulse(t, bt); });
         y.resize(n);
