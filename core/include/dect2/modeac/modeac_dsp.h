@@ -3,8 +3,11 @@
 
 // Mode A / C reply detector: complex baseband at 2 Msps or more -> replies (the thirteen information positions and the SPI position).
 //
-// Like the ADS-B demodulator it works on the power of the samples only, integrated over fractional windows of the running sum (so 2.4 or
-// 10 samples per microsecond work the same way). A candidate is a pair of pulses 20.3 us apart (F1 and F2); its timing is refined in 0.05 us
+// Like the ADS-B demodulator it works on the power of the samples only, integrated over fractional windows (so 2.4 or 10 samples per
+// microsecond work the same way). The samples are taken in chunks of 512, whatever the size of the blocks fed: their power, and the largest
+// power in every 16 of them. A window can only reach the pulse threshold when one of its samples does, so the search looks at the 16-sample
+// groups first and measures windows only where a group and the one 20.3 us later both hold a sample that strong; on noise that is almost never.
+// A candidate is a pair of pulses 20.3 us apart (F1 and F2); its timing is refined in 0.05 us
 // steps, then the fifteen pulse positions and the SPI position are measured against the weaker framing pulse. A reply must also be clean
 // where it should be: the two positions after F2 and the position before F1 empty, X empty, and little energy between the pulses (a Mode S
 // message, whose pulses sit on a 1 us grid, fills those gaps). Candidates that fall on a Mode S message the caller knows about are dropped
@@ -44,22 +47,26 @@ public:
     void setThreshold(float k) { kPulse_ = k; }    // pulse window over the noise power (default 10, 10 dB)
 
 private:
-    double win(double x, double w) const;          // mean power in [x, x + w) (global sample position, samples)
+    static constexpr int kChunk = 512;             // samples taken at a time, and the length of a noise block
+    static constexpr int kGroup = 16;              // samples that share one largest power
+    double win(double x, double w) const;          // mean power in [x, x + w) (samples from the start of pw_)
+    void chunk(const cf32* x);                     // the power of the next kChunk samples
     void scan();
+    double nextStart(double s, double end, float thr) const;   // the first search position from s on whose two windows may reach thr
     bool testAt(double s0, Raw& out);
     void compact();
-    void updateNoise(float p);
+    void updateNoise(float mean);
     double rate_ = 0, spus_ = 0;
     Sink sink_;
     Mask mask_;
     float kPulse_ = 10.0f;
     uint64_t samples_ = 0;
+    std::vector<cf32> part_;                        // samples that do not fill a chunk yet
     int64_t base_ = 0;                              // global index of pw_[0]
-    std::vector<float> pw_;
-    std::vector<double> cum_;                       // cum_[i] = sum of pw_[0 .. i-1]
-    float dcRe_ = 0, dcIm_ = 0; bool dcInit_ = false;
-    double scanPos_ = 0;
-    double blockSum_ = 0; int blockCount_ = 0;
+    std::vector<float> pw_;                         // power per sample; it starts with a stretch of zeros after a reset
+    std::vector<float> top_;                        // top_[i]: the largest of pw_[16 i .. 16 i + 15]
+    float dc_[2] = {}; bool dcInit_ = false;
+    double scanPos_ = 0;                            // samples from the start of pw_
     float blocks_[24] = {}; int blockN_ = 0, blockPos_ = 0;
     float n0_ = 0; bool noiseReady_ = false;
     uint64_t candidates_ = 0, accepted_ = 0, rejShape_ = 0, masked_ = 0;
