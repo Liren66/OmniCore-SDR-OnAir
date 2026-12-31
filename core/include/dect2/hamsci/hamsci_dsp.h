@@ -387,31 +387,46 @@ struct PulsarConfig {
     double periodRelSpan = 2e-4;   // trial periods: period * (1 +- span)
     int periodSteps = 21;
 };
+// What a search works on: the record folded at the nominal period and dispersion measure in short parts, one profile for each channel and part. Its size does
+// not depend on how long the observation is: when there are too many parts, neighbours are joined.
+struct PulsarArchive {
+    PulsarConfig cfg;
+    std::vector<float> parts;      // part x channel x bin, noise of every sample scaled to 1, mean of each profile 0
+    std::vector<double> midSec;    // the middle of each part since the start
+    std::vector<double> rows;      // how many samples each part has
+    std::vector<double> noise;     // the variance of a sample of all channels together, 1 if the channels are independent
+    double observedSec = 0;
+    PulsarResult search() const;   // some tenths of a second to a few seconds
+};
 class PulsarFolder {
 public:
     explicit PulsarFolder(const PulsarConfig& c = PulsarConfig());
     void configure(const PulsarConfig& c);
     void reset();
     void feed(const std::complex<float>* x, size_t n);
-    // Run the search on what has been collected (can be called every few seconds; cost grows with the record)
-    PulsarResult search() const { return searchSeries(series_); }
-    PulsarResult searchSeries(const std::vector<float>& series) const;   // the same on a copy (the receiver searches on a worker thread)
-    const std::vector<float>& series() const { return series_; }
-    double observedSec() const { return (double)samplesOut_ * cfg_.sampleSec; }
-    size_t blocksStored() const { return series_.size() / (size_t)cfg_.channels; }
+    PulsarResult search() const { return archive().search(); }
+    PulsarArchive archive() const;   // a copy with the unfinished part (the receiver searches on a worker thread)
+    double observedSec() const { return (double)rowsIn_ * cfg_.sampleSec; }
+    size_t rowsIn() const { return (size_t)rowsIn_; }
     const PulsarConfig& config() const { return cfg_; }
-    // test hook: one spectrum row of channel powers per call
+    // one spectrum row of channel powers; a row without any power is one of lost samples, which only takes its time
     void pushRow(const float* chPower);
 private:
+    void foldBlock();
+    bool closePart(PulsarArchive& a) const;
     PulsarConfig cfg_;
     int fftN_ = 64;
     std::vector<std::complex<float>> fft_;
-    int fftFill_ = 0;
     std::vector<double> rowAcc_;
     int rowCnt_ = 0, rowTarget_ = 1;
-    std::vector<float> series_;          // channels x time, time-major (row = channels floats)
-    uint64_t samplesOut_ = 0;
     std::vector<float> win_;
+    uint64_t rowsIn_ = 0;
+    std::vector<float> block_;           // the rows not folded yet, up to about 1 s: the level is taken over that much
+    size_t blockRows_ = 1;
+    std::vector<double> delay_;          // of each channel at the nominal dispersion measure, in periods
+    std::vector<double> sum_, cnt_;      // the part being folded: channel x bin
+    double partRows_ = 0, partMid_ = 0, partNoise_ = 0, partSec_ = 2;
+    PulsarArchive arc_;
 };
 // Radiometer equation: effective area (m^2) needed for a given S/N
 double pulsarRequiredAreaM2(double fluxJy, double bandwidthHz, double tsysK, double seconds, double dutyCycle, double snr, int npol = 2);

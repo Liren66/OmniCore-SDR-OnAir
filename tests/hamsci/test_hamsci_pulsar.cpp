@@ -5,6 +5,8 @@
 // (periods from 33 ms to 1.3 s), a weak case that must NOT be reported, noise alone, a wrong nominal period inside the search range, the FFT front end on a
 // tone (channel order), and the radiometer arithmetic. Simulated only: no pulsar recording was available, and an ordinary SDR antenna sees none of these.
 #include "dect2/hamsci/hamsci_dsp.h"
+#include "dect2/hamsci/hamsci_rx.h"
+#include "../common/cpu_time.h"
 #include "hamsci_testutil.h"
 using namespace dect2::hamsci;
 
@@ -82,7 +84,7 @@ int main() {
         std::vector<std::complex<float>> x((size_t)(0.1 * rate));
         for (size_t i = 0; i < x.size(); i++) x[i] = std::complex<float>((float)std::cos(2 * 3.14159265 * 300e3 * (double)i / rate), (float)std::sin(2 * 3.14159265 * 300e3 * (double)i / rate));
         pf.feed(x.data(), x.size());
-        const size_t rowsN = pf.blocksStored();
+        const size_t rowsN = pf.rowsIn();
         CHECK(std::fabs((double)rowsN * pf.config().sampleSec - 0.1) < 0.002, "rows %zu x %.6f s", rowsN, pf.config().sampleSec);
     }
     // 7. radiometer arithmetic: B0329+54, 1.5 Jy, 2.4 MHz, Tsys 80 K, 1 h, 3 % duty, S/N 5
@@ -92,6 +94,93 @@ int main() {
         CHECK(a > 0.5 && a < 2.0, "area %.1f m^2", a);
         CHECK(pulsarRequiredAreaM2(1.5, 2.4e6, 80, 4 * 3600, 0.03, 5, 2) < a * 0.55, "four times the time must halve the area");
         CHECK(std::fabs(pulsarDelaySec(26.76, 407.0, 409.0) - 4.148808e3 * 26.76 * (1 / (407.0 * 407.0) - 1 / (409.0 * 409.0))) < 1e-12, "dispersion delay");
+    }
+    // 8. #1125: a long record costs no more per second than a short one (each row moved the whole store once it was full, after 131 s here)
+    {
+        PulsarFolder f(c);
+        const int C = f.config().channels;
+        const std::vector<float> rows = pulsarRenderRows(c, 20, 0.0, 77);
+        const size_t R = rows.size() / (size_t)C;
+        auto push = [&](int times, size_t part = 1) { const double t0 = processCpuSecs(); for (int k = 0; k < times; k++) for (size_t r = 0; r < R / part; r++) f.pushRow(&rows[r * (size_t)C]); return processCpuSecs() - t0; };
+        const double early = push(5);
+        push(2);          // 140 s: past what the store held
+        const double late = push(1, 8) * 40;
+        std::printf("pulsar cost of 100 s: %.3f s at the start, %.3f s after 140 s\n", early, late);
+        CHECK(late < 4 * early + 0.5, "rows cost %.2f s per 100 s after 140 s, %.2f s at the start", late, early);
+        CHECK(std::fabs(f.observedSec() - 142.5) < 0.1, "observed %.1f s", f.observedSec());
+    }
+    // 9. #1125: an hour of a pulsar far too weak for two minutes is found, with its period
+    {
+        PulsarConfig c9 = c;
+        c9.channels = 8; c9.sampleSec = 2e-3;
+        PulsarFolder f(c9);
+        c9 = f.config();
+        const double P = c9.periodS * (1 + 0.7e-4);
+        PulsarResult two;
+        for (int part = 0; part < 30; part++) {   // a part is a whole number of periods, so the pulses go on across its edge
+            const size_t want = (size_t)std::llround(168 * P / c9.sampleSec);
+            const std::vector<float> rows = pulsarRenderRows(c9, 168 * P + 1, 0.04, 900 + (uint32_t)part, 0.03, -1, P);
+            for (size_t r = 0; r < want; r++) f.pushRow(&rows[r * 8]);
+            if (part == 0) two = f.search();
+        }
+        const double t0 = processCpuSecs();
+        const PulsarResult r = f.search();
+        std::printf("pulsar weak: S/N %.1f after 2 min, %.1f after %.0f min, period %.7f (true %.7f), search %.2f s\n", two.snr, r.snr, r.observedSec / 60, r.periodS, P, processCpuSecs() - t0);
+        CHECK(!two.ok, "found after two minutes already, S/N %.1f", two.snr);
+        CHECK(r.ok && std::fabs(r.periodS - P) < P * 6e-6, "after an hour: ok %d S/N %.1f period %.7f", r.ok, r.snr, r.periodS);
+    }
+    // 10. #1125: a receiver whose level wanders, impulses, lost samples (zeros) and a pulse in a few channels only are no pulsar
+    {
+        const char* what[4] = {"wandering level", "impulses", "lost samples", "a few channels"};
+        for (int kind = 0; kind < 4; kind++) {
+            int falses = 0; double worst = 0;
+            for (uint32_t seed = 1; seed <= 6; seed++) {
+                std::vector<float> rows = pulsarRenderRows(c, 110, 0.0, 300 + seed);
+                const size_t C = (size_t)c.channels, R = rows.size() / C;
+                TRng rng(seed + 40);
+                double wander = 0, slow = 0;
+                for (size_t r = 0; r < R; r++) {
+                    float* p = &rows[r * C];
+                    if (kind == 0) {   // red noise: a random walk pulled back over about a second
+                        wander += 0.002 * rng.gauss() - wander * c.sampleSec / 1.0; slow += (wander - slow) * c.sampleSec / 0.03;
+                        for (size_t k = 0; k < C; k++) p[k] *= (float)(1 + slow);
+                    } else if (kind == 1) { if (rng.uni() < c.sampleSec / 5) for (size_t j = 0; j < 20 && r + j < R; j++) for (size_t k = 0; k < C; k++) p[j * C + k] += 3.f; }
+                    else if (kind == 2) { if (rng.uni() < c.sampleSec / 3) for (size_t j = 0; j < 200 && r + j < R; j++) for (size_t k = 0; k < C; k++) p[j * C + k] = 0.f; }
+                    else if (std::fmod((double)r * c.sampleSec, c.periodS) < 0.03) for (size_t k = 3; k < 6; k++) p[k] += 0.1f;
+                }
+                const PulsarResult r = fold(c, rows);
+                worst = std::max(worst, r.snr);
+                if (r.ok) falses++;
+            }
+            std::printf("pulsar %s: worst S/N %.1f, %d of 6 reported\n", what[kind], worst, falses);
+            CHECK(falses == 0, "%s: %d of 6 records reported as a pulsar, S/N up to %.1f", what[kind], falses, worst);
+        }
+    }
+    // 11. a pulsar is still found when a tenth of the samples come as zeros
+    {
+        std::vector<float> rows = pulsarRenderRows(c, 120, 0.4, 5, 0.006);
+        const size_t C = (size_t)c.channels, R = rows.size() / C;
+        for (size_t r = 0; r < R; r++) if ((r / 200) % 10 == 3) std::fill(&rows[r * C], &rows[r * C] + C, 0.f);
+        const PulsarResult r = fold(c, rows);
+        CHECK(r.ok && std::fabs(r.periodS - 0.714520) < 0.714520 * 4e-5, "with gaps: ok %d S/N %.1f period %.7f", r.ok, r.snr, r.periodS);
+    }
+    // 12. #1125: Clear starts the observation again
+    {
+        dect2::HamsciReceiver rx(dect2::kHsPulsar);
+        rx.setCenterHz(408.1e6);
+        rx.configure(1.0e6);
+        std::vector<std::complex<float>> x(100000);
+        TRng rng(3);
+        for (auto& v : x) v = std::complex<float>((float)rng.gauss(), (float)rng.gauss());
+        for (int k = 0; k < 30; k++) rx.feed(x.data(), x.size());
+        dect2::HamsciTelemetry t;
+        rx.telemetry(t, 0);
+        const double before = t.pulsarObservedSec;
+        rx.clearResults();
+        for (int k = 0; k < 10; k++) rx.feed(x.data(), x.size());
+        rx.telemetry(t, 0);
+        const double after = t.pulsarObservedSec;
+        CHECK(before > 2 && after < 1.2, "observed %.1f s before Clear and %.1f s a second after it", before, after);
     }
     std::printf(g_fails ? "pulsar: %d failures\n" : "pulsar: all passed\n", g_fails);
     return g_fails ? 1 : 0;
