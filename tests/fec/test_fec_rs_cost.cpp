@@ -2,11 +2,13 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // What a Reed-Solomon word without errors costs, which is nearly every word of a signal that decodes well: DVB-T / S / C and ISDB (204,188) and
-// ATSC (207,187), against a chain of dependent products timed in the same program.
+// ATSC (207,187), against a chain of dependent products timed in the same program. The J.83B (128,122) word, against one with three errors.
+#include "dect2/dvbc/j83b.h"
 #include "dect2/fec/fec_proto.h"
 #include "../common/cpu_time.h"
 #include "../common/test_util.h"
 #include <algorithm>
+#include <cstring>
 using namespace dect2;
 
 static double chainNs() {
@@ -65,6 +67,14 @@ static double damagedNs(const uint8_t* word) {
     return best;
 }
 
+// three wrong symbols, the most this code corrects; decoded in a copy, so every call does the whole correction
+static uint8_t three128[128];
+static int decodeDamaged(uint8_t*) {
+    uint8_t w[128];
+    std::memcpy(w, three128, 128);
+    return j83b::rsDecode(w) != 3;
+}
+
 int main() {
 #ifdef __APPLE__
     const double room = 1;
@@ -83,5 +93,14 @@ int main() {
     const double damaged = damagedNs(w204);
     printf("a word with 8 errors %.0f ns, a clean one %.2f of it\n", damaged, a / damaged);
     CHECK(a < 0.14 * damaged, "a clean (204,188) word costs %.2f of one with 8 errors", a / damaged);
+
+    uint8_t w128[128];
+    for (int i = 0; i < 122; i++) w128[i] = (uint8_t)((i * 37 + 1) & 127);
+    j83b::rsEncode(w128);
+    std::memcpy(three128, w128, 128);
+    three128[5] ^= 1; three128[60] ^= 40; three128[110] ^= 127;
+    const double clean = wordNs(j83b::rsDecode, w128), three = wordNs(decodeDamaged, three128);
+    printf("J.83B (128,122): clean word %.0f ns, three errors %.0f ns, ratio %.3f\n", clean, three, clean / three);
+    CHECK(clean / three < 0.18, "a clean J.83B word costs %.2f of one with three errors", clean / three);
     return fails ? 1 : 0;
 }

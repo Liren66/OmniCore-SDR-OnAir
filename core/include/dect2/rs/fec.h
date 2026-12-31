@@ -21,6 +21,11 @@ bool onair_fec_rs_encode(int32_t code, const uint8_t* data, size_t n_data, uint8
 // -2 for a bad code, a null pointer or a wrong length. The DAB variant leaves the word untouched on -1; the others may leave it partly corrected.
 int32_t onair_fec_rs_decode(int32_t code, uint8_t* r, size_t n);
 
+// ITU-T J.83 Annex B RS(128,122) over GF(128) (x^7 + x^3 + 1), roots alpha^1 .. alpha^5 and an extended symbol at alpha^6: the six syndromes of the
+// n = 128 symbol word into s (n_s = 6), the sixth with the extended symbol taken off. Returns 0 for a word without errors (s all zero), 1 otherwise,
+// -2 for a null pointer or a wrong length.
+int32_t onair_fec_rs_j83b_syndromes(const uint8_t* w, size_t n, uint8_t* s, size_t n_s);
+
 // ---- DVB-T2 BCH (EN 302 755 section 6.1.1), bits one per byte, first bit = highest power.
 // Size of the context the caller allocates (8-byte aligned, e.g. a vector<uint64_t>), then initialises once per code.
 size_t onair_fec_bch_ctx_size(void);
