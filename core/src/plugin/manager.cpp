@@ -84,6 +84,7 @@ std::string sanitizeType(const std::string& t) {
 }
 
 struct Manager::Impl {
+    std::mutex installMutex;
     mutable std::mutex mu;
     std::vector<Entry> entries;
     std::map<std::string, PState> state;
@@ -178,6 +179,7 @@ void Manager::scan() {
             Entry e;
             e.dir = d.string(); e.bundled = bundled;
             const std::string folder = d.filename().string();
+            if (folder.rfind(".install-", 0) == 0 || folder.rfind(".previous-", 0) == 0) continue;
             const std::string text = readFile(d / "manifest.json", kMaxManifestBytes + 1);
             std::string err;
             if (text.empty()) continue;   // not a plugin folder
@@ -508,6 +510,36 @@ bool Manager::installFile(const std::string& path, std::string& id, std::string&
     if (d.size() > (300u << 20)) { err = "the file is too large"; return false; }
     return installBytes(d, id, err);
 }
+static bool commitInstallation(const fs::path& staged, const fs::path& dest,
+                               const fs::path& previous, std::string& err) {
+    std::error_code ec;
+    if (fs::exists(previous, ec)) {
+        if (fs::exists(dest, ec)) dect2::saveRemoveAll(previous, ec);
+        else dect2::saveRename(previous, dest, ec);   // recover an interrupted swap
+    }
+    if (ec) { err = ec.message(); return false; }
+    if (!fs::exists(dest, ec)) {
+        if (!ec) dect2::saveRename(staged, dest, ec);
+        if (ec) err = "cannot install the plugin: " + ec.message();
+        return !ec;
+    }
+    if (fs::exists(dest / "data", ec)) {
+        dect2::saveRemoveAll(staged / "data", ec);
+        if (!ec) dect2::saveCopy(dest / "data", staged / "data", fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+    }
+    if (!ec) dect2::saveRename(dest, previous, ec);
+    if (ec) { err = "cannot preserve the installed plugin: " + ec.message(); return false; }
+    dect2::saveRename(staged, dest, ec);
+    if (ec) {
+        err = "cannot move the plugin into place: " + ec.message();
+        dect2::saveRename(previous, dest, ec);
+        if (ec) err += "; previous installation saved at " + previous.string();
+        return false;
+    }
+    dect2::saveRemoveAll(previous, ec);
+    return true;
+}
+
 bool Manager::installBytes(const std::vector<uint8_t>& zip, std::string& id, std::string& err) {
     ZipReader z;
     if (!z.open(zip, err)) return false;
@@ -527,11 +559,14 @@ bool Manager::installBytes(const std::vector<uint8_t>& zip, std::string& id, std
     bool haveLib = lib.empty();
     for (const auto& e : z.entries()) if (!e.dir && e.name == prefix + lib) haveLib = true;
     if (!haveLib) { err = "this plugin has no library for this platform (" + (lib.empty() ? std::string("none named in the manifest") : lib) + ")"; return false; }
+    std::lock_guard<std::mutex> installLock(p_->installMutex);
     // unpack to a temporary folder, then swap it in
     std::error_code ec;
     const fs::path base = cfg_.pluginsDir, tmp = base / (".install-" + m.id), dest = base / m.id;
     dect2::saveRemoveAll(tmp, ec);
+    if (ec) { err = ec.message(); return false; }
     fs::create_directories(tmp, ec);
+    if (ec) { err = ec.message(); return false; }
     for (const auto& e : z.entries()) {
         if (prefix.size() && e.name.compare(0, prefix.size(), prefix) != 0) continue;
         const std::string rel = e.name.substr(prefix.size());
@@ -543,21 +578,20 @@ bool Manager::installBytes(const std::vector<uint8_t>& zip, std::string& id, std
         fs::create_directories(target.parent_path(), ec);
         dect2::SaveStream o(target, std::ios::binary | std::ios::trunc);
         o.write((const char*)data.data(), (std::streamsize)data.size());
+        o.close();
         if (!o) { err = "cannot write " + rel; dect2::saveRemoveAll(tmp, ec); return false; }
     }
     stop(m.id, "");
     { std::string mid; for (const auto& md : m.modes) stop(m.id, md.id); (void)mid; }
     { Entry old; if (find(m.id, old) && !old.libraryPath.empty()) evictLibrary(old.libraryPath); }
     evictLibrary((dest / m.libraryFile()).string());   // an update must run the new code, and Windows cannot delete a loaded DLL
-    { std::error_code de; if (fs::exists(dest / "data", de)) { dect2::saveRemoveAll(tmp / "data", de); dect2::saveRename(dest / "data", tmp / "data", de); } }   // the plugin's saved data survives the update
-    dect2::saveRemoveAll(dest, ec);
-    dect2::saveRename(tmp, dest, ec);
-    if (ec) { err = "cannot move the plugin into place: " + ec.message(); dect2::saveRemoveAll(tmp, ec); return false; }
+    if (!commitInstallation(tmp, dest, base / (".previous-" + m.id), err)) return false;
     id = m.id;
     scan();
     return true;
 }
 bool Manager::remove(const std::string& id, std::string& err) {
+    std::lock_guard<std::mutex> installLock(p_->installMutex);
     Entry e;
     if (!find(id, e)) { err = "no such plugin"; return false; }
     if (e.bundled) { err = "bundled examples cannot be removed (disable them instead)"; return false; }

@@ -3,8 +3,8 @@
 
 // Example update mirror for OnAir (docs/UPDATE-MIRROR.md). A Cloudflare Worker that forwards GET requests for the project's own release
 // list and release files, and nothing else. Use it as  https://<your-domain>/{url}  (the project's own copy: https://mirror.on-air.dev/{url})
-const RELEASES_API = /^https:\/\/api\.github\.com\/repos\/adswill\/OnAir\/releases(\?per_page=\d{1,3})?$/;
-const RELEASE_FILE = /^https:\/\/github\.com\/adswill\/OnAir\/releases\/download\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,128}$/;
+const RELEASES_API = /^https:\/\/api\.github\.com\/repos\/adswill\/OnAir(?:-SDR)?\/releases(?:\/latest|\?per_page=\d{1,3})?$/;
+const RELEASE_FILE = /^https:\/\/github\.com\/adswill\/OnAir(?:-SDR)?\/releases\/download\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,128}$/;
 
 export default {
   async fetch(request) {

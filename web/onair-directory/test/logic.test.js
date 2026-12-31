@@ -191,12 +191,14 @@ test("DNS check: all answers public, at least one", async () => {
 
 test("reachability probe: fixed path, no redirects, boolean only", async () => {
   const seen = [];
-  const f = (status, body) => async (url, opts) => { seen.push([url, opts.redirect]); return { status, text: async () => body }; };
+  const f = (status, body) => async (url, opts) => { seen.push([url, opts.redirect]); return new Response(body, { status }); };
   assert.equal(await probeReachable("https://sdr.example.org/", f(200, '{"proto":1,"name":"x"}')), true);
   assert.deepEqual(seen[0], ["https://sdr.example.org/web/v1/info", "manual"]);
   assert.equal(await probeReachable("https://sdr.example.org/", f(302, "")), false);       // redirects are not followed
   assert.equal(await probeReachable("https://sdr.example.org/", f(200, "not json")), false);
   assert.equal(await probeReachable("https://sdr.example.org/", f(200, '{"name":"x"}')), false);
+  const oversized = '{"proto":1,"name":"x"}'.padEnd(8193);
+  assert.equal(await probeReachable("https://sdr.example.org/", f(200, oversized)), false);
   seen.length = 0;
   assert.equal(await probeReachable("http://127.0.0.1/", f(200, '{"proto":1,"name":"x"}')), false);   // private literal: never fetched
   assert.equal(seen.length, 0);
