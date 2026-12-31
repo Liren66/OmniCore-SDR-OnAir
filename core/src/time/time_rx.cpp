@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Time signal receiver (see time_rx.h).
+#include "dect2/time/als162_phase.h"
 #include "dect2/time/dcf77_phase.h"
 #include "dect2/time/wwvb_phase.h"
 #include "dect2/time/time_rx.h"
@@ -179,6 +180,7 @@ struct TimeReceiver::Impl {
         offs.clear(); sysOffs.clear(); cfoAcc = 0; levelH.clear(); snrH.clear(); tickH.clear(); offH.clear(); resid.clear();
         wallMinCur = wallMinPrev = 1e300; wallWin = 0;
         nextReport = 0.25;
+        als.reset(); alsExtra = -1;
     }
 
     template <class T> static T at(const std::vector<T>& r, int64_t i) { return r[(size_t)(i & (int64_t)(r.size() - 1))]; }
@@ -187,8 +189,16 @@ struct TimeReceiver::Impl {
     // ---------------------------------------------------------------- 8 kHz
     Dcf77Phase dcfPhase;
     WwvbPhase wwvbPhase;
+    Als162Phase als;
+    float alsExtra = -1;
     void sample8(cd x) {
         const int64_t j = k8++;
+        if (st == Als162) {   // phase keyed: its own carrier loop and 1 kHz samples
+            const bool made = als.feed(x);
+            if (listen.on.load()) aud.push_back(als.audio());
+            if (made && ++n1k % 1000 == 0) second();
+            return;
+        }
         if (st == Dcf77) dcfPhase.feed(std::complex<float>((float)x.real(), (float)x.imag()));
         if (st == Wwvb) wwvbPhase.feed(std::complex<float>((float)x.real(), (float)x.imag()));
         const cd c = car.push(x);
@@ -359,9 +369,12 @@ struct TimeReceiver::Impl {
         const double cf = std::arg(cfoAcc) / (2 * kPi * 1e-3);
         cfo = std::abs(cfoAcc) > 0 ? cf : 0;
         cfoAcc = 0;
-        if (amAudio(st)) estimateHf(); else estimateLf();
+        if (st == Als162) {
+            const Als162Phase::Second e = als.second();
+            phase = e.phase; depth = e.depth; cfo = e.cfoHz; level = e.levelDb;
+        } else if (amAudio(st)) estimateHf(); else estimateLf();
         const bool was = locked;
-        const double need = amAudio(st) ? 0.5 : 0.3;
+        const double need = amAudio(st) ? 0.5 : st == Als162 ? 0.6 : 0.3;
         if (profSecs >= 4) locked = locked ? depth > need * 0.7 : depth > need;
         if (!locked) {
             if (was) unlockedSince = tNow();
@@ -472,6 +485,7 @@ struct TimeReceiver::Impl {
 
     // the edge of this one second (ms from S), NAN if none
     double edgeOf(double S) const {   // HLA: the tick is 32 ms before the second
+        if (st == Als162) return als.edgeMs(S);
         if (amAudio(st)) {
             const std::vector<float>& r = hawaii ? tk1 : tk0;
             const double lvl = (top + base) / 2;
@@ -551,6 +565,7 @@ struct TimeReceiver::Impl {
         eo.leapAnnounce = fields.leapAnnounce; eo.leapSign = fields.leapSign != 0 ? fields.leapSign : 1;
         eo.dut1 = fields.dut1 == 99 ? 0 : fields.dut1; eo.dUt1 = fields.dUt1 == 99 ? 0 : fields.dUt1;
         eo.callBit = fields.callBit; eo.ut1 = fields.ut1;
+        eo.holiday = fields.holiday; eo.holidayEve = fields.holidayEve; eo.reservedBit = fields.reservedBit;
         auto score = [&](int64_t u) {
             const std::vector<uint8_t> e = encodeMinute(st, u, eo);
             if (e.size() < 60) return -1;
@@ -626,7 +641,9 @@ struct TimeReceiver::Impl {
         const int64_t c = secCount++;
         lastS = S; lastCount = c;
         float sn = snr;
-        const uint8_t s = st == Chu ? (uint8_t)SUnknown : st == BpmC ? bpmcSecond(S, c) : classify(S, sn);
+        float extra = 0;
+        const uint8_t s = st == Chu ? (uint8_t)SUnknown : st == BpmC ? bpmcSecond(S, c) : st == Als162 ? als.read(S, sn, extra) : classify(S, sn);
+        if (st == Als162 && s != SUnknown) alsExtra = alsExtra < 0 ? extra : alsExtra + 0.1f * (extra - alsExtra);
         if (amAudio(st)) {   // the tick against the noise between ticks
             const std::vector<float>& r = hawaii ? tk1 : tk0;
             const int64_t j0 = (int64_t)std::llround(S * kW);
@@ -695,7 +712,7 @@ struct TimeReceiver::Impl {
             for (int k = 0; k < 60; k++) w[k] = syms[syms.size() - 60 + (size_t)k].second;
             bool cand = false;
             switch (st) {
-            case Dcf77: cand = w[59] == SNone; break;
+            case Dcf77: case Als162: cand = w[59] == SNone; break;
             case Msf: cand = w[0] == SMark; break;
             case Wwv: case Hla: cand = w[0] == SNone && w[59] == SMark; break;
             case Rwm: cand = w[0] == SMark; break;
@@ -773,6 +790,7 @@ struct TimeReceiver::Impl {
         t.cfoHz = cfo; t.snrDb = snr; t.levelDb = level; t.depth = (float)depth;
         t.secPhaseMs = phase * 1000;
         t.dcfPhaseLocked = dcfPhase.status().locked; t.dcfPhaseCorr = dcfPhase.status().corr; t.dcfPhaseBit = dcfPhase.status().lastBit;
+        t.alsExtraRad = alsExtra;
         t.wwvbPhaseLocked = wwvbPhase.status().locked; t.wwvbPhaseUtc = wwvbPhase.status().utcMinute;
         if (resid.size() >= 3) {
             double m = 0, q = 0;

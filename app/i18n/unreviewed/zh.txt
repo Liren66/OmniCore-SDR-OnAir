@@ -4616,3 +4616,17 @@ Sends the callsign, position, altitude and speed of each CATS balloon you receiv
 SondeHub reports
 %llu sent, %llu not sent%s%s
 %llu packets kept back (last: %s)
+public holiday
+today and tomorrow (France)
+today (France)
+tomorrow (France)
+not today, not tomorrow
+reserved bit
+set (second 15, reserved for abnormal operation)
+clear (second 15)
+three parity bits and the count of ones pass
+phase code
+swing %.2f rad, SNR %.1f dB
+other data
+%.2f rad rms between the second marks; the format is not published, so it is not decoded
+Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way

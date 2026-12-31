@@ -13958,7 +13958,7 @@ date	日期
 Date and time	日期和时间
 day %03d, %02d:%02d UTC%s%s%s	第 %03d 天，%02d:%02d UTC%s%s%s
 DC offset	DC 偏移
-DCF77 Germany, MSF UK, WWVB and WWV USA, WWVH Hawaii, JJY Japan, BPM China (ticks, and the coded signal), BPC China (68.5 kHz, needs an LF radio or an upconverter), HLA Korea, RWM Russia.\nIn Europe DCF77 and MSF are heard across the continent at night and in the day.	DCF77（德国）、MSF（英国）、WWVB 和 WWV（美国）、WWVH（夏威夷）、JJY（日本）、BPM（中国，滴答脉冲和编码信号）、BPC（中国，68.5 kHz，需要 LF 无线电或上变频器）、HLA（韩国）、RWM（俄罗斯）。\n在欧洲，无论夜间还是白天，整个大陆都能收到 DCF77 和 MSF。
+DCF77 Germany, ALS162 France (162 kHz, phase modulated), MSF UK, WWVB and WWV USA, WWVH Hawaii, JJY Japan, BPM China (ticks, and the coded signal), BPC China (68.5 kHz, needs an LF radio or an upconverter), HLA Korea, RWM Russia.\nIn Europe DCF77 and MSF are heard across the continent at night and in the day.	DCF77（德国）、ALS162 法国（162 kHz，相位调制）、MSF（英国）、WWVB 和 WWV（美国）、WWVH（夏威夷）、JJY（日本）、BPM（中国，滴答脉冲和编码信号）、BPC（中国，68.5 kHz，需要 LF 无线电或上变频器）、HLA（韩国）、RWM（俄罗斯）。\n在欧洲，无论夜间还是白天，整个大陆都能收到 DCF77 和 MSF。
 DCF77 phase code: locked, correlation %.2f, last bit %d	DCF77 相位码：已锁定，相关值 %.2f，最后一位 %d
 de-emphasis	去加重
 De-emphasis##mvde	去加重##mvde
@@ -14432,7 +14432,7 @@ GPS interference	GPS 干扰
 GPS interference##popup	GPS 干扰##popup
 GPS text	GPS 文本
 GPS time	GPS 时间
-GPS: the satellites' UTC, read in the GNSS mode.\nTime station: DCF77, MSF, WWVB, JJY, WWV, BPM, BPC or HLA, read in the Time signals mode.\nThe radio runs one mode at a time: switch to the mode of the source and wait for it to lock.	GPS：卫星的 UTC，在 GNSS 模式下读取。\n授时台：DCF77、MSF、WWVB、JJY、WWV、BPM、BPC 或 HLA，在“时间信号”模式下读取。\n接收机一次只运行一种模式：请切换到该信号源对应的模式，并等待锁定。
+GPS: the satellites' UTC, read in the GNSS mode.\nTime station: DCF77, ALS162, MSF, WWVB, JJY, WWV, BPM, BPC or HLA, read in the Time signals mode.\nThe radio runs one mode at a time: switch to the mode of the source and wait for it to lock.	GPS：卫星的 UTC，在 GNSS 模式下读取。\n授时台：DCF77、ALS162、MSF、WWVB、JJY、WWV、BPM、BPC 或 HLA，在“时间信号”模式下读取。\n接收机一次只运行一种模式：请切换到该信号源对应的模式，并等待锁定。
 Grants	授权
 Graticule	经纬网
 GRAVES space radar view: 143.050 MHz, 6 kHz wide, the finest resolution, no averaging. Meteors and satellites crossing the beam show up as short bright tracks that bend with their Doppler shift. Needs an antenna for 2 m and a radio that tunes there.	GRAVES 空间雷达视图: 143.050 MHz, 6 kHz 宽, 分辨率最高, 不做平均. 穿过波束的流星和卫星会显示为短而亮的轨迹并随多普勒频移弯曲. 需要 2 m 天线和能调到该频段的接收机.
@@ -17150,3 +17150,17 @@ Sends the callsign, position, altitude and speed of each CATS balloon you receiv
 SondeHub reports	SondeHub 报告
 %llu sent, %llu not sent%s%s	已发送 %llu，未发送 %llu%s%s
 %llu packets kept back (last: %s)	%llu 个数据包未上报（最近原因：%s）
+public holiday	法定假日
+today and tomorrow (France)	今天和明天（法国）
+today (France)	今天（法国）
+tomorrow (France)	明天（法国）
+not today, not tomorrow	今天和明天都不是
+reserved bit	保留位
+set (second 15, reserved for abnormal operation)	已置位（第 15 秒，为异常运行保留）
+clear (second 15)	未置位（第 15 秒）
+three parity bits and the count of ones pass	三个奇偶校验位和 1 的个数校验通过
+phase code	相位码
+swing %.2f rad, SNR %.1f dB	相位摆幅 %.2f rad，信噪比 %.1f dB
+other data	其他数据
+%.2f rad rms between the second marks; the format is not published, so it is not decoded	秒标记之间有效值 %.2f rad；格式未公开，因此不解码
+Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way	收听电台：WWV 的 AM 音频（滴答声、语音），长波台（DCF77、MSF、WWVB、JJY）为载波键控的单音，ALS162 在每个相位标记处发出单音；两种情况下解码相同

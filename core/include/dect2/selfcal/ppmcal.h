@@ -98,7 +98,7 @@ std::vector<RefChannel> atscChannels();     // US ch 2..36 pilots
 std::vector<RefChannel> dvbtChannels();     // VHF 7 MHz ch 5..12 and UHF 8 MHz ch 21..60 centres (from the decoder's carrier offset)
 std::vector<RefChannel> dabBlocks();        // Band III 5A..13F
 std::vector<RefChannel> gsmChannels();      // GSM 900 ARFCN 1..124 and DCS 1800 ARFCN 512..885: the FCCH tone, 67.708 kHz above the carrier
-std::vector<RefChannel> timeCarriers();     // WWV/WWVH, CHU, DCF77, MSF, WWVB, JJY, BPC, RBU, BPM
+std::vector<RefChannel> timeCarriers();     // WWV/WWVH, CHU, DCF77, ALS162, MSF, WWVB, JJY, BPC, RBU, BPM
 RefChannel amCarrier(double hz);            // an AM broadcast carrier of known frequency typed by the user
 std::vector<RefChannel> allReferences();
 

@@ -99,22 +99,23 @@ int bpcOnes(const uint8_t* s, int a, int b) { int n = 0; for (int i = a; i <= b;
 } // namespace
 
 const char* stationName(int s) {
-    static const char* n[] = {"DCF77", "MSF", "WWVB", "JJY 40 kHz", "JJY 60 kHz", "WWV / WWVH", "CHU", "BPM", "BPC", "HLA", "BPM coded", "RWM"};
+    static const char* n[] = {"DCF77", "MSF", "WWVB", "JJY 40 kHz", "JJY 60 kHz", "WWV / WWVH", "CHU", "BPM", "BPC", "HLA", "BPM coded", "RWM", "ALS162"};
     return s >= 0 && s < kNumStations ? n[s] : "?";
 }
 double stationKhz(int s) {
-    static const double f[] = {77.5, 60, 60, 40, 60, 10000, 7850, 5000, 68.5, 5000, 5000, 9996};
+    static const double f[] = {77.5, 60, 60, 40, 60, 10000, 7850, 5000, 68.5, 5000, 5000, 9996, 162};
     return s >= 0 && s < kNumStations ? f[s] : 0;
 }
 bool stationIsHf(int s) { return s == Wwv || s == Chu || s == Bpm || s == Hla || s == BpmC || s == Rwm; }
 bool stationKeysCarrier(int s) { return !stationIsHf(s) || s == Rwm; }
 const char* stationTimeZone(int s) {
-    switch (s) { case Dcf77: return "CET / CEST"; case Msf: return "UK (GMT / BST)"; case Jjy40: case Jjy60: return "JST"; case Bpm: return "UTC / UT1"; case Bpc: return "CST (UTC+8)"; case Hla: return "KST (UTC+9)"; default: return "UTC"; }
+    switch (s) { case Dcf77: case Als162: return "CET / CEST"; case Msf: return "UK (GMT / BST)"; case Jjy40: case Jjy60: return "JST"; case Bpm: return "UTC / UT1"; case Bpc: return "CST (UTC+8)"; case Hla: return "KST (UTC+9)"; default: return "UTC"; }
 }
 int stationForKhz(double khz, int pref60) {
     auto nearBy = [&](double f, double tol) { return std::fabs(khz - f) <= tol; };
     if (nearBy(77.5, 1.5)) return Dcf77;
     if (nearBy(40, 1.5)) return Jjy40;
+    if (nearBy(162, 1.5)) return Als162;
     if (nearBy(68.5, 1.5)) return Bpc;
     if (nearBy(60, 1.5)) return pref60 == Msf || pref60 == Wwvb || pref60 == Jjy60 ? pref60 : Msf;
     for (double f : {4996.0, 9996.0, 14996.0}) if (nearBy(f, 2)) return Rwm;   // 4 kHz below WWV's: before WWV's wider window
@@ -189,13 +190,13 @@ std::vector<uint8_t> encodeMinute(int st, int64_t M, const EncodeOpts& o) {
         return s;
     }
     int a[60] = {}, bb[60] = {};
-    if (st == Dcf77) {
+    if (st == Dcf77 || st == Als162) {   // ALS162 shares DCF77's seconds 16 - 18 and 20 - 58
         const int64_t T = M + 60;
         const bool cest = euSummerTime(T);
         const Civil c = civil(T + (cest ? 7200 : 3600));
-        a[15] = o.callBit;
+        a[15] = st == Dcf77 ? o.callBit : o.reservedBit;
         a[16] = euSummerTime(T) != euSummerTime(T - T % 3600 + 3600);
-        a[17] = cest; a[18] = !cest; a[19] = o.leapAnnounce; a[20] = 1;
+        a[17] = cest; a[18] = !cest; a[19] = st == Dcf77 && o.leapAnnounce; a[20] = 1;
         const Field mi[] = {{27, 40}, {26, 20}, {25, 10}, {24, 8}, {23, 4}, {22, 2}, {21, 1}};
         const Field hr[] = {{34, 20}, {33, 10}, {32, 8}, {31, 4}, {30, 2}, {29, 1}};
         const Field dy[] = {{41, 20}, {40, 10}, {39, 8}, {38, 4}, {37, 2}, {36, 1}};
@@ -204,6 +205,13 @@ std::vector<uint8_t> encodeMinute(int st, int64_t M, const EncodeOpts& o) {
         const Field yr[] = {{57, 80}, {56, 40}, {55, 20}, {54, 10}, {53, 8}, {52, 4}, {51, 2}, {50, 1}};
         put(a, mi, 7, c.mi); put(a, hr, 6, c.h); put(a, dy, 6, c.d); put(a, wd, 3, c.wd); put(a, mo, 5, c.mo); put(a, yr, 8, c.y % 100);
         a[28] = parity(a, 21, 27); a[35] = parity(a, 29, 34); a[58] = parity(a, 36, 57);
+        if (st == Als162) {
+            a[1] = o.leapAnnounce && o.leapSign >= 0; a[2] = o.leapAnnounce && o.leapSign < 0;
+            a[13] = o.holidayEve; a[14] = o.holiday;
+            int ones = 0;
+            for (int i = 21; i <= 58; i++) ones += a[i];
+            for (int i = 3; i <= 6; i++) a[i] = (ones >> (i - 2)) & 1;
+        }
         std::vector<uint8_t> s = syms(a, nullptr);
         s[59] = SNone;
         return s;
@@ -414,7 +422,7 @@ bool decodeMinute(int st, const uint8_t* sym, Fields& f, int yearHint) {
         if (st != Msf && (sym[i] == SB || sym[i] == SAB)) return false;
     }
     auto isMark = [&](int i) { return sym[i] == SMark; };
-    if (st == Dcf77) {
+    if (st == Dcf77 || st == Als162) {
         if (sym[59] != SNone) return false;
         for (int i = 0; i < 59; i++) if (sym[i] >= SMark) return false;
         if (a[0] != 0 || a[20] != 1 || a[17] == a[18]) return false;
@@ -431,7 +439,16 @@ bool decodeMinute(int st, const uint8_t* sym, Fields& f, int yearHint) {
         if (f.minute > 59 || f.hour > 23 || f.month < 1 || f.month > 12 || f.day < 1 || f.day > daysInMonth(f.year, f.month) || f.weekday < 1) return false;
         if (weekdayOf(daysFromCivil(f.year, f.month, f.day)) != f.weekday) return false;
         f.dst = a[17]; f.utcOffsetMin = a[17] ? 120 : 60;
-        f.dstAnnounce = a[16]; f.leapAnnounce = a[19]; f.callBit = a[15];
+        f.dstAnnounce = a[16];
+        if (st == Dcf77) { f.leapAnnounce = a[19]; f.callBit = a[15]; }
+        else {
+            for (int i : {7, 8, 9, 10, 11, 12, 19}) if (a[i]) return false;
+            int ones = 0;
+            for (int i = 21; i <= 58; i++) ones += a[i];
+            if ((a[3] * 2 + a[4] * 4 + a[5] * 8 + a[6] * 16) != ones || (a[1] && a[2])) return false;
+            f.leapAnnounce = a[1] || a[2]; f.leapSign = a[1] ? 1 : a[2] ? -1 : 0;
+            f.holidayEve = a[13]; f.holiday = a[14]; f.reservedBit = a[15];
+        }
         f.doy = (int)(daysFromCivil(f.year, f.month, f.day) - daysFromCivil(f.year, 1, 1)) + 1;
         f.utcMinute = daysFromCivil(f.year, f.month, f.day) * 86400 + f.hour * 3600 + f.minute * 60 - f.utcOffsetMin * 60 - 60;
         return true;
@@ -563,19 +580,23 @@ bool decodeMinute(int st, const uint8_t* sym, Fields& f, int yearHint) {
 
 std::string fieldsText(const Fields& f, int st) {
     char b[112];
-    const int64_t u = f.utcMinute + ((st == Dcf77 || st == Msf) ? 60 : 0) + (st == BpmC && f.second > 0 ? f.second : 0);   // the minute the frame names
+    const int64_t u = f.utcMinute + ((st == Dcf77 || st == Msf || st == Als162) ? 60 : 0) + (st == BpmC && f.second > 0 ? f.second : 0);   // the minute the frame names
     const Civil c = civil(u);
     const bool secs = st == Bpc || st == BpmC;
     int n = secs ? snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d:%02d UTC", c.y, c.mo, c.d, c.h, c.mi, (int)(((u % 60) + 60) % 60))
                  : snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d UTC", c.y, c.mo, c.d, c.h, c.mi);
     if (f.utcOffsetMin) {
-        const char* z = st == Dcf77 ? (f.dst ? "CEST" : "CET") : st == Msf ? (f.dst ? "BST" : "GMT") : st == Bpc ? "CST" : st == Hla ? "KST" : "JST";
+        const char* z = st == Dcf77 || st == Als162 ? (f.dst ? "CEST" : "CET") : st == Msf ? (f.dst ? "BST" : "GMT") : st == Bpc ? "CST" : st == Hla ? "KST" : "JST";
         if (secs) snprintf(b + n, sizeof b - (size_t)n, " (%02d:%02d:%02d %s)", f.hour, f.minute, f.second >= 0 ? f.second : 0, z);
         else snprintf(b + n, sizeof b - (size_t)n, " (%02d:%02d %s)", f.hour, f.minute, z);
     } else if (st == Msf) {
         snprintf(b + n, sizeof b - (size_t)n, " (GMT)");
     } else if (st == BpmC && f.hasDut1Ms) {
         snprintf(b + n, sizeof b - (size_t)n, ", DUT1 %+.1f ms", f.dut1Ms);
+    }
+    if (f.holiday || f.holidayEve) {
+        const size_t len = std::string(b).size();
+        snprintf(b + len, sizeof b - len, "%s%s", f.holiday ? ", public holiday" : "", f.holidayEve ? ", public holiday tomorrow" : "");
     }
     if (st == Rwm) {   // no time of day on air: the minute is the computer's
         if (f.dut1 != 99) snprintf(b + n, sizeof b - (size_t)n, ", DUT1 %+.1f s, dUT1 %+.2f s", f.dut1 * 0.1, f.dUt1 != 99 ? f.dUt1 * 0.02 : 0.0);
@@ -614,6 +635,7 @@ void stationSite(int s, double& lat, double& lon, bool hawaii) {
     switch (s) {
     case Dcf77: lat = 50.0156; lon = 9.0108; break;      // Mainflingen
     case Msf: lat = 54.9113; lon = -3.2786; break;       // Anthorn
+    case Als162: lat = 47.1696; lon = 2.2046; break;     // Allouis (en.wikipedia.org/wiki/Allouis_longwave_transmitter)
     case Wwvb: lat = 40.6781; lon = -105.0472; break;    // Fort Collins
     case Jjy40: lat = 37.3725; lon = 140.8489; break;    // Ohtakadoya-yama
     case Jjy60: lat = 33.4653; lon = 130.1756; break;    // Hagane-yama
