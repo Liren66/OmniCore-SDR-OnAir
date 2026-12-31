@@ -2944,6 +2944,11 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_hamsci_mode PRIVATE dect2core)
     target_compile_definitions(test_hamsci_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME hamsci_mode COMMAND test_hamsci_mode)
+    if(WIN32)
+      add_test(NAME windows_setup COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${ONAIR_ROOT}/tests/app/run_windows_setup.ps1"
+               -Nsi "${ONAIR_ROOT}/packaging/windows/onair.nsi" -Icon "${ONAIR_ROOT}/packaging/windows/OnAir.ico" -Work "${CMAKE_CURRENT_BINARY_DIR}/setup-test")
+      set_tests_properties(windows_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    endif()
     add_executable(test_scan_sweep_declutter tests/app/test_scan_sweep_declutter.cpp)   # Sweep tab: one control row, the rest under Advanced
     target_link_libraries(test_scan_sweep_declutter PRIVATE dect2core)
     target_compile_definitions(test_scan_sweep_declutter PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")

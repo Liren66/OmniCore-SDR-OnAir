@@ -493,6 +493,7 @@ Restart now and update	立即重启并更新
 Windows asks for permission to run the installer.	Windows 会请求运行安装程序的权限。
 This copy of OnAir SDR cannot replace itself.	此 OnAir SDR 副本无法自行替换。
 The update to v%s did not install (setup exit code %d).	更新到 v%s 未能安装（安装程序退出代码 %d）。
+OnAir SDR was still in use. Close every OnAir window and the OnAir Web server, then try again, or run the setup program from the download page.	OnAir SDR 仍在使用中。请关闭所有 OnAir 窗口和 OnAir Web 服务器后重试，或从下载页面运行安装程序。
 Only github.com is contacted. Downloads are checked against the SHA-256 GitHub lists for the file.	只连接 github.com。下载文件会按 GitHub 给出的 SHA-256 校验。
 checking…	检查中…
 update %s	更新 %s
