@@ -39,6 +39,8 @@ constexpr int kBack = 2;                  // a burst is read from this many step
 constexpr double kWaitBits = 90;          // only a burst that lasts this many bits is read (the shortest frame has 120)
 constexpr int kGone = 4;                  // quiet steps that end a burst
 constexpr float kRise = 4.5f, kFall = 2.5f;   // over the floor (which lies near half of the noise's mean): a burst; still a burst
+constexpr float kStruck = 2.5f;            // the quiet part of the whole input this far over the channels' floors (it lies near 1.3): not a channel, everything has risen
+constexpr int kStrikeMax = 4;              // steps that such a rise may last to be an impulse (ignition, a switch); longer: the noise itself has risen
 constexpr int kReadMax = 32;               // channels read at the same time at most (all 400 kHz channels of the ANZ band): a wide signal of another system does not stop the receiver
 constexpr int64_t kLasting = 5000;        // steps (0.5 s): longer than any frame
 constexpr float kFloorMin = 1e-9f;        // -90 dBFS: no radio is this quiet; a noiseless input (tests) does not make every sidelobe a burst
@@ -93,6 +95,8 @@ struct WisunReceiver::Impl {
     double outRate = 0;                   // a channel's rate
     std::vector<float> proto;
     int reading = 0;                      // channels in Search or Frame
+    int struck = 0;                       // steps in a row up to the last one that an impulse covered
+    std::vector<float> now, floors;       // the channels' powers in this step; room for the median of the floors
 
     // One bit rate's chain: a channel through a low-pass of the signal's own width, about 5 samples per bit or less, the phase change per sample, smoothed
     struct Rate {
@@ -189,7 +193,7 @@ struct WisunReceiver::Impl {
     // regionAsked: the band plan's id as set (a copy taken under mu), "" by the frequency
     void setup(const std::string& regionAsked) {
         chans.clear();
-        xBase = 0; xHave = 0; stepNo = 0; reading = 0;
+        xBase = 0; xHave = 0; stepNo = 0; reading = 0; struck = 0;
         if (rate <= 0) return;
         // the detector: spectra of 50 - 100 kHz per point (64 points at least), kLooks of them spread over a step
         nFft = 64;
@@ -366,9 +370,29 @@ struct WisunReceiver::Impl {
             return base = *q * (float)(2 * kBand / (rate / nFft));
         };
         const int64_t end = xBase + (int64_t)xHave;
-        for (Chan& c : chans) {
+        now.resize(chans.size());
+        bool jump = false;                // a channel is suddenly stronger: a burst's start or an impulse
+        for (size_t i = 0; i < chans.size(); i++) {
+            const Chan& c = chans[i];
             float p = 0;
             for (const auto& m : c.meas) p += spec[(size_t)m.first] * m.second;
+            now[i] = p;
+            jump |= p > std::max(c.floor, kFloorMin) * kRise && p > 2 * c.last;
+        }
+        // An impulse lifts every channel for a step or two. What the channels do meanwhile is not seen: they stay as they are, or their floors would follow
+        // the impulse and leave them deaf for many milliseconds, and a search would start again in the middle of a frame
+        if (jump && stepNo > 0 && struck < kStrikeMax && quietLevel() > kStruck * middleFloor()) {
+            struck++;
+            for (Chan& c : chans) {
+                if (c.st == Wait) { c.up += c.last > std::max(c.floor, kFloorMin) * kFall; waited(c, c.last); }
+                if (c.st == Search || c.st == Read) { read(c, end, false); if (c.st == Busy) busyFromNow(c, c.last); }
+            }
+            stepNo++;
+            return;
+        }
+        for (size_t i = 0; i < chans.size(); i++) {
+            Chan& c = chans[i];
+            const float p = now[i];
             if (stepNo == 0) { c.floor = std::min(p, quietLevel()); c.last = p; }
             const float pf = 0.5f * (p + c.last), fl = std::max(c.floor, kFloorMin);
             c.last = p;
@@ -389,13 +413,8 @@ struct WisunReceiver::Impl {
             }
             if (c.st == Wait) {
                 c.up += p > fl * kFall;
-                const int64_t n = stepNo - c.trig + 1;
-                if (gone && n > 2) c.st = Idle;
-                else if (n >= c.wait) {
-                    if (c.up * 4 < 3 * n) c.st = Idle;
-                    else if (reading >= kReadMax) { tel.dropped++; busyFromNow(c, pf); }
-                    else { begin(c); c.level = pf; }
-                }
+                if (gone && stepNo - c.trig + 1 > 2) c.st = Idle;
+                else waited(c, pf);
             }
             // what is searched was a steady carrier (the radio's DC) and a frame comes on top of it: from the start again, or the search ends inside the frame
             if (c.st == Search && pf > 3 * c.level) { reading--; rise(c); }
@@ -405,9 +424,26 @@ struct WisunReceiver::Impl {
                 if (c.st == Busy) { busyFromNow(c, pf); if (c.quiet >= kGone) c.st = Idle; }
             }
         }
+        struck = 0;
         stepNo++;
     }
-    void rise(Chan& c) { c.st = Wait; c.trig = stepNo; c.up = 0; }
+    // (a burst that shows right after an impulse may have started under it)
+    void rise(Chan& c) { c.st = Wait; c.trig = stepNo - struck; c.up = struck; }
+    // In Wait: a burst that has lasted long enough is read
+    void waited(Chan& c, float level) {
+        const int64_t n = stepNo - c.trig + 1;
+        if (n < c.wait) return;
+        if (c.up * 4 < 3 * n) c.st = Idle;
+        else if (reading >= kReadMax) { tel.dropped++; busyFromNow(c, level); }
+        else { begin(c); c.level = level; }
+    }
+    float middleFloor() {
+        floors.clear();
+        for (const Chan& c : chans) floors.push_back(std::max(c.floor, kFloorMin));
+        const auto m = floors.begin() + (ptrdiff_t)(floors.size() / 2);
+        std::nth_element(floors.begin(), m, floors.end());
+        return *m;
+    }
     static void busyFromNow(Chan& c, float pf) { c.st = Busy; c.level = pf; }
 
     void begin(Chan& c) {
@@ -497,7 +533,7 @@ struct WisunReceiver::Impl {
             c.wait = std::max(3, (int)(kWaitBits / c.rates.front().bitRate / stepSec));
             longest = std::max(longest, c.wait);
         }
-        xKeep = (size_t)((longest + kBack + 3) * H + nFft + 2 * taps);
+        xKeep = (size_t)((longest + kBack + kStrikeMax + 3) * H + nFft + 2 * taps);
         xr.assign(2 * xKeep + (size_t)(2 * H + 16), 0.f); xi = xr;
     }
     static constexpr double kBand = 80e3;

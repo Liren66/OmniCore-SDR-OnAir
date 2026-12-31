@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 """Every core/src/**/*.cpp is part of the build: named in CMakeLists.txt, or in a folder whose files are all taken (file(GLOB ...), or a mode of
-DECT2_MODES). A new file left out compiles in the early check and then fails at the link of every program that needs it, minutes later."""
+DECT2_MODES). A new file left out compiles in the early check and then fails at the link of every program that needs it, minutes later.
+The same for every test program: one that is not registered never runs."""
 import fnmatch
 import os
 import re
@@ -27,7 +28,24 @@ for f in files:
     bad.append(f)
 if not modes or len(files) < 500:
     sys.exit("cmake_sources: could not read DECT2_MODES or the list of files")
+# Every tests/**/test_*.cpp is a test: named in CMakeLists.txt, itself or through a loop over names, or
+# tests/<mode>/test_<mode>_*.cpp of a mode. A test left out never runs, and nothing says so.
+tests = [f for f in subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "tests"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+         if os.path.basename(f).startswith("test_") and f.endswith(".cpp") and os.path.exists(os.path.join(ROOT, f))]
+tglobs = [m.group(0) for m in re.finditer(r"tests/[\w/]+/\w*\*\.cpp", text)]
+words = set(re.findall(r"[\w/]+", text))
+# the loops: tests/real/test_real_${m}.cpp takes a file when what stands for ${m} is a word of CMakeLists.txt
+loops = [re.compile("([\\w/]+)".join(re.escape(x) for x in re.split(r"\$\{\w+\}", t)))
+         for t in set(re.findall(r"(?<=[\s/])tests/[\w/${}]*\$\{\w+\}[\w/${}]*\.cpp", text))]
+for f in tests:
+    if f in text or any(fnmatch.fnmatch(f, g) for g in tglobs) or (f[6:].split("/")[0] in modes and re.fullmatch(r"tests/(\w+)/test_\1_\w+\.cpp", f)):
+        continue
+    if any(m and set(m.groups()) <= words for m in (t.fullmatch(f) for t in loops)):
+        continue
+    bad.append(f)
+if len(tests) < 1000:
+    sys.exit("cmake_sources: could not read the list of tests")
 for f in bad:
     print(f"{f}: not in CMakeLists.txt")
-print(f"cmake sources: {len(files)} files, {len(bad)} left out")
+print(f"cmake sources: {len(files)} files and {len(tests)} tests, {len(bad)} left out")
 sys.exit(1 if bad else 0)
