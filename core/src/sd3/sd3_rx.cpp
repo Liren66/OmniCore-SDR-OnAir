@@ -234,6 +234,7 @@ struct Sd3Receiver::Impl {
     std::vector<satweak::SoftSync::Hit> gHits;
     std::deque<satweak::SoftSync::Hit> gPending;
     int64_t gLastHit = -1, gScan = 0;
+    double gHitCfo = 0;                               // where the loops were at the last code: a block that fades ends anywhere
     int gLastId = -1;
     float gWords[13] = {};
     satweak::CounterTracker gCounter;
@@ -367,9 +368,9 @@ struct Sd3Receiver::Impl {
                 dvb->setLogCallback([this](const std::string& s) { say(s); });
             }
         } else if (rate > 0) {
-            dem.everyLink = P == kSd3Sband;
+            dem.everyLink = P == kSd3Sband || P == kSd3Cda || mdl || gvar;
             dem.canRest = P == kSd3Cdas || P == kSd3GoesSd || (dem.everyLink && link.mod != kSd3Fsk);
-            dem.onRestart = [this](double cfo) { seenHere = false; for (int k = 0; k < 4; k++) { endCfo[k] = cfo; def[k].reset(); inStep[k] = 0; hitsWere[k] = 0; } defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; };
+            dem.onRestart = [this](double cfo) { seenHere = false; for (int k = 0; k < 4; k++) { endCfo[k] = cfo; def[k].reset(); inStep[k] = 0; hitsWere[k] = 0; } defUse = -1; nrzPrev = 0; qdiffHave = 0; soft.clear(); softSince = 0; searchLock = false; if (gvar) gvarRestart(); };
             dem.onWake = [this]() { wokeIn = pieceAt(); };
             if (dem.canRest) { lastGoodIn = -1; lockedIn = -1; lastGood = 0; fedIn = 0; nextLost = nIn; }   // the state shown does not outlive a reset
             dem.configure(rate, link.sym, toMod(link.mod), link.rrc);
@@ -440,7 +441,7 @@ struct Sd3Receiver::Impl {
         while (tel.frames.size() > 64) tel.frames.pop_front();
     }
 
-    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = pieceAt(); if (link.rsI > 0) { seenHere = true; seenCfo = beginCfo; } }
+    void markGood() { lastGood = steadyNowSec(); tel.frameLock = true; if (dem.canRest) lastGoodIn = pieceAt(); if (link.rsI > 0 || mdl) { seenHere = true; seenCfo = beginCfo; } }
 
     // A frame has ended. A sync word turns up in noise now and then, kInStep of them each a frame after the other do not: the loops are on the
     // signal then, also when its frames have no check, or fail it.
@@ -515,12 +516,14 @@ struct Sd3Receiver::Impl {
             for (size_t i = 0; i < gMask.size(); i++) gMask[i] = (uint8_t)((z[i >> 3] >> (7 - (i & 7)) & 1) ^ 1);
             gSync.configure(satweak::differentialPattern(gvarPreambleBits(), true));
         }
-        gSoft.clear(); gSync.reset(); gPending.clear();
-        gLastHit = -1; gScan = 0; gLastId = -1;
+        gvarRestart();
+        gScan = 0;
         for (float& v : gWords) v = 0;
         gCounter.configure(11, kGvarLines + 1);
         gvarSoftPlanesReset();
     }
+    // the symbols that follow are not the next ones: what was there before a rest does not end a block
+    void gvarRestart() { gSoft.clear(); gSync.reset(); gPending.clear(); gLastHit = -1; gLastId = -1; }
     void gvarSoftPlanesReset() {
         for (auto& q : gIr) q.reset();
         for (auto& q : gIrRed) q.configure(2, 2);
@@ -531,7 +534,7 @@ struct Sd3Receiver::Impl {
     void gvarProcess() {
         gHits.clear();
         gSync.scan(gSoft, gHits);
-        for (const auto& h : gHits) { tel.asmHits++; gPending.push_back(h); }
+        for (const auto& h : gHits) { tel.asmHits++; gPending.push_back(h); gHitCfo = dem.currentCfo(); }
         const int64_t lead = kGvarPreambleBits - 64, full = (int64_t)kGvarBytes * 8;
         while (!gPending.empty()) {
             // Blocks are scrambled with the register the long code comes from, so their fill can match half of it, and before the first
@@ -581,6 +584,7 @@ struct Sd3Receiver::Impl {
         gLastId = id;
         tel.blocksOk++;
         markGood();
+        seenHere = true; seenCfo = gHitCfo;
         logFrame(f.data(), 64, blk.crcOk);
         if (id < 1 || id > 10) return;
 
@@ -770,7 +774,7 @@ struct Sd3Receiver::Impl {
         }
     }
 
-    // CDAS, GOES SD and the S-band links. Of those a line without frames is never left alone: the levels above are not known for each link
+    // CDAS, GOES SD, GVAR, CDA, MDL and the S-band links. Of all but the first two a line without frames is never left alone: the levels above are not known for each link
     void processResting(const cf32* x, size_t n) {
         while (n > 0) {
             const size_t k = (size_t)std::min<int64_t>((int64_t)n, kPiece - nIn % kPiece);
@@ -791,7 +795,7 @@ struct Sd3Receiver::Impl {
             if (searchLock && (lastGoodIn < 0 || (double)(nIn - lastGoodIn) > kSyncLost * rate)) searchAgain();
         }
         // frames without a check are also found in noise, now and then: only those in step keep the demodulator awake
-        const bool checked = !dem.everyLink || link.rsI > 0;
+        const bool checked = !dem.everyLink || link.rsI > 0 || mdl || gvar;   // MDL: with the next sync word behind it; GVAR: after its long code
         const double since = (double)(nIn - std::max({checked ? lastGoodIn : (int64_t)-1, dem.everyLink ? lockedIn : (int64_t)-1, wokeIn})) / rate;
         // a slow link gives a frame in half a second: between two of them nothing is missing yet
         const double frame = dem.everyLink ? link.frameBits * (link.conv ? 2.0 : 1.0) / (link.sym * (link.mod == kSd3Qpsk || link.mod == kSd3Oqpsk ? 2 : 1)) : 0;
