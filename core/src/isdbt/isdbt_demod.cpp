@@ -308,10 +308,21 @@ struct Demod::Impl {
     uint8_t tmccBits[2][kSymbolsPerFrame] = {};            // [0] differential segments, [1] synchronous ones
     std::vector<std::pair<int, int>> tmccCar;              // (carrier, 0 differential / 1 synchronous)
     std::vector<cf32> eq;
-    // time de-interleaver: delay lines per segment and data carrier
-    std::vector<std::vector<cf32>> tiV;
-    std::vector<std::vector<float>> tiN;
-    std::vector<size_t> tiPos;
+    // the data values of a symbol and their noise variance, dps per segment (by segment number) in data-carrier order; segHas: the segment has some
+    std::vector<cf32> val;
+    std::vector<float> nv;
+    bool segHas[kSegments] = {};
+    // Frequency and time de-interleaving of one layer. Cells whose number is the same modulo 96 wait equally long, whatever their segment: they lie
+    // side by side in one row, so that a symbol exchanges 96 whole rows instead of thousands of cells, each in a delay line of its own.
+    static constexpr int kDelays = 96;
+    struct Interleaver {
+        int width = 0;                    // cells of a row
+        std::vector<uint16_t> from;       // kDelays rows: where in val the cell comes from
+        std::vector<cf32> v;              // the delay lines one behind the other, whole rows
+        std::vector<float> n;
+        size_t start[kDelays] = {}, len[kDelays] = {}, pos[kDelays] = {};   // in rows
+    };
+    Interleaver ti[3];
     std::vector<double> mergedLastFrac;
 
     // ---- the layer decoders (demapping, de-interleaving, Viterbi, Reed-Solomon) run on a worker thread of their own, one symbol per job in
@@ -449,17 +460,56 @@ struct Demod::Impl {
                 pos = q + 1;
             } else pos++;
         }
-        tiV.assign((size_t)kSegments * dps, {});
-        tiN.assign(tiV.size(), {});
-        tiPos.assign(tiV.size(), 0);
-        for (int s = 0; s < kSegments; s++) {
-            if (seg[s].layer < 0) continue;
-            const int I = interleavingLength(mode, p.layer[seg[s].layer].ti);
-            for (int i = 0; i < dps; i++) {
-                const size_t d = (size_t)I * (size_t)(95 - (i * 5) % 96);
-                tiV[(size_t)s * dps + (size_t)i].assign(d, cf32(0, 0));
-                tiN[(size_t)s * dps + (size_t)i].assign(d, kErasure);
+        val.assign((size_t)kSegments * (size_t)dps, cf32(0, 0));
+        nv.assign(val.size(), kErasure);
+        configureInterleavers();
+    }
+
+    void configureInterleavers() {
+        const uint16_t* rnd = mode == 1 ? tables::kRandomizing1 : mode == 2 ? tables::kRandomizing2 : tables::kRandomizing3;
+        // frequency de-interleaving: in[] is the cell of val that belongs at each place, segment by segment
+        std::vector<uint16_t> in(val.size(), 0);
+        for (int g = 0; g < 3; g++) {
+            std::vector<int> members;
+            for (int s = 0; s < kSegments; s++) if (seg[s].layer >= 0 && seg[s].group == g) members.push_back(s);
+            const int n = (int)members.size();
+            for (int k = 0; k < n; k++) for (int i = 0; i < dps; i++) {
+                const int ii = (i + k) % dps, idx = g == 0 ? ii : ii * n + k;   // the partial reception segment is not interleaved with others; the rotation by k, then the cells of all members in turn
+                const int to = g == 0 ? members[(size_t)k] : members[(size_t)(idx / dps)];
+                in[(size_t)(to * dps + idx % dps)] = (uint16_t)(members[(size_t)k] * dps + rnd[i]);
             }
+        }
+        for (int li = 0, first = 0; li < 3; li++) {
+            Interleaver& t = ti[li];
+            t = Interleaver();
+            if (!p.layer[li].used()) continue;
+            t.width = ncOf[li] / kDelays;
+            const int I = interleavingLength(mode, p.layer[li].ti);
+            size_t rows = 0;
+            for (int q = 0; q < kDelays; q++) { t.start[q] = rows; t.len[q] = (size_t)I * (size_t)(95 - (q * 5) % 96); rows += t.len[q]; }
+            t.v.assign(rows * (size_t)t.width, cf32(0, 0));
+            t.n.assign(rows * (size_t)t.width, kErasure);
+            t.from.resize((size_t)ncOf[li]);
+            for (int q = 0; q < kDelays; q++) for (int r = 0; r < t.width; r++) t.from[(size_t)(q * t.width + r)] = in[(size_t)(first * dps + r * kDelays + q)];
+            first += p.layer[li].segments;
+        }
+    }
+    // one symbol: the oldest row of each delay line goes out, the new cells take its place
+    void deinterleave(Interleaver& t, cf32* out, float* outN) {
+        const int w = t.width;
+        const cf32* const vi = val.data();
+        const float* const ni = nv.data();
+        for (int q = 0; q < kDelays; q++) {
+            const uint16_t* const from = &t.from[(size_t)(q * w)];
+            cf32* const o = out + q;
+            float* const on = outN + q;
+            if (!t.len[q]) { for (int r = 0; r < w; r++) { o[r * kDelays] = vi[from[r]]; on[r * kDelays] = ni[from[r]]; } continue; }
+            const size_t at = (t.start[q] + t.pos[q]) * (size_t)w;
+            cf32* const v = &t.v[at];
+            float* const n = &t.n[at];
+            for (int r = 0; r < w; r++) { o[r * kDelays] = v[r]; v[r] = vi[from[r]]; }
+            for (int r = 0; r < w; r++) { on[r * kDelays] = n[r]; n[r] = ni[from[r]]; }
+            if (++t.pos[q] == t.len[q]) t.pos[q] = 0;
         }
     }
 
@@ -712,12 +762,9 @@ struct Demod::Impl {
         const int symIdx = pq.symIdx;
         if (!started && symIdx == 0) started = true;   // the layer decoders begin with a whole frame; tracking and channel estimation run all the time
         outCount++;
-        const uint16_t* rnd = mode == 1 ? tables::kRandomizing1 : mode == 2 ? tables::kRandomizing2 : tables::kRandomizing3;
         std::vector<uint8_t> roles((size_t)cps);
         ceK.resize((size_t)cps);
-        // per segment: received data values and their noise variance, in data-carrier order
-        std::vector<std::vector<cf32>> val(kSegments);
-        std::vector<std::vector<float>> nv(kSegments);
+        for (int s = 0; s < kSegments; s++) segHas[s] = false;
         const int sp = symIdx % 4;
         winGrid.clear();
         // ---- synchronous segments: channel estimate from the scattered pilots
@@ -765,8 +812,9 @@ struct Demod::Impl {
             for (int pos = r.p0; pos <= r.p1; pos++) {
                 const int s = kSegmentAtPosition[pos];
                 segmentRoles(mode, s, false, symIdx, roles.data());
-                val[(size_t)s].assign((size_t)dps, cf32(0, 0));
-                nv[(size_t)s].assign((size_t)dps, kErasure);
+                cf32* const vs = &val[(size_t)(s * dps)];
+                float* const ns = &nv[(size_t)(s * dps)];
+                segHas[s] = true;
                 int di = 0;
                 for (int i = 0; i < cps; i++) {
                     if (roles[(size_t)i] != kData) continue;
@@ -774,13 +822,13 @@ struct Demod::Impl {
                     const cf32 h = r.H[(size_t)(k - k0)];
                     const float g2 = std::max(1e-9f, std::norm(h));
                     const cf32 yk = Y[k];   // y conj(h) / |h|^2
-                    val[(size_t)s][(size_t)di] = cf32((yk.real() * h.real() + yk.imag() * h.imag()) / g2, (yk.imag() * h.real() - yk.real() * h.imag()) / g2);
-                    nv[(size_t)s][(size_t)di] = (float)(sigma2 / g2);
+                    vs[di] = cf32((yk.real() * h.real() + yk.imag() * h.imag()) / g2, (yk.imag() * h.real() - yk.real() * h.imag()) / g2);
+                    ns[di] = (float)(sigma2 / g2);
                     ceK[(size_t)di] = k;
                     di++;
                 }
-                if (flatN0 && di > 0) { double m = 0; for (int j = 0; j < di; j++) m += nv[(size_t)s][(size_t)j]; m /= di; for (int j = 0; j < di; j++) nv[(size_t)s][(size_t)j] = (float)m; }   // A/B: the mean for all
-                carrierErase.apply(val[(size_t)s].data(), nv[(size_t)s].data(), ceK.data(), di, K);   // carriers hit by a narrowband interferer
+                if (flatN0 && di > 0) { double m = 0; for (int j = 0; j < di; j++) m += ns[j]; m /= di; for (int j = 0; j < di; j++) ns[j] = (float)m; }   // A/B: the mean for all
+                carrierErase.apply(vs, ns, ceK.data(), di, K);   // carriers hit by a narrowband interferer
             }
         }
         if (!runs.empty()) {
@@ -793,11 +841,11 @@ struct Demod::Impl {
             static double evm[13][8]; static long cnt[13][8];
             for (int pos = 0; pos < kSegments; pos++) {
                 const int s = kSegmentAtPosition[pos];
-                if (seg[s].layer < 0 || seg[s].diff || val[(size_t)s].empty()) continue;
+                if (seg[s].layer < 0 || seg[s].diff || !segHas[s]) continue;
                 const int mod = p.layer[seg[s].layer].mod;
                 for (int i = 0; i < dps; i++) {
-                    const cf32 v = val[(size_t)s][(size_t)i];
-                    if (nv[(size_t)s][(size_t)i] > 1e5f) continue;
+                    const cf32 v = val[(size_t)(s * dps + i)];
+                    if (nv[(size_t)(s * dps + i)] > 1e5f) continue;
                     float best = 1e9f;
                     for (unsigned lab = 0; lab < (1u << bitsPerCell(mod)); lab++) best = std::min(best, std::norm(v - mapLabel(mod, lab)));
                     // position in the segment in 8 slots of data carriers (to see edge effects)
@@ -818,8 +866,11 @@ struct Demod::Impl {
             const int s = kSegmentAtPosition[pos];
             if (seg[s].layer < 0 || !seg[s].diff) continue;
             segmentRoles(mode, s, true, symIdx, roles.data());
-            val[(size_t)s].assign((size_t)dps, cf32(0, 0));
-            nv[(size_t)s].assign((size_t)dps, kErasure);
+            cf32* const vs = &val[(size_t)(s * dps)];
+            float* const ns = &nv[(size_t)(s * dps)];
+            std::fill(vs, vs + dps, cf32(0, 0));   // also for a carrier without power
+            std::fill(ns, ns + dps, kErasure);
+            segHas[s] = true;
             if (!prevOutValid) continue;
             int di = 0;
             for (int i = 0; i < cps; i++) {
@@ -828,70 +879,29 @@ struct Demod::Impl {
                 const cf32 u = Y[k] * std::conj(prevOut[(size_t)k]);
                 const float pw = std::max(1e-9f, 0.5f * (std::norm(Y[k]) + std::norm(prevOut[(size_t)k])) - (float)sigma2);
                 const float mag = std::abs(u);
-                if (mag > 1e-12f) { val[(size_t)s][(size_t)di] = u / mag; nv[(size_t)s][(size_t)di] = (float)(2.0 * sigma2 / pw + sigma2 * sigma2 / (pw * pw)) ; }
+                if (mag > 1e-12f) { vs[di] = u / mag; ns[di] = (float)(2.0 * sigma2 / pw + sigma2 * sigma2 / (pw * pw)) ; }
                 di++;
             }
         }
         prevOut.assign(Y, Y + K);
         prevOutValid = true;
         DECT2_STAGE("isdbt.timedeint");
-        // ---- frequency de-interleaving, time de-interleaving, back to the layers
-        std::vector<std::vector<cf32>> dv(kSegments);
-        std::vector<std::vector<float>> dn(kSegments);
-        for (int g = 0; g < 3; g++) {
-            std::vector<int> members;
-            for (int s = 0; s < kSegments; s++) if (seg[s].layer >= 0 && seg[s].group == g) members.push_back(s);
-            const int n = (int)members.size();
-            if (!n) continue;
-            for (int s : members) { dv[(size_t)s].assign((size_t)dps, cf32(0, 0)); dn[(size_t)s].assign((size_t)dps, kErasure); }
-            for (int k = 0; k < n; k++) {
-                const int s = members[(size_t)k];
-                if (val[(size_t)s].empty()) continue;
-                for (int i = 0; i < dps; i++) {
-                    const int src = rnd[i];                         // rot[i] = R[rnd[i]]
-                    const cf32 v = val[(size_t)s][(size_t)src];
-                    const float nn = nv[(size_t)s][(size_t)src];
-                    const int ii = (i + k) % dps;                   // inter[(i + k) % dps] = rot[i]
-                    if (g == 0) { dv[(size_t)s][(size_t)ii] = v; dn[(size_t)s][(size_t)ii] = nn; }
-                    else {
-                        const int idx = ii * n + k;                 // original member idx / dps, cell idx % dps
-                        dv[(size_t)members[(size_t)(idx / dps)]][(size_t)(idx % dps)] = v;
-                        dn[(size_t)members[(size_t)(idx / dps)]][(size_t)(idx % dps)] = nn;
-                    }
-                }
-            }
-        }
-        // time de-interleaving and assembling the layers' cell vectors
-        int firstSeg[3] = {0, 0, 0};
-        for (int s = kSegments - 1; s >= 0; s--) if (seg[s].layer >= 0) firstSeg[seg[s].layer] = s;
-        Job& job = acquire();
-        std::vector<cf32>* cells = job.cells;
-        std::vector<float>* nn = job.nn;
-        job.symIdx = symIdx;
-        for (int li = 0; li < 3; li++) if (p.layer[li].used()) { cells[li].assign((size_t)ncOf[li], cf32(0, 0)); nn[li].assign((size_t)ncOf[li], kErasure); }
         for (int s = 0; s < kSegments; s++) {
-            if (seg[s].layer < 0) continue;
-            const int li = seg[s].layer, local = s - firstSeg[li];
-            for (int i = 0; i < dps; i++) {
-                cf32 v = dv[(size_t)s].empty() ? cf32(0, 0) : dv[(size_t)s][(size_t)i];
-                float x = dn[(size_t)s].empty() ? kErasure : dn[(size_t)s][(size_t)i];
-                auto& fv = tiV[(size_t)s * dps + (size_t)i];
-                if (!fv.empty()) {
-                    auto& fn_ = tiN[(size_t)s * dps + (size_t)i];
-                    size_t& pos = tiPos[(size_t)s * dps + (size_t)i];
-                    const cf32 ov = fv[pos]; const float on = fn_[pos];
-                    fv[pos] = v; fn_[pos] = x;
-                    if (++pos == fv.size()) pos = 0;
-                    v = ov; x = on;
-                }
-                cells[li][(size_t)local * dps + (size_t)i] = v;
-                nn[li][(size_t)local * dps + (size_t)i] = x;
-            }
+            if (seg[s].layer < 0 || segHas[s]) continue;   // no channel estimate yet: erasures
+            std::fill_n(val.begin() + s * dps, dps, cf32(0, 0));
+            std::fill_n(nv.begin() + s * dps, dps, kErasure);
+        }
+        Job& job = acquire();
+        job.symIdx = symIdx;
+        for (int li = 0; li < 3; li++) {
+            if (!p.layer[li].used()) continue;
+            job.cells[li].resize((size_t)ncOf[li]); job.nn[li].resize((size_t)ncOf[li]);
+            deinterleave(ti[li], job.cells[li].data(), job.nn[li].data());
         }
         if (started) submit(job);
         if (outCount % 8 == 0) {
             eq.clear();
-            for (int s = 0; s < kSegments; s++) if (!val[(size_t)s].empty() && !seg[s].diff) for (int i = 0; i < dps; i += 4) if (nv[(size_t)s][(size_t)i] < 1e6f) eq.push_back(val[(size_t)s][(size_t)i]);
+            for (int s = 0; s < kSegments; s++) if (segHas[s] && !seg[s].diff) for (int i = s * dps; i < (s + 1) * dps; i += 4) if (nv[(size_t)i] < 1e6f) eq.push_back(val[(size_t)i]);
             if (eq.size() > 1500) { std::vector<cf32> e2; for (size_t i = 0; i < eq.size(); i += eq.size() / 1500 + 1) e2.push_back(eq[i]); eq.swap(e2); }
         }
     }
