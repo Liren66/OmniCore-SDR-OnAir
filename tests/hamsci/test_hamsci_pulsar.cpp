@@ -6,6 +6,11 @@
 // tone (channel order), and the radiometer arithmetic. Simulated only: no pulsar recording was available, and an ordinary SDR antenna sees none of these.
 #include "dect2/hamsci/hamsci_dsp.h"
 #include "dect2/hamsci/hamsci_rx.h"
+#include "dect2/hamsci/hamsci_gen.h"
+#include "dect2/source/source.h"
+#include "dect2/engine/mode_synth.h"
+#include <chrono>
+#include <thread>
 #include "../common/cpu_time.h"
 #include "hamsci_testutil.h"
 using namespace dect2::hamsci;
@@ -181,6 +186,43 @@ int main() {
         rx.telemetry(t, 0);
         const double after = t.pulsarObservedSec;
         CHECK(before > 2 && after < 1.2, "observed %.1f s before Clear and %.1f s a second after it", before, after);
+    }
+    // 13. the first search needs its 8 parts: the built-in test signal is found within the 29 s the QA sweep sends, and a long period is searched
+    // as soon as it has them, not at a later round
+    {
+        // until the worker is done: a little silence each time makes a new report
+        auto settled = [](dect2::HamsciReceiver& rx, double rate, int rounds) {
+            const std::vector<std::complex<float>> gap((size_t)(0.26 * rate));
+            dect2::HamsciTelemetry t;
+            for (int i = 0; i < rounds; i++) {
+                rx.telemetry(t, 0);
+                if (!t.pulsarSearching && i > 0) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                rx.feed(gap.data(), gap.size());
+            }
+            rx.telemetry(t, 0);
+            return t;
+        };
+        dect2::SynthConfig sc;
+        auto synth = dect2::makeHamsciSynth(sc, 2.4e6, dect2::kHsPulsar);
+        dect2::HamsciReceiver rx(dect2::kHsPulsar);
+        rx.setCenterHz(408e6);
+        rx.configure(2.4e6);
+        std::vector<std::complex<float>> x(240000);
+        for (int k = 0; k < 292; k++) { synth->generate(x.data(), x.size()); rx.feed(x.data(), x.size()); }
+        const dect2::HamsciTelemetry t = settled(rx, 2.4e6, 16);   // stays short of 35 s, when the second search would come
+        std::printf("pulsar test signal, 29 s: S/N %.1f ok=%d\n", t.pulsar.snr, t.pulsar.ok);
+        CHECK(t.pulsar.ok && t.pulsarObservedSec < 34, "the test signal in 29 s: ok %d S/N %.1f, %.1f s observed", t.pulsar.ok, t.pulsar.snr, t.pulsarObservedSec);
+        dect2::HamsciReceiver slow(dect2::kHsPulsar);
+        slow.setCenterHz(408e6);
+        slow.configure(1.0e6);
+        slow.setPulsarTarget(3.0, 26.76, 1.0);
+        x.resize(100000);
+        TRng rng(4);
+        for (auto& v : x) v = std::complex<float>((float)rng.gauss(), (float)rng.gauss());
+        for (int k = 0; k < 430; k++) slow.feed(x.data(), x.size());
+        const dect2::HamsciTelemetry u = settled(slow, 1.0e6, 4);
+        CHECK(!u.pulsar.profile.empty(), "a 3 s period: no search after %.0f s", u.pulsarObservedSec);
     }
     std::printf(g_fails ? "pulsar: %d failures\n" : "pulsar: all passed\n", g_fails);
     return g_fails ? 1 : 0;
