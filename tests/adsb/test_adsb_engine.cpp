@@ -24,6 +24,7 @@ using namespace dect2::enginetest;
 #ifndef SANITIZED
 #define SANITIZED 0
 #endif
+#include "../common/test_env.h"
 #include "../common/test_util.h"
 
 static void run(double rate, double secs, bool checkRef) {
@@ -102,6 +103,7 @@ static void run(double rate, double secs, bool checkRef) {
 }
 
 int main() {
+    realPace();   // the reports are followed one by one: as fast as the receiver goes, 8 s of signal are over before this thread looks twice
     printf("engine, 4 Msps (the default of the mode), 12 s\n");
     run(4e6, 12, true);
     printf("engine, 2 Msps, 8 s\n");

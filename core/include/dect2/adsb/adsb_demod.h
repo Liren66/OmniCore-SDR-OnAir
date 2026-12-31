@@ -66,7 +66,10 @@ public:
     uint64_t recovered() const { return recovered_; }      // frames decoded after a cancellation, on a retry or by a separation slicer
 
 private:
-    void pushSamples(const cf32* x, size_t m);
+    void chunk(const cf32* x);                     // the next kChunk input samples
+    void needIntegral(double a, double b);         // makes cum_ valid for the local positions a to b
+    int64_t nextScore(int64_t b, int64_t end) const;   // the first bin from b on that has a score
+    void pushSamples();
     void makeBins();
     void scanCandidates();
     bool tryFrame(int64_t bin);
@@ -74,20 +77,19 @@ private:
     bool cancelFrame(double x, const AdsbRaw& r);   // subtract the decoded frame whose preamble starts at local sample x; false: not possible here
     float scoreAt(const float* p, float thr, float dThr) const;   // the preamble score of the bin at p (see makeBins)
     void compact();
-    void updateNoise(float bin);
     void endBlock();
-    std::vector<uint8_t> flag_;      // scratch of makeBins: the bins that pass the first test of the preamble search
-    void updateNoiseRun(const float* bins, size_t n);   // updateNoise for n bins in a row
+    void updateNoiseRun(const float* bins, float* pair, size_t n);   // n bins in a row
     float pulseThreshold() const { return n0_ * std::max(kPulse_, 1.0f + 2.4f * cv_); }   // what a pulse window must exceed
 
     double inRate_ = 0;                             // the rate of the input
     double rate_ = 0, spb_ = 0, spus_ = 0;          // the working rate (the input's, or twice that), samples per bin and per microsecond
     bool up_ = false;                               // interpolating to twice the rate
     double delaySec_ = 0;                           // delay of the interpolation filter
-    cf32 hist_[11];                                 // the last input samples before the next chunk
     float taps_[12] = {};
-    std::vector<cf32> tmp_, z_;
-    std::vector<float> tmpR_, tmpI_, yR_, yI_;       // the upsampler's work arrays: real and imaginary parts apart
+    std::vector<cf32> part_;                        // the start of a chunk that is not complete yet
+    std::vector<cf32> in_;                          // a chunk behind the 11 samples before it
+    int phases_ = 0, nw_ = 0; bool exactPhase_ = false;   // the weights of the samples in a bin, by where it starts between two samples
+    std::vector<float> weights_;
     Sink sink_;
     float kPulse_ = 3.0f, kGap_ = 2.0f;
     // Preamble detector. A pulse window must exceed the noise by kMinP_ standard deviations of a noise window, the mean of the four pulses must exceed the
@@ -118,12 +120,15 @@ private:
     std::vector<std::complex<double>> lc_;          // and their running integral
     Fft fft_{2048};                                 // the fine carrier offset search of sliceCoherent
     std::vector<cf32> fftBuf_;
-    std::vector<double> cum_;                       // cum_[i] = sum of pw_[0 .. i-1]
+    std::vector<double> cum_;                       // integral of the power, worked out only where a candidate is looked at: valid from cumLo_ to cumHi_
+    size_t cumLo_ = 0, cumHi_ = 0;
     float dcRe_ = 0, dcIm_ = 0; bool dcInit_ = false;
 
     int64_t binBase_ = 0;                           // global index of bin_[0]
     std::vector<float> bin_;                        // mean power per 0.25 us bin
+    std::vector<float> pair_;                       // each bin plus the one before it, same indexing
     std::vector<float> score_;                      // preamble score per bin, same indexing
+    int64_t lastScore_ = -1;                        // the last bin with a score above zero
     int64_t scoreEnd_ = 0;                          // bins below this have a score
     int64_t scanBin_ = 0, skipUntil_ = 0;
 
