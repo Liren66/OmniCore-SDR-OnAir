@@ -154,7 +154,7 @@ void netRadioWindow(App& a) {
     if (!ImGui::Begin(trw("Network radios"), &a.netAddOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) { ImGui::End(); return; }
     const bool busy = a.netAddProbe != nullptr;
     ImGui::BeginDisabled(busy);
-    static const char* kTypes[] = {"PlutoSDR (by IP)", "rtl_tcp", "SoapyRemote", "SpyServer", "Hermes Lite 2", "Red Pitaya", "SDR++ server", "SDRplay nRSP-ST (SDRconnect)", "KiwiSDR / Web-888 / UberSDR", "SoapySDR (device string)", "TCI (network)", "Web SDR: OpenWebRX", "IQ stream", "IQ stream (UDP)", "ANAN / OpenHPSDR (Protocol 2)", "OnAir server (no IQ)"};
+    static const char* kTypes[] = {"PlutoSDR (by IP)", "rtl_tcp", "SoapyRemote", "SpyServer", "Hermes Lite 2", "Red Pitaya", "SDR++ server", "SDRplay nRSP-ST (SDRconnect)", "KiwiSDR / Web-888 / UberSDR", "SoapySDR (device string)", "TCI (network)", "Web SDR: OpenWebRX", "IQ stream", "IQ stream (UDP)", "ANAN / OpenHPSDR (Protocol 2)", "OnAir server (no IQ)", "R&S PR100 / EB200"};
     ImGui::SetNextItemWidth(200 * gUi);
     if (ImGui::Combo(tr("Type"), &a.netAddType, kTypes, IM_ARRAYSIZE(kTypes))) {
         const auto t = (NetRadio::Type)a.netAddType;
@@ -199,6 +199,10 @@ void netRadioWindow(App& a) {
     if (a.netAddType == NetRadio::NrspSt)
         helpHint(tr("About nRSP-ST"), tr("The nRSP-ST is reached through SDRconnect: run SDRconnect (or its headless build) on a computer with the WebSocket server on (port 5454) and its nRSP-ST selected, "
                                      "and type that computer's address. No password is needed or stored."));
+    if (a.netAddType == NetRadio::RsEb200)
+        helpHint(tr("About the PR100"), tr("A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its address (command port 5555). OnAir SDR sets the frequency, "
+                                     "the bandwidth and the gain, and takes the IQ stream over UDP, or over TCP if you choose that under Radio settings. A PR100 gives up to 500 kHz. "
+                                     "This is new and has not been tried on a real receiver yet."));
     if (a.netAddType == NetRadio::Tci)
         helpHint(tr("About TCI"), tr("TCI: the Transceiver Control Interface of ExpertSDR3 (and SunSDR or other programs with a TCI server), port 50001. Turn its TCI server on and type "
                                      "that computer's address. OnAir SDR only receives (the IQ stream, 48 to 384 kHz); it never transmits. No password is needed."));

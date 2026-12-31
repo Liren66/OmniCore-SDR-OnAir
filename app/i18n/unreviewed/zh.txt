@@ -4616,3 +4616,5 @@ Sends the callsign, position, altitude and speed of each CATS balloon you receiv
 SondeHub reports
 %llu sent, %llu not sent%s%s
 %llu packets kept back (last: %s)
+About the PR100
+A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its address (command port 5555). OnAir SDR sets the frequency, the bandwidth and the gain, and takes the IQ stream over UDP, or over TCP if you choose that under Radio settings. A PR100 gives up to 500 kHz. This is new and has not been tried on a real receiver yet.

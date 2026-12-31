@@ -37,6 +37,8 @@ pub const IQ_STREAM_UDP: u32 = 13;
 pub const HPSDR2: u32 = 14;
 /// OnAir server (onair-server's remote-control API, port 8765): the server keeps the radio and the receiver, no IQ crosses the link; its `remote` text is the token.
 pub const ONAIR_SERVER: u32 = 15;
+/// Rohde & Schwarz PR100 / EB200 / EB500 / EM100 / DDF255: SCPI on port 5555, the IQ stream over UDP or TCP.
+pub const RS_EB200: u32 = 16;
 
 /// The key of a type in the settings text (an unknown type is written as rtl_tcp).
 pub fn type_key(t: u32) -> &'static str {
@@ -56,6 +58,7 @@ pub fn type_key(t: u32) -> &'static str {
         IQ_STREAM_UDP => "iqstreamudp",
         HPSDR2 => "hpsdr2",
         ONAIR_SERVER => "onair",
+        RS_EB200 => "eb200",
         _ => "rtltcp",
     }
 }
@@ -78,6 +81,7 @@ pub fn type_name(t: u32) -> &'static str {
         IQ_STREAM_UDP => "IQ stream (UDP)",
         HPSDR2 => "ANAN / OpenHPSDR (Protocol 2)",
         ONAIR_SERVER => "OnAir server",
+        RS_EB200 => "R&S PR100 / EB200",
         _ => "rtl_tcp",
     }
 }
@@ -87,7 +91,7 @@ pub fn default_port(t: u32) -> i32 {
     match t {
         PLUTO => 0,
         SOAPY_REMOTE => 55132,
-        SPY_SERVER => 5555,
+        SPY_SERVER | RS_EB200 => 5555,
         HERMES_LITE2 | RED_PITAYA | HPSDR2 => 1024,
         SDRPP_SERVER => 5259,
         NRSP_ST => 5454,
@@ -184,6 +188,7 @@ fn type_from_key(t: &[u8]) -> Option<u32> {
         b"iqstreamudp" => IQ_STREAM_UDP,
         b"hpsdr2" => HPSDR2,
         b"onair" => ONAIR_SERVER,
+        b"eb200" => RS_EB200,
         _ => return None,
     })
 }
