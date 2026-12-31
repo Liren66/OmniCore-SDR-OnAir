@@ -550,12 +550,15 @@ int main() {
     r = net.post("login", "{\"password\":\"wrong one\"}");
     CHECK(r.status == 401 && has(r.body, "wrong password"), "wrong password: %d %s", r.status, r.body.c_str());
     r = net.post("login", "{\"password\":\"correct horse battery\"}");
-    CHECK(r.status == 200 && has(r.head, "Set-Cookie: onair_session=") && has(r.head, "HttpOnly") && has(r.head, "SameSite=Strict") && has(r.head, "; Secure"), "login sets the cookie: %d %s", r.status, r.head.c_str());
-    {   // behind a proxy that speaks plain HTTP: a Secure cookie would never come back and nobody could log in
-        Client plain = net;
-        plain.origin = "http://127.0.0.1:" + std::to_string(net.port);
-        const Resp q = plain.post("login", "{\"password\":\"correct horse battery\"}");
-        CHECK(q.status == 200 && has(q.head, "Set-Cookie: onair_session=") && !has(q.head, "; Secure"), "plain HTTP proxy: %d %s", q.status, q.head.c_str());
+    CHECK(r.status == 200 && has(r.head, "Set-Cookie: onair_session=") && has(r.head, "HttpOnly") && has(r.head, "SameSite=Strict") && !has(r.head, "; Secure"), "login through a plain HTTP proxy sets a cookie that comes back: %d %s", r.status, r.head.c_str());
+    {   // the same page over HTTPS that ends at the proxy: the cookie is for HTTPS only
+        Client secure = net;
+        secure.origin = "https://127.0.0.1:" + std::to_string(net.port);
+        const Resp q = secure.post("login", "{\"password\":\"correct horse battery\"}");
+        CHECK(q.status == 200 && has(q.head, "Set-Cookie: onair_session=") && has(q.head, "; Secure"), "HTTPS proxy: %d %s", q.status, q.head.c_str());
+        secure.origin.clear();   // no page address: only a proxy that says it is plain HTTP gets an ordinary cookie
+        const Resp n = secure.post("login", "{\"password\":\"correct horse battery\"}");
+        CHECK(n.status == 200 && has(n.head, "; Secure"), "no origin: %d %s", n.status, n.head.c_str());
     }
     {
         const std::string sc = r.header("Set-Cookie");
