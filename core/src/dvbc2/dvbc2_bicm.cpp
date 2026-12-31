@@ -8,6 +8,7 @@
 #include "dect2/dvbc2/dvbc2.h"
 #include "dect2/t2/t2fec_tables.h"
 #include "dect2/dsp/ldpc.h"
+#include "dect2/common/stage_prof.h"
 #include "../dvbs/dvbs_ldpc_tables.h"
 #include <algorithm>
 #include <cmath>
@@ -238,14 +239,19 @@ BlockResult decodeBlock(const Fec& f, const cf32* cells, const float* n0, std::v
     if (!d.ok) return r;
     PlpFec t; t.mod = f.mod; t.rotation = false;
     std::vector<float> lab((size_t)d.nLdpc);
+    DECT2_STAGE_VAR(demap, "dvbc2.demap");
     if (f.mod >= 4) demapLarge(f.mod, cells, n0, d.cells, lab.data());
     else qamDemapBlock(t, cells, n0, d.cells, lab.data());   // label order
     const auto& map = bitMap(f);
     std::vector<float> llr((size_t)d.nLdpc);
     for (int p = 0; p < d.nLdpc; p++) llr[(size_t)map[(size_t)p]] = lab[(size_t)p];
+    demap.stop();
     std::vector<uint8_t> hard;
     const LdpcCode& code = ldpcCode(f);
+    DECT2_STAGE_VAR(ldpc, "dvbc2.ldpc");
     t2LdpcDecode(code, llr, maxIter, hard, &r.ldpcIters);
+    ldpc.stop();
+    DECT2_STAGE("dvbc2.bch");
     std::vector<uint8_t> word(hard.begin(), hard.begin() + d.kLdpc);
     int corr = bchCode(f).decode(word);
     if (corr < 0) {   // second chance with more iterations and another normalisation
