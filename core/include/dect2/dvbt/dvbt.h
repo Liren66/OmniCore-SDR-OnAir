@@ -126,6 +126,7 @@ void demap(const cf32* cells, const float* n0, int count, int mod, int hier, flo
 void symbolDeinterleave(int mode, int symIdx, const cf32* in, const float* n0in, cf32* out, float* n0out);
 // The same for a whole interleaver block of p (in-depth: 6048 cells of two or four symbols, the 8K permutation)
 void blockDeinterleave(const Params& p, bool odd, const cf32* in, const float* n0in, cf32* out, float* n0out);
+void cellDeinterleave(const Params& p, bool odd, const uint64_t* in, uint64_t* out);   // the same for cells packed into eight bytes
 // Undo the bit interleaver on LLRs of one symbol (1512 / 6048 words of v LLRs each): llr in = demapper order
 void bitDeinterleave(const float* llrIn, int mod, int words, float* llrOut);
 // Hierarchical modes (4.3.4.1): the HP stream (2 bits a word) goes through branches I0, I1, the LP stream (v - 2 bits a word) through I2..Iv-1

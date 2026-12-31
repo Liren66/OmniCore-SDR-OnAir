@@ -44,7 +44,8 @@ private:
     Params p_;
     bool lp_ = false;
     FecStats st_;
-    std::vector<float> llrQueue_;          // coded-bit LLRs not yet decoded
+    std::vector<uint64_t> cells_;          // cells not yet decoded, de-interleaved (core/src/dvbt/dvbt_soft.h)
+    std::vector<float> llrQueue_;          // the same of the hierarchical modes: the LLRs of the coded bits
     std::vector<cf32> blkCells_;           // in-depth interleaver: the symbols of the block so far
     std::vector<float> blkN0_;
     bool blkOdd_ = false;
