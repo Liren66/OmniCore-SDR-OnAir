@@ -2669,6 +2669,7 @@ if(DECT2_BUILD_TESTS)
   add_test(NAME mirics COMMAND test_mirics)
   # the ELAD FDM-DUO driver's tuning word, requests, EEPROM numbers and sample unpacking, no radio (#251)
   add_executable(test_elad tests/source/test_elad.cpp)
+  target_include_directories(test_elad PRIVATE ${LIBUSB_INCLUDE_DIRS})   # a pretend libusb (not on Windows)
   target_link_libraries(test_elad PRIVATE dect2core)
   add_test(NAME elad COMMAND test_elad)
 
