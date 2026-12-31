@@ -40,15 +40,16 @@ static void put(std::vector<uint8_t>& v, uint64_t x, int bytes, bool little) {
 }
 
 // header 16, attribute 4, trace 8, optional header 44, then I and Q
-static std::vector<uint8_t> packet(uint16_t seq, int bits, bool little, double& phase, int pairs = kPairs, uint16_t tag = 901) {
-    std::vector<uint8_t> v;
-    const int opt = 44, bytes = pairs * bits / 4;
+static std::vector<uint8_t> packet(uint16_t seq, int bits, bool little, double& phase, int pairs = kPairs, uint16_t tag = 901, int opt = 44, double band = 500000) {
+    std::vector<uint8_t> v, o;
+    const int bytes = pairs * bits / 4;
     put(v, 0x000EB200, 4, false); put(v, 30, 2, false); put(v, 2, 2, false); put(v, seq, 2, false); put(v, 0, 6, false);
     put(v, tag, 2, false); put(v, (uint64_t)(8 + opt + bytes), 2, false);
     put(v, (uint64_t)pairs, 2, false); put(v, 0, 1, false); put(v, opt, 1, false); put(v, 0x80000000u | (little ? 0x20000000u : 0u), 4, false);
-    put(v, bits == 16 ? 1 : 2, 2, little); put(v, (uint64_t)(bits / 4), 2, little); put(v, (uint64_t)kRate, 4, little);
-    put(v, 100000000, 4, little); put(v, 500000, 4, little);
-    put(v, 0, 8, little); put(v, 0, 8, little); put(v, 0, 8, little); put(v, 0, 4, little);
+    put(o, bits == 16 ? 1 : 2, 2, little); put(o, (uint64_t)(bits / 4), 2, little); put(o, (uint64_t)kRate, 4, little);
+    put(o, 100000000, 4, little); put(o, (uint64_t)band, 4, little);
+    o.resize((size_t)opt);   // the rest is zero
+    v.insert(v.end(), o.begin(), o.end());
     const double full = bits == 16 ? 32768.0 : 2147483648.0;
     for (int i = 0; i < pairs; i++) {
         put(v, (uint64_t)(int64_t)std::lround(kAmp * std::cos(phase) * full), bits / 8, little);
@@ -80,6 +81,14 @@ static void testParser() {
         for (size_t n = 0; n < v.size(); n++) CHECK(parseExact(v, n, pk) == eb200::Parse::Bad);
         CHECK(eb200::framedSize(v.data(), v.size()) == (long)v.size());
         CHECK(eb200::framedSize(v.data(), 3) == 0 && eb200::framedSize(v.data(), v.size() - 1) == 0);
+    }
+    for (int opt = 0; opt <= 61; opt++) {   // every optional header length, odd ones too: the fields that fit are read, no more
+        double p = 0;
+        const auto v = packet(3, 16, false, p, 8, 901, opt);
+        eb200::IfPacket pk;
+        CHECK(parseExact(v, v.size(), pk) == eb200::Parse::Ok && pk.pairs == 8);
+        CHECK(pk.sampleRate == (opt >= 8 ? kRate : 0.0));
+        CHECK(pk.bandwidthHz == (opt >= 16 ? 500000.0 : 0.0));
     }
     double ph = 0;
     const auto good = packet(1, 16, false, ph, 16);
@@ -121,6 +130,9 @@ struct Fake {
     sock_t ls = kBadSock, lsData = kBadSock, udp = kBadSock;
     std::thread th;
     std::atomic<bool> run{true}, drop{false}, junk{false}, hangUp{false};
+    std::atomic<bool> silent{false}, noRate{false}, badLength{false}, foreign{false};
+    std::atomic<int> foreignSent{0};
+    sock_t other = kBadSock;   // a second address of this machine, where there is one
     std::atomic<int> dropped{0}, clients{0};
     std::mutex mu;
     std::string log;
@@ -144,6 +156,11 @@ struct Fake {
         }
         udp = socket(AF_INET, SOCK_DGRAM, 0);
         if (lsData == kBadSock || udp == kBadSock) return false;
+        other = socket(AF_INET, SOCK_DGRAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        inet_pton(AF_INET, "127.0.0.2", &a.sin_addr);
+        if (bind(other, (sockaddr*)&a, sizeof a) != 0) { sockClose(other); other = kBadSock; }
         th = std::thread([this] { serve(); });
         return true;
     }
@@ -151,6 +168,7 @@ struct Fake {
         run = false;
         if (th.joinable()) th.join();
         sockClose(ls); sockClose(lsData); sockClose(udp);
+        if (other != kBadSock) sockClose(other);
     }
     std::string commands() { std::lock_guard<std::mutex> lk(mu); return log; }
     bool saw(const std::string& c) { for (int i = 0; i < 200; i++, nap(5)) if (commands().find(c) != std::string::npos) return true; return false; }
@@ -170,7 +188,7 @@ struct Fake {
         std::string line;
         sock_t d = kBadSock;
         sockaddr_in to{};
-        bool on = false, tcp = false, little = false;
+        bool on = false, tcp = false, little = false, stuck = false;
         int bits = 0;
         double phase = 0, band = 500000;
         uint16_t seq = 65500;   // wraps during the test
@@ -212,11 +230,19 @@ struct Fake {
                         to.sin_port = htons((uint16_t)atoi(line.c_str() + q2 + 2));
                         on = true;
                     } else if (line.find(":FLAG:ON ") != std::string::npos) little = line.find("SWAP") != std::string::npos && !tcp;   // TCP: big endian
-                    if (!reply.empty()) send(c, reply.data(), (int)reply.size(), 0);
+                    if (!reply.empty() && !silent) send(c, reply.data(), (int)reply.size(), 0);
                     line.clear();
                 }
             }
-            if (!on || !bits) continue;
+            if (!on || !bits || stuck) continue;
+            if (tcp && badLength.exchange(false)) {   // a header that asks for 64 KB, and then nothing
+                std::vector<uint8_t> h;
+                put(h, 0x000EB200, 4, false); put(h, 30, 2, false); put(h, 2, 2, false); put(h, seq, 2, false); put(h, 0, 6, false);
+                put(h, 901, 2, false); put(h, 0xffff, 2, false);
+                send1(h);
+                stuck = true;
+                continue;
+            }
             const uint16_t s = seq++;
             if (drop && ++k % 8 == 0) { phase += kTwoPi * kTone / kRate * kPairs; dropped++; continue; }
             if (junk) {
@@ -231,7 +257,14 @@ struct Fake {
                     send1(packet(s, bits, little, p2, 16, 501));   // another stream
                 } else if (++k % 4 == 0) send1(g);   // garbage between packets
             }
-            send1(packet(s, bits, little, phase));
+            if (foreign && !tcp && other != kBadSock) {   // the same number first, from somebody else: a constant instead of the tone
+                double p2 = 0;
+                auto x = packet(s, bits, little, p2);
+                std::fill(x.begin() + 72, x.end(), (uint8_t)0x20);
+                sendto(other, (const char*)x.data(), (int)x.size(), 0, (const sockaddr*)&to, sizeof to);
+                foreignSent++;
+            }
+            send1(packet(s, bits, little, phase, kPairs, 901, noRate ? 0 : 44, band));
         }
         if (d != kBadSock) sockClose(d);
     }
@@ -310,6 +343,24 @@ static void testSource(Fake& f, const std::string& transport, const std::string&
     checkTone(listenFor(ring, 150000));
     f.junk = false;
 
+    if (f.other != kBadSock && transport == "udp") {
+        f.foreignSent = 0; f.foreign = true;
+        checkTone(listenFor(ring, 150000));
+        f.foreign = false;
+        CHECK(f.foreignSent > 0);
+    }
+
+    if (transport == "tcp") {   // the stall time ends the wait for a packet that never comes
+        const int was = f.clients;
+        f.badLength = true;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 1000 && f.clients == was; i++) nap(10);
+        CHECK(f.clients == was + 1);
+        CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(8));
+        nap(300);
+        checkTone(listenFor(ring, 150000));
+    }
+
     const int before = f.clients;
     f.hangUp = true;
     for (int i = 0; i < 1000 && f.clients == before; i++) nap(10);
@@ -320,6 +371,55 @@ static void testSource(Fake& f, const std::string& transport, const std::string&
     f.clearLog();
     src->stop();
     CHECK(f.saw("TRAC:" + T + ":DEL \"127.0.0.1\",") && f.saw("SYST:IF:REM:MODE OFF\n"));
+}
+
+static double secondsSince(std::chrono::steady_clock::time_point t0) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); }
+
+// No sample rate in the stream: taken from the bandwidth, without waiting out the stall time
+static void testNoRate(Fake& f) {
+    fprintf(stderr, "-- no rate in the stream\n");
+    f.noRate = true;
+    auto src = makeSource(eb200Device("127.0.0.1", f.port));
+    IqRing ring(1u << 22);
+    TuneSettings s;
+    s.sampleRate = 600e3; s.centerHz = 100e6;
+    std::string err;
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(src->start(s, ring, err));
+    CHECK(secondsSince(t0) < 2.5);
+    CHECK(src->sampleRate() == kRate);
+    checkTone(listenFor(ring, 150000));
+    src->stop();
+    f.noRate = false;
+}
+
+// A device that takes the connection and says nothing: start() fails in bounded time; while a lost radio is opened again, stop() is quick
+static void testSilent(Fake& f) {
+    fprintf(stderr, "-- silent device\n");
+    auto src = makeSource(eb200Device("127.0.0.1", f.port));
+    IqRing ring(1u << 22);
+    TuneSettings s;
+    s.sampleRate = 600e3; s.centerHz = 100e6;
+    std::string err;
+    f.silent = true;
+    auto t0 = std::chrono::steady_clock::now();
+    CHECK(!src->start(s, ring, err));
+    CHECK(!err.empty());
+    CHECK(secondsSince(t0) < 15);
+    src->stop();
+    f.silent = false;
+
+    CHECK(src->start(s, ring, err));
+    const int was = f.clients;
+    f.silent = true;
+    f.hangUp = true;
+    for (int i = 0; i < 1000 && f.clients == was; i++) nap(10);
+    CHECK(f.clients == was + 1);
+    nap(300);   // inside the wait for *IDN?
+    t0 = std::chrono::steady_clock::now();
+    src->stop();
+    CHECK(secondsSince(t0) < 1.5);
+    f.silent = false;
 }
 
 int main() {
@@ -334,6 +434,9 @@ int main() {
     testSource(f, "udp", "32");
     testSource(f, "tcp", "16");
     testSource(f, "tcp", "32");
+    testNoRate(f);
+    testSilent(f);
+    if (f.other == kBadSock) fprintf(stderr, "note: no 127.0.0.2 on this system, datagrams from a foreign address were not tried\n");
     const int dead = f.port;
     f.stop();
     {   // nobody there: an error, soon, and no hang

@@ -241,12 +241,16 @@ private:
         const auto t0 = std::chrono::steady_clock::now();
         double rate = 0, any = 0;
         bool seen = false;
+        std::chrono::steady_clock::time_point first;
         while (rate <= 0 && !openCancelled() && std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(kStallMs)) {
             if (pump(100, [&](const eb200::IfPacket& pk) {
+                    if (!seen) first = std::chrono::steady_clock::now();
                     seen = true;
                     if (pk.sampleRate > 0) any = pk.sampleRate;
                     if (pk.sampleRate > 0 && (pk.bandwidthHz <= 0 || std::fabs(pk.bandwidthHz - bw_) < 1)) rate = pk.sampleRate;
                 }) < 0) break;
+            // packets without the rate field: it will not appear, so the whole stall time is not waited out
+            if (seen && any <= 0 && std::chrono::steady_clock::now() - first > std::chrono::milliseconds(500)) break;
         }
         have_ = false;   // what was read here is not part of the stream
         return rate > 0 ? rate : any > 0 ? any : seen ? bw_ * kRatePerHz : 0;
