@@ -373,7 +373,6 @@ target_sources(dect2core PRIVATE core/src/backup/backup.cpp)   # Backup and rest
   list(APPEND DECT2_MODES autoparam)   # the shared Auto detectors (docs/AUTO-PARAMS-3.8.md)
   list(APPEND DECT2_MODES ease)   # first-use helpers across modes (3.8): core/src/ease, app/ease, tests/ease
   list(APPEND DECT2_MODES echolink)   # EchoLink client, GSM 06.10 codec, RF bridge rules (3.9, docs/ECHOLINK-3.9.md): core/src/echolink, app/echolink, tests/echolink
-  list(APPEND DECT2_MODES hdzero)   # HDZero digital FPV video: core/src/hdzero, tests/hdzero
   list(APPEND DECT2_MODES smartnet tetradmo opensky)   # Motorola Type II (320), TETRA Direct Mode (321), OpenSky identifier (322): docs/VOICE-TRUNK-3.8.md
   list(APPEND DECT2_MODES auracast)   # Auracast (LE Audio broadcast) metadata receiver core (family 902, engine standard 904): core/src/auracast, tests/auracast
   list(APPEND DECT2_MODES lrfhss)   # LR-FHSS (family 903): core/src/lrfhss, tests/lrfhss
