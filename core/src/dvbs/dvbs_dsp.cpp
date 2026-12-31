@@ -549,7 +549,18 @@ void SymbolTimer::reset() {
     havePrev_ = false;
     power_ = 0; corr_ = 0; invPower_ = 1; gain_ = 1;
     errRms_ = 0; errMs_ = 0;
-    count_ = 0;
+    count_ = 0; impulse_ = 0;
+}
+
+// A symbol 12 dB above the mean power is an impulse (a switch, a motor, a radar), no constellation and no noise reaches that. It says nothing about the
+// signal: it leaves as zero, which tells the decoder nothing either, and neither the timing loop nor the power estimate uses it. One impulse of
+// 20 us, 40 dB up, raised the estimate fiftyfold at 2.6 Msym/s, and the signal was too small for the frame receiver for the next 9 ms.
+// Only when it goes on for longer than an impulse the signal itself got stronger: the estimate follows then.
+static constexpr float kImpulsePower = 16.f;
+static constexpr int kImpulseRun = 1024;
+static inline float impulseLevel(int& run, float pw, float power) {      // what the power estimate takes for such a symbol
+    if (run < kImpulseRun) { run++; return power; }
+    return std::min(pw, kImpulsePower * power);
 }
 
 DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<cf32>& out, Dot dot, Dot2 dot2fn, Interp interp) {
@@ -574,6 +585,7 @@ DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<c
     float invPow = invPower_, gain = gain_;  // lets the filter outputs of consecutive symbols be computed without waiting for each other
     float power = power_, prevRe = prevRe_, prevIm = prevIm_, errMs = errMs_;
     bool havePrev = havePrev_;
+    int impulse = impulse_;
     uint64_t count = count_;
     (void)dot2fn;
     const bool blocks = blockLoop_ && bnt_ <= 0.005;
@@ -604,7 +616,17 @@ DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<c
                 }
                 t += kLoopBlock * step;
                 float sy[2 * kLoopBlock];
-                const GardnerSum g = gardner8(y, prevRe, prevIm, invPow, gain, sy);
+                GardnerSum g = gardner8(y, prevRe, prevIm, invPow, gain, sy);
+                if (g.power * invPow > kImpulsePower) {      // one of them may be an impulse
+                    float sum = 0;
+                    bool any = false;
+                    for (int k = 0; k < kLoopBlock; k++) {
+                        const float pw = y.v[0][k] * y.v[0][k] + y.v[1][k] * y.v[1][k];
+                        if (pw * invPow > kImpulsePower) { sy[2 * k] = sy[2 * k + 1] = 0.f; sum += impulseLevel(impulse, pw, power); any = true; }
+                        else { sum += pw; impulse = 0; }
+                    }
+                    if (any) { g.power = sum; g.err = g.first = 0.f; }
+                } else impulse = 0;
                 std::memcpy(static_cast<void*>(o + made), sy, sizeof sy);
                 sumE += g.err;
                 power += (g.power - kLoopBlock * power) * (1.f / 4096.f);
@@ -634,12 +656,22 @@ DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<c
         const float yr = dv[0], yi = dv[1];
         const float mr = dv[2], mi = dv[3];
         const float pw = yr * yr + yi * yi;
+        bool hit = false;
         if (count < 64) {                    // quick start of the power estimate
             power += (pw - power) / (float)(count + 1);
             invPow = power > 0 ? 1.f / power : 1.f; gain = std::sqrt(invPow);
         } else {
-            power += (pw - power) * (1.f / 4096.f);
+            hit = pw * invPow > kImpulsePower;
+            if (!hit) impulse = 0;
+            power += ((hit ? impulseLevel(impulse, pw, power) : pw) - power) * (1.f / 4096.f);
             if ((count & 63) == 0) { invPow = 1.f / std::max(power, 1e-12f); gain = std::sqrt(invPow); }
+        }
+        if (hit) {
+            corrPrev = integ;
+            havePrev = false;                // the next error would be taken against this symbol
+            o[made++] = cf32(0.f, 0.f);
+            count++;
+            continue;
         }
         if (havePrev) {
             // Gardner: positive when the sampling instant is late
@@ -657,7 +689,7 @@ DECT2_SIMD_MEMBER_BODY void SymbolTimer::processBody(SplitBuf& in, std::vector<c
     t_ = t; integ_ = integ;
     corr_ = corrPrev; invPower_ = invPow; gain_ = gain;
     power_ = power; prevRe_ = prevRe; prevIm_ = prevIm; havePrev_ = havePrev;
-    errMs_ = errMs; count_ = count;
+    errMs_ = errMs; count_ = count; impulse_ = impulse;
     errRms_ = std::sqrt(errMs_);
     out.resize(outBase + made);
     const long drop = (long)std::floor(t_) - m_ - 1;
@@ -691,6 +723,7 @@ __attribute__((target("avx512f,avx512vl,fma"))) void SymbolTimer::processAvx512F
     double t = t_, integ = integ_, corrPrev = corr_, corrPipe = corr_;
     float invPow = invPower_, gain = gain_, power = power_, prevRe = prevRe_, prevIm = prevIm_, errMs = errMs_;
     bool havePrev = havePrev_;
+    int impulse = impulse_;
     uint64_t count = count_;
     const float* const bank = bank_.data();
     const int phases = phases_, m = m_;
@@ -723,11 +756,18 @@ __attribute__((target("avx512f,avx512vl,fma"))) void SymbolTimer::processAvx512F
             o[made + 2] = cf32(v23[0] * g, v23[1] * g);
             o[made + 3] = cf32(v23[2] * g, v23[3] * g);
             made += 4;
-            const float pw = v23[2] * v23[2] + v23[3] * v23[3];
+            float pw = v23[2] * v23[2] + v23[3] * v23[3];
+            bool any = false;
+            for (int k = 0; k < 4; k++) {
+                const float* v = k < 2 ? v01 + 2 * k : v23 + 2 * (k - 2);
+                const float pk = v[0] * v[0] + v[1] * v[1];
+                if (pk * invPow > kImpulsePower) { o[made - 4 + (size_t)k] = cf32(0.f, 0.f); any = true; const float l = impulseLevel(impulse, pk, power); if (k == 3) pw = l; }
+                else impulse = 0;
+            }
             power += (pw - power) * (1.f / 1024.f);
             if ((count & 63) < 4) { invPow = 1.f / std::max(power, 1e-12f); gain = std::sqrt(invPow); }
             float e = (mid3[0] * (v23[2] - v23[0]) + mid3[1] * (v23[3] - v23[1])) * invPow;
-            e = std::max(-2.f, std::min(2.f, e));
+            e = any ? 0.f : std::max(-2.f, std::min(2.f, e));
             integ += ki4 * e;
             corrPrev = kp4 * e + integ;
             corrPipe = corrPrev;
@@ -746,12 +786,22 @@ __attribute__((target("avx512f,avx512vl,fma"))) void SymbolTimer::processAvx512F
         dot4FmaAvx512(h, xr + s0, xi + s0, xr + s0 - 1, xi + s0 - 1, taps, dv);
         const float yr = dv[0], yi = dv[1], mr = dv[2], mi = dv[3];
         const float pw = yr * yr + yi * yi;
+        bool hit = false;
         if (count < 64) {
             power += (pw - power) / (float)(count + 1);
             invPow = power > 0 ? 1.f / power : 1.f; gain = std::sqrt(invPow);
         } else {
-            power += (pw - power) * (1.f / 4096.f);
+            hit = pw * invPow > kImpulsePower;
+            if (!hit) impulse = 0;
+            power += ((hit ? impulseLevel(impulse, pw, power) : pw) - power) * (1.f / 4096.f);
             if ((count & 63) == 0) { invPow = 1.f / std::max(power, 1e-12f); gain = std::sqrt(invPow); }
+        }
+        if (hit) {
+            corrPrev = integ;
+            havePrev = false;                // the next error would be taken against this symbol
+            o[made++] = cf32(0.f, 0.f);
+            count++;
+            continue;
         }
         if (havePrev) {
             float e = (mr * (yr - prevRe) + mi * (yi - prevIm)) * invPow;
@@ -768,7 +818,7 @@ __attribute__((target("avx512f,avx512vl,fma"))) void SymbolTimer::processAvx512F
     t_ = t; integ_ = integ;
     corr_ = corrPrev; invPower_ = invPow; gain_ = gain;
     power_ = power; prevRe_ = prevRe; prevIm_ = prevIm; havePrev_ = havePrev;
-    errMs_ = errMs; count_ = count;
+    errMs_ = errMs; count_ = count; impulse_ = impulse;
     errRms_ = std::sqrt(errMs_);
     out.resize(outBase + made);
     const long drop = (long)std::floor(t_) - m_ - 1;

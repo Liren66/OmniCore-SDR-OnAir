@@ -496,16 +496,17 @@ int main() {
         setup(rx, fs, 0);
         rx.selectCarrier(true, 100e3);
         uint64_t fed = 0;
-        double first[2] = {-1, -1}, last = 0, longest = 0;         // when the first packet received of each part was sent; the longest time without one
+        // all by the time a packet was sent: when it is delivered depends on how fast the decoder threads get on (a busy computer: 1.7 s, no packet lost)
+        double first[2] = {-1, -1}, last = 0, longest = 0;         // the first packet received of each part; the longest time without one
         int found = 0;
         rx.setPacketCallback([&](const uint8_t* p, size_t n, double) {
-            const double now = (double)fed / fs;
-            if (last > 0) longest = std::max(longest, now - last);
-            last = now;
             for (size_t i = 0; i < n; i++, p += 188) {
                 const uint64_t idx = ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16) | ((uint64_t)p[6] << 8) | p[7];
                 const size_t part = idx < 1000000 ? 0 : 1;
-                if (first[part] < 0) first[part] = m.parts[part].from + (double)(idx % 1000000) * 1504 / bitrate;
+                const double sent = m.parts[part].from + (double)(idx % 1000000) * 1504 / bitrate;
+                if (first[part] < 0) first[part] = sent;
+                if (last > 0) longest = std::max(longest, sent - last);
+                last = sent;
             }
         });
         rx.setLogCallback([&](const std::string& t) { found += t.find("carrier found") != std::string::npos; });
@@ -520,7 +521,7 @@ int main() {
             CHECK(rx.telemetry(t, 0) && t.inverted && std::fabs(t.cfoHz - at) < 1000, "an inverted carrier at %.0f Hz is shown at %.0f Hz", at, t.cfoHz);
         }
         if (k != 1) return;
-        CHECK(longest < 1.5 && found == 1, "chosen carrier %s: %.2f s without a packet, found %d times", m.name, longest, found);
+        CHECK(longest < 0.1 && found == 1, "chosen carrier %s: %.2f s without a packet, found %d times", m.name, longest, found);
         // chosen again, as at first and where it is now: it goes on
         rx.selectCarrier(true, 100e3);
         rx.selectCarrier(true, 120e3);

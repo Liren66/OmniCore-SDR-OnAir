@@ -400,17 +400,6 @@ __attribute__((target("avx512f,avx512vl,fma"))) DECT2_SIMD_BODY void dot2Mid16Fm
     const __m128 s = _mm_add_ps(t0, t1);
     _mm_storel_pi(reinterpret_cast<__m64*>(out), _mm_add_ps(s, _mm_movehl_ps(s, s)));
 }
-
-// Multiply 8 interleaved complex floats: out[k] = (inv ? conj(z[k]) : z[k]) * w[k]
-__attribute__((target("avx512f,avx512vl,fma"))) inline void cmul8Avx512(const float* z, const float* w, float* out, bool inv) {
-    __m512 zv = _mm512_loadu_ps(z);
-    if (inv) zv = _mm512_castsi512_ps(_mm512_xor_si512(_mm512_castps_si512(zv), _mm512_set1_epi64((long long)0x8000000000000000ULL)));
-    const __m512 wv = _mm512_loadu_ps(w);
-    const __m512 zr = _mm512_moveldup_ps(zv);
-    const __m512 zi = _mm512_movehdup_ps(zv);
-    const __m512 ws = _mm512_permute_ps(wv, 0xB1);
-    _mm512_storeu_ps(out, _mm512_fmaddsub_ps(zr, wv, _mm512_mul_ps(zi, ws)));
-}
 #endif
 
 // out[k] = sum_i h[i] * a[k][i], k < 4
