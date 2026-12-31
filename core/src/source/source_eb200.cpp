@@ -253,7 +253,8 @@ private:
             if (seen && any <= 0 && std::chrono::steady_clock::now() - first > std::chrono::milliseconds(500)) break;
         }
         have_ = false;   // what was read here is not part of the stream
-        return rate > 0 ? rate : any > 0 ? any : seen ? bw_ * kRatePerHz : 0;
+        const auto sane = [](double r) { return r >= 50 && r <= 200e6; };   // the field comes from the network
+        return sane(rate) ? rate : sane(any) ? any : seen ? bw_ * kRatePerHz : 0;
     }
     void take(const eb200::IfPacket& pk) {
         if (have_) {

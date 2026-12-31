@@ -17150,3 +17150,5 @@ Sends the callsign, position, altitude and speed of each CATS balloon you receiv
 SondeHub reports	SondeHub 报告
 %llu sent, %llu not sent%s%s	已发送 %llu，未发送 %llu%s%s
 %llu packets kept back (last: %s)	%llu 个数据包未上报（最近原因：%s）
+About the PR100	关于 PR100
+A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its address (command port 5555). OnAir SDR sets the frequency, the bandwidth and the gain, and takes the IQ stream over UDP, or over TCP if you choose that under Radio settings. A PR100 gives up to 500 kHz. This is new and has not been tried on a real receiver yet.	网络上的罗德与施瓦茨 PR100、EB200、EB500、EM100 或 DDF255：输入其地址（命令端口 5555）。OnAir SDR 设置频率、带宽和增益，并通过 UDP 接收 IQ 数据流；如在“电台设置”中选择，也可使用 TCP。PR100 最高 500 kHz。此功能是新的，尚未在真实接收机上试过。

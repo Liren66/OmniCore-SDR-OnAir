@@ -450,6 +450,18 @@ int main() {
         CHECK(!err.empty());
         CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(15));
     }
+    {   // the list of network radios: its text, names, default port and device entry
+        NetRadio nr;
+        nr.type = NetRadio::RsEb200; nr.host = "192.168.1.20";
+        const std::string text = netRadiosToString({nr});
+        CHECK(text == "eb200,192.168.1.20,0" || text == "eb200,192.168.1.20,5555");
+        const auto back = netRadiosFromString(text);
+        CHECK(back.size() == 1 && back[0].type == NetRadio::RsEb200 && back[0].host == nr.host);
+        CHECK(netRadioDefaultPort(NetRadio::RsEb200) == 5555 && std::string(netRadioTypeName(NetRadio::RsEb200)) == "R&S PR100 / EB200");
+        CHECK(std::string(netRadioTypeName(NetRadio::OnAirServer)) == "OnAir server");
+        const auto devs = netRadioDevices({nr});
+        CHECK(devs.size() == 1 && devs[0].board == "eb200" && devs[0].nativeArgs == "192.168.1.20:5555");
+    }
     if (fails) { fprintf(stderr, "%d failure(s)\n", fails); return 1; }
     printf("eb200: all passed\n");
     return 0;
