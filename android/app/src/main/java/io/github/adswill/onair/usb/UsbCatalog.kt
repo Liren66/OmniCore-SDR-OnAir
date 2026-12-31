@@ -8,8 +8,8 @@ package io.github.adswill.onair.usb
  * filter; DeviceFilterTest checks the two agree) and as usbFdKindForId() in the core (core/src/source/usb_fd.cpp).
  * Pure Kotlin: no Android classes, so it is tested on the JVM.
  *
- * SDRplay radios are not here, except the RSP1 (1df7:2500): the SDRplay API is a closed binary service that does not exist for Android,
- * but the RSP1 is a Mirics MSi2500 + MSi001 pair that OnAir drives itself (core/src/source/mirics_usb.cpp, untested on hardware, #503).
+ * The SDRplay API is a closed binary service that does not exist for Android. OnAir drives the MSi2500 + MSi001 pair of the RSP1 and the
+ * RSP1A id itself (core/src/source/mirics_usb.cpp, untested on hardware, #503); the other SDRplay ids are only listed to say so.
  */
 object UsbCatalog {
     /** The driver families; [kind] is the core's driver name (UsbFdRadio::kind). */
@@ -72,6 +72,19 @@ object UsbCatalog {
     /** MSi2500 + MSi001: the SDRplay RSP1 (and its clones), then the TV sticks with the same chips (libmirisdr's list, without the RSP2). 3000 is the RSP1A, for its many clones (#1049). */
     val miricsIds: List<UsbId> = listOf(UsbId(0x1df7, 0x2500), UsbId(0x1df7, 0x3000), UsbId(0x2040, 0xd300), UsbId(0x07ca, 0x8591), UsbId(0x04bb, 0x0537), UsbId(0x0511, 0x0037))
 
+    /** The SDRplay ids OnAir cannot drive on a phone (other front ends): in the filter and listed with a message, never opened (#1049). */
+    val miricsUnserved: Map<UsbId, String> = mapOf(
+        UsbId(0x1df7, 0x3010) to "SDRplay RSP2", UsbId(0x1df7, 0x3020) to "SDRplay RSPduo", UsbId(0x1df7, 0x3030) to "SDRplay RSPdx",
+        UsbId(0x1df7, 0x3050) to "SDRplay RSP1B", UsbId(0x1df7, 0x3060) to "SDRplay RSPdx-R2",
+    )
+
+    /** The row of such a device; also of an SDRplay id nobody has listed yet. null: a served id, or not SDRplay's vendor id. */
+    fun unserved(vid: Int, pid: Int): Model? {
+        val id = UsbId(vid, pid)
+        if (vid != 0x1df7 || id in all) return null
+        return Model("${miricsUnserved[id] ?: "SDRplay / Mirics device"} ($id)", Family.MIRICS, 0.0, 0.0, 0.0, false, 0)
+    }
+
     /** Every supported id with its family. */
     val all: Map<UsbId, Family> = buildMap {
         rtlIds.forEach { put(it, Family.RTLSDR) }
@@ -87,7 +100,7 @@ object UsbCatalog {
     /** A HackRF with a PortaPack screen in its normal mode: a serial port, not a radio, until [UsbBackend.portapackToHackrf] switches it. */
     val portapackId = UsbId(0x1d50, 0x6018)
     fun isPortapack(vid: Int, pid: Int): Boolean = UsbId(vid, pid) == portapackId
-    fun known(vid: Int, pid: Int): Boolean = family(vid, pid) != null || isPortapack(vid, pid)
+    fun known(vid: Int, pid: Int): Boolean = family(vid, pid) != null || isPortapack(vid, pid) || unserved(vid, pid) != null
 
     private val rtlGeneric = Model("RTL-SDR (RTL2832U)", Family.RTLSDR, 24e6, 1766e6, 2.4e6, false, 270, "The tuner chip is only known once the radio is opened")
 

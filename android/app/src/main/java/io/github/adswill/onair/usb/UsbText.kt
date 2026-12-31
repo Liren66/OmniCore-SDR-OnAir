@@ -30,6 +30,7 @@ object UsbText {
         UsbRadioController.MSG_OPEN_FAILED -> ctx.getString(R.string.usb_msg_open_failed)
         UsbRadioController.MSG_CORE_REFUSED -> ctx.getString(R.string.usb_msg_core_refused)
         UsbRadioController.MSG_NO_DRIVER.format(model.name) -> ctx.getString(R.string.usb_msg_no_driver, model.name)
+        UsbRadioController.MSG_UNSERVED.format(model.name) -> ctx.getString(R.string.usb_msg_unserved, model.name)
         UsbRadioController.MSG_UNPLUGGED -> ctx.getString(R.string.usb_msg_unplugged)
         else -> text
     }

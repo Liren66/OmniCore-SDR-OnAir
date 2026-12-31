@@ -69,7 +69,7 @@ private fun RadioRow(r: UsbRadio, i: RadioInfo?, selected: Boolean, onClick: () 
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(vertical = 8.dp)) {
         Text((if (selected) "● " else "") + (i?.name?.takeIf { it.isNotBlank() } ?: r.label), style = MaterialTheme.typography.titleSmall)
         Text(statusText(r), style = MaterialTheme.typography.bodySmall, color = if (r.ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-        capsText(ctx, r, i)?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+        capsText(ctx, r, i)?.takeIf { r.model.maxFreqHz > 0 }?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
         val warn = UsbText.pickerDetail(ctx, r)
         if (warn.isNotEmpty()) { Spacer(Modifier.height(2.dp)); Text(warn, style = MaterialTheme.typography.bodySmall) }
     }
