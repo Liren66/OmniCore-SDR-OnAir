@@ -177,7 +177,7 @@ ModeTuning sigReaderTuning() {
     t.sampleRate = 2e6;
     t.bandwidthMhz = 0.0125;
     t.minSampleRate = 8000;
-    t.tuneOffsetHz = 50000; t.offsetByRate = true;   // the tuned channel stays off the DC spike at any rate
+    t.tuneOffsetHz = 50000; t.offsetByRate = true; t.offsetByWidth = true;   // the tuned channel stays off the DC spike at any rate and width
     t.carrierAtCentre = true; t.notCircular = true;  // whatever it is pointed at
     return t;
 }

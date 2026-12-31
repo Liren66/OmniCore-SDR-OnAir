@@ -105,6 +105,29 @@ static void reads(int which, sigreader::Family family, double rate) {
     run.stop();
 }
 
+// the radio's offset follows the width, so the DC spike stays outside the band, also when only the width changes
+static void offsets() {
+    Run run(sigreader::gen::TestSignal::Teletype, 25);
+    run.t.sampleRate = 500000;
+    run.t.bandwidthMhz = 0.2;
+    if (!run.start()) return;
+    const auto at = [&](double widthHz, double offHz) {
+        run.t.bandwidthMhz = widthHz / 1e6;
+        CHECK(run.e.retune(run.t), "retune to %.0f Hz", widthHz);
+        const bool ok = run.until(5, [&] { return std::fabs(run.tel().widthHz - widthHz) < 1 && std::fabs(run.tel().offsetHz + offHz) < 1; });
+        CHECK(ok, "width %.0f: the receiver has offset %.0f Hz, wanted %.0f", widthHz, run.tel().offsetHz, -offHz);
+        const double radio = run.e.captureCentreHz() - run.t.centerHz;
+        CHECK(std::fabs(radio - offHz) < 1 && radio >= widthHz / 2 + 5000, "width %.0f: the radio is %.0f Hz above the dial", widthHz, radio);
+    };
+    at(200000, 120000);
+    at(100000, 60000);
+    at(sigreader::gen::TestSignal(sigreader::gen::TestSignal::Teletype, 96000).widthHz(), 50000);
+    // the test signal moved with the radio: it is read where the dial is
+    CHECK(run.until(30, [&] { return run.tel().read.text.find("STATION") != std::string::npos; }), "not read after the offset changed: state %d", run.tel().state);
+    CHECK(std::fabs(run.tel().cfoHz) < 1000, "carrier %.0f Hz from the dial", run.tel().cfoHz);
+    run.stop();
+}
+
 static void noise() {
     Run run(0, -60);
     if (!run.start()) return;
@@ -123,6 +146,7 @@ int main() {
     reads(W::Packet, F::Fsk2, 1200);
     reads(W::Frames, F::Qpsk, 4800);
     reads(W::Bursts, F::Fsk2, 4800);
+    offsets();
     noise();
     std::printf(fails ? "sigreader engine: %d FAILED\n" : "sigreader engine: all passed\n", fails);
     return fails ? 1 : 0;

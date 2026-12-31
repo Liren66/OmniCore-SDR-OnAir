@@ -4,6 +4,7 @@
 // What the app and the command line need to know to tune a mode that is not one of the original families:
 // the range, a default, and the radio settings. Each mode describes itself in its own <mode>_rx.cpp (xxxTuning()).
 #pragma once
+#include <algorithm>
 #include <string>
 
 namespace dect2 {
@@ -28,14 +29,18 @@ struct ModeTuning {
     bool carrierAtCentre = false;   // the wanted signal can have a carrier on the radio's centre, which the DC removal would take with the spike
     bool notCircular = false;       // the wanted signal is not circular around the centre, which the blind IQ estimate would take for an imbalance
     bool offsetByRate = false;      // tuneOffsetHz shrinks with a slow sample rate (tuneOffsetAt): a receiver used at any rate, whose channel would else leave the capture
+    bool offsetByWidth = false;     // tuneOffsetHz grows with a wide channel (tuneOffsetAt): the user sets the width, which must stay off the DC spike
 };
 
 // How far above the user's frequency the radio of the mode is tuned at this sample rate (#1114, #681). With offsetByRate it is at most an
 // eighth of the rate: the channel stays near the middle of the spectrum at every rate and still off the DC spike. Every other mode keeps its
-// offset until that would take the channel to the edge of a slow capture or out of it: then it is an eighth too. rateHz 0 = not known.
-inline double tuneOffsetAt(const ModeTuning& t, double rateHz) {
-    if (!(rateHz > 0) || t.tuneOffsetHz <= rateHz / 8) return t.tuneOffsetHz;
-    return t.offsetByRate || t.tuneOffsetHz > 0.3 * rateHz ? rateHz / 8 : t.tuneOffsetHz;
+// offset until that would take the channel to the edge of a slow capture or out of it: then it is an eighth too. rateHz 0 = not known. With offsetByWidth a channel
+// of widthHz pushes it to half the width and a tenth of it more, as far as the channel stays inside the capture.
+inline double tuneOffsetAt(const ModeTuning& t, double rateHz, double widthHz = 0) {
+    double off = t.tuneOffsetHz;
+    if (rateHz > 0 && off > rateHz / 8 && (t.offsetByRate || off > 0.3 * rateHz)) off = rateHz / 8;
+    if (t.offsetByWidth && widthHz > 0) off = std::max(off, rateHz > 0 ? std::min(0.6 * widthHz, 0.45 * rateHz - 0.5 * widthHz) : 0.6 * widthHz);
+    return off;
 }
 
 // Registry (modes.cpp): nullptr when the code or the id is not one of these modes
