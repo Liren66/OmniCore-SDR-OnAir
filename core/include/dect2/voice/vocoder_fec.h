@@ -44,6 +44,9 @@ struct Decoded {
 // n = 23 or 24 (extended).
 Decoded golaySoft(uint32_t rx, const uint8_t* rel, int n);
 
+// The wrong bits among the 47 protected ones (C0 and C1) of a received frame, hard bits, cheap: a table instead of a search. For counting, not for sound.
+int hardErrors(const char fr[4][24]);
+
 struct FrameInfo {
     int c0Flips = 0, c1Flips = 0;   // bits changed by the correction
     int cost = 0;                   // total reliability cost of the correction

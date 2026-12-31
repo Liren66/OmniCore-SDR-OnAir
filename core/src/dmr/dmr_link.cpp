@@ -433,14 +433,12 @@ static int bptcAssisted(const Bits& burst, const float* z, const Validator& val,
 static void countVoiceBits(DmrCall& call, const Bits& burst) {
     Bits vs;
     burstVoicePayload(burst, vs);
-    voicefec::AmbeProtector p;
     for (int k = 0; k < 3; k++) {
-        char fr[4][24] = {}, out[4][24];
+        char fr[4][24] = {};
         uint8_t b[72];
         for (int i = 0; i < 72; i++) b[i] = (uint8_t)vs[(size_t)(72 * k + i)];
         nxdn::ambeFrame(b, fr);
-        const voicefec::FrameInfo fi = p.processHard(fr, out);
-        call.bitErrors += fi.c0Flips + fi.c1Flips;
+        call.bitErrors += voicefec::hardErrors(fr);
         call.bitsChecked += 47;
     }
 }
