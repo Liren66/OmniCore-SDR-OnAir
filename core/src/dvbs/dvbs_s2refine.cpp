@@ -3,18 +3,18 @@
 #include "dect2/dvbs/dvbs_s2.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <mutex>
-#if defined(__SSE2__) && !defined(DECT2_NO_SIMD)
-#include <emmintrin.h>
-#endif
 #include "dect2/common/mathconst.h"
+#include "dect2/dsp/simd.h"
 
 namespace dect2 {
 namespace dvbs {
 
 void NearestPoint::build(const cf32* p, int count) {
     pts_ = p; n_ = count;
+    pairs_.clear();
     float mx = 0.f;
     for (int i = 0; i < count; i++) mx = std::max(mx, std::abs(p[i]));
     lim_ = std::max(1.5f, mx * 1.35f);
@@ -22,6 +22,8 @@ void NearestPoint::build(const cf32* p, int count) {
     scale_ = (float)grid_ / (2.f * lim_);
     idx_.assign((size_t)grid_ * grid_, 0);
     idx2_.assign((size_t)grid_ * grid_, 0);
+    pairIdx_.assign((size_t)grid_ * grid_, 0);
+    std::map<int, uint16_t> known;
     for (int iy = 0; iy < grid_; iy++)
         for (int ix = 0; ix < grid_; ix++) {
             const float re = ((float)ix + 0.5f) / scale_ - lim_, im = ((float)iy + 0.5f) / scale_ - lim_;
@@ -33,6 +35,12 @@ void NearestPoint::build(const cf32* p, int count) {
             }
             idx_[(size_t)iy * grid_ + (size_t)ix] = (uint8_t)bi;
             idx2_[(size_t)iy * grid_ + (size_t)ix] = (uint8_t)bi2;
+            const auto at = known.emplace(bi * count + bi2, (uint16_t)known.size());
+            if (at.second) {
+                const cf32 m = 0.5f * (p[bi] + p[bi2]), h = 0.5f * (p[bi] - p[bi2]);
+                pairs_.insert(pairs_.end(), {m.real(), m.imag(), h.real(), h.imag()});
+            }
+            pairIdx_[(size_t)iy * grid_ + (size_t)ix] = at.first->second;
         }
 }
 
@@ -68,150 +76,164 @@ const NearestPoint& nearestPoint(int mod, int rate) {
 }
 
 namespace {
-inline float fexpNeg(float x) {        // e^x for x <= 0
-    x = std::max(x, -60.f);
-    const float t = x * 1.44269504f;
-    const float fi = std::floor(t), f = t - fi;
-    const float p = 1.f + f * (0.69314718f + f * (0.24022651f + f * (0.05550411f + f * 0.00961813f)));
-    union { float f; int32_t i; } u;
-    u.i = ((int32_t)fi + 127) << 23;
-    return p * u.f;
-}
-inline float ftanhf(float x) {
-    const float ax = std::min(std::fabs(x), 12.f);
-    const float e = fexpNeg(-2.f * ax);
-    const float t = (1.f - e) / (1.f + e);
-    return x < 0 ? -t : t;
+typedef float V4 __attribute__((vector_size(16)));
+typedef int32_t I4 __attribute__((vector_size(16)));
+DECT2_SIMD_BODY V4 all4(float f) { return V4{f, f, f, f}; }
+DECT2_SIMD_BODY V4 flip4(V4 v, I4 sign) { return (V4)((I4)v ^ sign); }
+const I4 kSignBit = {INT32_MIN, INT32_MIN, INT32_MIN, INT32_MIN};
+
+// tanh of 4 values, less than 0.0015 off: a quotient of two polynomials that reaches 1 at 3.64, where the argument is held
+DECT2_SIMD_BODY V4 tanh4(V4 x) {
+    const V4 top = all4(3.64f);
+    x = x > top ? top : x;
+    x = x < -top ? -top : x;
+    const V4 q = x * x;
+    return x * (945.f + q * (105.f + q)) / (945.f + q * (420.f + q * 15.f));
 }
 
-// e[i] = fexpNeg(w[i]) for n a multiple of 4: the same operations in the same order, four at a time, so the values are bit for bit those of fexpNeg
-inline void fexpNegN(const float* w, float* e, int n) {
-#if defined(__SSE2__) && !defined(DECT2_NO_SIMD)
-    const __m128 lo = _mm_set1_ps(-60.f), l2e = _mm_set1_ps(1.44269504f), one = _mm_set1_ps(1.f);
-    const __m128 c1 = _mm_set1_ps(0.69314718f), c2 = _mm_set1_ps(0.24022651f), c3 = _mm_set1_ps(0.05550411f), c4 = _mm_set1_ps(0.00961813f);
-    for (int i = 0; i < n; i += 4) {
-        const __m128 x = _mm_max_ps(_mm_loadu_ps(w + i), lo);
-        const __m128 t = _mm_mul_ps(x, l2e);
-        const __m128i tr = _mm_cvttps_epi32(t);
-        const __m128 trf = _mm_cvtepi32_ps(tr);
-        const __m128 gt = _mm_cmpgt_ps(trf, t);                      // truncation went up (t < 0): floor is one less
-        const __m128 fi = _mm_sub_ps(trf, _mm_and_ps(gt, one));
-        const __m128i fii = _mm_add_epi32(tr, _mm_castps_si128(gt));
-        const __m128 f = _mm_sub_ps(t, fi);
-        __m128 pp = _mm_add_ps(c3, _mm_mul_ps(f, c4));
-        pp = _mm_add_ps(c2, _mm_mul_ps(f, pp));
-        pp = _mm_add_ps(c1, _mm_mul_ps(f, pp));
-        pp = _mm_add_ps(one, _mm_mul_ps(f, pp));
-        const __m128 u = _mm_castsi128_ps(_mm_slli_epi32(_mm_add_epi32(fii, _mm_set1_epi32(127)), 23));
-        _mm_storeu_ps(e + i, _mm_mul_ps(pp, u));
+// Four symbols, split into the two axes and back
+DECT2_SIMD_BODY void load4(const float* p, V4& re, V4& im) {
+    V4 a, b;
+    std::memcpy(&a, p, 16); std::memcpy(&b, p + 4, 16);
+    re = __builtin_shufflevector(a, b, 0, 2, 4, 6); im = __builtin_shufflevector(a, b, 1, 3, 5, 7);
+}
+DECT2_SIMD_BODY void store4(float* p, V4 re, V4 im) {
+    const V4 a = __builtin_shufflevector(re, im, 0, 4, 1, 5), b = __builtin_shufflevector(re, im, 2, 6, 3, 7);
+    std::memcpy(p, &a, 16); std::memcpy(p + 4, &b, 16);
+}
+
+// The detectors: x conj(E) for 4 symbols, E the point expected from the symbol and the noise
+struct QpskSoft {
+    V4 g;
+    explicit QpskSoft(float invS) : g(all4(dect2::math::k1OverSqrt2f * invS)) {}
+    DECT2_SIMD_MEMBER_BODY void operator()(V4 xr, V4 xi, V4& ar, V4& ai) const {
+        const V4 er = tanh4(g * xr), ei = tanh4(g * xi);     // the common factor of both axes is left out: only the angle of the sum is used
+        ar = xr * er + xi * ei; ai = xi * er - xr * ei;
     }
-#else
-    for (int i = 0; i < n; i++) e[i] = fexpNeg(w[i]);
-#endif
+};
+// 8PSK: the symbol is folded into the eighth of the plane between the points at 0 and 45 degrees, the two nearest ones there. The fold does not change
+// the part along E; each mirror turns the sign of the part across it.
+struct Psk8Soft {
+    V4 g;
+    explicit Psk8Soft(float invS) : g(all4(0.5f * invS)) {}
+    DECT2_SIMD_MEMBER_BODY void operator()(V4 xr, V4 xi, V4& ar, V4& ai) const {
+        const V4 s = all4(dect2::math::k1OverSqrt2f);
+        const V4 a = (V4)((I4)xr & ~kSignBit), b = (V4)((I4)xi & ~kSignBit);
+        const I4 swap = b > a;
+        const V4 u = swap ? b : a, v = swap ? a : b;
+        const V4 w = 0.5f - 0.5f * tanh4(g * (u - s * (u + v)));       // the share of the point at 45 degrees
+        const V4 er = 1.f - (1.f - s) * w, ei = s * w;
+        ar = u * er + v * ei;
+        ai = flip4(v * er - u * ei, ((I4)xr ^ (I4)xi ^ swap) & kSignBit);
+    }
+};
+// Any other constellation: the two nearest points come from the grid as their middle and half their distance, E = middle + half tanh(...)
+struct PairSoft {
+    const NearestPoint& np;
+    V4 g;
+    PairSoft(const NearestPoint& n, float invS) : np(n), g(all4(invS)) {}
+    DECT2_SIMD_MEMBER_BODY void operator()(V4 xr, V4 xi, V4& ar, V4& ai) const {
+        V4 p[4];
+        for (int i = 0; i < 4; i++) std::memcpy(&p[i], np.pair(xr[i], xi[i]), 16);
+        const V4 a = __builtin_shufflevector(p[0], p[1], 0, 4, 1, 5), b = __builtin_shufflevector(p[2], p[3], 0, 4, 1, 5);
+        const V4 c = __builtin_shufflevector(p[0], p[1], 2, 6, 3, 7), d = __builtin_shufflevector(p[2], p[3], 2, 6, 3, 7);
+        const V4 mr = __builtin_shufflevector(a, b, 0, 1, 4, 5), mi = __builtin_shufflevector(a, b, 2, 3, 6, 7);
+        const V4 hr = __builtin_shufflevector(c, d, 0, 1, 4, 5), hi = __builtin_shufflevector(c, d, 2, 3, 6, 7);
+        const V4 t = tanh4(g * ((xr - mr) * hr + (xi - mi) * hi));
+        const V4 er = mr + t * hr, ei = mi + t * hi;
+        ar = xr * er + xi * ei; ai = xi * er - xr * ei;
+    }
+};
+
+// The sum of x conj(E) over each block of W symbols (the last block takes the rest as well)
+template <class Soft>
+void blockSums(const float* x, int n, int W, int nb, const Soft& soft, float* sr, float* si) {
+    for (int b = 0; b < nb; b++) {
+        const float* p = x + 2 * (size_t)b * (size_t)W;
+        const int cnt = b == nb - 1 ? n - b * W : W;
+        V4 ar = {}, ai = {}, xr, xi, r, i;
+        int k = 0;
+        for (; k + 4 <= cnt; k += 4) {
+            load4(p + 2 * k, xr, xi);
+            soft(xr, xi, r, i);
+            ar += r; ai += i;
+        }
+        if (k < cnt) {           // the rest of the block, filled up with zeros: they add nothing to the sums
+            float rest[8] = {};
+            std::memcpy(rest, p + 2 * k, sizeof(float) * 2 * (size_t)(cnt - k));
+            load4(rest, xr, xi);
+            soft(xr, xi, r, i);
+            ar += r; ai += i;
+        }
+        sr[b] = ar[0] + ar[1] + ar[2] + ar[3];
+        si[b] = ai[0] + ai[1] + ai[2] + ai[3];
+    }
+}
+
+// Turns `cnt` symbols back by a phasor that goes from (c0, s0) to (c1, s1) while t goes from t0 by dt a symbol. The straight line between two
+// phasors is shorter than 1 in the middle: the factor 1 + t (1 - t) d^2 / 2 (d: their distance) makes up for it.
+DECT2_SIMD_BODY void turnBack(float* x, int cnt, float t0, float dt, float c0, float s0, float c1, float s1) {
+    const float dc = c1 - c0, ds = s1 - s0, q = 0.5f * (dc * dc + ds * ds);
+    V4 t = {t0, t0 + dt, t0 + 2 * dt, t0 + 3 * dt};
+    const V4 t4 = all4(4 * dt);
+    float rest[8];
+    for (int k = 0; k < cnt; k += 4, t += t4) {
+        const int m = cnt - k;
+        float* p = x + 2 * k;
+        if (m < 4) { std::memset(rest, 0, sizeof rest); std::memcpy(rest, p, sizeof(float) * 2 * (size_t)m); p = rest; }
+        V4 xr, xi;
+        load4(p, xr, xi);
+        const V4 f = 1.f + t * (1.f - t) * q, c = (c0 + t * dc) * f, s = (s0 + t * ds) * f;
+        store4(p, xr * c + xi * s, xi * c - xr * s);
+        if (m < 4) std::memcpy(x + 2 * k, rest, sizeof(float) * 2 * (size_t)m);
+    }
+}
+
+// true when the points are the plain 8PSK: a point at every multiple of 45 degrees (some S2X modes of 8 points have two rings)
+bool plain8psk(const cf32* c) {
+    for (int i = 0; i < 8; i++) {
+        const float a = std::fabs(c[i].real()), b = std::fabs(c[i].imag()), u = std::max(a, b), v = std::min(a, b);
+        if (std::fabs(u * u + v * v - 1.f) > 1e-4f || (v > 1e-4f && u - v > 1e-4f)) return false;
+    }
+    return true;
 }
 } // namespace
 
-float s2RefinePhase(cf32* x, int n, int mod, int rate, float sigma2, int W, const std::vector<PhaseMark>& marks, int iterations) {
-    (void)marks;
-    if (n < 4 * W || W < 4) return 0.f;
-    const cf32* c = s2Constellation(mod, rate);
-    const int P = s2ConstellationSize(mod);
-    const NearestPoint& np = nearestPoint(mod, rate);
-    float dmin = 1e9f;
-    for (int i = 0; i < P; i++) for (int j = i + 1; j < P; j++) dmin = std::min(dmin, std::abs(c[i] - c[j]));
-    const bool soft = sigma2 > (dmin * 0.125f) * (dmin * 0.125f);
+void s2RefinePhase(cf32* sym, int n, int mod, int rate, float sigma2, int W, int iterations) {
+    if (n < 4 * W || W < 4) return;
+    float* const x = reinterpret_cast<float*>(sym);
     const float invS = 1.f / std::max(sigma2, 1e-4f);
+    const bool psk8 = mod == k8psk && plain8psk(s2Constellation(mod, rate));
+    const NearestPoint* np = mod == kQpsk || psk8 ? nullptr : &nearestPoint(mod, rate);
     const int nb = n / W;
-    std::vector<cf32> acc((size_t)nb), sm((size_t)nb);
-    std::vector<float> ph((size_t)nb);
-    double sq = 0;
+    std::vector<float> work((size_t)nb * 4);
+    float *const sr = work.data(), *const si = sr + nb, *const c = si + nb, *const s = c + nb;
+    const float dt = 1.f / (float)W;
+    const int up = (W + 1) / 2;                         // the first symbol at or after the centre of a block
+    const float t0 = ((float)up - 0.5f * (float)W) * dt;
     for (int it = 0; it < iterations; it++) {
-        for (int b = 0; b < nb; b++) {
-            const int k0 = b * W, k1 = b == nb - 1 ? n : k0 + W;
-            float ar = 0, ai = 0;
-            for (int k = k0; k < k1; k++) {
-                const float xr = x[k].real(), xi = x[k].imag();
-                float er, ei;
-                if (!soft) { const cf32 e = c[np.index(xr, xi)]; er = e.real(); ei = e.imag(); }
-                else if (mod == kQpsk) { er = dect2::math::k1OverSqrt2f * ftanhf(dect2::math::k1OverSqrt2f * invS * xr); ei = dect2::math::k1OverSqrt2f * ftanhf(dect2::math::k1OverSqrt2f * invS * xi); }
-                else if (P >= 8) {
-                    // 8PSK and APSK constellations: the two nearest points carry the expectation
-                    int i1, i2;
-                    np.index2(xr, xi, i1, i2);
-                    const float d1 = (xr - c[i1].real()) * (xr - c[i1].real()) + (xi - c[i1].imag()) * (xi - c[i1].imag());
-                    const float d2 = (xr - c[i2].real()) * (xr - c[i2].real()) + (xi - c[i2].imag()) * (xi - c[i2].imag());
-                    const float e = fexpNeg(-(d2 - d1) * 0.5f * invS), iw = 1.f / (1.f + e);
-                    er = (c[i1].real() + e * c[i2].real()) * iw; ei = (c[i1].imag() + e * c[i2].imag()) * iw;
-                } else {
-                    float w[32], ev[32], mx = -1e30f;
-                    const float h = 0.5f * invS;
-                    for (int i = 0; i < P; i++) { const float a = xr - c[i].real(), bb = xi - c[i].imag(); w[i] = -(a * a + bb * bb) * h; mx = std::max(mx, w[i]); }
-                    const int Pv = (P + 3) & ~3;
-                    for (int i = 0; i < P; i++) w[i] -= mx;
-                    for (int i = P; i < Pv; i++) w[i] = -60.f;
-                    fexpNegN(w, ev, Pv);
-                    float sw = 0, sr = 0, si = 0;
-                    for (int i = 0; i < P; i++) { const float e = ev[i]; sw += e; sr += e * c[i].real(); si += e * c[i].imag(); }
-                    er = sr / sw; ei = si / sw;
-                }
-                ar += xr * er + xi * ei;           // x conj(E)
-                ai += xi * er - xr * ei;
-            }
-            acc[(size_t)b] = cf32(ar, ai);
-        }
+        if (mod == kQpsk) blockSums(x, n, W, nb, QpskSoft(invS), sr, si);
+        else if (psk8) blockSums(x, n, W, nb, Psk8Soft(invS), sr, si);
+        else blockSums(x, n, W, nb, PairSoft(*np, invS), sr, si);
         // zero lag smoothing across the blocks: a 1 2 1 weighted vector sum (the weights are the block magnitudes, so unreliable blocks count little)
+        bool tiny = true;
         for (int b = 0; b < nb; b++) {
-            cf32 s = 2.f * acc[(size_t)b];
-            if (b > 0) s += acc[(size_t)b - 1];
-            if (b + 1 < nb) s += acc[(size_t)b + 1];
-            sm[(size_t)b] = s;
+            const int l = b > 0 ? b - 1 : b, r = b + 1 < nb ? b + 1 : b;
+            float re = 2.f * sr[b], im = 2.f * si[b];
+            if (l != b) { re += sr[l]; im += si[l]; }
+            if (r != b) { re += sr[r]; im += si[r]; }
+            const float e = re * re + im * im;
+            if (e > 1e-18f) { const float g = 1.f / std::sqrt(e); c[b] = re * g; s[b] = im * g; }
+            else { c[b] = b ? c[b - 1] : 1.f; s[b] = b ? s[b - 1] : 0.f; }
+            tiny = tiny && c[b] > 0.f && std::fabs(s[b]) < 0.02f;
         }
-        // phase per block centre, linear interpolation in between (the phase is unwrapped along the way)
-        float prev = 0, maxAbsPh = 0;
-        for (int b = 0; b < nb; b++) {
-            float a = std::abs(sm[(size_t)b]) > 1e-9f ? std::arg(sm[(size_t)b]) : prev;
-            while (a - prev > 3.14159265f) a -= 6.2831853f;
-            while (a - prev < -3.14159265f) a += 6.2831853f;
-            ph[(size_t)b] = prev = a;
-            maxAbsPh = std::max(maxAbsPh, std::fabs(a));
-        }
-        const bool lastIter = (it == iterations - 1) || (maxAbsPh < 0.02f);
-        // the correction is linear between block centres: a rotor with a constant step inside each stretch, renewed at the stretch start
-        {
-            int k = 0;
-            while (k < n) {
-                const float t = ((float)k - 0.5f * (float)W) / (float)W;
-                int b0 = (int)std::floor(t);
-                int b1 = b0 + 1;
-                int kEnd;
-                float e0, slope;
-                if (b0 < 0) { e0 = ph[0]; slope = 0.f; kEnd = std::min(n, W / 2); }
-                else if (b1 >= nb) { e0 = ph[(size_t)nb - 1]; slope = 0.f; kEnd = n; }
-                else {
-                    const float f = t - (float)b0;
-                    e0 = ph[(size_t)b0] * (1.f - f) + ph[(size_t)b1] * f;
-                    slope = (ph[(size_t)b1] - ph[(size_t)b0]) / (float)W;
-                    kEnd = std::min(n, b1 * W + W / 2);
-                }
-                if (kEnd <= k) kEnd = k + 1;
-                cf32 rot(std::cos(e0), -std::sin(e0));
-                const cf32 stp(std::cos(slope), -std::sin(slope));
-                if (lastIter) {
-                    for (int j = k; j < kEnd; j++) {
-                        const float ej = e0 + slope * (float)(j - k);
-                        sq += (double)ej * ej;
-                        x[j] *= rot;
-                        rot *= stp;
-                    }
-                } else {
-                    for (int j = k; j < kEnd; j++) { x[j] *= rot; rot *= stp; }
-                }
-                k = kEnd;
-            }
-        }
-        if (lastIter) break;
+        // the correction runs from block centre to block centre, and stays the same before the first and after the last one
+        turnBack(x, up, 0.f, 0.f, c[0], s[0], c[0], s[0]);
+        for (int b = 0; b + 1 < nb; b++) turnBack(x + 2 * ((size_t)b * (size_t)W + (size_t)up), W, t0, dt, c[b], s[b], c[b + 1], s[b + 1]);
+        const int last = (nb - 1) * W + up;
+        turnBack(x + 2 * (size_t)last, n - last, 0.f, 0.f, c[nb - 1], s[nb - 1], c[nb - 1], s[nb - 1]);
+        if (tiny) break;       // the decisions of a second pass would be the same ones
     }
-    return (float)std::sqrt(sq / n);
 }
 
 } // namespace dvbs

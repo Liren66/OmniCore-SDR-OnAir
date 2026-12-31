@@ -1462,7 +1462,7 @@ struct S2Rx::Impl {
             // the phase error the carrier loop left, measured in blocks against decisions (block length from the noise level)
             const float es = 1.f / (2.f * std::max(j.sigma2, 1e-3f));
             const int W = std::max(8, std::min(512, (int)(83.f / es)));
-            s2RefinePhase(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, W, std::vector<PhaseMark>());
+            s2RefinePhase(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, W);
         }
         s2Demap(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, llr.data());
         s2BitDeinterleaveLlr(llr.data(), d.nldpc, j.mod, j.rate, dl);
