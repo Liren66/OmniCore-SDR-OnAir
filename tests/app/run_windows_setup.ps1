@@ -8,6 +8,7 @@ $ErrorActionPreference = "Stop"
 if (-not $env:CI) { Write-Output "skipped: not a build machine"; exit 77 }
 $make = @((Get-Command makensis -ErrorAction SilentlyContinue).Source, "${env:ProgramFiles(x86)}\NSIS\makensis.exe") | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $make) { Write-Output "skipped: no makensis"; exit 77 }
+$Work = [IO.Path]::GetFullPath($Work)   # CMake writes D:/a/b: an installer takes no such path in /D= and goes to its default folder
 if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
 $dir = "$Work\OnAir"
 $script:fails = 0
@@ -25,6 +26,7 @@ Package 1 "PING.EXE" "old.dll"
 Package 2 "where.exe" "new.dll"
 $new = (Get-FileHash "$Work\src2\OnAir.exe").Hash
 Check ((Install 1) -eq 0) "first installation"
+if (-not (Test-Path "$dir\OnAir.exe")) { Write-Output "FAIL the first installation is not in $dir"; exit 1 }
 $old = (Get-FileHash "$dir\OnAir.exe").Hash
 $running = Start-Process -FilePath "$dir\OnAir.exe" -ArgumentList "-n", "300", "127.0.0.1" -WindowStyle Hidden -PassThru
 Start-Sleep 2
