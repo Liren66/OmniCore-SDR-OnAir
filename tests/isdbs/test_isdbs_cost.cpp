@@ -5,7 +5,7 @@
 // the decoder over everything, at any strength of the signal, and a good signal costs a fraction. Against a chain of dependent products
 // timed in the same program: the ratio says little about the machine and much about the code.
 #include "dect2/common/stable_random.h"
-#include "isdbs/isdbs_fec.h"
+#include "../../core/src/isdbs/isdbs_fec.h"
 #include "../common/cpu_time.h"
 #include "../common/test_util.h"
 #include <algorithm>
