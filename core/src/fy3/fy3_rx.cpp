@@ -169,9 +169,9 @@ inline uint64_t spreadBits(uint32_t v) {
 
 constexpr uint32_t kAsm = meteor::kAsm;
 
-// The settled receiver's block of symbols: 32 strobes on the symbols and 16 between them (the clock needs no more), all with the clock and the
+// The settled receiver's block of symbols: 16 strobes on the symbols and 15 between them, all with the clock and the
 // carrier as they are at the block's start. The even symbols come first in the arrays, then the odd ones.
-constexpr int kSettled = 32, kPairs = kSettled / 2;
+constexpr int kSettled = 16, kPairs = kSettled / 2;
 struct SettledIn {
     const float* taps; const float* x;   // the filter bank; the first sample under the filter at position 0
     int floats;                          // of one set of taps
@@ -201,20 +201,34 @@ template<class V> DECT2_SIMD_BODY void strobeOf(const SettledIn& s, int64_t at, 
     re = z[0] + z[2]; im = z[1] + z[3];
 }
 
+template<class V> DECT2_SIMD_BODY void getV(V& v, const float* p) { std::memcpy(&v, p, sizeof v); }
+template<class V, class I> DECT2_SIMD_BODY void limV(V& v, float top) {
+    const V t = V{} + top;
+    const I over = v > t, under = v < -t;
+    v = (V)((over & (I)t) | (under & (I)-t) | (~(over | under) & (I)v));
+}
+template<class V, class I> DECT2_SIMD_BODY void absV(V& v) { v = (V)((I)v & 0x7FFFFFFF); }
+template<class V, class I> DECT2_SIMD_BODY void tanhV(V& v) { limV<V, I>(v, 3.f); const V x2 = v * v; v = v * (27.f + x2) / (27.f + 9.f * x2); }
+template<class V, class I> DECT2_SIMD_BODY void roundV(const V& v, int* o) {
+    V a = v;
+    limV<V, I>(a, 127.f);
+    a += (V)(((I)a & (I)(V{} - 0.f)) | (I)(V{} + 0.5f));
+    const I n = __builtin_convertvector(a, I);
+    std::memcpy(o, &n, sizeof n);
+}
+template<class V> DECT2_SIMD_BODY float sumV(const V& v) { float t = 0; for (int k = 0; k < (int)(sizeof(V) / 4); k++) t += v[k]; return t; }
+
 template<class V, class I> DECT2_SIMD_BODY void settledBody(const SettledIn& s, SettledOut& o) {
     constexpr int L = (int)(sizeof(V) / 4);
-    float yr[kSettled], yi[kSettled], mr[kPairs], mi[kPairs];
+    float yr[kSettled], yi[kSettled], mr[kPairs], mi[kPairs], nr[kPairs], ni[kPairs];   // m: between an even symbol and the odd one after it; n: between it and the odd one before
+    nr[0] = ni[0] = 0;   // that one is in the block before
     const int64_t half = int64_t(1) << 31, at = s.at + half, mid = at + s.step / 2;
     for (int j = 0; j < kPairs; j++) {
         const int64_t t = 2 * j * s.step;
         strobeOf<V>(s, at + t, yr[j], yi[j]); strobeOf<V>(s, at + t + s.step, yr[j + kPairs], yi[j + kPairs]);
         strobeOf<V>(s, mid + t, mr[j], mi[j]);
+        if (j > 0) strobeOf<V>(s, mid + t - s.step, nr[j], ni[j]);
     }
-    const auto get = [](const float* p) { V v; std::memcpy(&v, p, sizeof v); return v; };
-    const auto put = [](float* p, const V& v) { std::memcpy(p, &v, sizeof v); };
-    const auto pick = [](const I& m, const V& a, const V& b) { return (V)((m & (I)a) | (~m & (I)b)); };
-    const auto lim = [&](V v, float top) { const V t = V{} + top; v = pick(v > t, t, v); return pick(v < -t, -t, v); };
-    const auto sum = [](const V& v) { float t = 0; for (int k = 0; k < L; k++) t += v[k]; return t; };
     // the turns of the first lanes, then on by L pairs a round
     float c[kSettled], d[kSettled];
     float tr = s.re, ti = s.im;
@@ -227,29 +241,46 @@ template<class V, class I> DECT2_SIMD_BODY void settledBody(const SettledIn& s, 
     }
     V eC = {}, eT = {}, mag = {}, lk = {}, p1 = {}, p2 = {};
     const V g = V{} + s.gain, g2 = V{} + s.gain * s.gain, conf = V{} + s.conf, soft = V{} + s.soft;
-    const auto tanhOf = [&](const V& a) { const V x = lim(a, 3.f), x2 = x * x; return x * (27.f + x2) / (27.f + 9.f * x2); };
-    for (int half2 = 0; half2 < 2; half2++) {
-        V wr = get(c + half2 * L), wi = get(d + half2 * L);
+    for (int part = 0; part < 2; part++) {
+        V wr, wi;
+        getV(wr, c + part * L); getV(wi, d + part * L);
         for (int k = 0; k < kPairs; k += L) {
-            const int n = half2 * kPairs + k;
-            const V a = get(yr + n), b = get(yi + n), i = a * wr - b * wi, q = a * wi + b * wr;
-            put(o.i + n, i); put(o.q + n, q);
-            const V t = wr * jr - wi * ji; wi = wr * ji + wi * jr; wr = t;
+            const int n = part * kPairs + k;
+            V a, b;
+            getV(a, yr + n); getV(b, yi + n);
+            const V i = a * wr - b * wi, q = a * wi + b * wr, t = wr * jr - wi * ji;
+            std::memcpy(o.i + n, &i, sizeof i); std::memcpy(o.q + n, &q, sizeof q);
+            wi = wr * ji + wi * jr; wr = t;
             const V x = i * g, y = q * g;
-            eC += lim(tanhOf(conf * x) * y - tanhOf(conf * y) * x, 1.f);
-            mag += pick(i < 0.f, -i, i) + pick(q < 0.f, -q, q);
-            const V ii = x * x, qq = y * y, r2 = ii + qq + 1e-9f, e = ii - qq, m = r2 * 0.5f;
-            lk += (4.f * ii * qq - e * e) / (r2 * r2);
+            V hx = conf * x, hy = conf * y, ax = i, ay = q;
+            tanhV<V, I>(hx); tanhV<V, I>(hy);
+            V e = hx * y - hy * x;
+            limV<V, I>(e, 1.f);
+            eC += e;
+            absV<V, I>(ax); absV<V, I>(ay);
+            mag += ax + ay;
+            const V ii = x * x, qq = y * y, r2 = ii + qq + 1e-9f, f = ii - qq, m = r2 * 0.5f;
+            lk += (4.f * ii * qq - f * f) / (r2 * r2);
             p1 += m; p2 += m * m;
-            const V u = lim(i * soft, 127.f), v = lim(q * soft, 127.f), up = V{} + 0.5f;
-            const I iu = __builtin_convertvector(u + pick(u < 0.f, -up, up), I), iv = __builtin_convertvector(v + pick(v < 0.f, -up, up), I);
-            std::memcpy(o.si + n, &iu, sizeof iu); std::memcpy(o.sq + n, &iv, sizeof iv);
+            roundV<V, I>(i * soft, o.si + n); roundV<V, I>(q * soft, o.sq + n);
         }
     }
-    // the clock's error does not depend on the carrier's phase: the strobes as they come out of the filter do
-    for (int k = 0; k < kPairs; k += L)
-        eT += lim(((get(yr + k) - get(yr + kPairs + k)) * get(mr + k) + (get(yi + k) - get(yi + kPairs + k)) * get(mi + k)) * g2, 1.f);
-    o.carrier = sum(eC); o.clock = sum(eT); o.mag = 0.5f * sum(mag); o.lock = sum(lk); o.p1 = sum(p1); o.p2 = sum(p2);
+    // The clock's error does not depend on the carrier's phase: the strobes as they come out of the filter do. Every transition counts: the
+    // errors of neighbours that come from the data cancel, and a clock that looks at every second one slips near the threshold.
+    float before[2 * kPairs] = {};
+    std::memcpy(before + 1, yr + kPairs, (kPairs - 1) * sizeof(float)); std::memcpy(before + kPairs + 1, yi + kPairs, (kPairs - 1) * sizeof(float));
+    for (int k = 0; k < kPairs; k += L) {
+        V a, b, u, v, m, n;
+        getV(a, yr + k); getV(b, yi + k); getV(u, yr + kPairs + k); getV(v, yi + kPairs + k); getV(m, mr + k); getV(n, mi + k);
+        V e = ((a - u) * m + (b - v) * n) * g2;
+        limV<V, I>(e, 1.f);
+        eT += e;
+        getV(u, before + k); getV(v, before + kPairs + k); getV(m, nr + k); getV(n, ni + k);
+        e = ((u - a) * m + (v - b) * n) * g2;
+        limV<V, I>(e, 1.f);
+        eT += e;
+    }
+    o.carrier = sumV(eC); o.clock = sumV(eT); o.mag = 0.5f * sumV(mag); o.lock = sumV(lk); o.p1 = sumV(p1); o.p2 = sumV(p2);
 }
 // Eight lanes only where the processor has them: GCC takes vectors of eight apart lane by lane elsewhere
 #if defined(DECT2_X86_DISPATCH)
@@ -793,13 +824,13 @@ struct Fy3Receiver::Impl {
         tau -= (double)cutAt;
     }
 
-    // With the code found and the loops at their narrowest the blocks are of 32 symbols, and the clock looks at every second transition
+    // With the code found and the loops at their narrowest the blocks are of 16 symbols
     bool settledNow() const { return railLocked && loopStage == 2 && !kDebug2; }
     void settledSymbols() {
         constexpr int M = kSettled;
         constexpr double kScale = dsp::StrobeBank::kPhases * 4294967296.0;
         const double T = spsEst;
-        const cf32 base = FastSinCos::get().polar(1.f, -theta), turn = FastSinCos::get().polar(1.f, -omega);
+        const cf32 base = FastSinCos::get().polar(1.f, -theta), turn((float)std::cos(omega), (float)-std::sin(omega));
         const SettledIn in{bank.h2.data(), reinterpret_cast<const float*>(buf.data()) - 2 * (bank.half - 1), 2 * bank.len, (int64_t)(tau * kScale), (int64_t)(T * kScale),
             base.real(), base.imag(), turn.real(), turn.imag(), 1 / amp, std::clamp(2.f * snrLin, 1.f, 8.f), 40.f / std::max(ampSlow, 1e-9f)};
         SettledOut o;
@@ -1088,8 +1119,8 @@ struct Fy3Receiver::Impl {
     void decodeLive() {
         for (int r = 0; r < 2; r++) {
             int8_t v[kLive], pairs[2 * kLive];
-            for (int k = 0; k < kLive; k++) {   // about 40 for a right decision: the decoder wants 14, and 31 at the most
-                const int x = (live[r][k] * 11 + 16) >> 5;
+            for (int k = 0; k < kLive; k++) {   // about 40 for a right decision: the decoder wants about 14, and 31 at the most
+                const int x = (live[r][k] * 12 + 16) >> 5;
                 v[k] = (int8_t)(x > 31 ? 31 : x < -31 ? -31 : x);
             }
             size_t n = kLive / 2;
