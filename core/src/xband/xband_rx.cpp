@@ -133,7 +133,8 @@ public:
         trk_.agc = 0.1f; trk_.carrierLock = 0; trk_.meanAbs = 0; trk_.varAbs = 0;
         cons.clear(); consPos = 0;
     }
-    void reacquire() { acquired = false; acq_.clear(); idle = false; skipLeft_ = 0; }
+    // Back to the search, from the carrier `cfo`: the loops wander on noise, by hundreds of kHz in a second, and would not find a signal that comes back.
+    void reacquire(double cfo) { acquired = false; acq_.clear(); idle = false; skipLeft_ = 0; cfoCoarse = cfo; updateStep(); }
     double currentCfo() const { return cfoCoarse + trk_.freq * decRate / (2 * kPi); }
 
     // Rest on noise: with no carrier line in a search block (the power-law spectrum of noise is flat) the receiver looks at one block every
@@ -146,7 +147,7 @@ public:
     static constexpr double kGatePeak = 7.0;
     float lastPeak = 0;
     bool idle = false;
-    bool mayRest = true;       // false: frames came a moment ago, keep the last carrier and go on through a fade
+    bool mayRest = true;       // false: frames came a moment ago, every block is searched and none skipped
     uint64_t skipped = 0;
 
     template<class S> void feed(const cf32* x, size_t n, S&& sink) {
@@ -250,14 +251,15 @@ private:
         }
         lastPeak = (float)line.local;
         const bool seen = line.local >= kGatePeak;
-        if (!seen && mayRest) {   // noise: stay in the search, skip ahead
+        if (!seen) {   // noise: stay in the search, skip ahead
             idle = true;
+            if (!mayRest) return;
             const uint64_t block = (uint64_t)kAcq * (uint64_t)ratio_, every = (uint64_t)(kLookEvery * inRate);
             skipLeft_ = std::max<uint64_t>((uint64_t)(kIdleEvery - 1) * block, every > block ? every - block : 0);
             return;
         }
         idle = false;
-        if (seen) cfoCoarse += line.off;
+        cfoCoarse += line.off;
         updateStep();
         startTracking();
         acquired = true;
@@ -326,7 +328,9 @@ struct XbandReceiver::Impl {
     uint64_t lastHits = 0;
     double lastFrameT = 0;          // seconds of signal (now()): a recording read at any speed behaves as the radio does
     double lastGoodT = -1e9;        // the last frame that decoded
+    double goodCfo = 0;             // the carrier then, or none yet: 0
     static constexpr double kGiveUp = 8, kStayAwake = 20;
+    static constexpr double kLost = 3e6;   // symbols
     double now() const { return rate > 0 ? (double)nIn / rate : 0; }
     // a deframer that still holds its sync
     bool holdsSync() const { return P == kXbDmsp ? def.locked() : P == kXbKanopus ? kan.locked() : P == kXbOceansat2 ? osDef[0].locked() || osDef[1].locked() : locked; }
@@ -349,7 +353,7 @@ struct XbandReceiver::Impl {
         tel.profile = pub.profile = P;
         def.onFrame = [this](const uint8_t* f) { frame(f); };
         kan.onFrame = [this](uint8_t* f) {
-            tel.blocksOk++; tel.state = 3; lastFrameT = lastGoodT = now();
+            tel.blocksOk++; tel.state = 3; good();
             std::lock_guard<std::mutex> g(store.mu);
             inst.kanopusFrame(f);
         };
@@ -377,7 +381,7 @@ struct XbandReceiver::Impl {
         if (haveRate) dem.resetAll();
         locked = false; symI.clear(); symQ.clear(); sinceSearch = 0;
         def.reset(); vit.reset(); havePending = false; prevI = prevQ = nrzPrev = 0; lastHits = 0;
-        lastFrameT = now(); lastGoodT = -1e9;
+        lastFrameT = now(); lastGoodT = -1e9; goodCfo = 0;
         tel.state = 0; tel.frameLock = false;
     }
 
@@ -607,8 +611,9 @@ struct XbandReceiver::Impl {
         tel.rsCorrected += (uint64_t)e;
         accept();
     }
+    void good() { lastFrameT = lastGoodT = now(); goodCfo = dem.currentCfo(); }
     void accept() {
-        tel.blocksOk++; tel.state = 3; tel.frameLock = true; lastFrameT = lastGoodT = now();
+        tel.blocksOk++; tel.state = 3; tel.frameLock = true; good();
         xband::Header h;
         xband::parseHeader(L, frameTmp.data(), h);
         tel.scid = h.scid; tel.vcid = h.vcid;
@@ -623,7 +628,7 @@ struct XbandReceiver::Impl {
     wxsat::Deframer osDef[2];
     int osPrev[2] = {0, 0};
     void oceansatFrame(const uint8_t* f) {
-        tel.blocksOk++; tel.state = 3; lastFrameT = lastGoodT = now(); tel.asmHits++;
+        tel.blocksOk++; tel.state = 3; good(); tel.asmHits++;
         std::vector<uint8_t> b(f, f + 92220);
         std::lock_guard<std::mutex> g(store.mu);
         inst.oceansatFrame(b.data());
@@ -642,7 +647,7 @@ struct XbandReceiver::Impl {
         }
     }
     void dmspFrame(const uint8_t* f) {
-        tel.blocksOk++; tel.state = 3; lastFrameT = lastGoodT = now(); tel.asmHits++;
+        tel.blocksOk++; tel.state = 3; good(); tel.asmHits++;
         std::lock_guard<std::mutex> g(store.mu);
         inst.rawFrame(f);
     }
@@ -670,7 +675,10 @@ struct XbandReceiver::Impl {
             locked = false; symI.clear(); symQ.clear(); tel.state = dem.carrierLock() > 0.5f ? 1 : 0; tel.frameLock = false;
         }
         // by the sync, not by tel.state: one false sync word on noise left that at 2 and the whole chain ran for ever
-        if (dem.acquired && !holdsSync() && t - lastFrameT > kGiveUp) { dem.reacquire(); lastFrameT = t; }
+        // Frames came a moment ago: the signal is gone or the loops have lost it, and it can be back at any time. The search looks at every
+        // block then and takes noise for a line now and then: that must not hold it up either.
+        const double wait = t - lastGoodT < kStayAwake ? std::min(0.5, kLost / L.symbolRate) : kGiveUp;
+        if (dem.acquired && !holdsSync() && t - lastFrameT > wait) { dem.reacquire(goodCfo); lastFrameT = t; }
         if (dem.idle) { tel.state = 0; tel.frameLock = false; }
         maybePublish(n);
     }
