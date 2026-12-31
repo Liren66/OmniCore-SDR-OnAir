@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Analog TV picture decoder: turning a line into pixels (extractPicture), publishing fields and capturing lines.
+#include "atv_pixel_kernels.h"
 #include "atv_video_impl.h"
 #include "atv_luma_clean.h"
 #include "atv_fm_kernels.h"
@@ -105,7 +106,12 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     if (plusFlags && (plusKind == PlusRow::Blank || !colourNow)) { prevValid = false; anyPicture = true; return; }
     std::vector<float>& rawv = yv;
     rawv.resize(len);
-    for (size_t k = 0; k < len; k++) rawv[k] = rv[(uint64_t)(sa + (int64_t)k) & kMask];
+    const size_t ringAt = (size_t)((uint64_t)sa & kMask), ringRun = std::min(len, kRing - ringAt);    // the ring may wrap inside the line
+    const auto fromRing = [&](const std::vector<float>& ring, float* out) {
+        std::memcpy(out, &ring[ringAt], ringRun * sizeof(float));
+        if (ringRun < len) std::memcpy(out + ringRun, ring.data(), (len - ringRun) * sizeof(float));
+    };
+    fromRing(rv, rawv.data());
     double clampB = Bline;
     // The black level of this line from the porches of the last lines, each weighted by how flat its own porch is: on a noisy signal the level of
     // one line wobbles by more than the picture can hide (streaks). The number of lines follows the noise (one when it is clean), and the
@@ -140,7 +146,8 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
     }
     // luminance: the video without the colour subcarrier band (or all of it for a picture without colour)
     std::vector<float>& lum = lumBuf;
-    lum.assign(rawv.begin(), rawv.end());
+    lum.resize(len);
+    if (!colourNow && !secamNow) std::memcpy(lum.data(), rawv.data(), len * sizeof(float));
     std::vector<float>& zr = zi;
     std::vector<float>& zq_ = zq;
     size_t nz = 0;
@@ -177,13 +184,13 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
             const float thr2 = (float)(4.0 * noiseVar + (0.02 * span) * (0.02 * span));
             atvPalCombLuma(rawv.data(), palPrev.data(), bpf.data(), nb, bp.data(), len, thr2, lum.data(), palD, palBpD, palOut);
         } else {
-            for (size_t k = 0; k < len; k++) lum[k] -= bp[k];
+            for (size_t k = 0; k < len; k++) lum[k] = rawv[k] - bp[k];
         }
     }
     // 3-D comb (opt-in): where the frame back agrees with the 2-D comb the chroma is half the difference of the two frames, else the 2-D result stays
     if (prm.comb3d && colourNow && (colourKind == kAtvNtsc || colourKind == kAtvPal) && P > 0) {
         const double D = (double)fmt.lines * P * (colourKind == kAtvPal ? 2.0 : 1.0);   // one colour frame back (NTSC), or 4 fields (PAL)
-        if (halfCycle(fmt.lines * (colourKind == kAtvPal ? 2 : 1)) && (double)sa - D - 16 >= 0 && (double)sa - D - 16 > (double)nAbs - (double)fr.size()) {
+        if (halfCycle(fmt.lines * (colourKind == kAtvPal ? 2 : 1)) && (double)sa - D - 16 >= 0 && (double)sa - D - 16 > (double)nAbs - (double)fr.size() && (frFrom == 0 || (double)sa - D - P - 24 > (double)frFrom)) {
             comb2v.resize(len); comb3v.resize(len); backv.resize(len);
             combPrevLine(fr.data(), fMask, (double)sa - D, len, backv.data());
             for (size_t k = 0; k < len; k++) comb2v[k] = rawv[k] - lum[k];
@@ -218,42 +225,15 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
         ti.resize(len); tq.resize(len);
         const double dph = 2 * kPi * mainLock.fsc / fv;
         const double ph0 = mainLock.ph + dph * ((double)sa - mainLock.tRef);
-        // the I and Q rings of this line in order (the ring may wrap), then four phasors a sample apart, each stepped by four samples,
-        // so that the multiplications do not wait for each other (explicit float arithmetic: the complex operators of the library are slow)
-        yiL.resize(len); yqL.resize(len);
-        {
-            const size_t s0 = (size_t)((uint64_t)sa & kMask), first = std::min(len, kRing - s0);
-            std::memcpy(yiL.data(), &ri[s0], first * sizeof(float)); std::memcpy(yqL.data(), &rq[s0], first * sizeof(float));
-            if (first < len) { std::memcpy(yiL.data() + first, ri.data(), (len - first) * sizeof(float)); std::memcpy(yqL.data() + first, rq.data(), (len - first) * sizeof(float)); }
-        }
+        fromRing(ri, ti.data()); fromRing(rq, tq.data());
         if (plusKind == PlusRow::Helper) {      // the carrier at black level, a constant here, out of the way of the helper
             double mi = 0, mq = 0;
-            for (size_t k = 24; k + 24 < len; k++) { mi += yiL[k]; mq += yqL[k]; }
+            for (size_t k = 24; k + 24 < len; k++) { mi += ti[k]; mq += tq[k]; }
             const float fi = (float)(mi / (double)(len - 48)), fq = (float)(mq / (double)(len - 48));
-            for (size_t k = 0; k < len; k++) { yiL[k] -= fi; yqL[k] -= fq; }
+            for (size_t k = 0; k < len; k++) { ti[k] -= fi; tq[k] -= fq; }
         }
-        const std::complex<double> pd0 = std::polar(1.0, -ph0), rd = std::polar(1.0, -dph);
-        float pr[4], pim[4];
-        for (int q = 0; q < 4; q++) { const std::complex<float> v(pd0 * std::pow(rd, q)); pr[q] = v.real(); pim[q] = v.imag(); }
-        const std::complex<float> r4(std::pow(rd, 4));
-        const float r4r = r4.real(), r4i = r4.imag();
-        size_t k = 0;
-        for (; k + 4 <= len; k += 4) {
-            for (int q = 0; q < 4; q++) {
-                const float yi = yiL[k + (size_t)q], yq = yqL[k + (size_t)q];
-                ti[k + (size_t)q] = yi * pr[q] - yq * pim[q];
-                tq[k + (size_t)q] = yi * pim[q] + yq * pr[q];
-                const float nr = pr[q] * r4r - pim[q] * r4i;
-                pim[q] = pr[q] * r4i + pim[q] * r4r;
-                pr[q] = nr;
-            }
-            if ((k & 127) == 124) for (int q = 0; q < 4; q++) { const float m = 1.f / std::sqrt(pr[q] * pr[q] + pim[q] * pim[q]); pr[q] *= m; pim[q] *= m; }
-        }
-        for (int q = 0; k + (size_t)q < len; q++) {
-            const float yi = yiL[k + (size_t)q], yq = yqL[k + (size_t)q];
-            ti[k + (size_t)q] = yi * pr[q] - yq * pim[q];
-            tq[k + (size_t)q] = yi * pim[q] + yq * pr[q];
-        }
+        std::complex<double> p0 = std::polar(1.0, -ph0);
+        sndvec::turn(nullptr, len, p0, std::polar(1.0, -dph), ti.data(), tq.data());
         const int nt = (int)lpC.size(), m = nt / 2;
         // outputs for k = m, m + Dz, ...: z[j] belongs to sample m + j Dz
         nz = (len - (size_t)nt) / (size_t)Dz + 1;
@@ -289,58 +269,19 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
         return;
     }
     yRowP.resize((size_t)W);
-    {
-        const float* kt = kern.data();
-        const float* lp = plusFlags & kPlusColour ? rawv.data() : lum.data();   // Colour Plus takes luminance and colour apart itself
-        float* out = yRowP.data();
-        float pos = pos0;
-        for (int x = 0; x < W; x++, pos += stepY) {
-            const int i0 = (int)pos;
-            const int ph = (int)((pos - (float)i0) * (float)kInterpPhases + 0.5f);
-            const float* k = kt + (size_t)ph * kInterpTaps;
-            const float* q = lp + i0 - (kInterpTaps / 2 - 1);
-            // four partial sums (the eight taps in two halves), so that the additions do not wait for each other
-            const float a0 = k[0] * q[0] + k[4] * q[4], a1 = k[1] * q[1] + k[5] * q[5], a2 = k[2] * q[2] + k[6] * q[6], a3 = k[3] * q[3] + k[7] * q[7];
-            out[x] = (a0 + a1) + (a2 + a3);
-        }
-    }
+    // Colour Plus takes luminance and colour apart itself
+    atvpix::resample(plusFlags & kPlusColour ? rawv.data() : lum.data(), kern.data(), kInterpPhases, pos0, stepY, W, yRowP.data());
     // chrominance at every second pixel (cubic), linear in between
     if (colourNow) {
         cuRow.resize((size_t)W + 2); cvRow.resize((size_t)W + 2);
-        // every second pixel (and one more at each end): the position in the filtered chrominance and the four cubic weights first
-        // (plain arithmetic over arrays, which vectorises), then the sums
-        const double advPos = advSamp, invDz = 1.0 / Dz;
+        // z in the raw domain, p = -z / G: z_p = sV - jU for a locked reference
+        const double invDz = 1.0 / Dz;
         const int nx = (W + 2 + 1) / 2;
-        czP.resize((size_t)nx); czW.resize((size_t)nx * 4); czIdx.resize((size_t)nx);
-        int* czI = czIdx.data();
-        float* czF = czP.data();
-        const float pzBase = (float)(((double)pos0 + advPos - zoff) * invDz), pzStep = (float)((double)stepY * invDz);
-        for (int j = 0; j < nx; j++) {
-            const int xc = std::min(2 * j, W - 1);
-            const float pz = pzBase + (float)xc * pzStep;
-            const int i0 = (int)pz;
-            czF[j] = pz - (float)i0;
-            czI[j] = std::min(std::max(i0 - 1, 0), (int)nz - 4);
-        }
-        float* cw = czW.data();
-        for (int j = 0; j < nx; j++) {
-            const float fr = czF[j], t2 = fr * fr, t3 = t2 * fr;
-            cw[4 * j] = -0.5f * t3 + t2 - 0.5f * fr; cw[4 * j + 1] = 1.5f * t3 - 2.5f * t2 + 1.f;
-            cw[4 * j + 2] = -1.5f * t3 + 2.f * t2 + 0.5f * fr; cw[4 * j + 3] = 0.5f * t3 - 0.5f * t2;
-        }
-        const float* zrp = zr.data(); const float* zqp = zq_.data();
         const float gU = invG * accGain, gV = invG * accGain * (pal ? (float)vsign : 1.f);
-        for (int j = 0; j < nx; j++) {
-            const int x = 2 * j;
-            const float* a = zrp + czI[j]; const float* b = zqp + czI[j];
-            const float w0 = cw[4 * j], w1 = cw[4 * j + 1], w2 = cw[4 * j + 2], w3 = cw[4 * j + 3];
-            const float re = w0 * a[0] + w1 * a[1] + w2 * a[2] + w3 * a[3], im = w0 * b[0] + w1 * b[1] + w2 * b[2] + w3 * b[3];
-            // z in the raw domain, p = -z / G: z_p = sV - jU for a locked reference
-            cuRow[(size_t)x] = im * gU;
-            cvRow[(size_t)x] = -re * gV;
-            if (x + 1 < W + 2) { cuRow[(size_t)x + 1] = 0; cvRow[(size_t)x + 1] = 0; }
-        }
-        for (int x = 1; x < W; x += 2) { cuRow[(size_t)x] = 0.5f * (cuRow[(size_t)x - 1] + cuRow[(size_t)x + 1]); cvRow[(size_t)x] = 0.5f * (cvRow[(size_t)x - 1] + cvRow[(size_t)x + 1]); }
+        czU.resize((size_t)nx + 3); czV.resize((size_t)nx + 3);
+        atvpix::cubic(zq_.data(), zr.data(), (int)nz, atvpix::cubicTable(), (float)(((double)pos0 + advSamp - zoff) * invDz), (float)((double)stepY * invDz), W - 1, nx, gU, -gV, czU.data(), czV.data());
+        atvpix::spread(czU.data(), nx, cuRow.data());
+        atvpix::spread(czV.data(), nx, cvRow.data());
         if (plusFlags) {
             plusRow.resize((size_t)W); plusU.resize((size_t)W); plusV.resize((size_t)W);
             float pk = 0;
@@ -352,7 +293,6 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
             return;
         }
         chromaAvg.apply(curNo, row, W, yRowP.data(), (float)clampB, invGY * scl, setup * scl, cuRow.data(), cvRow.data());
-        for (int x = 0; x < W; x++) { uRow[(size_t)x] = cuRow[(size_t)x]; vRow[(size_t)x] = cvRow[(size_t)x]; }
     } else if (secamNow) {
         cuRow.resize((size_t)W); cvRow.resize((size_t)W);
         for (int x = 0; x < W; x++) { cuRow[(size_t)x] = secU[(size_t)x]; cvRow[(size_t)x] = secV[(size_t)x]; }
@@ -368,22 +308,7 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
         const float* __restrict cu = cuRow.data(); const float* __restrict cv = cvRow.data();
         const float* __restrict pu = avgPrev ? prevU.data() : cuRow.data(); const float* __restrict pv = avgPrev ? prevV.data() : cvRow.data();
         const float hs = hue && !secamNow ? sh : 0.f, hc = hue && !secamNow ? ch : 1.f;
-        uint8_t* __restrict o = dst;
-        // the white peak apart from the pixels (a running maximum would keep the compiler from vectorising the loop), in four lanes
-        float m4[4] = {0, 0, 0, 0};
-        for (int x = 0; x + 4 <= W; x += 4) for (int l = 0; l < 4; l++) m4[l] = std::max(m4[l], (cY - yp[x + l]) * ky - ko);
-        float wp = std::max(std::max(m4[0], m4[1]), std::max(m4[2], m4[3]));
-        for (int x = W & ~3; x < W; x++) wp = std::max(wp, (cY - yp[x]) * ky - ko);
-        for (int x = 0; x < W; x++) {
-            const float Y = (cY - yp[x]) * ky - ko;
-            const float u0 = 0.5f * (cu[x] + pu[x]) * gsat, v0 = 0.5f * (cv[x] + pv[x]) * gsat;
-            const float U = u0 * hc - v0 * hs, V = u0 * hs + v0 * hc;
-            const float r = (Y + 1.1403f * V) * 255.f + 0.5f, g = (Y - 0.3939f * U - 0.5808f * V) * 255.f + 0.5f, b = (Y + 2.0284f * U) * 255.f + 0.5f;
-            o[4 * x] = (uint8_t)std::min(255.f, std::max(0.f, r));
-            o[4 * x + 1] = (uint8_t)std::min(255.f, std::max(0.f, g));
-            o[4 * x + 2] = (uint8_t)std::min(255.f, std::max(0.f, b));
-            o[4 * x + 3] = 255;
-        }
+        const float wp = atvpix::colourRow(yp, cu, cv, pu, pv, cY, ky, ko, gsat, hc, hs, dst, W);
         whitePk = std::max(whitePk, wp);
     } else {
         uint8_t* __restrict o = dst;
@@ -400,7 +325,7 @@ void AtvVideo::Impl::extractPicture(double tL, int row, int field) {
         }
         whitePk = wp;
     }
-    if (colourNow && pal) { prevU = uRow; prevV = vRow; prevValid = true; prevLineNo = curNo; }
+    if (colourNow && pal) { prevU.swap(cuRow); prevV.swap(cvRow); prevValid = true; prevLineNo = curNo; }
     else prevValid = false;
     whiteTrack = std::max(whiteTrack * 0.999f, whitePk);
     whiteLast = std::max(whiteLast, whitePk);

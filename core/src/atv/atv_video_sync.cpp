@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Analog TV picture decoder: sync detection, the line phase-locked loop and the per-line processing.
+#include "atv_pixel_kernels.h"
 #include "atv_video_impl.h"
 #include "dect2/common/diag.h"
 
@@ -31,7 +32,8 @@ void AtvVideo::Impl::process(const float* v, const float* i, const float* q, siz
             }
         }
         // the sample history of a colour frame (3-D comb), with the same polarity as the rings
-        for (size_t done = 0; done < m;) {
+        if (!prm.comb3d) frFrom = n0 + m;
+        else for (size_t done = 0; done < m;) {
             const size_t idx = (size_t)((n0 + done) & fMask), c = std::min(m - done, fr.size() - idx);
             if (pol > 0) std::memcpy(&fr[idx], v + k0 + done, c * sizeof(float));
             else for (size_t t = 0; t < c; t++) fr[idx + t] = -v[k0 + done + t];
@@ -39,17 +41,15 @@ void AtvVideo::Impl::process(const float* v, const float* i, const float* q, siz
         }
         // two running means; what leaves the sum is read back from the rings
         {
-            double s1 = sum1, s2 = sum2;
-            const uint64_t o1 = (uint64_t)L1, o2 = (uint64_t)L2;
-            for (size_t j = 0; j < m; j++) {
-                const size_t idx = (size_t)((n0 + j) & kMask);
-                s1 += rv[idx] - rv[(size_t)((n0 + j - o1) & kMask)];
-                const float m1 = (float)(s1 * inv1);
-                m1r[idx] = m1;
-                s2 += m1 - m1r[(size_t)((n0 + j - o2) & kMask)];
-                vsr[idx] = (float)(s2 * inv2);
-            }
-            sum1 = s1; sum2 = s2;
+            const auto mean = [&](const std::vector<float>& in, uint64_t lag, std::vector<float>& out, double& sum, double inv) {
+                for (size_t done = 0; done < m;) {
+                    const size_t a = (size_t)((n0 + done) & kMask), b = (size_t)((n0 + done - lag) & kMask), c = std::min(m - done, kRing - std::max(a, b));
+                    atvpix::runMean(&in[a], &in[b], &out[a], c, sum, inv);
+                    done += c;
+                }
+            };
+            mean(rv, (uint64_t)L1, m1r, sum1, inv1);
+            mean(m1r, (uint64_t)L2, vsr, sum2, inv2);
         }
         // the pulse search. Between pulses the signal is below the threshold and nothing happens until the next line is overdue: such a
         // stretch is skipped at once, with the line-overdue time kept as a limit on the sample count.
@@ -62,9 +62,10 @@ void AtvVideo::Impl::process(const float* v, const float* i, const float* q, siz
                 const uint64_t limN = lim < 0 ? 0 : lim >= 1.8e19 ? ~0ull : (uint64_t)std::floor(lim);       // nAbs > lim  <=>  nAbs > limN
                 size_t jj = j;
                 uint64_t na = nAbs;
-                for (; jj < m; jj++) {
-                    if (vsr[(size_t)((n0 + jj) & kMask)] >= thrF || na + 1 > limN) break;
-                    na++;
+                for (const size_t end = limN > na ? j + (size_t)std::min<uint64_t>(m - j, limN - na) : j; jj < end;) {
+                    const size_t idx = (size_t)((n0 + jj) & kMask), c = std::min(end - jj, kRing - idx), f = atvpix::firstAtLeast(&vsr[idx], c, thrF);
+                    jj += f; na += f;
+                    if (f < c) break;
                 }
                 if (jj > j) {
                     prevVs = vsr[(size_t)((n0 + jj - 1) & kMask)];
