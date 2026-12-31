@@ -148,7 +148,8 @@ void BurstDetector::feed(const cf32* x, size_t n, std::vector<DetectedBurst>& ou
 
 void BurstDetector::finish(const Active& a, std::vector<DetectedBurst>& out) {
     DetectedBurst b;
-    const uint64_t pre = 2 * (uint64_t)fft_ + (uint64_t)(2e-4 * rate_);
+    // a weak burst is seen late, and the search for the unique word needs the 16 preamble symbols before it
+    const uint64_t pre = 2 * (uint64_t)fft_ + (uint64_t)(7e-4 * rate_);
     const uint64_t post = (uint64_t)fft_ + (uint64_t)(8e-4 * rate_);
     const uint64_t s = a.startFrame * (uint64_t)fft_;
     b.start = s > pre ? s - pre : 0;
@@ -486,9 +487,314 @@ double boxesGain(double f, int m, int n) {
     const double d = m * std::sin(M_PI * f);
     return std::fabs(d) < 1e-12 ? 1.0 : std::pow(std::sin(M_PI * f * m) / d, n);
 }
-constexpr int kBoxes1 = 2, kBoxes2 = 5;
-constexpr double kRate1 = 1e6, kRate2 = 5 * kSymbolRate;   // the least rates after the two steps, where the input allows
+constexpr int kBoxes1 = 2, kBoxes2 = 3;   // more stages or a lower second rate lose bursts near the threshold
+constexpr double kRate1 = 1e6, kRate2 = 10 * kSymbolRate;   // the least rates after the two steps, where the input allows
 } // namespace
+
+// ---------------------------------------------------------------- the second look
+
+// The full-rate demodulator: a sharp low pass, the unique word looked for at every sample and the matched filter over the whole burst. It
+// costs about three times the one above and reads some weak bursts that one misses, and the other way round, so a burst that one could not
+// read is tried again here. It starts from the first step's output.
+struct BurstDemod::Second {
+    inline cf32 cubicAt(const std::vector<cf32>& v, double t) {
+        const long i = (long)std::floor(t);
+        const float u = (float)(t - i);
+        auto g = [&](long k) { return k >= 0 && k < (long)v.size() ? v[k] : cf32(0, 0); };
+        const cf32 y0 = g(i - 1), y1 = g(i), y2 = g(i + 1), y3 = g(i + 2);
+        // Lagrange, 4 points
+        const float c0 = -u * (u - 1) * (u - 2) / 6, c1 = (u + 1) * (u - 1) * (u - 2) / 2, c2 = -(u + 1) * u * (u - 2) / 2, c3 = (u + 1) * u * (u - 1) / 6;
+        return y0 * c0 + y1 * c1 + y2 * c2 + y3 * c3;
+    }
+    // sum of x[i] h[i] over interleaved re/im (h doubled: h2[2i] = h2[2i+1] = h[i]), with 8 partial sums the compiler vectorises
+    inline cf32 firInterleaved(const cf32* x, const float* h2, int n2) {
+        const float* xs = reinterpret_cast<const float*>(x);
+        float a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        int t = 0;
+        for (; t + 8 <= n2; t += 8)
+            for (int u = 0; u < 8; u++) a[u] += xs[t + u] * h2[t + u];
+        for (; t < n2; t++) a[t & 7] += xs[t] * h2[t];
+        return cf32(a[0] + a[2] + a[4] + a[6], a[1] + a[3] + a[5] + a[7]);
+    }
+
+    double rate_ = 0, fs1_ = 0, fs2_ = 0, sps_ = 0, freqBase_ = 0, delay_ = 0, step_ = 1;
+    int q_ = 1;
+    std::vector<float> hb_, hb2_, rrc_, rrc2_, cic2_;
+    std::vector<cf32> s1Base_, s1_, s2_, mf_, d_;
+
+    // fs1: the rate of the first step's output, m1 its decimation and taps the length of its filter
+    void configure(double inputRate, double fs1, int m1, size_t taps) {
+        rate_ = inputRate;
+        q_ = std::max(1, (int)std::floor(fs1 / 500e3));
+        fs1_ = fs1 / q_;
+        fs2_ = fs1_ / 2;
+        sps_ = fs2_ / kSymbolRate;
+        // decimate-by-2 low pass: keeps +-60 kHz (the burst plus the carrier error), Blackman window
+        const int L = 31;
+        hb_.resize(L);
+        const double fc = 60e3 / fs1_;
+        double s = 0;
+        for (int i = 0; i < L; i++) {
+            const double t = i - (L - 1) / 2.0;
+            const double w = 0.42 - 0.5 * std::cos(2 * M_PI * i / (L - 1)) + 0.08 * std::cos(4 * M_PI * i / (L - 1));
+            const double v = (std::fabs(t) < 1e-9 ? 2 * fc : std::sin(2 * M_PI * fc * t) / (M_PI * t)) * w;
+            hb_[i] = (float)v; s += v;
+        }
+        for (auto& v : hb_) v = (float)(v / s);
+        rrc_ = rrcTaps(sps_, kRrcAlpha, 5);
+        auto dbl = [](const std::vector<float>& h) { std::vector<float> d(2 * h.size()); for (size_t i = 0; i < h.size(); i++) d[2 * i] = d[2 * i + 1] = h[i]; return d; };
+        hb2_ = dbl(hb_);
+        rrc2_ = dbl(rrc_);
+        const std::vector<double> g = boxes(q_, 3);
+        cic2_.resize(2 * g.size());
+        for (size_t i = 0; i < g.size(); i++) cic2_[2 * i] = cic2_[2 * i + 1] = (float)g[i];
+        step_ = (double)q_ * m1;
+        delay_ = 0.5 * (double)(g.size() - 1) * m1 + 0.5 * (double)(taps - 1);
+    }
+    // x: n samples at the first step's rate, turned to freqHz
+    void demod(const cf32* x, size_t n, double freqHz, int maxSymbols, DemodResult& out) {
+        out = DemodResult();
+        freqBase_ = freqHz;
+        const size_t L = cic2_.size() / 2;
+        if (n < L + 64) return;
+        s1Base_.resize((n - L) / q_ + 1);
+        for (size_t j = 0; j < s1Base_.size(); j++) s1Base_[j] = firInterleaved(x + j * q_, cic2_.data(), (int)(2 * L));
+        demodAt(freqHz, maxSymbols, out);
+        // the usual case: a downlink burst whose carrier the detector found within a few kHz
+        if (out.uwOk && std::fabs(out.freqHz - freqHz) < 4e3) return;
+        // Otherwise centre the filters on the carrier found, and try 12.5 kHz either side: an uplink preamble (phase alternating every
+        // symbol) shows the detector two lines 12.5 kHz either side of its carrier, and the carrier estimate from symbol to symbol is
+        // ambiguous by the symbol rate. The right centre gives the cleanest constellation.
+        double cands[3];
+        int nc = 0;
+        if (out.found) cands[nc++] = out.freqHz;
+        cands[nc++] = freqHz + kSymbolRate / 2;
+        cands[nc++] = freqHz - kSymbolRate / 2;
+        DemodResult best = out;
+        bool have = out.uwOk && std::fabs(out.freqHz - freqHz) < 4e3;
+        for (int i = 0; i < nc; i++) {
+            DemodResult r;
+            demodAt(cands[i], maxSymbols, r);
+            if (r.found && std::fabs(r.freqHz - cands[i]) > 4e3) { const double c = r.freqHz; demodAt(c, maxSymbols, r); }
+            if (r.uwOk && (!have || r.snrDb > best.snrDb)) { best = std::move(r); have = true; }
+        }
+        if (have) out = std::move(best);
+    }
+
+    void demodAt(double freqHz, int maxSymbols, DemodResult& out) {
+        out = DemodResult();
+        out.freqHz = freqHz;
+        // 1. the input mixed to freqBase and decimated (prepare), moved by what is left at the low rate; zeros either side for the filters
+        const size_t n1 = s1Base_.size();
+        const int L = (int)hb_.size(), hl = (L - 1) / 2;
+        const int R = (int)rrc_.size(), rh = (R - 1) / 2;
+        s1_.assign(n1 + 2 * hl + 2, cf32(0, 0));
+        cf32* s1 = s1_.data() + hl;
+        {
+            const double w = -2 * M_PI * (freqHz - freqBase_) / fs1_;
+            std::complex<double> ph(1, 0);
+            const std::complex<double> step(std::cos(w), std::sin(w));
+            for (size_t k = 0; k < n1; k++) {
+                s1[k] = s1Base_[k] * cf32((float)ph.real(), (float)ph.imag());
+                ph *= step;
+                if ((k & 255) == 255) ph /= std::abs(ph);
+            }
+        }
+        // 2. low pass and decimate by 2 (centred)
+        const size_t n2 = n1 / 2;
+        s2_.assign(n2 + 2 * rh + 2, cf32(0, 0));
+        cf32* s2 = s2_.data() + rh;
+        for (size_t k = 0; k < n2; k++) s2[k] = firInterleaved(s1 + 2 * k - hl, hb2_.data(), 2 * L);
+        // 3. matched filter (centred)
+        mf_.assign(n2, cf32(0, 0));
+        for (size_t k = 0; k < n2; k++) mf_[k] = firInterleaved(s2 + k - rh, rrc2_.data(), 2 * R);
+        // input time of fs2 sample k
+        auto inputTime = [&](double k2) { return (2 * k2 * step_ + delay_) / rate_; };
+
+        // 4. unique word search: differential correlation over the last 16 preamble symbols and the unique word
+        const int D = (int)std::lround(sps_);
+        const int nk = kPreambleShort + kUwLen;
+        d_.assign(n2, cf32(0, 0));
+        for (size_t k = D; k < n2; k++) d_[k] = mf_[k] * std::conj(mf_[k - D]);
+        int off[nk];
+        for (int j = 0; j < nk; j++) off[j] = (int)std::lround(j * sps_);
+        std::vector<uint8_t> refDl(nk), refUl(nk);
+        for (int j = 0; j < kPreambleShort; j++) { refDl[j] = 0; refUl[j] = (kPreambleShort - j) % 2 ? 0 : 2; }
+        for (int j = 0; j < kUwLen; j++) { refDl[kPreambleShort + j] = kUwDl[j]; refUl[kPreambleShort + j] = kUwUl[j]; }
+        float sgnDl[nk], sgnUl[nk];
+        for (int j = 1; j < nk; j++) {
+            sgnDl[j] = ((refDl[j] - refDl[j - 1]) & 3) == 0 ? 1.f : -1.f;
+            sgnUl[j] = ((refUl[j] - refUl[j - 1]) & 3) == 0 ? 1.f : -1.f;
+        }
+        // the unique word starts within the first long preamble + the detector's margin
+        const long lastP = std::min((long)n2 - off[nk - 1] - 2 * D - 1, (long)((kPreambleLong + 24) * sps_ + 0.6e-3 * fs2_));
+        if (lastP < 1) return;
+        const long nd = std::min((long)n2, lastP + off[nk - 1] + 1);
+        std::vector<float> dAbs(nd);
+        for (long k = 0; k < nd; k++) dAbs[k] = std::sqrt(std::norm(d_[k]));
+        std::vector<float> mDl(lastP + 1), mUl(lastP + 1);
+        std::vector<cf32> cDl(lastP + 1), cUl(lastP + 1);
+        long best = -1; bool bestDl = true; float bestM = 0;
+        for (long p = 0; p <= lastP; p++) {
+            cf32 a(0, 0), b(0, 0);
+            float e = 0;
+            for (int j = 1; j < nk; j++) {
+                const cf32 v = d_[p + off[j]];
+                a += v * sgnDl[j]; b += v * sgnUl[j];
+                e += dAbs[p + off[j]];
+            }
+            e = std::max(e, 1e-30f);
+            cDl[p] = a; cUl[p] = b;
+            mDl[p] = std::abs(a) / e; mUl[p] = std::abs(b) / e;
+            if (mDl[p] > bestM) { bestM = mDl[p]; best = p; bestDl = true; }
+            if (mUl[p] > bestM) { bestM = mUl[p]; best = p; bestDl = false; }
+        }
+        if (best < 0 || bestM < 0.3f) return;
+        out.found = true;
+        out.downlink = bestDl;
+        const std::vector<float>& m = bestDl ? mDl : mUl;
+        double pf = (double)best;
+        if (best > 0 && best < lastP) {
+            const double a = m[best - 1], b = m[best], c = m[best + 1], den = a - 2 * b + c;
+            if (std::fabs(den) > 1e-12) pf += std::clamp(0.5 * (a - c) / den, -0.5, 0.5);
+        }
+        const cf32 cc = bestDl ? cDl[best] : cUl[best];
+        // rotation per symbol (the lag D is sps rounded: scale to a whole symbol)
+        double wSym = std::arg(cc) * sps_ / D;           // radians per symbol
+        const std::vector<uint8_t>& ref = bestDl ? refDl : refUl;
+
+        const std::vector<uint8_t>& ref0 = ref;
+        // 5. fine timing: the known symbols correlate best at the right instant (carrier removed with the estimate above)
+        {
+            auto score = [&](double t0) {
+                cf32 acc(0, 0);
+                for (int k = 0; k < nk; k++) acc += cubicAt(mf_, t0 + k * sps_) * std::conj(kPoint[ref0[k]]) * std::polar(1.f, (float)(-wSym * k));
+                return std::abs(acc);
+            };
+            // the differential search is coarse: look half a symbol either side
+            const double st = sps_ / 16;
+            double bestT = pf, bestS = -1;
+            for (int i = -8; i <= 8; i++) {
+                const double sc = score(pf + i * st);
+                if (sc > bestS) { bestS = sc; bestT = pf + i * st; }
+            }
+            const double h = st / 2, a = score(bestT - h), c = score(bestT + h), den = a - 2 * bestS + c;
+            if (std::fabs(den) > 1e-12) bestT += h * std::clamp(0.5 * (a - c) / den, -1.0, 1.0);
+            pf = std::max(0.0, bestT);
+        }
+        // symbols of the known part, carrier and phase from them
+        auto sampleAt = [&](int k) { return cubicAt(mf_, pf + k * sps_); };
+        const int maxK = std::min(nk + maxSymbols, (int)((n2 - 3 - pf) / sps_));
+        if (maxK < nk + 4) return;
+        std::vector<cf32> y(maxK);
+        for (int k = 0; k < maxK; k++) y[k] = sampleAt(k);
+        {
+            cf32 acc(0, 0);
+            for (int k = 1; k < nk; k++) {
+                const cf32 z1 = y[k] * std::conj(kPoint[ref[k]]), z0 = y[k - 1] * std::conj(kPoint[ref[k - 1]]);
+                acc += z1 * std::conj(z0);
+            }
+            if (std::abs(acc) > 0) wSym = std::arg(acc);
+        }
+        cf32 pacc(0, 0);
+        for (int k = 0; k < nk; k++) {
+            const cf32 r = std::polar(1.f, (float)(-wSym * (k - nk / 2)));
+            pacc += y[k] * r * std::conj(kPoint[ref[k]]);
+        }
+        double theta = std::arg(pacc) - wSym * (nk / 2);    // phase at k = 0
+        double omega = wSym;
+        // 6. remove the carrier found from the known symbols; what is left drifts slowly
+        std::vector<uint8_t> sym(maxK);
+        std::vector<float> mag(maxK);
+        float amp = 0;
+        for (int k = 0; k < maxK; k++) {
+            y[k] *= std::polar(1.f, (float)-(theta + omega * k));
+            mag[k] = std::abs(y[k]);
+            if (k < nk) amp += mag[k];
+        }
+        amp /= nk;
+        // 7. end of the burst: three weak symbols in a row. gr-iridium (demod_qpsk) calls a symbol weak below 1/8 of the strongest;
+        // noise crosses that often at 20 dB, so weak here is below a third of the mean amplitude of the preamble and unique word.
+        const float weak = amp / 3;
+        float mx = 0;
+        int nEnd = maxK;
+        int low = 0;
+        for (int k = kPreambleShort; k < maxK; k++) {
+            mx = std::max(mx, mag[k]);
+            if (mag[k] < weak) { if (++low == 3) { nEnd = k - 2; break; } }
+            else low = 0;
+        }
+        if (nEnd == maxK) {   // the segment ended first: drop weak symbols at its end
+            while (nEnd > nk && mag[nEnd - 1] < weak) nEnd--;
+        }
+        // 8. phase through the burst: fourth power (Viterbi and Viterbi) over +-W symbols, unwrapped in quarter turns. No decision
+        // feedback, so no cycle slips that run on; a quarter-turn jump costs one symbol, as the differential code only looks at steps.
+        {
+            const int W = 10, n = nEnd;
+            std::vector<std::complex<double>> acc(n + 1);
+            acc[0] = 0;
+            for (int k = 0; k < n; k++) {
+                const std::complex<double> v(y[k].real(), y[k].imag());
+                const std::complex<double> v2 = v * v;
+                const double m2 = std::norm(v);
+                acc[k + 1] = acc[k] + (m2 > 0 ? v2 * v2 / m2 : std::complex<double>(0, 0));
+            }
+            double prev = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+            for (int k = 0; k < n; k++) {
+                const int a = std::max(0, k - W), b = std::min(n, k + W + 1);
+                const std::complex<double> S = acc[b] - acc[a];
+                // the points sit at 45 + 90 m degrees: their fourth power points to 180 degrees
+                double ph = (std::arg(S) - M_PI) / 4;
+                while (ph - prev > M_PI / 4) ph -= M_PI / 2;
+                while (ph - prev < -M_PI / 4) ph += M_PI / 2;
+                prev = ph;
+                const cf32 r = y[k] * std::polar(1.f, (float)-ph);
+                y[k] = r;
+                sym[k] = (uint8_t)quadrant(r);
+                sx += k; sy += ph; sxx += (double)k * k; sxy += k * ph;
+            }
+            const double den = n * sxx - sx * sx;
+            if (n > 2 && den > 0) omega += (n * sxy - sx * sy) / den;
+        }
+        const int nData = std::max(0, nEnd - nk);
+        out.nSymbols = nData;
+        out.uwOk = uwDistance(&sym[kPreambleShort], bestDl) <= 2;
+        symbolsToBits(&sym[nk], nData, sym[nk - 1], out.bits);
+        // 4.1: bit reliabilities from the phase step y[k] y*[k-1] turned by -45 degrees: the first bit of the pair is the sign of its imaginary part,
+        // the second the inverse sign of its real part (steps 0, 1, 2, 3 quarter turns -> 00, 10, 11, 01), over the mean symbol power
+        out.rel.assign(out.bits.size(), 0.f);
+        {
+            const float norm = 1.f / std::max(1e-12f, amp * amp);
+            const cf32 rot(M_SQRT1_2, -M_SQRT1_2);
+            for (int i = 0; i < nData && 2 * (size_t)i + 1 < out.bits.size(); i++) {
+                const int k = nk + i;
+                const cf32 z = y[k] * std::conj(y[k - 1]) * rot;
+                const float r0 = z.imag() * norm, r1 = -z.real() * norm;
+                out.rel[2 * (size_t)i] = ((r0 > 0) == (out.bits[2 * (size_t)i] != 0)) ? std::fabs(r0) : 0.f;
+                out.rel[2 * (size_t)i + 1] = ((r1 > 0) == (out.bits[2 * (size_t)i + 1] != 0)) ? std::fabs(r1) : 0.f;
+            }
+        }
+        // quality over the unique word and the data
+        int ok = 0, cnt = 0;
+        double ps = 0, es = 0;
+        for (int k = kPreambleShort; k < nEnd; k++) {
+            const int q = quadrant(y[k]);
+            const float e = std::arg(y[k] * std::conj(kPoint[q]));
+            if (std::fabs(e) <= 22.f * (float)M_PI / 180.f) ok++;
+            cnt++;
+            ps += std::norm(y[k]);
+            es += std::norm(y[k] - kPoint[q] * amp);
+        }
+        if (cnt > 0) {
+            out.confidence = 100.f * ok / cnt;
+            out.snrDb = (float)(10 * std::log10(std::max(1e-12, (double)amp * amp) / std::max(1e-12, es / cnt)));
+            out.levelDb = (float)(10 * std::log10(std::max(1e-20, ps / cnt)));
+        }
+        // the mean carrier over the burst
+        out.freqHz = freqHz + omega * kSymbolRate / (2 * M_PI);
+        out.uwTime = inputTime(pf + kPreambleShort * sps_);
+    }
+};
 
 void BurstDemod::configure(double inputRate) {
     rate_ = inputRate;
@@ -499,6 +805,8 @@ void BurstDemod::configure(double inputRate) {
     sps_ = fs2_ / kSymbolRate;
     h1_ = boxes(m1_, kBoxes1);
     h2_ = boxes(m2_, kBoxes2);
+    second_ = std::make_shared<Second>();
+    second_->configure(inputRate, fs1_, m1_, h1_.size());
     delay_ = 0.5 * (double)(h2_.size() - 1) * m1_ + 0.5 * (double)(h1_.size() - 1);
     // Matched filter: a root raised cosine over 5 symbols either side with the droop of the two steps taken out. Its gain for a carrier is what
     // it was when the filter ran at 10 to 20 samples a symbol, so that levels stay comparable.
@@ -702,8 +1010,19 @@ void BurstDemod::demod(const cf32* x, size_t n, double freqHz, int maxSymbols, D
     run(maxSymbols, out);
 }
 
-void BurstDemod::run(int maxSymbols, DemodResult& out) {
+void BurstDemod::run(int maxSymbols, DemodResult& out, bool lookAgain) {
     DECT2_STAGE("irid.demod");
+    quick(maxSymbols, out);
+    // a weak uplink result may have bit errors the full demodulator does not make
+    const bool doubt = out.uwOk && !out.downlink && out.snrDb < 10;
+    if ((out.uwOk && !doubt) || !lookAgain || n1_ == 0) return;
+    DECT2_STAGE("irid.again");
+    DemodResult r;
+    second_->demod(s1_.data(), n1_, freq1_, maxSymbols, r);
+    if (r.uwOk && (!out.uwOk || r.snrDb > out.snrDb)) out = std::move(r);
+}
+
+void BurstDemod::quick(int maxSymbols, DemodResult& out) {
     const double f0 = freq1_;
     out = DemodResult();
     out.freqHz = f0;

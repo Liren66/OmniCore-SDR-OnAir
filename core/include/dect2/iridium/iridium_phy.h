@@ -121,7 +121,7 @@ struct DemodResult {
     float levelDb = 0;               // mean symbol power, dB full scale
 };
 
-// Per-burst demodulator: turned to 0 Hz and decimated to 5 samples a symbol or a little more in two steps (the first to 1 Msps, the second again
+// Per-burst demodulator: turned to 0 Hz and decimated to 10 samples a symbol or a little more in two steps (the first to 1 Msps, the second again
 // for every centre tried), unique word search by differential correlation (insensitive to the carrier error), carrier and phase from the known
 // preamble and unique word, a fourth-power phase estimate through the data, DQPSK to bits. The matched filter runs only at the instants used.
 class BurstDemod {
@@ -134,8 +134,12 @@ public:
     // run() does the rest and no longer needs them.
     bool load(const cf32* x, size_t n, double freqHz);
     bool load(const int16_t* ring, size_t mask, uint64_t start, size_t n, double freqHz);
-    void run(int maxSymbols, DemodResult& out);
+    // lookAgain: a burst the quick demodulator cannot read goes through the full one as well (worth it when a burst is really there).
+    void run(int maxSymbols, DemodResult& out, bool lookAgain = true);
 private:
+    struct Second;
+    void quick(int maxSymbols, DemodResult& out);
+    std::shared_ptr<Second> second_;
     struct Lock {                       // where the unique word is, and the carrier at its preamble
         bool found = false, downlink = true;
         double t = 0;                   // the first of the last 16 preamble symbols, samples of s2_
