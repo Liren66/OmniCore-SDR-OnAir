@@ -4,6 +4,7 @@
 // The recordings manager core: classify, scan with SigMF side-cars and the index, search, sort, the cleanup rule, exact trimming of IQ, SigMF
 // and WAV, conversion, rename, trash and undo.
 #include "dect2/sched/recmgr.h"
+#include "dect2/automation/json_mini.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -166,6 +167,60 @@ int main() {
     CHECK(get(root / "back.cs8") == iq);
     CHECK(convertIq((root / "f.cf32").string(), "cf32", (root / "x.ci16").string(), "ci16", err) && get(root / "x.ci16").size() == 4000);
     CHECK(!convertIq((root / "f.cf32").string(), "bogus", (root / "y").string(), "cs8", err));
+
+    // Saving a cut must never truncate the original or an existing destination.
+    const auto dataPath = (root / "iq" / "cap1.sigmf-data").string();
+    CHECK(!trimRawIq(dataPath, dataPath, 2, {1, 5}, err) && get(dataPath) == iq);
+    const auto cropped = (root / "cropped").string();
+    put(cropped + ".sigmf-meta", "existing");
+    CHECK(!trimSigmf((root / "iq" / "cap1.sigmf-meta").string(), cropped, .1, .2, nullptr, err));
+    CHECK(get(cropped + ".sigmf-meta") == "existing" && !fs::exists(cropped + ".sigmf-data"));
+
+    const auto multi = (root / "multi").string();
+    put(multi + ".sigmf-data", iq);
+    put(multi + ".sigmf-meta", R"({"global":{"core:sample_rate":1000,"core:datatype":"ci8"},"captures":[{"core:sample_start":0,"core:frequency":100},{"core:sample_start":500,"core:frequency":101}],"annotations":[{"core:sample_start":650,"core:sample_count":200,"core:label":"station"}]})");
+    CHECK(trimSigmf(multi + ".sigmf-meta", multi + "_cut", .6, .8, nullptr, err));
+    const auto metadata = get(multi + "_cut.sigmf-meta");
+    dect2::automation::json::Value doc;
+    CHECK(dect2::automation::json::parse(metadata, doc, err));
+    const auto* captures = doc.get("captures");
+    const auto* annotations = doc.get("annotations");
+    CHECK(captures && captures->a.size() == 1 && captures->a[0].num("core:frequency") == 101);
+    CHECK(annotations && annotations->a.size() == 1 && annotations->a[0].num("core:sample_start") == 50 &&
+          annotations->a[0].num("core:sample_count") == 150 && annotations->a[0].str("core:label") == "station");
+
+    const auto blocked = root / "blocked-trash";
+    fs::create_directories(blocked / "journal.json");
+    std::string blockedGroup;
+    CHECK(!moveToTrash({dataPath}, blocked.string(), 1000, blockedGroup, err) && get(dataPath) == iq);
+    WavInfo narrow; narrow.channels = 1; narrow.bits = 4; narrow.dataBytes = 32;
+    CHECK(narrow.frames() == 0);
+
+    // The extensible format tag alone does not distinguish integer PCM from IEEE float.
+    std::string floatWav = get(root / "audio" / "talk.wav");
+    floatWav.resize(44 + 16);   // four mono 32-bit samples
+    auto setLE = [](std::string& bytes, size_t pos, uint32_t value, size_t width) {
+        for (size_t i = 0; i < width; ++i) bytes[pos + i] = char(value >> (8 * i));
+    };
+    std::string extension(24, 0);
+    setLE(extension, 0, 22, 2); setLE(extension, 2, 32, 2);
+    const unsigned char floatGuid[] = {3,0,0,0,0,0,16,0,128,0,0,170,0,56,155,113};
+    extension.replace(8, sizeof floatGuid, reinterpret_cast<const char*>(floatGuid), sizeof floatGuid);
+    floatWav.insert(36, extension);
+    setLE(floatWav, 4, uint32_t(floatWav.size() - 8), 4); setLE(floatWav, 16, 40, 4);
+    setLE(floatWav, 20, 0xfffe, 2); setLE(floatWav, 28, 32000, 4);
+    setLE(floatWav, 32, 4, 2); setLE(floatWav, 34, 32, 2); setLE(floatWav, 64, 16, 4);
+    put(root / "float.wav", floatWav);
+    CHECK(trimWav((root / "float.wav").string(), (root / "float-cut.wav").string(), 0, 2.0 / 8000, nullptr, err));
+    CHECK(get(root / "float-cut.wav").substr(12, 48) == floatWav.substr(12, 48));
+
+    const auto alias = root / "recording-alias";
+    std::error_code linkError;
+    fs::create_directory_symlink(root / "audio", alias, linkError);
+    if (!linkError) {
+        const auto scanned = scan(root.string(), idx);
+        for (const auto& entry : scanned) CHECK(entry.folder != "recording-alias");
+    }
 
     // rename: both files of a SigMF move together; collisions are refused
     Entry capEntry;
