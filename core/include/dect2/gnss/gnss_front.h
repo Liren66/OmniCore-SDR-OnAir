@@ -44,7 +44,9 @@ private:
     // narrow-band interference excision: windowed overlap-add FFT frames of 2048 samples, bins far above the median power are zeroed
     void excise();
     static constexpr int kExN = 2048, kExHop = 1024;
-    bool exEnable_ = true;
+    static constexpr int64_t kExHold = 16;
+    bool exEnable_ = true, exSparse_ = false;
+    int64_t exQuiet_ = 0;            // frames since the last cut
     std::vector<cf32> raw_;          // resampler output waiting for the excision stage
     int64_t rawBase_ = 0;            // output index of raw_[0]
     int64_t exNextFrame_ = 0;        // start index of the next frame
@@ -55,6 +57,8 @@ private:
 public:
     uint64_t excisedBins = 0, frames = 0;
     void setExcision(bool on) { exEnable_ = on; }
+    // After 4 ms without a line look for one in every fourth frame only (1 ms apart); from the frame that finds one on, in all of them again
+    void setSparseExcision(bool on) { exSparse_ = on; }
 private:
     std::vector<cf32> buf_;
     int64_t base_ = 0;
