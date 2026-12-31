@@ -225,6 +225,7 @@ std::vector<RefChannel> timeCarriers() {
     for (double f : {3.33, 7.85, 14.67}) { char b[40]; snprintf(b, sizeof b, "CHU %.2f MHz", f); v.push_back(mk("Time", b, f * 1e6, RefKind::Carrier)); }
     v.push_back(mk("Time", "BPM 10 MHz", 10e6, RefKind::Carrier));
     v.push_back(mk("Time", "DCF77 77.5 kHz", 77500, RefKind::Carrier));
+    v.push_back(mk("Time", "ALS162 162 kHz", 162000, RefKind::Carrier));
     v.push_back(mk("Time", "MSF 60 kHz", 60000, RefKind::Carrier));
     v.push_back(mk("Time", "WWVB 60 kHz", 60000, RefKind::Carrier));
     v.push_back(mk("Time", "JJY 40 kHz", 40000, RefKind::Carrier));

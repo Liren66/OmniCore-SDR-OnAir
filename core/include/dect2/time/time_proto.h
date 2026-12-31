@@ -10,7 +10,13 @@
 // 100 Hz subcarrier (200 / 500 / 800 ms pulses, none in second 0) with 5 ms ticks at 1000 Hz (WWV) or 1200 Hz (WWVH). CHU (3.33 / 7.85 /
 // 14.67 MHz) sends 300 bit/s Bell 103 FSK frames in seconds 31 - 39 (decoded here: the A frames with day of year and time).
 //
-// DCF77 and MSF announce the minute that begins at the next minute marker; WWVB, JJY and WWV the minute their frame starts. decodeMinute()
+// ALS162 (162 kHz, Allouis, France, formerly TDF) phase modulates the carrier (als162_phase.h): one element a second for a 0, two for a 1,
+// none in second 59. The frame (en.wikipedia.org/wiki/ALS162_time_signal, "identical to DCF77" in seconds 15 - 18 and 20 - 59): 1 / 2 a
+// positive / negative leap second at the end of this hour, 3 - 6 the number of ones in 21 - 58 (weights 2, 4, 8, 16), 7 - 12 and 19 zero,
+// 13 tomorrow is a public holiday, 14 today is one, 15 reserved, 16 summer time changes at the end of this hour, 17 CEST, 18 CET, 20 one,
+// then minute, hour, day, weekday, month and year in BCD with the DCF77 parities. Local time of the minute that follows.
+//
+// DCF77, ALS162 and MSF announce the minute that begins at the next minute marker; WWVB, JJY and WWV the minute their frame starts. decodeMinute()
 // returns the UTC start of the minute the symbols were received in either way.
 #pragma once
 #include <cstdint>
@@ -20,8 +26,8 @@
 namespace dect2 {
 namespace timesig {
 
-enum Station { Dcf77 = 0, Msf, Wwvb, Jjy40, Jjy60, Wwv, Chu, Bpm, Bpc, Hla, BpmC, Rwm, kNumStations };
-const char* stationName(int s);      // "DCF77", "MSF", "WWVB", "JJY 40 kHz", "JJY 60 kHz", "WWV / WWVH", "CHU", "BPM", "BPC", "HLA", "BPM coded", "RWM"
+enum Station { Dcf77 = 0, Msf, Wwvb, Jjy40, Jjy60, Wwv, Chu, Bpm, Bpc, Hla, BpmC, Rwm, Als162, kNumStations };
+const char* stationName(int s);      // "DCF77", "MSF", "WWVB", "JJY 40 kHz", "JJY 60 kHz", "WWV / WWVH", "CHU", "BPM", "BPC", "HLA", "BPM coded", "RWM", "ALS162"
 double stationKhz(int s);            // the usual frequency (WWV: 10 MHz, CHU: 7.85 MHz, BPM and BPM coded: 5 MHz, BPC 68.5 kHz, HLA 5 MHz)
 bool stationIsHf(int s);             // WWV / WWVH, CHU, BPM, HLA, BPM coded and RWM: HF stations, sky wave (BPC is LF)
 bool stationKeysCarrier(int s);      // the time code keys the carrier itself (the LF stations and RWM), not an audio tone on AM
@@ -48,7 +54,7 @@ const char* stationTimeZone(int s);  // the time the frame carries: "CET / CEST"
 // (0.02 s steps). Symbols: S0 a single pulse, S1 a doubled one, SB a second of the 10 pulse minutes, SMark the minute pulse. decodeMinute()
 // gives only DUT1 / dUT1 (utcMinute 0): the minute itself comes from the computer clock.
 
-// Symbols, one a second. bit 0 is the bit (MSF: bit A), bit 1 MSF bit B.
+// Symbols, one a second. ALS162 as DCF77: S0, S1, SNone in second 59. bit 0 is the bit (MSF: bit A), bit 1 MSF bit B.
 enum Sym : uint8_t { S0 = 0, S1 = 1, SB = 2, SAB = 3, SMark = 4, SNone = 5, SUnknown = 6 };
 
 struct Fields {
@@ -59,7 +65,7 @@ struct Fields {
     int dstCode = -1;               // WWVB / WWV: 0 standard time, 1 DST ends today, 2 begins today, 3 in effect
     bool dstAnnounce = false;       // DCF77 A1, MSF 53B: the change at the end of this hour
     bool leapAnnounce = false;      // a leap second at the end of this month (DCF77 A2) or day (WWVB, WWV, JJY)
-    int leapSign = 0;               // JJY: +1 insert, -1 delete
+    int leapSign = 0;               // JJY, ALS162: +1 insert, -1 delete
     int dut1 = 99;                  // UT1 - UTC in 0.1 s (99 not sent)
     int dUt1 = 99;                  // RWM: the extra UT1 - UTC in 0.02 s (99 not sent)
     bool callBit = false;           // DCF77 R: the transmitter runs on its reserve antenna
@@ -74,15 +80,22 @@ struct Fields {
     int dut1Tenth = -1;             // BPM coded: the 0.1 ms digit of the minute frame, -1 not read yet
     int leapCount = -1;             // BPM coded: TAI - UTC in seconds from the minute frame, -1 not read
     bool parityOk = true;           // BPC, BPM coded: every parity bit checked
+    bool holiday = false;           // ALS162: today is a public holiday in France
+    bool holidayEve = false;        // ALS162: tomorrow is a public holiday
+    bool reservedBit = false;       // ALS162 second 15: reserved for abnormal operation
 };
 
 // Encode the minute that starts at UTC epoch second utcMinute (a multiple of 60): the symbols of its seconds 0 - 59.
 struct EncodeOpts { bool leapAnnounce = false; int leapSign = 1; int dut1 = 0; int dUt1 = 0; bool callBit = false; bool ut1 = false;
-                    double dut1Ms = -35.7; int leapCount = 37; bool leapAtMonthEnd = false; };   // the last three: BPM coded
+                    double dut1Ms = -35.7; int leapCount = 37; bool leapAtMonthEnd = false;   // these three: BPM coded
+                    bool holiday = false, holidayEve = false, reservedBit = false; };   // ALS162
 std::vector<uint8_t> encodeMinute(int station, int64_t utcMinute, const EncodeOpts& o = {});
 // Decode the 60 symbols of a received minute (second 0 first). False when a fixed bit, a parity, a range or a marker is wrong.
 // yearHint: the year two-digit years are placed near (0: the computer's), and JJY's at minutes 15 and 45 (no year sent)
 bool decodeMinute(int station, const uint8_t* sym, Fields& f, int yearHint = 0);
+// ALS162: the same with seconds that could not be read (SUnknown): up to 4, not counting flags, and not second 59. Every filling is tried; true when exactly one passes all the
+// checks (fixed bits, three parities, the count of ones, ranges, weekday). The flags in seconds 1, 2, 13 - 16 have no check: unread they stay 0.
+bool decodeMinuteLost(const uint8_t* sym, Fields& f, int yearHint);
 // BPM coded: one second frame (52 elements), the minute frame at second 0 (46 elements, M excluded in the input: the 14 data bits are elements 32 - 45)
 std::vector<uint8_t> encodeBpmcSecond(int64_t utcSec, double dut1Ms);
 std::vector<uint8_t> encodeBpmcMinute(int dut1Tenth, int leapCount, bool leapAtMonthEnd);

@@ -137,7 +137,7 @@ const Known kKnown[] = {
 {"ALE", "ale", "", "HF and utility", MB(ModFsk4)|MB(ModFsk2)|MB(ModPsk8)|MB(ModFm), ModPsk8, {125}, {2e3}, 0, 2, 0, 0, SyncNone, {2, 30}, "8-FSK 125 Bd (MIL-STD-188-141)"},
 {"HF beacons", "hfbeacon", "", "HF and utility", MB(ModCarrier)|MB(ModPulse)|MB(ModAm), ModCarrier, {}, {200}, 0, 2, 0, 0, SyncNone, {14.1f, 14.11f, 18.11f, 18.12f, 21.15f, 21.16f, 24.93f, 24.94f, 28.2f, 28.3f}, "NCDXF/IARU beacons, 100 W to 1 W in 10 s slots"},
 {"CODAR", "codar", "", "HF and utility", MB(ModChirp)|MB(ModFsk4)|MB(ModFm)|MB(ModQam), ModChirp, {}, {49.8e3, 25e3}, 0, 1, 0, 0, SyncNone, {4.4f, 5.4f, 12, 14, 24, 27, 41, 43}, "FMCW sweep, ocean radar"},
-{"Time signals", "time", "", "HF and utility", MB(ModCarrier)|MB(ModAm), ModCarrier, {}, {40}, 0, 0, 0, 0, SyncNone, {0.06f, 0.078f, 2.5f, 25}, "WWV, DCF77, MSF, JJY seconds markers"},
+{"Time signals", "time", "", "HF and utility", MB(ModCarrier)|MB(ModAm), ModCarrier, {}, {40}, 0, 0, 0, 0, SyncNone, {0.06f, 0.078f, 0.161f, 0.163f, 2.5f, 25}, "WWV, DCF77, ALS162, MSF, JJY seconds markers"},
 {"Ionosonde", "iono", "", "HF and utility", MB(ModChirp)|MB(ModCarrier), ModChirp, {}, {25e3, 15e3}, 0, 2, 0, 0, SyncNone, {1, 30}, "chirp sounders"},
 {"Datawell buoy", "datawell", "", "Marine", MB(ModGmsk)|MB(ModFsk2)|MB(ModCarrier), ModFsk2, {246}, {229}, 65, 1, 0, 0, SyncNone, {27.9f, 28, 29.5f, 30, 433, 434}, "HF buoy link FSK ~250 Bd, 65 Hz shift"},
 {"Horus Binary", "horus", "", "Instruments", MB(ModFsk4), ModFsk4, {100}, {1.0e3}, 405, 0, 0, 0, SyncNone, {431, 438}, "4FSK 100 Bd, 270 Hz tone spacing, amateur balloons on 70 cm"},
