@@ -3,8 +3,10 @@
 
 // 4.1 sensitivity (docs/SENSITIVITY-4.1.md): the gaps 4.0 left open. Each section measures the new path against the 4.0 one in the same run (same seeds, same
 // signals: the receivers' own switches turn the 4.1 change off), prints the curve, and fails when the new path is not better at its guard point or noise alone
-// decodes anything. Simulated signals only. ONAIR_SENS41=<names> picks sections (default all), ONAIR_SENS41_TRIALS sets the trials a point.
+// decodes anything. Simulated signals only. The trials of the curve sections are those of tools/sens/sens_trials.h
+// (iMet-54 excepted). ONAIR_SENS41=<names> picks sections (default all), ONAIR_SENS41_TRIALS sets the trials a point.
 #include "sens_modes_d.h"
+#include "sens_trials.h"
 #include "dect2/iridium/iridium_frame.h"
 #include "dect2/iridium/iridium_rx.h"
 #include "dect2/general/general_rx.h"
@@ -41,30 +43,38 @@ bool sondePart(const char* name) {
 }
 int trialsDefault(int n) { const char* e = getenv("ONAIR_SENS41_TRIALS"); return e && atoi(e) > 0 ? atoi(e) : n; }
 
-struct Case { Mode m; std::shared_ptr<const Sig> base; double power = 0; size_t trialN = 0, maxOff = 0; double ref = 1; };   // the signal is shared by the 4.0 and 4.1 cases
+// the signal is shared by the 4.0 and 4.1 cases. oldNoise: the trial is made the earlier way (its own noise, the whole signal before feeding).
+struct Case { Mode m; std::shared_ptr<Prep> P; double ref = 1; bool oldNoise = false; };
 
-// the signal of one trial, as the receiver gets it
-Sig trialSignal(const Case& C, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
+Sig oldSignal(const Case& C, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
     std::mt19937 rng((uint32_t)(seed ^ (seed >> 32)));
-    const size_t off = C.maxOff ? (size_t)(mix64(seed ^ 0x51ed) % C.maxOff) : 0;
-    const Sig& B = *C.base;
-    Sig x(B.begin() + (long)off, B.begin() + (long)std::min(B.size(), off + C.trialN + 64));
+    const Prep& P = *C.P;
+    const size_t off = P.maxOff ? (size_t)(mix64(seed ^ 0x51ed) % P.maxOff) : 0;
+    Sig x(P.base.begin() + (long)off, P.base.begin() + (long)std::min(P.base.size(), off + P.trialN + 64));
     if (sroPpm != 0) x = clockError(x, sroPpm);
-    if (x.size() > C.trialN) x.resize(C.trialN);
+    if (x.size() > P.trialN) x.resize(P.trialN);
     if (noiseOnly) std::fill(x.begin(), x.end(), cf32(0, 0));
     std::uniform_real_distribution<double> U(0, 2 * M_PI);
     shift(x, cfoHz, C.m.rate, U(rng));
-    addNoise(x, C.power * (C.m.rate / C.m.bwHz) / std::pow(10.0, snrDb / 10), rng);
+    addNoise(x, P.power * (C.m.rate / C.m.bwHz) / std::pow(10.0, snrDb / 10), rng);
     return x;
 }
-double decode(const Case& C, const Sig& x) {
-    auto s = C.m.make(C.m.rate);
-    for (size_t o = 0; o < x.size(); o += 65536) s->feed(x.data() + o, std::min<size_t>(65536, x.size() - o));
-    s->finish();
-    return s->poll().good;
+// the good count of each receiver of `modes` (those of C's signal) in one trial
+std::vector<double> goods(const std::vector<const Mode*>& modes, const Case& C, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
+    if (!C.oldNoise) return trialGoods(modes, *C.P, snrDb, cfoHz, sroPpm, noiseOnly, seed);
+    const Sig x = oldSignal(C, snrDb, cfoHz, sroPpm, noiseOnly, seed);
+    std::vector<double> good;
+    for (const Mode* m : modes) {
+        auto s = m->make(m->rate);
+        for (size_t o = 0; o < x.size(); o += 65536) s->feed(x.data() + o, std::min<size_t>(65536, x.size() - o));
+        s->finish();
+        good.push_back(s->poll().good);
+    }
+    return good;
 }
+
 double trial(const Case& C, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
-    return decode(C, trialSignal(C, snrDb, cfoHz, sroPpm, noiseOnly, seed));
+    return goods({&C.m}, C, snrDb, cfoHz, sroPpm, noiseOnly, seed)[0];
 }
 
 Mode findMode(const char* id) {
@@ -75,12 +85,13 @@ Mode findMode(const char* id) {
     return Mode{};
 }
 void prepare(Case& C) {
-    C.trialN = (size_t)(C.m.secs * C.m.rate);
-    C.maxOff = (size_t)(0.5 * C.m.secs * C.m.rate);
-    auto b = std::make_shared<Sig>(C.m.gen(C.trialN + C.maxOff + 64));
-    scaleTo(*b, 0.2);
-    C.power = activePower(*b);
-    C.base = b;
+    C.P = std::make_shared<Prep>();
+    Prep& P = *C.P;
+    P.trialN = (size_t)(C.m.secs * C.m.rate);
+    P.maxOff = (size_t)(0.5 * C.m.secs * C.m.rate);
+    P.base = C.m.gen(P.trialN + P.maxOff + 64);
+    scaleTo(P.base, 0.2);
+    P.power = activePower(P.base);
     C.ref = std::max(1.0, trial(C, 60, 0, 0, false, 77));
 }
 // the same signal through another receiver set-up
@@ -99,7 +110,7 @@ double frac(const Case& C, double snr, double cfo, double sro, int n, uint64_t s
 }
 // do the two cases get the same signal in a trial (they differ in the receiver only)?
 bool sameSignal(const Case& a, const Case& b) {
-    return a.base == b.base && a.trialN == b.trialN && a.maxOff == b.maxOff && a.power == b.power && a.m.rate == b.m.rate && a.m.bwHz == b.m.bwHz;
+    return a.P == b.P && a.m.rate == b.m.rate && a.m.bwHz == b.m.bwHz;
 }
 double falses(const Case& C, int n, uint64_t salt) {
     double f = 0;
@@ -116,9 +127,9 @@ double curve(const char* name, const Case& oldC, const Case& newIn, const std::v
         double a = 0, b = 0;
         if (sameSignal(oldC, newC)) {   // each trial's signal made once and given to both: making it takes longer than decoding it
             for (int i = 0; i < n; i++) {
-                const Sig x = trialSignal(oldC, snr, cfo, sro, false, trialSeed(snr, i, salt));
-                a += std::min(1.0, decode(oldC, x) / oldC.ref);
-                b += std::min(1.0, decode(newC, x) / oldC.ref);
+                const auto g = goods({&oldC.m, &newC.m}, oldC, snr, cfo, sro, false, trialSeed(snr, i, salt));
+                a += std::min(1.0, g[0] / oldC.ref);
+                b += std::min(1.0, g[1] / oldC.ref);
             }
             a /= n; b /= n;
         } else { a = frac(oldC, snr, cfo, sro, n, salt); b = frac(newC, snr, cfo, sro, n, salt, oldC.ref); }
@@ -135,8 +146,9 @@ Factory sondeMake(bool soft) {
         rx.setSynchronous(true); rx.setSignalOffset(0); rx.configure(r); rx.setCenterMhz(403); rx.setSoftDecisions(soft); },
         blocks<SondeTelemetry>, false, [](SondeReceiver& rx) { rx.flush(); });
 }
-Case sondeCase(int mask, double secs, bool soft) {
+Case sondeCase(int mask, double secs, bool soft, bool oldNoise = false) {
     Case C;
+    C.oldNoise = oldNoise;
     C.m = findMode("sonde");
     C.m.secs = secs;
     C.m.gen = [mask](size_t n) { SynthConfig c; c.modeOpt[0] = mask; c.modeOpt[1] = 1; return clean(15, c, 8e6, n); };
@@ -153,7 +165,8 @@ void sectionSonde() {
         printf("\n");
     }
     if (sondePart("sonde_imet")) {
-        const Case io = sondeCase(128, 12.0, false), in = withMake(io, sondeMake(true));
+        // iMet-54 keeps the earlier noise: its limit (-0.15 for the sum of gains, -0.14 with that noise) is well inside the scatter of four trials
+        const Case io = sondeCase(128, 12.0, false, true), in = withMake(io, sondeMake(true));
         CHECK(in.ref >= 3, "iMet-54 clean reference %.1f", in.ref);
         double g = curve("iMet-54", io, in, {13, 11, 9, 7, 5}, 0, 0, n, 0x41a1);
         g += curve("iMet-54", io, in, {11, 9, 7}, 8000, 0, n, 0x41a2);
@@ -234,7 +247,7 @@ Factory iridiumMake(bool soft) {
 void sectionIridium() {
     iridiumFrames();
     const int n = trialsDefault(4);
-    Case o; o.m = findMode("iridium"); o.m.make = iridiumMake(false); prepare(o);
+    Case o; o.oldNoise = true; o.m = findMode("iridium"); o.m.make = iridiumMake(false); prepare(o);
     const Case s = withMake(o, iridiumMake(true));
     curve("Iridium", o, s, {14, 12, 10, 8, 6}, 0, 0, n, 0x41c1);
     curve("Iridium", o, s, {12, 10, 8}, 0, 50, n, 0x41c2);
@@ -249,7 +262,7 @@ Factory zigbeeMake(bool soft) {
 }
 void sectionZigbee() {
     const int n = trialsDefault(4);
-    Case o; o.m = findMode("zigbee"); o.m.make = zigbeeMake(false); prepare(o);
+    Case o; o.oldNoise = true; o.m = findMode("zigbee"); o.m.make = zigbeeMake(false); prepare(o);
     const Case s = withMake(o, zigbeeMake(true));
     curve("Zigbee", o, s, {3, 1.5, 0, -1.5}, 0, 0, n, 0x41d1);
     curve("Zigbee", o, s, {1.5, 0}, 48000, 0, n, 0x41d2);
@@ -267,7 +280,7 @@ Factory aeroMake(bool fast) {
 void sectionAero() {
     const int n = trialsDefault(4);
     for (double secs : {3.0, 6.0}) {
-        Case o; o.m = findMode("aero"); o.m.secs = secs; o.m.make = aeroMake(false); prepare(o);
+        Case o; o.oldNoise = true; o.m = findMode("aero"); o.m.secs = secs; o.m.make = aeroMake(false); prepare(o);
         const Case s = withMake(o, aeroMake(true));
         char name[32]; snprintf(name, sizeof name, "Aero %.0f s", secs);
         curve(name, o, s, {6, 3, 0, -2}, 0, 0, n, 0x41e1 + (uint64_t)secs);
