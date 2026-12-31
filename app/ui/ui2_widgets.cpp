@@ -18,6 +18,8 @@
 
 using namespace ui2;
 
+bool freqStepArrow(const char* id, ImGuiDir dir);   // widgets.cpp
+
 namespace ui2 {
 
 // set the waterfall range from the spectrum: the noise floor is the 20th percentile, the top is the strongest signal (at most 45 dB above the floor)
@@ -322,7 +324,20 @@ float freqDigits(App& a, float fontSize) {
         const ImVec2 p = hzPos;
         const float fs = ImGui::GetFontSize() * 0.85f;
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), fs, ImVec2(end + 10 * gUi, p.y + 1 * gUi), u32(T.dim), line.c_str());
-        end += 10 * gUi + ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, line.c_str()).x;
+        const float w = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, line.c_str()).x;
+        // one step down and up, in every mode: under the text beside the tall digits, after it in the lower row
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, std::floor(1 * gUi)));
+        const float bs = ImGui::GetFrameHeight(), gp = std::floor(3 * gUi);
+        const bool under = fontSize >= 34.f;
+        ImVec2 at(std::floor(end + 10 * gUi + (under ? 0.f : w + 6 * gUi)), std::floor(under ? p.y + fs + 3 * gUi : p.y + (ImGui::GetFontSize() - bs) * 0.5f));
+        const char* name[2] = {tr("Down one step. Hold for a continuous change."), tr("Up one step. Hold for a continuous change.")};
+        for (int i = 0; i < 2; i++) {
+            ImGui::SetCursorScreenPos(ImVec2(at.x + (float)i * (bs + gp), at.y));
+            if (freqStepArrow((std::string(name[i]) + (i ? "##stepup" : "##stepdn")).c_str(), i ? ImGuiDir_Right : ImGuiDir_Left)) tuneOneStep(a, i ? 1 : -1);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name[i]);
+        }
+        ImGui::PopStyleVar();
+        end = under ? std::max(end + 10 * gUi + w, at.x + 2 * bs + gp) : at.x + 2 * bs + gp;
     }
     return end;
 }

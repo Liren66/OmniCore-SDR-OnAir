@@ -773,7 +773,7 @@ void Engine::feedReceiverImpl(int a, const cf32* x, size_t n) {
     if (all && vfoN_.load(std::memory_order_relaxed)) vfoFeed(x, n);   // multi-VFO: the extra channels on the same capture (the mode's own receiver still gets the samples below)
     if (mtvActive_.load(std::memory_order_relaxed) && mtvMatches(a)) { if (auto m = mtvGet()) { m->feed(x, n); return; } }   // multi-channel TV: one receiver per channel of the span
     if (all && wideOn_.load(std::memory_order_relaxed) && WideModes::supports(a)) {
-        if (a == 24) wide_.setPagerOptions(rxPager_.protocols(), rxPager_.pocsagBauds(), rxPager_.selcall());   // the screens' POCSAG / FLEX / baud choice reaches every carrier
+        if (a == 24) wide_.setPagerOptions(rxPager_.protocols(), rxPager_.pocsagBauds(), rxPager_.selcall(), rxPager_.selcallStandards());   // the screens' POCSAG / FLEX / baud choice reaches every carrier
         if (a == 24 || a == 25) wide_.setNarrowChannels(rxPager_.narrowChannel(), rxPacket_.narrowChannel());   // the 12.5 / 25 kHz choice too
         if (a == 25) wide_.setPacketOptions(rxPacket_.fixBits(), rxPacket_.emphasis());                         // and fix bits / emphasis
         wide_.feed(a, x, n);

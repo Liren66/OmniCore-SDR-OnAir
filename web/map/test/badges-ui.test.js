@@ -50,5 +50,5 @@ test("page helpers", () => {
   assert.ok(rows.slice(2).every((r) => r.tier === 0));
   assert.equal(rows[0].progress, "150 of 1,000");
   assert.ok(statTiles(p).some(([k, v]) => k === "Aircraft" && v === "150"));
-  assert.match(bragText(p, "https://map.on-air.dev/u/alice"), /^alice on the OnAir live map: 2 badges, 2 hours/);
+  assert.match(bragText(p, "https://map.on-air.dev/u/alice"), /^alice on the OnAir SDR live map: 2 badges, 2 hours/);
 });

@@ -259,7 +259,7 @@ void fmPanels(App& a) {
     captionFit(colW, "Multiplex spectrum (kHz)");
     if (plt::BeginPlot("##fmmpx", sz, plt::Flags_NoLegend | plt::Flags_NoTitle)) {
         plt::SetupAxes(nullptr, nullptr, 0, plt::AxisFlags_NoTickLabels);
-        plt::SetupAxisLimits(plt::X1, 0, 80, plt::Cond_Always);
+        plt::SetupAxisLimits(plt::X1, 0, 100, plt::Cond_Always);
         plt::SetupAxisLimits(plt::Y1, -100, 0, plt::Cond_Always);
         const double marks[3] = {19, 38, 57};   // pilot, stereo difference, RDS
         for (int i = 0; i < 3; i++) {

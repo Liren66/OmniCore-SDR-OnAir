@@ -23,6 +23,7 @@ void GnssReceiver::Impl::replanGps(double center, unsigned mask) {
     if (wantGps) {
         if (!gpsActive || std::fabs(gpsBand.offsetHz() - off) > 1.0 || lastRate != rate || mask != gpsMaskNow) {
             gpsBand.init(rate, off, kGpsFsOut, (size_t)1 << 21);
+            gpsBand.setSparseExcision(mask == gnssSystemBit(GnssSbas));
             GnssAcqConfig ac;
             ac.sys = GnssGps; ac.fftLog2 = 12; ac.fsOut = kGpsFsOut; ac.blocks = kShortMs; ac.rfHz = kGpsL1Hz;
             // a false alarm costs little: the hit is looked for again (confirm) and a channel that does not lock gives up
@@ -346,7 +347,11 @@ void GnssReceiver::Impl::planSearch() {
     if (newRound) { lastRoundHits = roundHits; roundHits = 0; }
     if (nLocked > 0) {
         if (fix.valid && cfoValid) { c = cfoEst; h = kSatDopplerHz + 1000.0; }
-        else { c = 0.5 * (lo + hi); h = std::max(kSatDopplerHz, 2 * kSatDopplerHz - 0.5 * (hi - lo)) + 500.0; }
+        else {
+            // geostationary satellites (SBAS alone) lie closer together: a narrower window, which runAcq gives less work, so a round takes as long
+            const double each = gpsMaskNow == gnssSystemBit(GnssSbas) ? kGeoDopplerHz : kSatDopplerHz;
+            c = 0.5 * (lo + hi); h = std::max(each, 2 * each - 0.5 * (hi - lo)) + 500.0;
+        }
         lastCfo = c; lastCfoValid = true;
         stage = 0; stageRounds = r;
         // a long round for the weak satellites once a short one finds nothing new (a short round finds the strong ones, and the lost ones again, sooner)

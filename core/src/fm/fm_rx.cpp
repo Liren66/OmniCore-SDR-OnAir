@@ -876,8 +876,8 @@ struct FmReceiver::Impl {
         unlockedSecs = t.state == 0 ? unlockedSecs + (double)sincePubN / inRate : 0;
         if (unlockedSecs > 2 && !finding && autoFind.load(std::memory_order_relaxed)) { restartFinder(); }
         if (!t.carrier) { t.stereo = false; t.pilotPct = 0; t.stereoPct = 0; }
-        t.mpxMaxHz = 80000.f;
-        const int nb = (int)(80e3 / binHz);
+        const int nb = std::min((int)(100e3 / binHz), kMpxFft / 2);   // SCA programmes sit on 67 and 92 kHz
+        t.mpxMaxHz = (float)(nb * binHz);
         t.mpxDb.resize(nb);
         for (int k = 0; k < nb; k++) t.mpxDb[k] = (float)(10 * std::log10(std::max(specPow[k] / norm, 1e-12)));
         t.rdsConst.assign(constHist.end() - (ptrdiff_t)std::min<size_t>(constHist.size(), 200), constHist.end());

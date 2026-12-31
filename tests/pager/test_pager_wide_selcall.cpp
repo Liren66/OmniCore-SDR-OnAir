@@ -7,6 +7,7 @@
 #include "dect2/engine/wide_modes.h"
 #include "dect2/pager/pager_rx.h"
 #include "dect2/tones/tones_gen.h"
+#include "dect2/tones/tones_proto.h"
 #include <cmath>
 #include <cstdio>
 using namespace dect2;
@@ -14,7 +15,7 @@ using namespace dect2;
 
 static const double kFs = 2.0e6;
 
-static size_t run(bool selcall, const std::string& digits, double cfo, double* carrierHz) {
+static size_t run(bool selcall, const std::string& digits, double cfo, double* carrierHz, uint32_t standards = 0xFFFFFFFFu) {
     const double off = -pagerTuning().tuneOffsetHz;
     ToneScene s(48000, 9);
     s.pad(2.0);                                  // the carrier is up long enough to be found before the call starts
@@ -24,7 +25,7 @@ static size_t run(bool selcall, const std::string& digits, double cfo, double* c
     WideModes wm;
     wm.configure(24, kFs, off);
     wm.setCenterHz(466.0e6);
-    wm.setPagerOptions(3, 7, selcall);
+    wm.setPagerOptions(3, 7, selcall, standards);
     RxTelemetry t; uint64_t seq = 0;
     const size_t blk = (size_t)(kFs * 0.1);
     for (size_t i = 0; i + blk <= sig.size(); i += blk) {
@@ -45,6 +46,10 @@ int main() {
     CHECK(run(true, "12345", 50000, &hz) == 1, "one CCIR call from a whole-span carrier");
     CHECK(std::fabs(hz - (-pagerTuning().tuneOffsetHz + 50000)) < 4000, "stamped with the carrier frequency (%.0f)", hz);
     CHECK(run(false, "12345", 50000, nullptr) == 0, "option off: no call");
+    uint32_t ccir = 0;
+    for (int i = 0; i < tones::kSeqSetN; i++) if (std::string(tones::kSeqSets[i].id) == "ccir") ccir = 1u << i;
+    CHECK(run(true, "12345", 50000, nullptr, ~ccir) == 0, "CCIR switched off: no CCIR call from a whole-span carrier");
+    CHECK(run(true, "12345", 50000, nullptr, ccir) == 1, "only CCIR switched on: the call is there");
     if (fails) { printf("%d FAILED\n", fails); return 1; }
     printf("pager_wide_selcall OK\n");
     return 0;

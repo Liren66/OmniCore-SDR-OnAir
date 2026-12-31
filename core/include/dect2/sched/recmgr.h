@@ -83,7 +83,15 @@ bool trimRawIq(const std::string& src, const std::string& dst, int bytesPerSampl
 bool trimSigmf(const std::string& metaPath, const std::string& dstBase, double startSec, double endSec, SampleRange* used, std::string& err);
 // A PCM WAV cut to the time range (frames at the exact positions); keeps the format
 bool trimWav(const std::string& src, const std::string& dst, double startSec, double endSec, SampleRange* used, std::string& err);
-struct WavInfo { int channels = 0, bits = 0, format = 0; uint32_t rate = 0; uint64_t dataOffset = 0, dataBytes = 0; uint64_t frames() const { return channels && bits ? dataBytes / ((bits / 8) * channels) : 0; } };
+struct WavInfo {
+    int channels = 0, bits = 0, format = 0;
+    uint32_t rate = 0;
+    uint64_t dataOffset = 0, dataBytes = 0;
+    std::string fmtBytes;
+    uint64_t frames() const {
+        return channels > 0 && bits >= 8 ? dataBytes / (uint64_t(bits / 8) * channels) : 0;
+    }
+};
 bool readWavInfo(const std::string& path, WavInfo& out, std::string& err);
 
 // SigMF metadata for a raw IQ file: writes <rawPath>.sigmf-meta next to it (the raw file is the data; it is not renamed)

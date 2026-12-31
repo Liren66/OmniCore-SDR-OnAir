@@ -3,6 +3,8 @@
 
 // Scheduled jobs on the headless server (server_jobs.h).
 #include "server_jobs.h"
+#include "dect2/common/thread_name.h"
+#include "dect2/common/u8file.h"
 #include "server_host.h"
 #include "dect2/common/incognito.h"
 #include <chrono>
@@ -124,15 +126,26 @@ bool ServerJobs::startRecording(const sd::RecordSpec& r, std::string& err) {
     fs::create_directories(bp.parent_path(), ec);   // "/" in the name pattern makes sub-folders (the name has no "..")
     const std::string base = bp.string();
     iqPath_.clear(); logPath_.clear(); resPath_.clear(); wavPath_.clear();
+    audioError_.clear();
     if (r.iq) {
         if (!h_.recordStart("iq", err)) return false;
         iqPath_ = h_.recordPath();
     }
     if (r.audio) {
         wavPath_ = base + ".wav";
+        const int listener = h_.audioOpen(kWavRate);
+        std::FILE* file = listener < 0 ? nullptr : dect2::u8fopen(wavPath_, "wb");
+        if (file) wavHeader(file, kWavRate, 0);
+        if (!file || std::fflush(file) != 0 || std::ferror(file)) {
+            if (file) std::fclose(file);
+            if (listener >= 0) h_.audioClose(listener);
+            if (!iqPath_.empty()) { std::string why; h_.recordStop(why); iqPath_.clear(); }
+            err = listener < 0 ? "no audio listener available" : "cannot write " + wavPath_;
+            wavPath_.clear();
+            return false;
+        }
         audioQuit_ = false;
-        audioBytes_ = 0;
-        audioTh_ = std::thread(&ServerJobs::audioLoop, this, wavPath_);
+        audioTh_ = dect2::namedThread("onair-job-audio", &ServerJobs::audioLoop, this, file, listener);
     }
     if (r.log) {
         size_t total = 0;
@@ -146,22 +159,23 @@ bool ServerJobs::startRecording(const sd::RecordSpec& r, std::string& err) {
     return true;
 }
 
-void ServerJobs::audioLoop(std::string path) {
-    std::FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) return;
-    wavHeader(f, kWavRate, 0);
-    const int id = h_.audioOpen(kWavRate);
+void ServerJobs::audioLoop(std::FILE* file, int listener) {
     uint32_t bytes = 0;
-    while (!audioQuit_ && id >= 0) {
+    while (!audioQuit_) {
         std::string pcm;
-        if (!h_.audioRead(id, pcm)) break;
-        if (!pcm.empty() && bytes < 0xFFFFFF00u - pcm.size()) { std::fwrite(pcm.data(), 1, pcm.size(), f); bytes += (uint32_t)pcm.size(); audioBytes_ = bytes; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(40));   // a read returns at most 256 ms of sound: well inside it
+        if (!h_.audioRead(listener, pcm)) { audioError_ = "audio listener stopped"; break; }
+        if (pcm.size() > 0xFFFFFF00u - bytes) { audioError_ = "WAV size limit reached"; break; }
+        const size_t written = std::fwrite(pcm.data(), 1, pcm.size(), file);
+        bytes += static_cast<uint32_t>(written);
+        if (written != pcm.size()) { audioError_ = "audio recording write failed"; break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
     }
-    if (id >= 0) h_.audioClose(id);
-    std::fseek(f, 0, SEEK_SET);
-    wavHeader(f, kWavRate, bytes);
-    std::fclose(f);
+    h_.audioClose(listener);
+    if (std::fseek(file, 0, SEEK_SET) == 0) wavHeader(file, kWavRate, bytes);
+    else audioError_ = "cannot finalize audio recording";
+    const bool failed = std::ferror(file) != 0;
+    if (std::fclose(file) != 0 || failed) audioError_ = "cannot finalize audio recording";
+    if (bytes == 0 && audioError_.empty()) audioError_ = "no audio samples were recorded";
 }
 
 void ServerJobs::writeResults() {
@@ -180,7 +194,8 @@ std::vector<sd::FileResult> ServerJobs::stopRecording() {
     if (!wavPath_.empty()) {
         audioQuit_ = true;
         if (audioTh_.joinable()) audioTh_.join();
-        out.push_back({wavPath_, "audio", 0});
+        if (audioError_.empty()) out.push_back({wavPath_, "audio", 0});
+        else audioError_ += ": " + wavPath_;
     }
     if (!logPath_.empty()) {
         writeResults();

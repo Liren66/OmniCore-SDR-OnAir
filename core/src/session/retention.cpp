@@ -71,6 +71,7 @@ LibraryResult cleanLibrary(SessionDb& db, LinkType linkType, const LibraryRule& 
         std::error_code ec;
         const fs::path p = pathOf(it.ref);
         if (!fs::is_regular_file(p, ec)) {
+            if (ec && ec != std::errc::no_such_file_or_directory) continue;
             // the file is gone (the user deleted it): the link is stale and goes
             db.removeLinksByRef(it.ref);
             res.staleLinks++;
@@ -83,11 +84,10 @@ LibraryResult cleanLibrary(SessionDb& db, LinkType linkType, const LibraryRule& 
     auto drop = [&](Item& it) {
         std::error_code ec;
         const fs::path p = pathOf(it.ref);
-        if (dect2::saveRemove(p, ec)) {
-            res.filesDeleted++;
-            res.bytesFreed += it.bytes;
-            res.deleted.push_back(it.ref);
-        }
+        if (!dect2::saveRemove(p, ec)) return;
+        res.filesDeleted++;
+        res.bytesFreed += it.bytes;
+        res.deleted.push_back(it.ref);
         for (const fs::path& s : sidecars(p)) { std::error_code e2; dect2::saveRemove(s, e2); }
         db.removeLinksByRef(it.ref);
         it.gone = true;
@@ -111,8 +111,8 @@ LibraryResult cleanLibrary(SessionDb& db, LinkType linkType, const LibraryRule& 
         for (Item* it : live) {
             if (total <= rule.maxBytes) break;
             if (it->gone || it->protectedFile) continue;
-            total -= it->bytes;
             drop(*it);
+            if (it->gone) total -= it->bytes;
         }
     }
     return res;
