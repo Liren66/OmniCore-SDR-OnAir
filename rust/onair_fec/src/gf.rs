@@ -5,35 +5,42 @@
 //! (DVB-T RS(204,188) EN 300 744 section 4.4, ATSC RS(207,187) A/53 part 2 section 6.4.1, DAB RS(120,110) EN 300 401 section 5.3.3).
 //! The tables are computed at compile time (`const fn`), so nothing has to be initialised at run time and no allocation is needed.
 
-/// Antilog and log tables of GF(256). `exp` has 512 entries (the cycle twice) so a product of two logs needs no reduction.
+/// Antilog and log tables of a binary field up to GF(256). `exp` has 512 entries (the cycle repeated) so a product of two logs needs no reduction.
 pub struct Gf {
-    /// `exp[i]` = alpha^i for i in 0..510 (period 255).
+    /// `exp[i]` = alpha^i for i in 0..510 (period `order`).
     pub exp: [u8; 512],
     /// `log[v]` = i with alpha^i = v; `log[0]` is 0 and never used for a non-zero product.
     pub log: [u8; 256],
+    /// Number of non-zero elements (255 for GF(256), 127 for GF(128)).
+    pub order: usize,
 }
 
 impl Gf {
-    /// Builds the tables by repeated multiplication with alpha.
+    /// GF(256) with polynomial 0x11D.
     pub const fn new() -> Gf {
+        Gf::with_poly(0x11D, 255)
+    }
+
+    /// Builds the tables by repeated multiplication with alpha; `order` + 1 is the field size (a power of two), `poly` a primitive polynomial.
+    pub const fn with_poly(poly: u32, order: usize) -> Gf {
         let mut exp = [0u8; 512];
         let mut log = [0u8; 256];
         let mut x: u32 = 1;
         let mut i = 0;
-        while i < 255 {
+        while i < order {
             exp[i] = x as u8;
             log[x as usize] = i as u8;
             x <<= 1;
-            if x & 0x100 != 0 {
-                x ^= 0x11D;
+            if x > order as u32 {
+                x ^= poly;
             }
             i += 1;
         }
         while i < 512 {
-            exp[i] = exp[i - 255];
+            exp[i] = exp[i - order];
             i += 1;
         }
-        Gf { exp, log }
+        Gf { exp, log, order }
     }
 
     /// Field product (0 when either factor is 0).
@@ -52,7 +59,7 @@ impl Gf {
         if a == 0 {
             0
         } else {
-            self.exp[255 - self.log[a as usize] as usize]
+            self.exp[self.order - self.log[a as usize] as usize]
         }
     }
 }

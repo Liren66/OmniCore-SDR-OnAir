@@ -9,7 +9,9 @@
 //! Berlekamp-Massey, Chien search over the n positions, Forney (error evaluator Omega = S * C mod x^R), then a re-check of the corrected word.
 //! The corrections are written into the word as they are found, so a failed decode can leave a partly corrected word; the DAB variant (`keep_input`)
 //! works on a copy instead, like the C++ it replaces.
-use crate::gf::GF;
+//!
+//! The J.83 Annex B code (128,122) over GF(128) shares the division and its tables; see `j83b_syndromes`.
+use crate::gf::{Gf, GF};
 
 /// Largest codeword (n = 255) and largest number of parity bytes handled by the fixed work buffers.
 const MAX_N: usize = 255;
@@ -24,17 +26,22 @@ pub struct RsCode<const R: usize, const W: usize> {
 impl<const R: usize, const W: usize> RsCode<R, W> {
     /// Builds the generator g(x) = prod_{i<R} (x + alpha^i) and the division tables at compile time.
     pub const fn new() -> RsCode<R, W> {
+        RsCode::with_field(&Gf::new(), 0)
+    }
+
+    /// As `new`, over the field `f` with the roots alpha^fcr .. alpha^(fcr + R - 1). `encode` and `decode` are for GF(256) with fcr = 0 only.
+    const fn with_field(f: &Gf, fcr: usize) -> RsCode<R, W> {
         // p[0..=R]: low power first, monic
         let mut p = [0u8; 33];
         p[0] = 1;
         let mut i = 0;
         while i < R {
-            // multiply by (x + alpha^i): new[j + 1] ^= p[j], new[j] ^= p[j] * alpha^i
+            // multiply by (x + alpha^(fcr + i)): new[j + 1] ^= p[j], new[j] ^= p[j] * alpha^i
             let mut n = [0u8; 33];
             let mut j = 0;
             while j <= i {
                 n[j + 1] ^= p[j];
-                n[j] ^= GF.mul(p[j], GF.exp[i]);
+                n[j] ^= f.mul(p[j], f.exp[fcr + i]);
                 j += 1;
             }
             p = n;
@@ -45,7 +52,7 @@ impl<const R: usize, const W: usize> RsCode<R, W> {
         while v < 256 {
             let mut j = 0;
             while j < R {
-                slice[7][v][j / 8] |= (GF.mul(v as u8, p[R - 1 - j]) as u64) << (8 * (j % 8));
+                slice[7][v][j / 8] |= (f.mul(v as u8, p[R - 1 - j]) as u64) << (8 * (j % 8));
                 j += 1;
             }
             v += 1;
@@ -269,3 +276,71 @@ pub static DVBT: RsCode<16, 2> = RsCode::new();
 pub static ATSC: RsCode<20, 3> = RsCode::new();
 /// DAB RS(120,110), t = 5 (EN 300 401 section 5.3.3, shortened from RS(255,245)).
 pub static DAB: RsCode<10, 2> = RsCode::new();
+
+// ---- ITU-T J.83 Annex B RS(128,122) over GF(128), field polynomial x^7 + x^3 + 1: 127 symbols with the roots alpha^1 .. alpha^5, then the extended
+// symbol c(alpha^6). The divisor takes alpha^6 in as well, so one remainder carries all six syndromes.
+
+const GF128: Gf = Gf::with_poly(0x89, 127);
+static F128: Gf = GF128;
+static J83B: RsCode<6, 1> = RsCode::with_field(&GF128, 1);
+
+/// The remainder of a word without errors, for each value of its extended symbol: k * g(x), g the code's own generator (roots alpha^1 .. alpha^5),
+/// with k = e * alpha^36 / g(alpha^6).
+const fn j83b_clean() -> [u64; 128] {
+    let f = GF128;
+    let mut g = [0u8; 6];
+    g[0] = 1;
+    let mut i = 1;
+    while i <= 5 {
+        let mut j = i;
+        while j > 0 {
+            g[j] = g[j - 1] ^ f.mul(g[j], f.exp[i]);
+            j -= 1;
+        }
+        g[0] = f.mul(g[0], f.exp[i]);
+        i += 1;
+    }
+    let mut at6 = 0u8;
+    let mut j = 6;
+    while j > 0 {
+        j -= 1;
+        at6 = f.mul(at6, f.exp[6]) ^ g[j];
+    }
+    let scale = f.mul(f.exp[36], f.inv(at6));
+    let mut out = [0u64; 128];
+    let mut e = 0;
+    while e < 128 {
+        let k = f.mul(e as u8, scale);
+        let mut j = 0;
+        while j < 6 {
+            out[e] |= (f.mul(k, g[5 - j]) as u64) << (8 * j);
+            j += 1;
+        }
+        e += 1;
+    }
+    out
+}
+
+static J83B_CLEAN: [u64; 128] = j83b_clean();
+
+/// Syndromes of a J.83 Annex B word of 128 seven-bit symbols: s[i] = c(alpha^(i+1)) over the first 127, the sixth with the extended symbol taken off.
+/// Returns false (s all zero) for a word without errors, which costs the division only.
+pub fn j83b_syndromes(w: &[u8; 128], s: &mut [u8; 6]) -> bool {
+    let rem = J83B.remainder(&w[..127])[0];
+    let ext = w[127];
+    if J83B_CLEAN.get(ext as usize) == Some(&rem) {
+        *s = [0; 6];
+        return false;
+    }
+    for (i, si) in s.iter_mut().enumerate() {
+        let root = F128.exp[i + 1];
+        let mut a = 0u8;
+        for j in 0..6 {
+            a = F128.mul(a, root) ^ (rem >> (8 * j)) as u8;
+        }
+        // the remainder is that of c * x^6: take alpha^(6 (i + 1)) out again
+        *si = F128.mul(a, F128.exp[127 - (i + 1) * 6]);
+    }
+    s[5] ^= ext;
+    true
+}
