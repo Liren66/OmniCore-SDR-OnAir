@@ -5,6 +5,7 @@
 // signal: the analogue filter and the gain stages, the per-radio TX calibration (frequency correction, IQ balance, carrier leak, power vs gain table), the
 // predicted output power, and the schedule (start at a time, repeat). The owner's TX rules hold throughout: every value is sent as typed (clamped only to the
 // radio's own reported scale), a value outside the radio's range is a note, never a refusal; the operator's Start is the decision.
+#include "dect2/common/str.h"
 #include "tx_state.h"
 #include "setting_row_ui.h"
 #include "../platform/platform.h"
@@ -14,7 +15,6 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <format>
 #include <span>
 #include <string_view>
 
@@ -109,7 +109,7 @@ std::string trFormat(const char* fmt, const Args&... args) {
 }
 std::string settingLabel(const RadioSetting& r) {
     if (r.labelKey.empty()) return r.label;
-    return std::format("{}{}", tr(r.labelKey.c_str()), r.labelSuffix);
+    return tr(r.labelKey.c_str()) + r.labelSuffix;
 }
 std::string settingHelp(const RadioSetting& r) { return fillTemplate(r.helpFmt.c_str(), r.helpArgs, r.help); }
 
@@ -392,7 +392,7 @@ void calibrationPanel(App& a, TxUi& s, const DeviceInfo* radio, bool running) {
         const auto it = a.tune.radio.find("ppm");
         const double rxPpm = it != a.tune.radio.end() ? atof(it->second.c_str()) : 0;
         ImGui::BeginDisabled(!same || rxPpm == 0);
-        const std::string lab = trFormat(N_("Use the receiver's %.2f ppm"), std::format("{:.2f}", rxPpm));
+        const std::string lab = trFormat(N_("Use the receiver's %.2f ppm"), dect2::str::number("%.2f", rxPpm));
         if (ImGui::SmallButton(lab.c_str())) { c.ppm = rxPpm; ch = true; }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("The receiver's correction of this same radio (its crystal is shared by both directions). Only offered when the receiver uses this radio and has a correction."));
@@ -451,9 +451,9 @@ void powerReadout(TxUi& s, const DeviceInfo* radio) {
     const double mw = std::pow(10.0, p / 10.0);
     const std::string text = mw >= 1000
         ? trFormat(N_("a full-scale carrier at this level: about %.1f dBm (%.2f W), from this radio's power table"),
-                   std::format("{:.1f}", p), std::format("{:.2f}", mw / 1000))
+                   dect2::str::number("%.1f", p), dect2::str::number("%.2f", mw / 1000))
         : trFormat(N_("a full-scale carrier at this level: about %.1f dBm (%.3g mW), from this radio's power table"),
-                   std::format("{:.1f}", p), std::format("{:.3g}", mw));
+                   dect2::str::number("%.1f", p), dect2::str::number("%.3g", mw));
     ImGui::TextDisabled("%s", text.c_str());
     ImGui::SetNextItemWidth(110 * gUi);
     if (ImGui::InputDouble("##txtarget", &s.targetDbm, 0, 0, "%.1f dBm")) plat::basePrefs().setD("tx.targetDbm", s.targetDbm);
@@ -466,7 +466,7 @@ void powerReadout(TxUi& s, const DeviceInfo* radio) {
             const bool hasRange = radio->txGainMaxDb > radio->txGainMinDb;
             if (hasRange && (g < radio->txGainMinDb || g > radio->txGainMaxDb)) {
                 s.info = trFormat(N_("%.1f dB is outside this radio's gain scale (%.1f to %.1f dB); the radio will hold it at its own limit."),
-                                  std::format("{:.1f}", g), std::format("{:.1f}", radio->txGainMinDb), std::format("{:.1f}", radio->txGainMaxDb));
+                                  dect2::str::number("%.1f", g), dect2::str::number("%.1f", radio->txGainMinDb), dect2::str::number("%.1f", radio->txGainMaxDb));
             }
         }
     }

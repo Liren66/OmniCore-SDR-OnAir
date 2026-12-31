@@ -9,8 +9,9 @@
 // only (its instrument packets are not decoded). NOAA HRPT (BPSK, Manchester, 665.4 kbit/s on 1698 / 1702.5 / 1707 MHz): NOAA-15, 18
 // and 19 are retired (2025), so this path is only for archived recordings; low priority in the automatic search.
 //
-// Demodulator: mixed to 0 Hz (and decimated when the rate allows), coarse carrier (raised cosine fitted to the spectrum, or the squared
-// signal's line for BPSK), root raised cosine matched filter, Gardner timing with cubic interpolation, a Costas loop, soft symbols; the
+// Demodulator: at rest until the line that the fourth power (BPSK: the square) of a signal has at a multiple of its carrier shows in a look at
+// the input, then back to where the signal began. Mixed to 0 Hz (and decimated when the rate allows), root raised cosine matched filter at
+// the clock's instants, Gardner timing and a Costas loop in blocks of eight symbols, soft symbols; the
 // phase ambiguity from the encoded sync word, Viterbi, frames. Written to the engine's contract: configure() once the sample rate is
 // known, feed() from the analysis thread (never blocks), telemetry() and the setters from the interface thread.
 #pragma once
@@ -43,6 +44,7 @@ public:
     void clearResults();
     std::string saveResults() const;                     // for the results file (results_io.h)
     bool loadResults(const std::string& blob);           // false: not this build's format, nothing changes
+    uint64_t idleInputSamples() const;                   // input let go by while there was no signal, since the last start (tests)
     void setLogCallback(std::function<void(const std::string&)> cb);
 
 private:

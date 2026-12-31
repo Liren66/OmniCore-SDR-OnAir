@@ -3,11 +3,11 @@
 
 // What a typed driver setting becomes when its field is left (setting_row_ui.h draws the field). No ImGui here, so test_tx_control covers it.
 #pragma once
+#include "dect2/common/str.h"
 #include "dect2/source/source.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <format>
 #include <string>
 
 namespace settingui {
@@ -17,8 +17,8 @@ using dect2::RadioSetting;
 // whole numbers in full (2000000, not 2e+06): some drivers read a setting only up to the 'e'
 inline std::string numberText(double v) {
     if (v == 0) return "0";
-    if (std::fabs(v) < 1e15 && v == std::floor(v)) return std::format("{:.0f}", v);
-    return std::format("{:.10g}", v);
+    if (std::fabs(v) < 1e15 && v == std::floor(v)) return dect2::str::number("%.0f", v);
+    return dect2::str::number("%.10g", v);
 }
 
 // the same number, however it is written. An unset value ("") is no number: it never equals a typed one, not even 0
