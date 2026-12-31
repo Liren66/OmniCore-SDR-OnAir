@@ -4,6 +4,9 @@
 #include "dect2/common/mathconst.h"
 #include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/rrc.h"
+#include "dect2/dsp/simd.h"
+#include "dect2/dsp/strobe_bank.h"
+#include "dect2/dsp/fast_sincos.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -116,7 +119,13 @@ inline void loopGains(double bl, double zeta, double& a, double& b) {
 // for the end of its kMix samples, or for settle().
 class Narrow {
 public:
-    void configure(const FirDec& f, int ratio) { ratio_ = ratio; taps_ = ratio > 1 ? f.taps : std::vector<float>(); hist_ = ratio > 1 ? taps_.size() - 1 : 0; clear(); }
+    static constexpr size_t kMix = 1024;
+    // block: samples mixed before the filter takes them, at most kMix
+    void configure(const FirDec& f, int ratio, size_t block = kMix) { mix_ = block; ratio_ = ratio; taps_ = ratio > 1 ? f.taps : std::vector<float>(); hist_ = ratio > 1 ? taps_.size() - 1 : 0; clear(); }
+    void takeOver(const Narrow& o) {   // goes on where that one is (settled, the same filter)
+        re_ = o.re_; im_ = o.im_; cnt_ = o.cnt_; w_ = o.w_; base_ = o.phasor(); at_ = 0; fill_ = 0;
+        std::copy(o.tr_, o.tr_ + kMix, tr_); std::copy(o.ti_, o.ti_ + kMix, ti_);
+    }
     void setStep(double w) {   // radians a sample; what is in the filter is turned along. After settle() or clear()
         if (w == w_) return;
         for (size_t i = 0; i < hist_ && i < re_.size(); i++) {
@@ -130,12 +139,14 @@ public:
     size_t ready() const { return ((size_t)cnt_ + fill_) / (size_t)ratio_; }        // samples that settle() gives
     int waiting() const { return (int)(((size_t)cnt_ + fill_) % (size_t)ratio_); }   // samples since the last one that came out
     size_t history() const { return hist_; }
+    size_t room() const { return mix_ - at_; }       // samples until the block is full
+    bool between() const { return at_ == 0; }        // two blocks: nothing waits, setStep() may be called
     cfp past(size_t i) const { return {re_[i], im_[i]}; }   // of the last history() samples, mixed, the oldest first; after settle()
     std::complex<double> phasor() const { return base_ * std::polar(1.0, w_ * (double)at_); }   // of the next sample
     void push(const cf32* x, size_t n, std::vector<cfp>& out) {
         cf32 clean[kMix];
         for (size_t k; n > 0; x += k, n -= k) {
-            k = std::min(n, kMix - at_);
+            k = std::min(n, mix_ - at_);
             const cf32* from = x;
             if (!allFinite(x, k)) { std::copy(x, x + k, clean); zeroNonFinite(clean, k); from = clean; }
             const float* v = reinterpret_cast<const float*>(from);
@@ -147,9 +158,15 @@ public:
                 const float c = br * tr[i] - bi * ti[i], s = br * ti[i] + bi * tr[i];
                 re[i] = v[2 * i] * c - v[2 * i + 1] * s; im[i] = v[2 * i] * s + v[2 * i + 1] * c;
             }
-            const bool full = (at_ += k) == kMix;
-            if (full) { at_ = 0; base_ *= std::polar(1.0, w_ * (double)kMix); base_ /= std::abs(base_); }
-            if (ratio_ == 1) { for (size_t i = 0; i < k; i++) out.emplace_back(re[i], im[i]); continue; }
+            const bool full = (at_ += k) == mix_;
+            if (full) { at_ = 0; base_ *= std::polar(1.0, w_ * (double)mix_); base_ /= std::abs(base_); }
+            if (ratio_ == 1) {
+                const size_t was = out.size();
+                out.resize(was + k);
+                float* o = reinterpret_cast<float*>(out.data() + was);
+                for (size_t i = 0; i < k; i++) { o[2 * i] = re[i]; o[2 * i + 1] = im[i]; }
+                continue;
+            }
             fill_ += k;
             if (full) settle(out);
         }
@@ -170,8 +187,8 @@ public:
         fill_ = 0;
     }
 private:
-    static constexpr size_t kMix = 1024;
     std::vector<float> taps_, re_, im_;
+    size_t mix_ = kMix;
     float tr_[kMix] = {}, ti_[kMix] = {};
     size_t hist_ = 0, at_ = 0, fill_ = 0;   // fill_: samples mixed and not yet filtered
     int ratio_ = 1, cnt_ = 0;
@@ -237,9 +254,12 @@ public:
         if (ratio > 1) fir_.design(ratio, 0.5 / ratio * 0.95);
         spsNom_ = decRate / sym;
         rrc_.design(spsNom_, alpha);
+        bank_.design((std::max(4, (int)std::ceil(4 * spsNom_)) + 1) & ~1, [&](double t) { return dsp::rrc(t / spsNom_, alpha); });
+        // a slow link waits for four symbols or two milliseconds, not for a thousand samples
+        front_.configure(fir_, ratio, (size_t)std::clamp(std::max(4 * rate / sym, 0.002 * rate), 64.0, (double)Narrow::kMix));
         // loop bandwidths per symbol
+        loopGains(tBlOf(m), 0.9, tA_, tB_);
         loopGains(m == Pm ? 0.004 * (spsNom_ / 4.0) : m == Bpsk ? 0.008 : 0.005, 0.707, cA_, cB_);
-        tBl_ = m == Fsk ? 0.02 : 0.006;
         lookLog_ = kAcqLog;
         if (everyLink) while (lookLog_ > 12 && (double)kLookBlocks * (1 << lookLog_) / decRate > kLookSec) lookLog_--;
         lookLen_ = (size_t)kLookBlocks << lookLog_;
@@ -255,8 +275,8 @@ public:
         if (hz != offsetHz) failLeft_ = 0;   // the line left alone was at the old offset
         const double by = hz - offsetHz;
         if (std::fabs(by) <= loopReach()) knownOff_ -= by; else { known_ = away_ = false; tried_.clear(); }   // another signal is wanted
+        if (by != 0) { narrow_.settle(keep_); front_.settle(acquired ? input() : acq_); }
         offsetHz = hz; updateStep();
-        if (by != 0) narrow_.settle(keep_);
         narrow_.setStep(-2 * kPi * hz / inRate);
         if (by == 0 || keep_.empty()) return;
         if (std::fabs(by) > 0.05 * decRate) { keep_.clear(); narrow_.clear(); need_ = std::max(lookLen_, need_ - lookLen_ * (size_t)again_); again_ = false; return; }   // what is kept is of another channel
@@ -265,7 +285,7 @@ public:
     void resetAll() {
         fir_.clear(); rrc_.clear();
         rot_ = 1; for (auto& h : h_) h = 0;
-        acquired = (mod == Fsk); acq_.clear(); acq_.reserve(kAcq); cfoCoarse = 0; updateStep();
+        acquired = (mod == Fsk); acq_.clear(); acq_.reserve(kAcq + Narrow::kMix); cfoCoarse = 0; updateStep();
         prevFsk_ = {1, 0}; fskDc_ = 0; fskAvg_ = 0; prevI_ = 0; oqHave_ = false;
         startLoops();
         resting = canRest; keep_.clear(); narrow_.clear(); narrow_.setStep(-2 * kPi * offsetHz / inRate); need_ = lookLen_; again_ = false; failLeft_ = 0; failOff_ = 0; failPeak_ = linePeak = lineOff_ = 0; worked = 0; watch = false; gone = 0;
@@ -273,8 +293,16 @@ public:
         carrierLock = 0; snrDb = 0; turns = 0; meanAbs_ = 0; varAbs_ = 0;
         cons.clear(); consPos = 0;
     }
+    static double tBlOf(Mod m) { return m == Fsk ? 0.02 : 0.006; }
     bool carrierSeen() const { return carrierSeen_; }
     size_t kept() const { return keptCount() * (size_t)ratio_ + (size_t)narrow_.waiting(); }   // samples of the input
+    // the end of a recording: the symbols that still wait for a block of eight. More samples may follow
+    template<class S> void drain(S&& sink) {
+        if (mod == Fsk || resting || !acquired) return;
+        front_.settle(input());
+        track(sink);
+        while (pos_ + 2 * sps_ + bank_.half + 1 < (double)buf_.size()) block<1>(sink);
+    }
     void reacquire() { acquired = (mod == Fsk); acq_.clear(); }
     double currentCfo() const { return cfoCoarse + freq_ * decRate / (2 * kPi); }
 
@@ -386,22 +414,33 @@ private:
         cfoCoarse = off; startLoops();
         const size_t from = signalStart();
         worked += kept() - from * (size_t)ratio_;
-        // The loops take the kept samples from behind their filter, turned to the carrier. The filter then gets the input before the next
-        // sample, turned the same way: what follows joins without a gap or a jump of the phase.
+        // The loops take the kept samples from behind their filter, turned to the carrier. Their mixer goes on from the one of the rest, with what
+        // is in its filter turned the same way: what follows joins without a gap or a jump of the phase.
         const double w = -2 * kPi * cfoCoarse / inRate;
         const auto turn = [w](double at) { return cfp(std::polar(1.0, std::remainder(w * at, 2 * kPi))); };
-        for (size_t i = from; i < keep_.size(); i++) sample(keep_[i] * turn(keptAt(i)), sink);
-        if (ratio_ > 1) {
-            for (size_t i = 0; i < narrow_.history(); i++) fir_.put(narrow_.past(i) * turn((double)i - (double)narrow_.history()));
-            fir_.cnt = narrow_.waiting();
-        }
-        rot_ = cfp(narrow_.phasor()) * std::conj(step_);   // loops() turns it by a step first
+        std::vector<cfp>& to = input();
+        for (size_t i = from; i < keep_.size(); i++) to.push_back(keep_[i] * turn(keptAt(i)));
+        front_.takeOver(narrow_);
+        updateStep();
+        track(sink); tidy();
         keep_.clear(); narrow_.clear(); need_ = lookLen_; toWatch_ = 0; again_ = false;
     }
 
     // a NaN or an infinite sample would stay in the filters and the loops for good
     template<class S> void run(const cf32* x, size_t n, S&& sink) {
         worked += n;
+        if (mod == Fsk) { runFsk(x, n, sink); return; }
+        for (size_t k; n > 0; x += k, n -= k) {
+            k = std::min(n, front_.room());
+            front_.push(x, k, acquired ? input() : acq_);
+            if (acquired) track(sink);
+            if (!front_.between()) continue;   // what follows is done at the same samples whatever blocks the caller has
+            if (acquired) tidy(); else if ((int)acq_.size() >= kAcq) { acquire(); acq_.clear(); }
+        }
+    }
+
+    // FSK: a discriminator, and the matched filter and the clock sample by sample
+    template<class S> void runFsk(const cf32* x, size_t n, S&& sink) {
         cf32 clean[kCheck];
         for (size_t k; n > 0; x += k, n -= k) {
             k = std::min(n, kCheck);
@@ -431,13 +470,19 @@ private:
     size_t lookLen_ = 0, roundLen_ = 0, need_ = 0;   // of kept samples
     int64_t failLeft_ = 0, toWatch_ = 0;   // samples of the input
     double failOff_ = 0, failPeak_ = 0, lineOff_ = 0;
-    bool lastUp_ = false;
     bool again_ = false;                // the clock of a signal was seen: this look is for its carrier
     std::vector<cfp> acq_;
+    // the loops of all but FSK (track)
+    static constexpr int M = 8;         // symbols a block
+    Narrow front_;                      // mixer and decimator, with the coarse carrier in it
+    dsp::StrobeBank bank_;
+    std::vector<cfp> buf_, pm_;         // samples the clock has not passed yet, with the filter's reach before them; PM: those that wait for eight
+    double pos_ = 0;                    // where in buf_ the next strobe between two symbols is
+    float lastRe_ = 0, lastIm_ = 0;     // the last symbol
     FirDec fir_;
     Rrc rrc_;
     int ratio_ = 1;
-    double spsNom_ = 2, sps_ = 2, alpha_ = 0.5, cA_ = 0.01, cB_ = 1e-4, tBl_ = 0.005;
+    double spsNom_ = 2, sps_ = 2, alpha_ = 0.5, cA_ = 0.01, cB_ = 1e-4, tA_ = 0, tB_ = 0;
     double phase_ = 0, freq_ = 0, t_ = 1;
     std::complex<double> rotD_{1, 0};
     cfp rot_{1, 0}, step_{1, 0};
@@ -449,13 +494,15 @@ private:
     cfp prevFsk_{1, 0};
     float fskDc_ = 0, fskAvg_ = 0, prevI_ = 0;
     bool oqHave_ = false;
+    std::vector<cfp>& input() { return mod == Pm ? pm_ : buf_; }
     void updateStep() {
         const double w = -2 * kPi * (offsetHz + cfoCoarse) / inRate;
-        step_ = cfp((float)std::cos(w), (float)std::sin(w));
+        step_ = cfp((float)std::cos(w), (float)std::sin(w));   // FSK
+        if (mod != Fsk) front_.setStep(w);
     }
 
     void startLoops() {
-        fir_.clear(); rrc_.clear();
+        fir_.clear(); rrc_.clear(); front_.clear(); pm_.clear(); buf_.assign((size_t)(2 * bank_.half + 2), cfp(0, 0)); pos_ = bank_.half; lastRe_ = lastIm_ = 0;
         for (auto& h : h_) h = 0;
         rot_ = 1; updateStep();
         phase_ = 0; freq_ = 0; t_ = spsNom_ / 2; strobePh_ = 0; lastStrobe_ = 0; mid_ = 0; sps_ = spsNom_;
@@ -762,57 +809,26 @@ private:
             cfoCoarse += (best + delta) * decRate / N / mult;
         }
         updateStep();
-        phase_ = 0; freq_ = 0;
+        phase_ = 0; freq_ = 0; pm_.clear();
         acquired = true;
     }
 
-    // Built into the loops at both its calls: as a function of its own it costs them two fifths (GCC)
     template<class S> inline __attribute__((always_inline)) void sample(cfp y, S&& sink) {
-        if (!acquired) {
-            acq_.push_back(y);
-            if ((int)acq_.size() >= kAcq) { acquire(); acq_.clear(); }
-            return;
-        }
-        cfp v;
-        if (mod == Fsk) {                                        // discriminator, a slow mean for the Doppler, the matched filter
-            const cfp d = y * std::conj(prevFsk_);
-            prevFsk_ = y;
-            float f = std::atan2(d.imag(), d.real()) * (float)(decRate / (kPi * sym));
-            const float dcA = (float)std::min(0.5, 1.0 / (60.0 * spsNom_));
-            fskDc_ += dcA * (f - fskDc_);
-            f -= fskDc_;
-            if (onFsk) { onFsk(f); return; }
-            fskAvg_ += 0.002f * (std::fabs(f) - fskAvg_);
-            carrierLock += 0.0005f * (std::min(1.f, fskAvg_ * 2.f) - carrierLock);
-            h_[0] = h_[1]; h_[1] = h_[2]; h_[2] = h_[3]; h_[3] = rrc_.push(cfp(f, 0), false);
-            t_ -= 1.0;
-            while (t_ <= 0) {
-                const float dt = (float)-t_;
-                const float mu = 1.f - dt;
-                const cfp a = interp(mu);
-                event(a, sink);
-            }
-            return;
-        }
-        // carrier
-        const cfp nco((float)std::cos(phase_), (float)-std::sin(phase_));
-        v = y * nco;
-        if (mod == Pm) {
-            const float e = std::atan2(v.imag(), v.real());
-            freq_ += cB_ * e * 0.5f;
-            phase_ += freq_ + cA_ * e * 0.5f;
-            carrierLock += 0.0005f * (std::cos(e) * std::cos(e) - carrierLock);
-            v = rrc_.push(cfp(v.imag(), 0), false);
-        } else {
-            phase_ += freq_;
-            v = rrc_.push(v, true);
-        }
-        if (phase_ > 2 * kPi) phase_ -= 2 * kPi; else if (phase_ < -2 * kPi) phase_ += 2 * kPi;
-        h_[0] = h_[1]; h_[1] = h_[2]; h_[2] = h_[3]; h_[3] = v;
+        // discriminator, a slow mean for the Doppler, the matched filter
+        const cfp d = y * std::conj(prevFsk_);
+        prevFsk_ = y;
+        float f = std::atan2(d.imag(), d.real()) * (float)(decRate / (kPi * sym));
+        const float dcA = (float)std::min(0.5, 1.0 / (60.0 * spsNom_));
+        fskDc_ += dcA * (f - fskDc_);
+        f -= fskDc_;
+        if (onFsk) { onFsk(f); return; }
+        fskAvg_ += 0.002f * (std::fabs(f) - fskAvg_);
+        carrierLock += 0.0005f * (std::min(1.f, fskAvg_ * 2.f) - carrierLock);
+        h_[0] = h_[1]; h_[1] = h_[2]; h_[2] = h_[3]; h_[3] = rrc_.push(cfp(f, 0), false);
         t_ -= 1.0;
         while (t_ <= 0) {
-            const float d = (float)-t_;
-            const float mu = 1.f - d;
+            const float dt = (float)-t_;
+            const float mu = 1.f - dt;
             const cfp a = interp(mu);
             event(a, sink);
         }
@@ -823,44 +839,151 @@ private:
         return h_[0] * c0 + h_[1] * c1 + h_[2] * c2 + h_[3] * c3;
     }
 
+    // FSK
     template<class S> void event(cfp a, S&& sink) {
         if (strobePh_ == 0) { mid_ = a; strobePh_ = 1; t_ += sps_ * 0.5; return; }
         strobePh_ = 0;
         const float mag2 = std::max(1e-9f, std::abs(a) * std::abs(a));
-        agc += 0.002f * (std::sqrt(mag2 / (mod == Qpsk ? 2 : 1)) - agc);
-        const float midI = mid_.real(), midQ = mid_.imag();
+        agc += 0.002f * (std::sqrt(mag2) - agc);
         // Gardner
-        float e;
-        if (mod == Qpsk) e = (lastStrobe_.real() - a.real()) * midI + (lastStrobe_.imag() - a.imag()) * midQ;
-        else e = (lastStrobe_.real() - a.real()) * midI;
-        e /= std::max(1e-6f, agc * agc);
+        const float e = std::clamp((lastStrobe_.real() - a.real()) * mid_.real() / std::max(1e-6f, agc * agc), -1.f, 1.f);
         lastStrobe_ = a;
-        e = std::clamp(e, -1.f, 1.f);
-        double wA, wB;
-        loopGains(tBl_, 0.9, wA, wB);
-        sps_ = std::clamp(sps_ + wB * e * spsNom_, spsNom_ * 0.992, spsNom_ * 1.008);
-        t_ += sps_ * 0.5 + wA * e * spsNom_ * 0.5;
-        // carrier (BPSK, QPSK)
-        const float I = a.real() / agc;
-        const float Q = (mod == Oqpsk ? midQ : a.imag()) / agc;   // OQPSK: the Q rail is half a symbol away from I
-        if (mod == Fsk) { const float snrAbs = std::fabs(I); meanAbs_ += 0.003f * (snrAbs - meanAbs_); varAbs_ += 0.003f * ((snrAbs - meanAbs_) * (snrAbs - meanAbs_) - varAbs_); snrDb = 10.f * (float)std::log10(std::max(1e-3f, meanAbs_ * meanAbs_ / std::max(1e-6f, 2 * varAbs_))); if (cons.size() < 256) cons.emplace_back(I, 0.f); else { cons[consPos] = {I, 0.f}; consPos = (consPos + 1) % 256; } sink(I, 0.f); return; }
-        if (mod != Pm) {
-            const float ec = mod == Bpsk ? std::clamp((I > 0 ? 1.f : -1.f) * Q, -1.f, 1.f)
-                                         : std::clamp((I > 0 ? 1.f : -1.f) * Q - (Q > 0 ? 1.f : -1.f) * I, -1.f, 1.f);
-            freq_ += cB_ * ec / spsNom_;
-            phase_ += cA_ * ec;
-            carrierLock += 0.002f * ((1.f - std::fabs(ec)) - carrierLock);
-        }
-        turns += 0.002f * (((I > 0) != lastUp_ ? 1.f : 0.f) - turns); lastUp_ = I > 0;
-        const float ab = (mod == Qpsk || mod == Oqpsk) ? 0.5f * (std::fabs(I) + std::fabs(Q)) : std::fabs(I);
+        sps_ = std::clamp(sps_ + tB_ * e * spsNom_, spsNom_ * 0.992, spsNom_ * 1.008);
+        t_ += sps_ * 0.5 + tA_ * e * spsNom_ * 0.5;
+        const float I = a.real() / agc, ab = std::fabs(I), Q = 0;
         meanAbs_ += 0.003f * (ab - meanAbs_);
         varAbs_ += 0.003f * ((ab - meanAbs_) * (ab - meanAbs_) - varAbs_);
-        snrDb = 10.f * (float)std::log10(std::max(1e-3f, meanAbs_ * meanAbs_ / std::max(1e-6f, 2 * varAbs_)));
-        const bool two = mod == Qpsk || mod == Oqpsk;
-        if (cons.size() < 256) cons.emplace_back(I, two ? Q : 0.f);
-        else { cons[consPos] = {I, two ? Q : 0.f}; consPos = (consPos + 1) % 256; }
-        if (mod == Oqpsk) { if (oqHave_) sink(prevI_, Q); prevI_ = I; oqHave_ = true; }   // I of the last strobe with the Q between the strobes
-        else sink(I, Q);
+        meter();
+        point(I, 0.f);
+        sink(&I, &Q, 1);
+    }
+    void meter() { snrDb = 10.f * (float)std::log10(std::max(1e-3f, meanAbs_ * meanAbs_ / std::max(1e-6f, 2 * varAbs_))); }
+    void point(float I, float Q) {
+        if (cons.size() < 256) cons.emplace_back(I, Q);
+        else { cons[consPos] = {I, Q}; consPos = (consPos + 1) % 256; }
+    }
+
+    static float unit(float v) { v = v > 1.f ? 1.f : v; return v < -1.f ? -1.f : v; }
+    template<int N> static float sum(const float* v) {   // N: 8 or 1. In lanes: they vectorise
+        if constexpr (N == 1) return v[0];
+        float s[4];
+        for (int k = 0; k < 4; k++) s[k] = v[k] + v[k + 4];
+        return (s[0] + s[1]) + (s[2] + s[3]);
+    }
+    // by w * (first + 2 k) radians from b on; the angles of a block are small, the series is exact there
+    template<int N> DECT2_SIMD_BODY void turnBy(float* re, float* im, cfp b, float dw, float first, float by) {
+        static constexpr float kStep[M] = {0, 1, 2, 3, 4, 5, 6, 7};
+        const float br = b.real(), bi = b.imag();
+        for (int k = 0; k < N; k++) {
+            const float w = dw * (by * kStep[k] + first), w2 = w * w;
+            const float c = 1 - w2 * (0.5f - w2 * (1.f / 24 - w2 * (1.f / 720))), s = w * (1 - w2 * (1.f / 6 - w2 * (1.f / 120 - w2 * (1.f / 5040))));
+            const float tr = br * c - bi * s, ti = br * s + bi * c, r = re[k] * tr - im[k] * ti, i = re[k] * ti + im[k] * tr;
+            re[k] = r; im[k] = i;
+        }
+    }
+
+    // N symbols. Their strobes are taken with the clock and the carrier known at the start, the loops then get the sum of the errors: eight symbols
+    // are short against both loops, and nothing in a block waits for the symbol before it. Q of OQPSK is the strobe before that of I.
+    template<int N> DECT2_SIMD_MEMBER_BODY void blockBody(float* I, float* Q) {
+        float mr[N], mi[N], ar[N + 1], ai[N + 1];   // [0]: the last symbol of the block before
+        ar[0] = lastRe_; ai[0] = lastIm_;
+        const cfp* x = buf_.data();
+        const double hs = sps_ * 0.5, p0 = pos_ * dsp::StrobeBank::kPhases + 0.5, ps = hs * dsp::StrobeBank::kPhases;
+        for (int k = 0; k < N; k++) bank_.at2(x, (int64_t)(p0 + 2 * k * ps), (int64_t)(p0 + (2 * k + 1) * ps), &mr[k], &mi[k], &ar[k + 1], &ai[k + 1]);
+        if (mod != Pm) {
+            const cfp base = FastSinCos::get().polar(1.f, -phase_);
+            const float dw = (float)(-freq_ * hs);
+            turnBy<N>(mr, mi, base, dw, 0.f, 2.f); turnBy<N>(ar + 1, ai + 1, base, dw, 1.f, 2.f);
+        }
+        float et[N], ec[N], ab[N], mag[N], lock[N], var[N], up[N];
+        const float g = 1 / std::max(1e-9f, agc), ge = 1 / std::max(1e-6f, agc * agc), useQ = mod == Qpsk ? 1.f : 0.f, power = mod == Qpsk ? 0.5f : 1.f;
+        const float* q = mod == Oqpsk ? mi : ai + 1;
+        for (int k = 0; k < N; k++) {
+            I[k] = ar[k + 1] * g; Q[k] = q[k] * g;
+            et[k] = unit(((ar[k] - ar[k + 1]) * mr[k] + useQ * (ai[k] - ai[k + 1]) * mi[k]) * ge);
+            mag[k] = std::sqrt((ar[k + 1] * ar[k + 1] + ai[k + 1] * ai[k + 1]) * power);
+            up[k] = (ar[k] > 0) != (ar[k + 1] > 0) ? 1.f : 0.f;
+        }
+        if (mod == Qpsk || mod == Oqpsk) for (int k = 0; k < N; k++) {
+            ec[k] = unit((I[k] > 0 ? Q[k] : -Q[k]) - (Q[k] > 0 ? I[k] : -I[k]));
+            ab[k] = 0.5f * (std::fabs(I[k]) + std::fabs(Q[k]));
+        } else for (int k = 0; k < N; k++) { ec[k] = unit(I[k] > 0 ? Q[k] : -Q[k]); ab[k] = std::fabs(I[k]); }
+        for (int k = 0; k < N; k++) { lock[k] = std::fabs(ec[k]); var[k] = (ab[k] - meanAbs_) * (ab[k] - meanAbs_); }
+        const double es = sum<N>(et), cs = sum<N>(ec);
+        agc += 0.002f * (sum<N>(mag) - N * agc);
+        turns += 0.002f * (sum<N>(up) - N * turns);
+        varAbs_ += 0.003f * (sum<N>(var) - N * varAbs_);
+        meanAbs_ += 0.003f * (sum<N>(ab) - N * meanAbs_);
+        if (mod != Pm) {
+            carrierLock += 0.002f * ((N - sum<N>(lock)) - N * carrierLock);
+            phase_ = std::remainder(phase_ + N * sps_ * freq_ + cA_ * cs, 2 * kPi);
+            freq_ += cB_ * cs / spsNom_;
+        }
+        pos_ += N * sps_ + tA_ * es * spsNom_ * 0.5;
+        sps_ = std::clamp(sps_ + tB_ * es * spsNom_, spsNom_ * 0.992, spsNom_ * 1.008);
+        lastRe_ = ar[N]; lastIm_ = ai[N];
+    }
+#if defined(DECT2_X86_DISPATCH)
+    DECT2_AVX2_TARGET void blockAvx2(float* I, float* Q) { blockBody<M>(I, Q); }
+#endif
+    template<int N, class S> void block(S&& sink) {
+        float out[M + 1], Q[M];   // OQPSK: I of the last strobe goes with the Q between the strobes
+        float* I = out + 1;
+#if defined(DECT2_X86_DISPATCH)
+        if (N == M && cpuHasAvx2()) blockAvx2(I, Q); else
+#endif
+        blockBody<N>(I, Q);
+        for (int k = 0; k < N; k++) point(I[k], mod == Qpsk || mod == Oqpsk ? Q[k] : 0.f);
+        if (mod != Oqpsk) { sink(I, Q, N); return; }
+        out[0] = prevI_; prevI_ = I[N - 1];
+        const int skip = oqHave_ ? 0 : 1;
+        oqHave_ = true;
+        if (N > skip) sink(out + skip, Q + skip, N - skip);
+    }
+    template<class S> void track(S&& sink) {
+        if (mod == Pm) carrierPm();
+        const double reach = bank_.half + 1;
+        bool any = false;
+        for (; pos_ + (M + 1) * sps_ + reach < (double)buf_.size(); any = true) block<M>(sink);
+        if (any) meter();
+    }
+
+    // PM: the residual carrier is followed on the samples, eight at a time; the matched filter gets the sine of the phase
+    void carrierPm() {
+        const size_t blocks = pm_.size() / M, at = buf_.size();
+        buf_.resize(at + blocks * M);
+        for (size_t b = 0; b < blocks; b++) {
+            float x[M], y[M], e[M], l[M];
+            for (int k = 0; k < M; k++) { x[k] = pm_[b * M + (size_t)k].real(); y[k] = pm_[b * M + (size_t)k].imag(); }
+            turnBy<M>(x, y, FastSinCos::get().polar(1.f, -phase_), (float)-freq_, 0.f, 1.f);
+            for (int k = 0; k < M; k++) {
+                buf_[at + b * M + (size_t)k] = cfp(y[k], 0);
+                e[k] = std::atan2(y[k], x[k]);
+                l[k] = x[k] * x[k] / (x[k] * x[k] + y[k] * y[k] + 1e-30f);
+            }
+            const float es = sum<M>(e);
+            carrierLock += 0.0005f * (sum<M>(l) - M * carrierLock);
+            phase_ = std::remainder(phase_ + M * freq_ + cA_ * 0.5 * es, 2 * kPi);
+            freq_ += cB_ * 0.5 * es;
+        }
+        pm_.erase(pm_.begin(), pm_.begin() + (std::ptrdiff_t)(blocks * M));
+    }
+
+    // Between two blocks of the mixer. What the clock has passed goes. The matched filter comes before the carrier loop (PM: the loop's steps are
+    // small angles only near the carrier): when the loop has moved, its frequency goes into the mixer, and the samples already mixed are turned
+    // to match, so that neither the phase nor the filter's band jumps.
+    void tidy() {
+        const std::ptrdiff_t gone = (std::ptrdiff_t)pos_ - bank_.half - 1;
+        if (gone > 0) { buf_.erase(buf_.begin(), buf_.begin() + gone); pos_ -= (double)gone; }
+        if (std::fabs(freq_) * spsNom_ < 2 * kPi * 0.002) return;
+        std::vector<cfp>& v = input();
+        const double w = -freq_ / ratio_, last = -(1.0 + front_.waiting()) - (double)front_.history() / 2;   // the time of the last sample, as in keptAt
+        const auto turned = [&](double k) { return w * (last - ((double)v.size() - 1 - k) * ratio_); };
+        for (size_t k = 0; k < v.size(); k++) v[k] *= cfp(std::polar(1.0, std::remainder(turned((double)k), 2 * kPi)));
+        phase_ = std::remainder(phase_ + turned(mod == Pm ? 0.0 : pos_), 2 * kPi);
+        cfoCoarse += freq_ * decRate / (2 * kPi);
+        freq_ = 0;
+        updateStep();
     }
 };
 

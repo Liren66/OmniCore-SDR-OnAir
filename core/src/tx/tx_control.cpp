@@ -12,7 +12,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <format>
 #include <iterator>
 #include <limits>
 #include <string_view>
@@ -238,7 +237,7 @@ std::string txSetEscape(std::string_view v, bool key) {
     std::string r;
     r.reserve(v.size());
     for (const unsigned char c : v) {
-        if (c == '%' || c == ';' || c < 32 || c == 127 || (key && c == '=')) r += std::format("%{:02X}", static_cast<unsigned>(c));
+        if (c == '%' || c == ';' || c < 32 || c == 127 || (key && c == '=')) r += "%" + str::toHex(reinterpret_cast<const uint8_t*>(&c), 1);
         else r += static_cast<char>(c);
     }
     return r;

@@ -3,6 +3,7 @@
 
 // Generic radios through SoapySDR: Airspy, SDRplay, RTL-SDR, PlutoSDR, LimeSDR, BladeRF, USRP, ... (whatever drivers are installed).
 // The HackRF keeps its own native source (source.cpp); a "hackrf" Soapy entry is hidden so a radio is listed once.
+#include "dect2/common/str.h"
 #include "dect2/net/netgate.h"
 #include "dect2/tx/tx_control.h"
 #include "dect2/common/diag.h"
@@ -29,7 +30,6 @@
 #include <stdexcept>
 #include <cmath>
 #include <cstdio>
-#include <format>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -438,7 +438,7 @@ std::vector<RadioSetting> txGainStageSettings(SoapySDR::Device* dev) {
             x.minV = r.minimum(); x.maxV = r.maximum(); x.step = r.step() > 0 ? r.step() : 0; x.unit = st.unit;
             double now = r.minimum();
             try { now = dev->getGain(SOAPY_SDR_TX, 0, n); } catch (...) {}
-            x.def = std::format("{:g}", now);
+            x.def = str::number("%g", now);
             out.push_back(x);
         }
     } catch (...) {}
