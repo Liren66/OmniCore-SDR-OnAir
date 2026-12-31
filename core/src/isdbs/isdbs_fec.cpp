@@ -7,6 +7,7 @@
 #include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -557,7 +558,7 @@ void acs(const Cost* c, int n, int16_t* pm, uint64_t* dec) {
 #endif
 }  // namespace
 
-void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out) {
+void viterbi16All(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out) {
     if (n <= 0) return;
     static thread_local std::vector<uint64_t> dec;
     if (dec.size() < (size_t)n) dec.resize((size_t)n);
@@ -571,6 +572,130 @@ void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int en
         const unsigned w = (s << 1) | (unsigned)((d[t] >> s) & 1);   // the register of step t: the input on top of the state before
         out[t] = (uint8_t)((((unsigned)sign[t] >> o[w]) & 1) << 1 | w >> 6);
         s = w & 63;
+    }
+}
+
+// Where both coded bits of every step were sent, the hard decisions x, y of a stretch without errors are a code word: G2 x + G1 y = 0 (as
+// polynomials of the delay D), and A G1 + B G2 = 1 gives its input A x + B y. A path that agrees with every hard decision costs nothing, so
+// no other is better. Both sums are shifts of whole words: 64 steps at once. The decoder runs only around the steps where the first is not 0.
+namespace {
+constexpr int kPad = 64;                     // steps of the decoder on each side of an error: its path has joined the free one by then
+constexpr int kApart = 128;                  // a shorter stretch between two errors is not worth leaving the decoder for
+constexpr int kTaste = 1024, kTooMany = 48;  // so many failed steps (4 or 5 for an error) in a sample from the middle: errors everywhere
+
+// bit 4 t + k: output k of step t costs nothing (16 steps)
+inline uint64_t freeOutputs(const Cost* c) {
+#if defined(ISDBS_NEON)
+    const int16_t* p = c[0].c;
+    const uint8x16_t bit = vreinterpretq_u8_u64(vdupq_n_u64(0x8040201008040201ull));
+    uint8x16_t m[4];
+    for (int k = 0; k < 4; k++) m[k] = vandq_u8(vuzp1q_u8(vreinterpretq_u8_u16(vceqzq_s16(vld1q_s16(p + 16 * k))), vreinterpretq_u8_u16(vceqzq_s16(vld1q_s16(p + 16 * k + 8)))), bit);
+    const uint8x16_t s = vpaddq_u8(vpaddq_u8(m[0], m[1]), vpaddq_u8(m[2], m[3]));
+    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(s, s)), 0);
+#elif defined(ISDBS_SSE2)
+    const __m128i* p = reinterpret_cast<const __m128i*>(c);
+    const __m128i zero = _mm_setzero_si128();
+    uint64_t r = 0;
+    for (int k = 0; k < 4; k++) {
+        const __m128i a = _mm_cmpeq_epi16(_mm_loadu_si128(p + 2 * k), zero), b = _mm_cmpeq_epi16(_mm_loadu_si128(p + 2 * k + 1), zero);
+        r |= (uint64_t)(unsigned)_mm_movemask_epi8(_mm_packs_epi16(a, b)) << (16 * k);
+    }
+    return r;
+#else
+    uint64_t r = 0;
+    for (int t = 0; t < 16; t++) for (int k = 0; k < 4; k++) r |= (uint64_t)(c[t].c[k] == 0) << (4 * t + k);
+    return r;
+#endif
+}
+inline uint64_t everyFourth(uint64_t v) {    // bits 0, 4, 8 ... 60 side by side
+    v &= 0x1111111111111111ull;
+    v = (v | v >> 3) & 0x0303030303030303ull;
+    v = (v | v >> 6) & 0x000f000f000f000full;
+    v = (v | v >> 12) & 0x000000ff000000ffull;
+    return (v | v >> 24) & 0xffff;
+}
+
+// bits of the steps, the first at the bottom of word 1 (word 0: before them)
+struct Free {
+    std::vector<uint64_t> x, y, u, bad;
+    void look(const Cost* c, int n) {
+        const size_t words = (size_t)n / 64 + 1;
+        for (auto* v : {&x, &y, &u, &bad}) v->assign(words + 2, 0);
+        for (int t = 0; t < n; t += 16) {
+            Cost end[16];
+            const Cost* p = c + t;
+            if (t + 16 > n) { for (int k = 0; k < 16; k++) end[k] = t + k < n ? p[k] : Cost{}; p = end; }
+            const uint64_t z = freeOutputs(p);
+            const size_t w = (size_t)t / 64 + 1;
+            x[w] |= everyFourth(~(z | z >> 1)) << (t & 63);                 // neither 00 nor 01
+            y[w] |= everyFourth(~z & (z >> 1 | ~(z >> 2))) << (t & 63);     // 01, or neither 00 nor 10
+        }
+        for (size_t w = 1; w <= words; w++) {
+            const auto X = [&](int k) { return k ? x[w] << k | x[w - 1] >> (64 - k) : x[w]; };
+            const auto Y = [&](int k) { return k ? y[w] << k | y[w - 1] >> (64 - k) : y[w]; };
+            bad[w] = X(0) ^ X(2) ^ X(3) ^ X(5) ^ X(6) ^ Y(0) ^ Y(1) ^ Y(2) ^ Y(3) ^ Y(6);
+            u[w] = X(0) ^ X(1) ^ X(2) ^ X(3) ^ X(4) ^ Y(2) ^ Y(4);
+        }
+        // what came before the first step is not known, and the end state is the decoder's business
+        bad[1] |= 0x3f;
+        bad[(size_t)(n - 1) / 64 + 1] |= 1ull << ((n - 1) & 63);
+    }
+    int nextBad(int t, int n) const {        // the first one from step t on, or n
+        if (t >= n) return n;
+        size_t w = (size_t)t / 64 + 1;
+        uint64_t b = bad[w] & ~0ull << (t & 63);
+        while (!b) { if ((int)(w * 64) >= n) return n; b = bad[++w]; }
+        return std::min(n, (int)(w - 1) * 64 + std::countr_zero(b));
+    }
+    int state(int t) const {                 // before step t: the six inputs before it
+        const int a = t - 6 + 64, k = a & 63;
+        const size_t w = (size_t)a / 64;
+        return (int)((u[w] >> k | (k ? u[w + 1] << (64 - k) : 0)) & 63);
+    }
+    void put(const uint8_t* sign, int from, int to, uint8_t* out) const {
+        for (int t = from; t < to; t++) {
+            const size_t w = (size_t)t / 64 + 1;
+            if (!(t & 7) && t + 8 <= to) {   // eight steps, a byte each
+                const auto bytes = [&](const std::vector<uint64_t>& v) {
+                    const uint64_t b = (v[w] >> (t & 63) & 0xff) * 0x0101010101010101ull & 0x8040201008040201ull;
+                    return ((b + 0x7f7f7f7f7f7f7f7full) | b) >> 7 & 0x0101010101010101ull;
+                };
+                const uint64_t mx = bytes(x) * 0xff, my = bytes(y) * 0xff;
+                uint64_t s = 0;
+                for (int k = 0; k < 8; k++) s |= (uint64_t)sign[t + k] << (8 * k);
+                s = (s >> 1 & my) | (s & ~my);   // (the values are below 16: what a shift brings in from the next byte is masked at the end)
+                s = (s >> 2 & mx) | (s & ~mx);
+                s = (s & 0x0101010101010101ull) << 1 | bytes(u);
+                for (int k = 0; k < 8; k++) out[t + k] = (uint8_t)(s >> (8 * k));
+                t += 7;
+                continue;
+            }
+            const auto bit = [&](const std::vector<uint64_t>& v) { return (unsigned)(v[w] >> (t & 63)) & 1; };
+            out[t] = (uint8_t)(((unsigned)sign[t] >> (bit(x) << 1 | bit(y)) & 1) << 1 | bit(u));
+        }
+    }
+};
+}  // namespace
+
+void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out) {
+    if (n <= 0) return;
+    static thread_local Free f;
+    if (n > 4 * kTaste) {
+        f.look(c + n / 2, kTaste);
+        int failed = 0;
+        for (uint64_t b : f.bad) failed += std::popcount(b);
+        if (failed > kTooMany) return viterbi16All(c, sign, n, startState, endState, out);
+    }
+    f.look(c, n);
+    for (int done = 0; done < n;) {
+        const int first = f.nextBad(done, n);   // (step 0 and the last one always are)
+        const int lo = done ? std::max(done, first - 6 - kPad) : 0;
+        f.put(sign, done, lo, out);
+        int hi = first + 1 + kPad;
+        for (int q; hi < n && (q = f.nextBad(hi - kPad, n)) < hi + 6 + kPad + kApart;) hi = q + 1 + kPad;
+        hi = std::min(hi, n);
+        viterbi16All(c + lo, sign + lo, hi - lo, lo ? f.state(lo) : startState, hi < n ? f.state(hi) : endState, out + lo);
+        done = hi;
     }
 }
 
