@@ -36,9 +36,11 @@ public:
     const SaGrid& grid() const { return g_; }
     // One FFT power spectrum (linear power, fftshifted: index 0 = loFreq - rate / 2) taken with the radio at loFreqHz. Only the part with
     // dcGapHz <= |f - lo| <= usableHz goes onto the grid; each grid bin is the mean power of the FFT bins inside it (or the nearest one).
-    void add(double loFreqHz, double rateHz, const float* pow, size_t n, double usableHz, double dcGapHz);
+    // order (when given): bin i of the spectrum stands at pow[order[i]].
+    void add(double loFreqHz, double rateHz, const float* pow, size_t n, double usableHz, double dcGapHz, const uint32_t* order = nullptr);
     void beginSweep();                     // forget the steps so far
     std::vector<float> finishDb() const;   // dB per grid bin; bins no step covered: -200
+    void finishPower(float* out) const;    // the same as linear power (grid().bins values, bins no step covered: 1e-20)
     size_t covered() const;                // grid bins with data in this sweep
     const std::vector<double>& stepLos() const { return los_; }   // the radio's centres in this sweep (for spur removal)
 private:

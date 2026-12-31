@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include "dect2/common/u8file.h"
+#include "specan_cells.h"
 
 namespace dect2 {
 
@@ -35,27 +36,20 @@ void SaStitcher::beginSweep() {
     los_.clear();
 }
 
-void SaStitcher::add(double lo, double rate, const float* pow, size_t n, double usableHz, double dcGapHz) {
+void SaStitcher::add(double lo, double rate, const float* pow, size_t n, double usableHz, double dcGapHz, const uint32_t* order) {
     if (!n || rate <= 0 || !g_.bins) return;
     los_.push_back(lo);
-    const double fb = rate / (double)n;                 // FFT bin width
-    const double f0 = lo - rate / 2;                    // left edge of FFT bin 0
-    usableHz = std::min(usableHz, rate / 2);
-    const long k0 = std::max(0L, g_.index(lo - usableHz));
-    const long k1 = std::min((long)g_.bins - 1, g_.index(lo + usableHz));
-    for (long k = k0; k <= k1; k++) {
-        const double a = g_.loHz + k * g_.binHz, b = a + g_.binHz, c = (a + b) / 2;
-        if (std::fabs(c - lo) > usableHz || std::fabs(c - lo) < dcGapHz) continue;
-        // FFT bins whose centre falls inside the grid bin; none (the FFT is coarser): the nearest one
-        long i0 = (long)std::ceil((a - f0) / fb - 0.5), i1 = (long)std::floor((b - f0) / fb - 0.5 - 1e-9);
-        if (i1 < i0) i0 = i1 = (long)std::floor((c - f0) / fb);
-        i0 = std::max(0L, i0); i1 = std::min((long)n - 1, i1);
-        if (i1 < i0) continue;
+    saStepCells(g_, lo, rate, n, usableHz, dcGapHz, [&](size_t k, size_t i0, size_t i1) {
         double s = 0;
-        for (long i = i0; i <= i1; i++) s += pow[i];
-        acc_[(size_t)k] += s / (double)(i1 - i0 + 1);
-        cnt_[(size_t)k]++;
-    }
+        if (order) for (size_t i = i0; i <= i1; i++) s += pow[order[i]];
+        else for (size_t i = i0; i <= i1; i++) s += pow[i];
+        acc_[k] += s / (double)(i1 - i0 + 1);
+        cnt_[k]++;
+    });
+}
+
+void SaStitcher::finishPower(float* out) const {
+    for (size_t k = 0; k < g_.bins; k++) out[k] = cnt_[k] ? (float)std::max(acc_[k] / cnt_[k], 1e-20) : 1e-20f;
 }
 
 std::vector<float> SaStitcher::finishDb() const {
@@ -105,23 +99,7 @@ std::vector<double> saStepPlan(double lo, double hi, double step, double tlo, do
 }
 
 int saRemoveSpurs(std::vector<float>& db, const SaGrid& g, const std::vector<double>& los, double widthHz, double thr) {
-    int changed = 0;
-    const long w = std::max(1L, (long)std::ceil(widthHz / g.binHz));
-    const long n = (long)db.size();
-    std::vector<float> nb;
-    for (double lo : los) {
-        const long c = g.index(lo);
-        if (c < -w || c >= n + w) continue;
-        nb.clear();
-        for (long j = c - 2 * w - 2; j <= c + 2 * w + 2; j++)
-            if (j >= 0 && j < n && std::labs(j - c) > w && db[(size_t)j] > -199) nb.push_back(db[(size_t)j]);
-        if (nb.size() < 2) continue;
-        std::nth_element(nb.begin(), nb.begin() + nb.size() / 2, nb.end());
-        const float med = nb[nb.size() / 2];
-        for (long j = std::max(0L, c - w); j <= std::min(n - 1, c + w); j++)
-            if (db[(size_t)j] > med + thr) { db[(size_t)j] = med; changed++; }
-    }
-    return changed;
+    return saSpurs(db.data(), (long)db.size(), g, los, widthHz, -199.f, [&](float med) { return med + thr; });
 }
 
 void SaTraces::update(const std::vector<float>& db) {
