@@ -6,6 +6,7 @@
 // noise, of noise with a gap or with a carrier (the products of a carrier with the noise before and after it are not independent for PN595, so that
 // a quarter of those looks passes: the search rests three quarters of the time), and every header 8 dB under the noise, with an offset, an echo as strong as the signal, a
 // carrier far above it.
+#include "dect2/dtmb/dtmb_demod.h"
 #include "dect2/dtmb/dtmb_front.h"
 #include "dect2/dtmb/dtmb_look.h"
 #include "dect2/dtmb/dtmb_testkit.h"
@@ -51,6 +52,27 @@ static double idleNs(long& packets) {
     const double t0 = processCpuSecs();
     for (size_t i = 0; i < x.size(); i += 65536) rx.feed(&x[i], std::min<size_t>(65536, x.size() - i));
     return (processCpuSecs() - t0) / (double)x.size() * 1e9;
+}
+
+// What the body equaliser takes for a carrier or symbol: dense channel estimates of 200 lags at both headers
+template <class Equalizer>
+static double equaliserNs() {
+    const std::vector<cf32> r = noise(6000, 3), h = noise(400, 4);
+    Taps a, b;
+    a.pre = b.pre = 40; a.post = b.post = 160;
+    a.v.assign(h.begin(), h.begin() + 200); b.v.assign(h.begin() + 200, h.end());
+    a.noise = b.noise = 0.01f;
+    const std::vector<int8_t> chips = pnChips(Header::Pn945);
+    std::vector<cf32> out((size_t)kBody);
+    std::vector<float> var((size_t)kBody);
+    Equalizer eq;
+    double best = 1e9;
+    for (int run = 0; run < 5; run++) {
+        const double t0 = processCpuSecs();
+        for (int i = 0; i < 4000; i++) eq.run(&r[500], a, chips.data(), b, chips.data(), 945, 0.9, out.data(), var.data());
+        best = std::min(best, processCpuSecs() - t0);
+    }
+    return best / (4000.0 * kBody) * 1e9;
 }
 
 struct Share { int seen = 0, of = 0; };
@@ -125,5 +147,9 @@ int main() {
     const double room = 5;
 #endif
     CHECK(idle < 5 * room, "a sample of noise costs %.1f products", idle);   // measured on a Mac: 2.4, and 12 before the look
+    const double many = equaliserNs<BodyEqualizer>() / chain, one = equaliserNs<SingleCarrierEqualizer>() / chain;
+    printf("  the equaliser costs %.1f products a carrier, %.1f a symbol of a single carrier\n", many, one);
+    CHECK(many < 8 * room, "the equaliser costs %.1f products a carrier", many);
+    CHECK(one < 8.5 * room, "the equaliser costs %.1f products a symbol of a single carrier", one);
     return testSummary("dtmb cost");
 }

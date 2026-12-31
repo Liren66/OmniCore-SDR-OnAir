@@ -118,7 +118,7 @@ private:
     std::vector<cf32> zs_;                          // the samples themselves (DC removed), same indexing: for the coherent slicer
     std::vector<cf32> ly_;                          // sliceCoherent's work arrays: the samples of one frame turned back by the carrier offset,
     std::vector<std::complex<double>> lc_;          // and their running integral
-    Fft fft_{2048};                                 // the fine carrier offset search of sliceCoherent
+    Fft fft_{1024};                                 // the fine carrier offset search of sliceCoherent
     std::vector<cf32> fftBuf_;
     std::vector<double> cum_;                       // integral of the power, worked out only where a candidate is looked at: valid from cumLo_ to cumHi_
     size_t cumLo_ = 0, cumHi_ = 0;
