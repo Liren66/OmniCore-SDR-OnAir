@@ -18,6 +18,7 @@
 #include "dect2/marinevhf/marinevhf_scan.h"
 #include "dect2/tones/tones_proto.h"
 #include "dect2/wb/wb_export.h"
+#include "chv_mic.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -49,6 +50,7 @@ constexpr double kDeemphGain = 4.8;
 constexpr int kMaxKeys = 512;
 constexpr int kDynKeys = 24;
 constexpr double kMaxRecSec = 300.0;
+constexpr double kMicOccupiedHz = 160000.0;
 
 struct Biquad {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
@@ -499,6 +501,7 @@ struct Slot {
     double measuredMhz = 0;   // off the plan: where the carrier was measured (mhz is that snapped to the raster)
     bool fixed = false;       // the channelizer sits on the plan frequency (CB, HF: SSB needs an exact reference), else it follows the carrier
     Channelizer ch;
+    std::unique_ptr<chv::MicBank::Tap> tap;   // a microphone that gets its samples from the filter bank and not from ch
     std::unique_ptr<ChannelRx> rx;
     std::unique_ptr<MicRx> mic;
     std::vector<cf32> tmp;
@@ -506,6 +509,7 @@ struct Slot {
     double levelDb = -200, snrDb = 0, widthHz = 0, ageSec = 0;
     bool active = false;
     int micBand = -1;
+    double shiftHz() const { return tap ? tap->shiftHz() : ch.shiftHz(); }
 };
 
 } // namespace
@@ -530,6 +534,8 @@ struct ChanVoiceReceiver::Impl {
     uint64_t samples = 0;
     double lastDecide = -1;
     std::map<int, std::unique_ptr<Slot>> slots;
+    chv::MicBank bank;                   // the microphones, at the rates it can do
+    std::vector<chv::MicBank::Tap*> taps; std::vector<std::vector<cf32>*> tapOut;   // feedSpan's lists of them
     std::map<int, int> dynKey;           // finder carrier id -> key >= plan size
     std::vector<cf32> hist; size_t histW = 0, histN = 0;   // the last 0.25 s of the span
     // what plays
@@ -603,6 +609,7 @@ struct ChanVoiceReceiver::Impl {
         cfg.holdSec = isMic() ? 8 : 5; cfg.debounceSec = 0.12; cfg.avgSec = 0.05;
         if (isMic()) { cfg.avgSec = 0.1; cfg.debounceSec = 0.3; cfg.minSnrDb = 6; cfg.mergeSplit = true; cfg.skirtDb = 20; }
         finder.configure(rate, cfg);
+        if (isMic()) bank.configure(rate, kChvMicRate, kMicOccupiedHz);
         clearSlots(); histN = 0;   // the finder starts over and numbers its carriers anew: the old channel receivers must not take them over
         gridOrigin = origin; gridStep = step; cfgDone = true;
         priors();
@@ -751,7 +758,7 @@ struct ChanVoiceReceiver::Impl {
 
     // ---- the carriers
     void dmrGone(int key) { std::lock_guard<std::mutex> lk(callMu); auto it = stats.find(key); if (it != stats.end()) { it->second.dmr.now = false; for (auto& s : it->second.dmr.slot) s.active = false; } }
-    void clearSlots() { for (auto& s : slots) dmrGone(s.second->key); slots.clear(); dynKey.clear(); }
+    void clearSlots() { for (auto& s : slots) dmrGone(s.second->key); slots.clear(); dynKey.clear(); bank.stop(); }
     void retire(int id) { auto it = slots.find(id); if (it != slots.end()) { dmrGone(it->second->key); slots.erase(it); } dynKey.erase(id); }
 
     int freeDynKey() {
@@ -792,8 +799,8 @@ struct ChanVoiceReceiver::Impl {
             // the channelizer's low-pass only stops aliasing into the 192 kHz output (occupiedHz sets where it rolls off, not a channel width), so a carrier
             // 50 kHz away is passed whatever occupiedHz is: run 43498615424 printed the same numbers with 160, 50 and 32 kHz. A VHF channel (25 kHz cells)
             // gets its own narrow filter inside MicRx instead.
-            const double occ = 160000.0;
-            if (!s->ch.configure(rate, kChvMicRate, shift, occ)) return nullptr;
+            const double occ = kMicOccupiedHz;
+            if (!bank.usable() && !s->ch.configure(rate, kChvMicRate, shift, occ)) return nullptr;
             s->mic = std::make_unique<MicRx>();
             s->mic->setNarrow(finder.cfg().stepHz < 50000.0);
             const int id = c.id;
@@ -805,15 +812,16 @@ struct ChanVoiceReceiver::Impl {
             s->rx->bind(&ctx, key, s->label, s->mhz);
         }
         // the start of the transmission that made the finder notice the carrier
+        std::vector<cf32> tmp;
         if (histN > 0) {
-            std::vector<cf32> tmp;
             const size_t cap = hist.size();
             const size_t start = histN < cap ? 0 : histW;
             std::vector<cf32> lin; lin.reserve(histN);
             for (size_t i = 0; i < histN; i++) lin.push_back(hist[(start + i) % cap]);
-            s->ch.process(lin.data(), lin.size(), tmp);
+            if (s->mic && bank.usable()) s->tap = bank.open(shift, lin.data(), lin.size(), tmp);
+            else s->ch.process(lin.data(), lin.size(), tmp);
             if (s->rx) s->rx->feed(tmp.data(), tmp.size()); else if (s->mic) s->mic->feed(tmp.data(), tmp.size());
-        }
+        } else if (s->mic && bank.usable()) s->tap = bank.open(shift, nullptr, 0, tmp);
         Slot* raw = s.get();
         slots[c.id] = std::move(s);
         return raw;
@@ -842,16 +850,18 @@ struct ChanVoiceReceiver::Impl {
             }
             if (!s) continue;
             s->hz = c.hz; s->levelDb = c.levelDb; s->snrDb = c.snrDb; s->widthHz = c.widthHz; s->active = c.active; s->ageSec = c.ageSec;
-            if (!s->fixed && std::fabs(c.hz - s->ch.shiftHz()) > 0.06 * finder.cfg().stepHz) s->ch.setShift(c.hz);
+            if (!s->fixed && std::fabs(c.hz - s->shiftHz()) > 0.06 * finder.cfg().stepHz) { if (s->tap) bank.setShift(*s->tap, c.hz); else s->ch.setShift(c.hz); }
             if (s->rx) s->rx->setFinder(c.active, c.levelDb);
             if (s->mic) s->mic->setActive(c.active, c.snrDb);
         }
         std::vector<Slot*> v;
         for (auto& p : slots) v.push_back(p.second.get());
+        taps.clear(); tapOut.clear();
+        for (Slot* s : v) { s->tmp.clear(); if (s->tap) { taps.push_back(s->tap.get()); tapOut.push_back(&s->tmp); } }
+        bank.process(x, n, taps, tapOut);
         auto work = [&](size_t i) {
             Slot& s = *v[i];
-            s.tmp.clear();
-            s.ch.process(x, n, s.tmp);
+            if (!s.tap) s.ch.process(x, n, s.tmp);
             if (s.rx) s.rx->feed(s.tmp.data(), s.tmp.size()); else if (s.mic) s.mic->feed(s.tmp.data(), s.tmp.size());
         };
         if (v.size() > 1) ThreadPool::shared().parallelFor(v.size(), work); else if (v.size() == 1) work(0);
@@ -899,6 +909,9 @@ void ChanVoiceReceiver::setCenterHz(double hz) {
         for (int id : p_->finder.takeRemoved()) p_->retire(id);
         p_->histN = 0;
         // CB and HF channelizers sit on the plan frequency, not on the carrier: they move with the centre
+        p_->taps.clear();
+        for (auto& s : p_->slots) if (s.second->tap) p_->taps.push_back(s.second->tap.get());
+        p_->bank.retune(hz - old, p_->taps);
         for (auto& s : p_->slots) if (s.second->fixed) s.second->ch.setShift(s.second->mhz * 1e6 - hz);
     }
     p_->regrid();
@@ -1007,7 +1020,7 @@ bool ChanVoiceReceiver::telemetry(ChvTelemetry& out, uint64_t lastSeq) {
                 v.open = s.rx ? I.ctx.act[std::max(0, s.key)].open.load() != 0 && s.key >= 0 : false;
                 v.demod = s.rx ? s.rx->demodNow() : (int)Demod::Wfm;
                 if (s.key >= 0 && s.key < kMaxKeys) { const int ci = I.ctx.act[s.key].ctcss.load(), dc = I.ctx.act[s.key].dcs.load(); if (ci >= 0) { v.tone.ctcssIdx = ci; v.tone.ctcssHz = tones::ctcssHz(ci); } if (dc >= 0) { v.tone.dcsCode = dc / 2; v.tone.dcsInverted = dc & 1; } }
-                v.dev = s.mic ? s.mic->devKhz() : 0; if (s.mic) { v.mhz = (I.centerAbs() + s.ch.shiftHz() + s.mic->meanHz()) / 1e6; } v.fm = s.mic ? s.mic->fmLike() : false; v.mic = (bool)s.mic;
+                v.dev = s.mic ? s.mic->devKhz() : 0; if (s.mic) { v.mhz = (I.centerAbs() + s.shiftHz() + s.mic->meanHz()) / 1e6; } v.fm = s.mic ? s.mic->fmLike() : false; v.mic = (bool)s.mic;
                 sv.push_back(std::move(v));
             }
         }
@@ -1062,7 +1075,6 @@ bool ChanVoiceReceiver::telemetry(ChvTelemetry& out, uint64_t lastSeq) {
                     t.rows.push_back(std::move(r));
                 }
             } else {
-                const auto& bands = chv::micBandsAll(reg);
                 for (auto& v : sv) {
                     ChvMicRow m; m.id = v.id; m.mhz = v.mhz; m.widthKhz = v.width / 1000.0; m.levelDb = v.level; m.snrDb = v.snr; m.devKhz = v.dev; m.fmLike = v.fm; m.active = v.active; m.listening = v.id == micL; m.ageSec = v.age;
                     if (const chv::MicBand* b = chv::micBandAt(v.mhz, reg)) m.band = b->name;
