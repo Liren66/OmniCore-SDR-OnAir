@@ -269,8 +269,12 @@ bool WebApp::control(const std::string& what, const std::map<std::string, JsonVa
 }
 
 static bool secureCookie(const AppRequest& r) {
-    return r.tls || (r.viaProxy && (r.header("x-forwarded-proto") != "http" ||
-                                   r.header("origin").rfind("https://", 0) == 0));
+    if (r.tls) return true;
+    if (!r.viaProxy) return false;
+    const std::string origin = r.header("origin");   // the page's own address: a proxy that speaks plain HTTP may send no X-Forwarded-Proto
+    if (origin.rfind("https://", 0) == 0) return true;
+    if (origin.rfind("http://", 0) == 0) return false;
+    return r.header("x-forwarded-proto") != "http";
 }
 
 bool WebApp::api(const AppRequest& r, AppReply& out) {

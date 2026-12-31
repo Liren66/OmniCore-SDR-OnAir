@@ -551,6 +551,12 @@ int main() {
     CHECK(r.status == 401 && has(r.body, "wrong password"), "wrong password: %d %s", r.status, r.body.c_str());
     r = net.post("login", "{\"password\":\"correct horse battery\"}");
     CHECK(r.status == 200 && has(r.head, "Set-Cookie: onair_session=") && has(r.head, "HttpOnly") && has(r.head, "SameSite=Strict") && has(r.head, "; Secure"), "login sets the cookie: %d %s", r.status, r.head.c_str());
+    {   // behind a proxy that speaks plain HTTP: a Secure cookie would never come back and nobody could log in
+        Client plain = net;
+        plain.origin = "http://127.0.0.1:" + std::to_string(net.port);
+        const Resp q = plain.post("login", "{\"password\":\"correct horse battery\"}");
+        CHECK(q.status == 200 && has(q.head, "Set-Cookie: onair_session=") && !has(q.head, "; Secure"), "plain HTTP proxy: %d %s", q.status, q.head.c_str());
+    }
     {
         const std::string sc = r.header("Set-Cookie");
         if (sc.size() > 14) net.cookie = sc.substr(14, sc.find(';') - 14);
