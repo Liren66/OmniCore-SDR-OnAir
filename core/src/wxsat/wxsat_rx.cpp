@@ -140,7 +140,7 @@ public:
         const double carrierBl = 0.005, clockBl = m == Bpsk ? 0.003 : 0.006;   // BPSK has no error correction: every bit of jitter shows in its frames
         loopGains(clockBl, 0.9, tA_, tB_);
         for (int k = 0; k < 2; k++) {   // the calmer loops of a link that holds its frame sync (lineGate): Settle, then Steady
-            const double by = k == 0 ? kSettleBy : (double)(kLong / M);
+            const double by = k == 0 ? kSettleBy : kSteadyBy;
             loopGains(carrierBl / by, 0.707, calm_[k].cA, calm_[k].cB);
             loopGains(clockBl / by, 0.9, calm_[k].tA, calm_[k].tB);
         }
@@ -219,14 +219,15 @@ private:
     // look then decides), a signal at 0 dB Es/N0 one of 250. It is so cheap that it comes twice as often: every kQuickEvery blocks of kAcq.
     static constexpr int kQuickLog = 12, kQuick = 1 << kQuickLog, kQuickEvery = 4;
     static constexpr float kQuickMin = 14;
-    // A link with the line gate that holds its frame sync: for kSettle symbols the loops are kSettleBy times narrower, then the clock and
-    // the carrier are measured on the first eight of every kLong symbols only, with loops narrower by as much (the same jitter), and of the
-    // other symbols only the real part is worked out.
-    static constexpr int kLong = 64, kSettle = 4096;
-    static constexpr double kSettleBy = 3;
+    // A link with the line gate that holds its frame sync. The first sync word may be found while the clock still settles, or by chance: nothing
+    // changes for kProven symbols, five frames, by when a wrong one is given up. Up to kSettled the loops are kSettleBy times narrower, then the clock and
+    // the carrier are measured on the first eight of every kLong symbols only, with loops kSteadyBy times narrower (twice as much as the
+    // symbols are fewer: no more bit errors than with all of them; still 6 kHz and more), and of the other symbols only the real part is worked out.
+    static constexpr int kLong = 64, kProven = 5 * 8192, kSettled = kProven + 8192;
+    static constexpr double kSettleBy = 4, kSteadyBy = 16;
     struct Gains { double cA = 0, cB = 0, tA = 0, tB = 0; };
     Gains calm_[2];
-    int held_ = 0;                        // symbols since the frame sync, up to kSettle
+    int held_ = 0;                        // symbols since the frame sync, up to kSettled
     std::vector<float> h1_;               // the taps of bank_, once each
     std::vector<float> turnedRe_, turnedIm_;
     static constexpr double kGiveUp = 0.04, kRestMax = 0.16;   // s
@@ -325,7 +326,7 @@ private:
         const size_t most = (size_t)((double)buf_.size() / (spsNom_ * 0.99)) + 2 * M;
         if (outI_.size() < most) { outI_.resize(most); outQ_.resize(most); }
         if (!lineGate || !synced) held_ = 0;
-        const bool steady = held_ >= kSettle;
+        const bool steady = held_ >= kSettled;
 #if defined(DECT2_X86_DISPATCH)
         if (cpuHasAvx2()) n = steady ? steadyAvx2() : trackAvx2(); else
 #endif
@@ -511,7 +512,7 @@ private:
     DECT2_SIMD_MEMBER_BODY size_t trackBody() {
         const double reach = bank_.half + 1;
         const float useQ = mod == Qpsk ? 1.f : 0.f;
-        const Gains g0 = held_ > 0 ? calm_[0] : Gains{cA_, cB_, tA_, tB_};
+        const Gains g0 = held_ >= kProven ? calm_[0] : Gains{cA_, cB_, tA_, tB_};
         const cfp* x = buf_.data();
         size_t n = 0;
         for (; pos_ + (M + 1) * sps_ + reach < (double)buf_.size(); n += M) {
