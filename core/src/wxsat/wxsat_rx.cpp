@@ -148,7 +148,7 @@ public:
         gate_ = false;
         for (const double w : {0.25, 0.15, 0.075}) if (rests && m == Qpsk && !gate_) { floorWidth_ = w; gate_ = humpShows(alpha); }
     }
-    void setOffset(double hz) { offsetHz = hz; updateStep(); }
+    void setOffset(double hz) { if (hz != offsetHz) heldHz_ = NAN; offsetHz = hz; updateStep(); }
     void resetAll() {
         fir_.clear(); in_.clear(); mixer_.ph = 0;
         hold_.clear(); holdLen_ = blockIn();
@@ -157,7 +157,10 @@ public:
         agc = 0.1f; carrierLock = 0; meanAbs_ = 0; varAbs_ = 0; acqPeak = 0;
         cons.clear(); consPos = 0;
     }
-    void reacquire() { acquired = false; acq_.clear(); acq_.reserve(kAcq + kChunk); cfoCoarse = 0; updateStep(); startTracking(); holdLen_ = blockIn(); }
+    // A good frame: the carrier is where the loop has it. From then on the loop stays within kHoldBy of the symbol rate around it, until another
+    // search: on the noise of a fade it wanders off, and the frames after the fade are lost until it is back.
+    void goodFrame() { const double f = currentCfo(); heldHz_ = std::isnan(heldHz_) ? f : heldHz_ + 0.125 * (f - heldHz_); }
+    void reacquire() { heldHz_ = NAN; acquired = false; acq_.clear(); acq_.reserve(kAcq + kChunk); cfoCoarse = 0; updateStep(); startTracking(); holdLen_ = blockIn(); }
     double currentCfo() const { return cfoCoarse + freq_ * decRate / (2 * kPi); }
     float snrDb() const { return meanAbs_ == 0 && varAbs_ == 0 ? 0.f : 10.f * (float)std::log10(std::max(1e-3f, meanAbs_ * meanAbs_ / std::max(1e-6f, 2 * varAbs_))); }
 
@@ -212,6 +215,7 @@ public:
 
 private:
     static constexpr size_t kChunk = 1024;
+    static constexpr double kHoldBy = 0.0015;
     static constexpr int kAcqLog = 15, kAcq = 1 << kAcqLog;
     static constexpr double kLineMin = 40;
     static constexpr double kRestLine = 18;    // the same for a link that rests: noise alone gets there once in a thousand looks
@@ -258,6 +262,7 @@ private:
     dsp::BlockMixer mixer_;
     int ratio_ = 1;
     double spsNom_ = 2, sps_ = 2, cA_ = 0.01, cB_ = 1e-4, tA_ = 0, tB_ = 0;
+    double heldHz_ = NAN;                 // the carrier at the last good frames; not a number: none since the search
     double phase_ = 0, freq_ = 0;         // the carrier at pos_ (phase modulation: at the next sample) and its step a sample
     double pos_ = 0;                      // where in buf_ the next mid-symbol strobe is
     float lastRe_ = 0, lastIm_ = 0;
@@ -403,6 +408,7 @@ private:
 #endif
         n = steady ? steadyBody() : trackBody();
         if (lineGate && synced && !steady) held_ += (int)n;
+        if (!std::isnan(heldHz_)) freq_ = (std::clamp(currentCfo(), heldHz_ - kHoldBy * sym, heldHz_ + kHoldBy * sym) - cfoCoarse) * 2 * kPi / decRate;
         for (size_t k = 0; k < n; k += M) sink(&outI_[k], &outQ_[k]);
         const int64_t cut = std::clamp<int64_t>((int64_t)pos_ - bank_.half - 1, 0, (int64_t)buf_.size());
         buf_.erase(buf_.begin(), buf_.begin() + (std::ptrdiff_t)cut);
@@ -1057,7 +1063,7 @@ struct WxsatReceiver::Impl {
     }
 
     // ---- frames ----
-    void good() { newLock = newLock || !tel.frameLock; tel.blocksOk++; tel.asmHits++; lastGood = (double)dem.seen / std::max(1.0, rate); }   // not now(): that is where the caller's block began
+    void good() { dem.goodFrame(); newLock = newLock || !tel.frameLock; tel.blocksOk++; tel.asmHits++; lastGood = (double)dem.seen / std::max(1.0, rate); }   // not now(): that is where the caller's block began
 
     void frame(const uint8_t* f) {
         switch (P) {
