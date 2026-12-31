@@ -199,8 +199,9 @@ public:
     static constexpr double kGatePeak = 7.0;
     static constexpr double kSameLineRest = 2.0;   // seconds a line that is not ours is left alone, unless it grows
     static constexpr double kWatchEvery = 0.25;    // awake without frames (watch): seconds between two looks
-    // everyLink (S-band CCSDS, set before configure): links that decode far below where the fourth power shows a line. See signalLine().
+    // everyLink (S-band CCSDS, GVAR, MDL and CDA, set before configure): links that decode far below where the fourth power shows a line. See signalLine().
     static constexpr double kGateLine = 8.0, kGateClock = 6.0, kGatePair = 5.0;   // about one wake an hour on noise, each
+    static constexpr double kWeakLine = 6.0;   // with a clock, a line this high is where the loops start: noise has one in about 300 looks
     static constexpr double kLookSec = 0.11, kRound = 3, kRoundSec = 0.2;   // a slow link gets shorter transforms; the time from look to look, in looks and at most
     bool everyLink = false;
     bool canRest = false, resting = false, watch = false;
@@ -593,7 +594,8 @@ private:
         if (mod != Qpsk || here_.peak >= 1 || (!known_ && (line >= 1 || !tried_.empty()))) return line;
         clock_ = clockLine(y) / kGateClock;
         if (line >= 1) return line;
-        off = 0; carrierSeen_ = false;
+        carrierSeen_ = false;
+        if (line * kGateLine < kWeakLine) off = 0;
         if (!known_) return clock_;
         here_ = {clock_, knownOff_};   // nothing tells where it is: there, most likely
         return line;
