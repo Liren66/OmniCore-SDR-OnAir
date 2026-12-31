@@ -490,6 +490,21 @@ bool AdsbDemod::tryFrame(int64_t bin) {
         r.levelDbfs = levelDbfs; r.snrDb = snrDb;
         r.timeSec = ((double)smpBase_ + x) / rate_ - delaySec_;
     };
+    // A message has a pulse in every bit. When 14 of its first 56 bits in a row hold less than an eighth of the energy that the pulses of the preamble
+    // promise, and less than half of what the weakest message worth a retry has (one that fades may still be read there), it is no message (a Mode A / C
+    // reply, 20 us long, can look like a preamble with a few bits): it is sliced once and counted, without the passes that follow a failure. Only
+    // well above the noise, where the energy is certain.
+    bool hollow = false;
+    if (!legacy && pulse > 5.0 * nz) {
+        const double weakest = 0.25 * std::pow(10.0, 0.1 * kWorthDb_) * nz * std::max(1e-3, (double)cv_ * cv_);
+        const double least = std::min(0.0625 * (pulse - nz), weakest);
+        double f0 = F(x0 + 8.0 * spus_);
+        for (int k = 1; k <= 4 && !hollow; k++) {
+            const double f1 = F(x0 + (8.0 + 14.0 * k) * spus_);
+            hollow = (f1 - f0) / (14.0 * spus_) - nz < least;
+            f0 = f1;
+        }
+    }
     double xUsed = x0;                                                 // the timing of the slice handed on last (for the cancellation)
     auto attempt = [&](double x, double w, bool last, double tie = 0.0) {
         slice(raw, x, w, tie);
@@ -499,9 +514,9 @@ bool AdsbDemod::tryFrame(int64_t bin) {
 
     // effort (setEffort): 2 every pass for every candidate; 1 the coherent pass and the retries only for candidates that pass the stricter test of
     // before 3.0; 0 no coherent pass, retries only for those (about the cost of before 3.0)
-    const bool retries = worth && (effort_ >= 2 || countable);
-    const bool useCoh = coherent_ && (effort_ >= 2 || (effort_ == 1 && countable));
-    const bool more = suspect;                                         // the separation slicers come last: no failure is counted before them
+    const bool retries = !hollow && worth && (effort_ >= 2 || countable);
+    const bool useCoh = !hollow && coherent_ && (effort_ >= 2 || (effort_ == 1 && countable));
+    const bool more = suspect && !hollow;                              // the separation slicers come last: no failure is counted before them
     bool good = coherentFirst_ ? (slice(raw, x0, hw, 0.0), false) : attempt(x0, hw, !retries && !useCoh && !more);
     // the coherent slicer, guided by the bits just sliced: helps most near the threshold, where the power slicer loses about 1.5 dB
     if (!good && useCoh) {
@@ -586,7 +601,7 @@ bool AdsbDemod::tryFrame(int64_t bin) {
                 retrying_ = false;
             }
         } else skipUntil_ = std::max(skipUntil_, end - 4);
-    } else if (overlap_ && !retrying_ && effort_ >= 1) {
+    } else if (overlap_ && !retrying_ && !hollow && effort_ >= 1) {
         failed_.erase(std::remove_if(failed_.begin(), failed_.end(), [&](int64_t f) { return f < bin - kFrameBins; }), failed_.end());
         if (failed_.size() < 16) failed_.push_back(bin);
     }
