@@ -394,7 +394,7 @@ private:
             a.sin_family = AF_INET;
             a.sin_port = htons((uint16_t)p);
             a.sin_addr.s_addr = htonl(INADDR_ANY);
-            if (::bind(udp_, (const sockaddr*)&a, sizeof a) == 0) { sockSetNonBlocking(udp_, true); udpDefaultPort_ = p != 0; return true; }
+            if (dect2::netgate::bind(udp_, (const sockaddr*)&a, sizeof a) == 0) { sockSetNonBlocking(udp_, true); udpDefaultPort_ = p != 0; return true; }
             sockClose(udp_);
             udp_ = kBadSock;
         }
