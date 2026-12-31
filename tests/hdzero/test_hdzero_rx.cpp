@@ -118,7 +118,7 @@ static void impaired() {
     }
 }
 
-// Samples lost in the middle: as zeros (what the drivers pass on) and simply missing
+// Samples lost in the middle: as zeros (what the drivers pass on) and simply missing, which leaves no trace of how many they were beyond the pilot phase
 static void gaps() {
     const double rate = 30e6;
     for (double ms : {1.0, 30.0}) for (bool zeros : {true, false}) for (double at : {0.0531, 0.0604, 0.0665}) {
@@ -132,7 +132,7 @@ static void gaps() {
         const Result r = receive(x, rate, ModeId::P720x60, nullptr, end);
         printf("%2.0f ms %s at %.1f ms: whole again after %.1f ms, %d pictures, %d whole, %llu wrong cells\n", ms, zeros ? "of zeros" : "missing ", at * 1e3, r.backAt * 1e3, r.pictures, r.whole, (unsigned long long)r.wrong);
         CHECK(r.t.state == State::Locked && r.backAt > 0 && r.backAt < 0.06, "%.0f ms, zeros %d: whole again after %.1f ms", ms, zeros, r.backAt * 1e3);
-        CHECK(r.wrongWhole == 0 && r.whole < 10 && r.t.lostSymbols > (ms < 5 && !zeros ? 2u : 20u), "%.0f ms, zeros %d: %d pictures passed on wrong, %d whole", ms, zeros, r.wrongWhole, r.whole);
+        CHECK(r.wrongWhole == 0 && r.whole < 10 && r.t.lostSymbols > (zeros ? 20u : 2u), "%.0f ms, zeros %d: %d pictures passed on wrong, %d whole", ms, zeros, r.wrongWhole, r.whole);
         if (zeros) CHECK(r.wrong == 0, "%.0f ms: %llu cells in the wrong place", ms, (unsigned long long)r.wrong);
     }
 }
