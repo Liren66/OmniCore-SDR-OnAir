@@ -4470,6 +4470,10 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_atsc_fec tests/atsc/test_atsc_fec.cpp)
   target_link_libraries(test_atsc_fec PRIVATE dect2core)
   add_test(NAME atsc_fec COMMAND test_atsc_fec)
+  add_executable(test_atsc_trellis tests/atsc/test_atsc_trellis.cpp)   # 8-VSB: the trellis path against a full search, and its cost
+  target_link_libraries(test_atsc_trellis PRIVATE dect2core)
+  add_test(NAME atsc_trellis COMMAND test_atsc_trellis)
+  set_tests_properties(atsc_trellis PROPERTIES LABELS timing RUN_SERIAL TRUE)
   # CPU budget: ATSC 1.0 and ATSC 3.0 under one core together at full rate (twice that on the CI runners), with no packet lost to the speed
   add_executable(test_atsc_cpu tests/atsc/test_atsc_cpu.cpp)
   target_link_libraries(test_atsc_cpu PRIVATE dect2core)
