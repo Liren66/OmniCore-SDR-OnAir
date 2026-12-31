@@ -3696,6 +3696,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_isdbt_rest tests/isdbt/test_isdbt_rest.cpp)
   target_link_libraries(test_isdbt_rest PRIVATE dect2core)
   add_test(NAME isdbt_rest COMMAND test_isdbt_rest)
+  add_executable(test_isdbt_cost tests/isdbt/test_isdbt_cost.cpp)   # processor time with a good signal, a weak one and noise, as a ratio inside one run
+  target_link_libraries(test_isdbt_cost PRIVATE dect2core)
+  add_test(NAME isdbt_cost COMMAND test_isdbt_cost)
   # strong, early and moving echoes
   add_executable(test_isdbt_echo tests/isdbt/test_isdbt_echo.cpp)
   target_link_libraries(test_isdbt_echo PRIVATE dect2core)

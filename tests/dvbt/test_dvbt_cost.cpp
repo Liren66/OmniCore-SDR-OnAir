@@ -108,8 +108,8 @@ int main() {
 #else
     const double room = 3;
 #endif
-    // measured on a Mac: 20.5, 7.5 and 8.4; when the Viterbi decoder ran over everything: 35, 27 and 8.4
-    CHECK(sig.ns / chain < 41 * room, "a sample with a signal costs %.1f products", sig.ns / chain);
+    // measured on a Mac: 17.4, 7.0 and 8.4; when the Viterbi decoder ran over everything: 35, 27 and 8.4
+    CHECK(sig.ns / chain < 30 * room, "a sample with a signal costs %.1f products", sig.ns / chain);
     CHECK(fec.ns / chain < 15 * room, "the error correction of a sample costs %.1f products", fec.ns / chain);
     CHECK(idle.ns / chain < 17 * room, "a sample of noise costs %.1f products", idle.ns / chain);
     return testSummary("dvbt cost");

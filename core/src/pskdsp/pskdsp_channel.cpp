@@ -3,6 +3,7 @@
 
 // PSK demodulator: find the strongest narrow signal in a block of samples (its carrier, widths and SNR), zooming in for narrow ones.
 #include "dect2/pskdsp/pskdsp.h"
+#include "dect2/dsp/dsp_compat.h"
 #include "dect2/signallab/signallab.h"
 #include <algorithm>
 #include <cmath>
@@ -13,7 +14,16 @@ namespace {
 
 struct Region { size_t a = 0, b = 0; double power = 0; };
 
-Carrier measure(const std::vector<double>& P, double fs, bool nearOnly, double nearHz, double maxDistHz, double bandHz, size_t* widthBins) {
+constexpr double kOverFloor = 4.0;        // 6 dB
+constexpr double kSpike = 10;             // a spike at 0 Hz stands this much above both sides
+// The same for SpanLook. White noise stays under 1.6 times its floor even with the few transforms of a first look; the transforms of the exact
+// measurement lie elsewhere in the samples, which moves a bin by a tenth.
+constexpr double kLookOverFloor = 2.5, kLookSpike = 16;
+
+size_t psdSize(size_t n) { return std::clamp<size_t>(signallab::nextPow2(n / 32), 256, 16384); }
+
+Carrier measure(const std::vector<double>& P, double fs, bool nearOnly, double nearHz, double maxDistHz, double bandHz, size_t* widthBins,
+                double overFloor = kOverFloor, double spike = kSpike) {
     Carrier c;
     const size_t N = P.size();
     if (N < 32) return c;
@@ -24,7 +34,7 @@ Carrier measure(const std::vector<double>& P, double fs, bool nearOnly, double n
         const size_t m = N / 2;
         const double side = 0.5 * (p[m - 4] + p[m + 4]);
         for (size_t i = m - 1; i <= m + 1; i++)
-            if (p[i] > 10 * side && side > 0) p[i] = side;
+            if (p[i] > spike * side && side > 0) p[i] = side;
     }
     // light smoothing (5 bins) for the decisions, the raw values for the power sums
     std::vector<double> s(N, 0.0);
@@ -44,7 +54,7 @@ Carrier measure(const std::vector<double>& P, double fs, bool nearOnly, double n
     std::vector<double> sorted(s.begin() + (long)i0, s.begin() + (long)i1);
     std::nth_element(sorted.begin(), sorted.begin() + (long)(sorted.size() * 3 / 10), sorted.end());
     const double floor = std::max(1e-30, sorted[sorted.size() * 3 / 10]);
-    const double thr = floor * 4.0;   // 6 dB
+    const double thr = floor * overFloor;
     std::vector<Region> regs;
     for (size_t i = i0; i < i1;) {
         if (s[i] <= thr) { i++; continue; }
@@ -126,7 +136,7 @@ Carrier measure(const std::vector<double>& P, double fs, bool nearOnly, double n
 Carrier find(const cf* x, size_t n, double fs, bool nearOnly, double nearHz, double maxDistHz, double bandHz, int depth) {
     Carrier c;
     if (n < 64 || fs <= 0) return c;
-    const size_t nfft = std::clamp<size_t>(signallab::nextPow2(n / 32), 256, 16384);
+    const size_t nfft = psdSize(n);
     const std::vector<double> P = signallab::psd(x, n, nfft);
     size_t wb = 0;
     c = measure(P, fs, nearOnly, nearHz, maxDistHz, bandHz, &wb);
@@ -148,6 +158,48 @@ Carrier find(const cf* x, size_t n, double fs, bool nearOnly, double nearHz, dou
 }
 
 } // namespace
+
+void SpanLook::configure(double fs, size_t window, double bandHz) {
+    fs_ = fs; band_ = bandHz; window_ = window;
+    nfft_ = psdSize(window);
+    log2n_ = 0;
+    while (((size_t)1 << log2n_) < nfft_) log2n_++;
+    perPart_ = (int)std::max<size_t>(1, window / (nfft_ / 2) / 16);
+    win_.resize(nfft_); re_.resize(nfft_); im_.resize(nfft_);
+    for (size_t i = 0; i < nfft_; i++) win_[i] = 0.5f - 0.5f * (float)std::cos(2 * 3.14159265358979323846 * (double)i / (double)nfft_);
+    parts_.clear();
+    at_ = transforms_ = 0;
+}
+
+bool SpanLook::maybe(const cf* hist, size_t have, uint64_t total, double nearMaxHz) {
+    const size_t use = std::min(have, window_);
+    if (nfft_ == 0 || use < 64 || psdSize(use) != nfft_) return true;   // too short yet for this resolution: the exact measurement decides
+    const uint64_t from = total - use, hop = nfft_ / 2;
+    if (at_ < from) { parts_.clear(); at_ = (from + hop - 1) / hop * hop; }   // the first look, or the first one after a lock
+    for (; at_ + nfft_ <= total; at_ += hop) {
+        const float* v = reinterpret_cast<const float*>(hist + (have - (size_t)(total - at_)));
+        for (size_t i = 0; i < nfft_; i++) { re_[i] = v[2 * i] * win_[i]; im_[i] = v[2 * i + 1] * win_[i]; }
+        fftSplit(re_.data(), im_.data(), log2n_, false);
+        transforms_++;
+        if (parts_.empty() || parts_.back().n == perPart_) {
+            Part p;
+            if (!parts_.empty() && parts_.front().last < from) { p = std::move(parts_.front()); parts_.erase(parts_.begin()); }   // its memory again
+            p.first = at_; p.n = 0; p.sum.assign(nfft_, 0.f);
+            parts_.push_back(std::move(p));
+        }
+        Part& p = parts_.back();
+        float* s = p.sum.data();
+        for (size_t i = 0; i < nfft_; i++) s[i] += re_[i] * re_[i] + im_[i] * im_[i];
+        p.last = at_; p.n++;
+    }
+    while (!parts_.empty() && parts_.front().last < from) parts_.erase(parts_.begin());
+    if (parts_.empty()) return true;
+    std::vector<double> P(nfft_, 0.0);
+    int n = 0;
+    for (const Part& p : parts_) { n += p.n; for (size_t i = 0; i < nfft_; i++) P[(i + nfft_ / 2) % nfft_] += p.sum[i]; }
+    for (double& v : P) v /= (double)n * 0.375 * (double)nfft_;
+    return measure(P, fs_, true, 0, nearMaxHz, band_, nullptr, kLookOverFloor, kLookSpike).found;
+}
 
 Carrier findCarrier(const cf* x, size_t n, double fs, bool nearOnly, double nearHz, double maxDistHz, double bandHz) {
     return find(x, n, fs, nearOnly, nearHz, maxDistHz, bandHz, 0);

@@ -40,6 +40,32 @@ void SpectrumEstimator::reset() {
     skip_ = 0;
 }
 
+// Impulses (switches, motors, radars) are taken out of a segment: 20 us in 10 ms, 40 dB above a carrier, are 13 dB more power than the carrier has, spread
+// over the whole input, and hid it. They are what stands far above the usual power of the segment for less than an eighth of it: a carrier that comes up stays.
+const cf32* SpectrumEstimator::withoutImpulses(const cf32* seg) {
+    constexpr int kPieces = 64;
+    const int len = n_ / kPieces;
+    if (len < 16) return seg;
+    float pw[kPieces], sorted[kPieces];
+    for (int q = 0; q < kPieces; q++) {
+        const float* v = reinterpret_cast<const float*>(seg + q * len);
+        float s[8] = {};
+        for (int i = 0; i + 8 <= 2 * len; i += 8) for (int k = 0; k < 8; k++) s[k] += v[i + k] * v[i + k];
+        pw[q] = sorted[q] = (s[0] + s[1] + s[2] + s[3] + s[4] + s[5] + s[6] + s[7]) / (float)len;
+    }
+    std::nth_element(sorted, sorted + kPieces / 2, sorted + kPieces);
+    const float usual = sorted[kPieces / 2];
+    int loud = 0;
+    for (float v : pw) loud += v > 4.f * usual;
+    if (loud == 0 || loud > kPieces / 8 || !(usual > 0.f)) return seg;
+    if (seg != part_.data()) part_.assign(seg, seg + n_);
+    for (int q = 0; q < kPieces; q++) {
+        if (!(pw[q] > 4.f * usual)) continue;
+        for (int i = q * len; i < (q + 1) * len; i++) if (std::norm(part_[(size_t)i]) > 16.f * usual) part_[(size_t)i] = cf32(0.f, 0.f);
+    }
+    return part_.data();
+}
+
 void SpectrumEstimator::push(const cf32* x, size_t n) {
     size_t i = 0;
     while (i < n) {
@@ -49,6 +75,7 @@ void SpectrumEstimator::push(const cf32* x, size_t n) {
         if (k < (size_t)n_) { part_.insert(part_.end(), x + i, x + i + k); seg = part_.data(); }
         i += k;
         if (k == (size_t)n_ || (int)part_.size() == n_) {
+            seg = withoutImpulses(seg);
             windowSplit(reinterpret_cast<const float*>(seg), win_.data(), re_.data(), im_.data(), n_);
             fftSplit(re_.data(), im_.data(), log2n_, false);
             const int h = n_ / 2;                     // fft shift: bin k of the sum holds frequency (k - N/2)
@@ -350,7 +377,8 @@ SpectrumResult analyseOne(const std::vector<double>& psd, double fs, int segment
             if (c2 < cur) { memcpy(th, t2, sizeof th); rebase(); cur = c2; lambda = std::max(1e-6, lambda * 0.3); if (std::fabs(d[1]) < 1e-3 * th[1] * 0.01 && std::fabs(d[0]) < 0.01) break; }
             else lambda *= 8;
         }
-        if (cur < c0 * 1.0001 && th[1] > 8) {
+        // (a fit to a spectrum without a clear carrier can run away: the centre stays in the range that was fitted)
+        if (cur < c0 * 1.0001 && th[1] > 8 && th[0] + n / 2 >= a && th[0] + n / 2 <= b) {
             r.rateHz = th[1] * binHzOf(fs, n);
             r.centerHz = th[0] * binHzOf(fs, n);
             r.edgeLoHz = r.centerHz - 0.5 * r.rateHz; r.edgeHiHz = r.centerHz + 0.5 * r.rateHz;

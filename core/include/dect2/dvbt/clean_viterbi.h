@@ -51,7 +51,7 @@ public:
         out.clear();
         if (to <= from) return;
         const size_t back = rate <= 2 ? 128 : 256;   // rate 3/4 has a check in 3 steps, 7/8 one in 7; each sees an error half the time
-        long against = 0;
+        long agree = 0;      // of the decided path with the soft values
         packSigns();
         bits_.resize(steps_ / 8 + 16);
         size_t i = from;
@@ -65,25 +65,30 @@ public:
                 for (size_t k = std::max(i, good - std::min(good, (size_t)6)); k < good; k++) s = ((s << 1) | (bits_[k >> 3] >> (7 - (k & 7)) & 1)) & 63;
                 stretch_ = good > i + kLong ? kShort : std::min(threads_ > 1 ? kMostShared : kMost, 2 * stretch_);
             }
+            if (metric) agree += total(q + valueOf(i), valueOf(good) - valueOf(i));   // (a walk agrees with every sign)
             if (good >= to) break;
             // the exact decoder: behind steps that force the known state, or from as far back as there is
             const size_t end = std::min(to, fail + stretch_), hi = std::min(steps_, end + kTail), lo = s >= 0 ? good : good - std::min(good, kTail);
-            part_.clear();
-            if (s >= 0) force(s);
-            const size_t head = part_.size(), lead = head / 2 + (good - lo);
-            part_.resize(head + 2 * (hi - lo) + 32);
+            const size_t head = s >= 0 ? 2 * kForce : 0, lead = head / 2 + (good - lo);
+            part_.resize(head + 2 * (hi - lo) + 32);   // (not cleared first: that would fill all of it with zeros every time)
+            if (s >= 0) force(s, part_.data());
             const size_t a = valueOf(lo);
             part_.resize(head + Viterbi::spread(q + a, valueOf(hi) - a, rate, (int)(lo % (size_t)period(rate)), part_.data() + head));
-            if (threads_ > 1 && hi - lo >= kShare) Viterbi::decode(part_, dec_, threads_, nullptr, fast8_);
-            else Viterbi::decode(part_, dec_, 1);   // in this thread: waking others for such short stretches costs a third more
+            // (in this thread where waking others costs more than the stretch; the 8-bit decoder gains from two pieces on, which it takes together)
+            long m = 0;
+            Viterbi::decode(part_, dec_, hi - lo >= kShare ? threads_ : 1, &m, fast8_ && hi - lo > kPiece);
             const uint8_t* const d = dec_.data() + lead;
             const int before = s;
             s = 0;
             for (size_t k = 1; k <= 6; k++) if (lead + (end - good) >= k) s |= dec_[lead + (end - good) - k] << (k - 1);
-            Writer w(bits_.data(), good);
-            for (size_t k = 0; k < end - good; k++) w.put(d[k], 1);
-            w.close();
-            if (metric) against += disagreement(part_.data() + 2 * lead, end - good, d, before);
+            pack(d, good, end);
+            if (metric && end - good < kPiece) agree += total(q + valueOf(good), valueOf(end) - valueOf(good)) - 2 * disagreement(part_.data() + 2 * lead, end - good, d, before);
+            else if (metric) {
+                // The sum over so many steps tells the same as the decoder's own metric, which costs nothing. It is of all the steps the decoder
+                // went through: the overlaps of its pieces count twice, and the steps that force the state agree with all their strength.
+                const size_t all = part_.size() / 2, pieces = (all + kPiece - 1) / kPiece, through = all - head / 2 + (pieces - 1) * 2 * 192;
+                agree += (long)((double)(m - (long)head * forced()) * (double)(end - good) / (double)through);
+            }
             i = end;
         }
         state_ = s;
@@ -93,20 +98,12 @@ public:
         if (!sh) std::copy(bits_.begin() + (ptrdiff_t)first, bits_.begin() + (ptrdiff_t)(first + out.size()), out.begin());
         else for (size_t k = 0; k < out.size(); k++) out[k] = (uint8_t)(bits_[first + k] << sh | bits_[first + k + 1] >> (8 - sh));
         if (len & 7) out.back() = (uint8_t)(out.back() & (0xFF00u >> (len & 7)));
-        if (metric) {
-            long sum = 0;
-            for (size_t k = valueOf(from), e1 = valueOf(to); k < e1; k += 128) {   // (in 16 bits: 128 values of at most 128)
-                const size_t e = std::min(e1, k + 128);
-                uint16_t part = 0;
-                for (size_t j = k; j < e; j++) part = (uint16_t)(part + (q[j] < 0 ? -q[j] : q[j]));
-                sum += part;
-            }
-            *metric = sum - 2 * against;   // (a walk agrees with every sign)
-        }
+        if (metric) *metric = agree;
     }
 
 private:
-    static constexpr size_t kShort = 64, kLong = 2048, kMost = 65536, kTail = 192, kForce = 24, kShare = 32768, kMostShared = (size_t)1 << 20;
+    // (kPiece: the pieces that Viterbi::decode cuts its steps into, with 192 more on each side)
+    static constexpr size_t kShort = 64, kLong = 2048, kMost = 65536, kTail = 192, kForce = 24, kPiece = 16384, kShare = 2 * kPiece, kMostShared = (size_t)1 << 20;
     static int pattern(int rate, int j) {   // what step j of a period sends: bit 0 the first output, bit 1 the second
         static const uint8_t p[5][7] = {{3, 0, 0, 0, 0, 0, 0}, {3, 2, 0, 0, 0, 0, 0}, {3, 2, 1, 0, 0, 0, 0}, {3, 2, 1, 2, 1, 0, 0}, {3, 2, 2, 2, 1, 2, 1}};
         return p[rate][j];
@@ -166,6 +163,22 @@ private:
             if (fill > 0) *p = (uint8_t)(acc << (8 - fill));
         }
     };
+    // decided bits, one to a byte, into bits_ as its bits from .. to - 1; the bits before them stay, the rest of the last byte becomes zeros
+    void pack(const uint8_t* d, size_t from, size_t to) {
+        const size_t whole = std::min(to, (from + 7) / 8 * 8), bytes = (to - whole) / 8;
+        Writer w(bits_.data(), from);
+        for (size_t k = from; k < whole; k++) w.put(*d++, 1);
+        w.close();
+        uint8_t* const o = bits_.data() + whole / 8;
+        for (size_t k = 0; k < bytes; k++) {
+            uint64_t x;
+            std::memcpy(&x, d + 8 * k, 8);
+            o[k] = (uint8_t)((x * 0x8040201008040201ull) >> 56);   // the product brings the eight bits together at the top
+        }
+        Writer v(bits_.data(), whole + 8 * bytes);
+        for (size_t k = 8 * bytes; k < to - whole; k++) v.put(d[k], 1);
+        v.close();
+    }
     size_t valueOf(size_t step) const { return valueOf(rate_, step); }   // where the values of a step begin in q
     // neg_, zero_: a bit per received value, the first at the bottom of byte 0
     void packSigns() {
@@ -239,6 +252,20 @@ private:
         w.close();
         return i;
     }
+    static long total(const int8_t* q, size_t n) {   // the sizes of n soft values added up
+        long sum = 0;
+        for (size_t k = 0; k < n; k += 128) {   // (in 16 bits: 128 values of at most 128)
+            const size_t e = std::min(n, k + 128);
+            uint16_t part = 0;
+            for (size_t j = k; j < e; j++) part = (uint16_t)(part + (q[j] < 0 ? -q[j] : q[j]));
+            sum += part;
+        }
+        return sum;
+    }
+    static uint8_t against(int8_t v, uint8_t bit) {   // the size of a soft value whose sign contradicts the bit, else 0
+        const uint8_t neg = (uint8_t)(v >> 7), size = (uint8_t)((uint8_t)(v ^ neg) - neg);
+        return (uint8_t)(size & (neg ^ (uint8_t)-bit));
+    }
     // the soft values of n steps that the bits d contradict; s: the state before, -1 not known
     static long disagreement(const int8_t* soft, size_t n, const uint8_t* d, int s) {
         const uint8_t* const par = parity();
@@ -253,26 +280,27 @@ private:
             st = (st << 1 | u) & 63;
         }
         // from here on the six bits before are bits of d: both outputs without the state, many steps at once
+        // (all in bytes, so that the compiler takes 16 steps at a time)
         for (size_t k = 6; k < n; k += 64) {   // (in 16 bits: 128 values of at most 128)
             const size_t e = std::min(n, k + 64);
             uint16_t part = 0;
             for (size_t j = k; j < e; j++) {
-                const int both = d[j] ^ d[j - 2] ^ d[j - 3] ^ d[j - 6], x = both ^ d[j - 1], y = both ^ d[j - 5];
-                const int p = soft[2 * j], q = soft[2 * j + 1], px = (p ^ -x) + x, qy = (q ^ -y) + y;   // the sign turned where the bit is 1
-                part = (uint16_t)(part + (px < 0 ? -px : 0) + (qy < 0 ? -qy : 0));
+                const uint8_t both = (uint8_t)(d[j] ^ d[j - 2] ^ d[j - 3] ^ d[j - 6]), x = (uint8_t)(both ^ d[j - 1]), y = (uint8_t)(both ^ d[j - 5]);
+                part = (uint16_t)(part + against(soft[2 * j], x) + against(soft[2 * j + 1], y));
             }
             sum += part;
         }
         return sum;
     }
-    // strong soft values of a path that ends in state s
-    void force(int s) {
+    int8_t forced() const { return fast8_ ? 31 : 127; }   // (the most the 8-bit decoder takes)
+    // strong soft values of a path that ends in state s, two for each of kForce steps
+    void force(int s, int8_t* o) const {
         const uint8_t* const par = parity();
         unsigned st = 0;
-        const int8_t v = fast8_ ? 31 : 127;   // (the most the 8-bit decoder takes)
+        const int8_t v = forced();
         for (size_t k = 0; k < kForce; k++) {
             const unsigned u = k + 6 < kForce ? 0u : ((unsigned)s >> (kForce - 1 - k)) & 1u, p = par[st] ^ (u ? 3u : 0u);
-            part_.push_back((int8_t)(p & 1 ? -v : v)); part_.push_back((int8_t)(p & 2 ? -v : v));
+            *o++ = (int8_t)(p & 1 ? -v : v); *o++ = (int8_t)(p & 2 ? -v : v);
             st = (st << 1 | u) & 63;
         }
     }
