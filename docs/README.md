@@ -17,6 +17,7 @@ The table below is the list of topic pages.
 | File | Topic | What it covers |
 |---|---|---|
 | [IPTV.md](IPTV.md) | Internet TV (IPTV) | Plays playlists (M3U) and single streams (HLS, MPEG-TS over HTTP, UDP, RTP) with a channel list, favourites and an XMLTV guide. Ships no channels, no DRM. How https works in the FFmpeg-free fetcher. |
+| [als162.md](als162.md) | ALS162 (France, 162 kHz long wave) | The French time signal in the Time signals mode: what it shows, what you need, what is not done. |
 | [asterix.md](asterix.md) | ASTERIX surveillance data | Receive only. The mode ASTERIX decodes CAT 021, 048 and 062 radar and ADS-B data from UDP or a file into a track table and a map. |
 | [audio-cleanup.md](audio-cleanup.md) | Audio cleanup | A chain that cleans the sound you hear. |
 | [auto-gain.md](auto-gain.md) | Auto gain (AGC) | The AGC keeps a radio's front end at the best operating point for the active mode. |
@@ -46,6 +47,7 @@ The table below is the list of topic pages.
 | [mt63.md](mt63.md) | MT63 | MT63 is the keyboard-to-keyboard mode of Pawel Jalocha (SP9VRC) that is built to survive fading, interference and a badly tuned dial: |
 | [multi-sdr.md](multi-sdr.md) | Several radios at once (multi-SDR) | Warning shown when a receiver is added: |
 | [noise-remover.md](noise-remover.md) | Neural noise remover (Listen) | Removes steady background noise from speech with RNNoise (Xiph.Org, BSD-3-Clause; vendored in |
+| [netsdr.md](netsdr.md) | RFspace NetSDR, SDR-IP, CloudIQ (network) | Receive only, over the network. |
 | [nrsp-st.md](nrsp-st.md) | SDRplay nRSP-ST (network) | Source: |
 | [optimising-a-mode.md](optimising-a-mode.md) | Optimising a mode | The rule: |
 | [PACKS.md](PACKS.md) | Data packs (work without internet) | Decode > Data and backup > Data packs lists data you can download once and then use offline: |

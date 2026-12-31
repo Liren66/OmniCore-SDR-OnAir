@@ -56,6 +56,12 @@ int main() {
     CHECK(!marginFor(rx).valid, "unlocked: no margin");
     rx.standard = 0; rx.dataValid = true; rx.dataSnrDb = 9;
     CHECK(marginFor(rx).valid && marginFor(rx).level == MarginLevel::Green, "locked T2 margin");
+    rx.dataSnrDb = 2;
+    CHECK(marginFor(rx).valid && marginFor(rx).level == MarginLevel::Red, "measured threshold: a warning");
+    rx.standard = 9999;
+    CHECK(!marginFor(rx).valid, "a guessed threshold does not call a signal that decodes too weak");
+    rx.dataSnrDb = 20;
+    CHECK(marginFor(rx).valid && marginFor(rx).estimated && marginFor(rx).level == MarginLevel::Green, "guessed threshold: enough to spare");
     // trend
     MarginTrend tr;
     for (int i = 0; i < 10; i++) tr.add(i, 10 - 0.5 * i);

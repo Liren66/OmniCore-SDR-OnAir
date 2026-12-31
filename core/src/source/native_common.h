@@ -738,6 +738,7 @@ bool plutoProbeAllowed(const std::string& uri, bool userAdded);
 DeviceInfo rtlTcpDevice(const std::string& host, int port, const std::string& token = "");   // token: a shared OnAir radio on the LAN wants it (nativeArgs gets "#token")
 bool rtlTcpSendToken(long long s, const std::string& token);   // s: a socket (sock_t, kept out of this header)
 std::unique_ptr<IqSource> makeRtlTcp(const DeviceInfo& d);
+std::unique_ptr<IqSource> makeEb200(const DeviceInfo& d);   // ---- R&S PR100 / EB200 family (source_eb200.cpp)
 // An rtl_tcp greeting (12 bytes): any 4 printable characters ("RTL0", rsp_tcp's, ...), a tuner type and a gain count. other: not an RTL-SDR
 // (not RTL0, or a tuner type outside librtlsdr's 1 to 6). rtlTcpNoteServer remembers that per address (nativeArgs) for the rate limits.
 bool rtlTcpGreeting(const unsigned char* hdr, std::string& magic, bool& other);
@@ -768,6 +769,13 @@ DeviceInfo tciDevice(const std::string& host, int port);
 std::unique_ptr<IqSource> makeTci(const DeviceInfo& d);
 bool tciProbe(const std::string& host, int port, int timeoutMs, std::string& err);
 void tciCaps(DeviceInfo& d);
+// An RFspace NetSDR, SDR-IP or CloudIQ (source_netsdr.cpp, docs/netsdr.md), TCP port 50000 and UDP samples, receive only. netSdrParseIq: one packet
+// of samples, returns 16 or 24 (bits) or 0; netSdrGap: the packets missing before seq (the count runs 1 ... 65535, 1), negative for an old one.
+DeviceInfo netSdrDevice(const std::string& host, int port);
+std::unique_ptr<IqSource> makeNetSdr(const DeviceInfo& d);
+bool netSdrProbe(const std::string& host, int port, int timeoutMs, std::string& err);
+int netSdrParseIq(const unsigned char* b, size_t n, uint16_t& seq, std::vector<cf32>& out);
+int netSdrGap(uint16_t expect, uint16_t seq);
 DeviceInfo nrspStDevice(const std::string& host, int port);
 std::unique_ptr<IqSource> makeNrspSt(const DeviceInfo& d);
 bool nrspStProbe(const std::string& host, int port, int timeoutMs, std::string& err);

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// Time signal receiver: DCF77, MSF, WWVB, JJY (LF), WWV / WWVH and CHU (HF). It finds the seconds, reads the minute frames (time_proto.h),
+// Time signal receiver: DCF77, MSF, WWVB, JJY, ALS162 (LF), WWV / WWVH and CHU (HF). It finds the seconds, reads the minute frames (time_proto.h),
 // and compares the received time, after the path delay from the receiver position, with the computer's clock.
 //
 // The input is mixed so the carrier sits at 0 Hz and averaged down to 8 kHz. LF: the carrier envelope after a 20 ms window; folded over
 // the second it gives the keying edge, found to a fraction of a millisecond, and each second is read against the always-high and always-low
 // parts of the averaged second. HF: the AM audio; the 1000 / 1200 Hz ticks give the seconds, the 100 Hz subcarrier the WWV BCD frame,
-// a 300 bit/s Bell 103 FSK demodulator the CHU A frames. The DCF77 phase code and the WWVB phase code are not used.
+// a 300 bit/s Bell 103 FSK demodulator the CHU A frames. ALS162 is phase modulated (als162_phase.h). The DCF77 phase code and the WWVB phase
+// code are not used.
 //
 // Written to the engine's contract: configure() once the sample rate is known, feed() from the analysis thread (never blocks),
 // telemetry() and the setters from the interface thread.

@@ -61,7 +61,10 @@ Margin computeMargin(double estimate, QUnit estUnit, const Threshold& thr) {
 Margin marginFor(const RxTelemetry& rx) {
     double snr;
     if (!rxSnrDb(rx, snr)) return Margin();
-    return computeMargin(snr, QUnit::Snr, thresholdFor(rx.standard));
+    const Threshold thr = thresholdFor(rx.standard);
+    const Margin m = computeMargin(snr, QUnit::Snr, thr);
+    // rxSnrDb gives a number only while the receiver is locked: a guessed threshold above it is wrong, so it says nothing
+    return thr.estimated && m.level == MarginLevel::Red ? Margin() : m;
 }
 
 std::string marginText(const Margin& m) {

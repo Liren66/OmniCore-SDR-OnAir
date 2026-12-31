@@ -14,6 +14,7 @@ address, press **Connect**. It is then in the Radio list with the others and is 
 | **SDR++** started as `sdrpp --server` | SDR++ server | 5259 | whatever SDR++ supports, one client at a time |
 | **KiwiSDR** (local or public), **Web-888** | KiwiSDR | 8073 | HF 0-30 MHz, 12 kHz of IQ; **Find KiwiSDR…** lists public ones |
 | **ExpertSDR3 TCI** (SunSDR) | TCI (network) | 50001 | SunSDR radios, receive only |
+| **RFspace NetSDR**, SDR-IP, CloudIQ | RFspace NetSDR / SDR-IP / CloudIQ | 50000 | the receiver itself, samples over UDP, receive only, see [netsdr.md](netsdr.md) |
 | **SDRconnect** WebSocket server | SDRplay nRSP-ST (SDRconnect) | 5454 | the network RSP |
 | PlutoSDR | PlutoSDR (by IP) | libiio | `192.168.2.1` over USB gadget, or its Ethernet address |
 | Hermes Lite 2 / Red Pitaya | Hermes Lite 2 / Red Pitaya | 1024 (UDP) | found by itself on the LAN (Search) |
@@ -49,6 +50,13 @@ receivers: each one has only a few channels.
 
 **Web-888** (and other KiwiSDR-compatible receivers): they run the KiwiSDR server on port 8073, so add them as type **KiwiSDR** with their
 address. Same 12 kHz IQ, same HF modes. Not tested on a real Web-888 yet: tell us if the connection works or what the log says.
+
+## Rohde & Schwarz PR100 / EB200
+
+**Not tried on a real device yet**: built from the manuals and checked against a stand-in on the same computer. Also meant for EB500,
+EM100 and DDF255. OnAir sends SCPI commands to port 5555 and takes the IF (IQ) stream over UDP, or over TCP (command port + 10) when a
+firewall or Wi-Fi loses UDP. A PR100 goes up to 500 kHz of IF bandwidth (640 kS/s). If it works for you, or does not, send us the log.
+There is no box for the address in the app yet.
 
 ## Troubleshooting
 
@@ -133,3 +141,8 @@ Plain-words ceilings: rtl_tcp sends 8-bit IQ, 2 bytes per sample, so every 1 Msp
 | 10 Msps | 160 Mbit/s | gigabit Ethernet; not most Wi-Fi |
 
 OnAir reads with a 16 MB socket buffer (less if the system refuses) in its own thread, so a busy receiver does not stall the stream.
+
+## RFspace NetSDR / SDR-IP / CloudIQ
+
+Receive only. Control over TCP port 50000, the samples over UDP (allow OnAir SDR in the firewall). It has not been tried on a real device; see
+[netsdr.md](netsdr.md).

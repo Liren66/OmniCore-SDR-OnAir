@@ -4625,3 +4625,21 @@ outside
 Tune to fit the most
 Tunes the radio so that as many of the chosen channels as possible lie inside its bandwidth.
 paused while the scanner runs
+About the PR100
+A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its address (command port 5555). OnAir SDR sets the frequency, the bandwidth and the gain, and takes the IQ stream over UDP, or over TCP if you choose that under Radio settings. A PR100 gives up to 500 kHz. This is new and has not been tried on a real receiver yet.
+About NetSDR
+An RFspace NetSDR, or a receiver that speaks its protocol (SDR-IP, CloudIQ), on your network, port 50000. The samples come over UDP: allow OnAir SDR in the firewall. The receiver serves one program at a time. Receive only. This is new and has not been tried on a real receiver yet.
+RFspace NetSDR, SDR-IP or CloudIQ: a receiver on the network. Receive only.
+public holiday
+today and tomorrow (France)
+today (France)
+tomorrow (France)
+not today, not tomorrow
+reserved bit
+set (second 15, reserved for abnormal operation)
+clear (second 15)
+three parity bits and the count of ones pass
+phase code
+other data
+%.2f rad rms between the second marks; the format is not published, so it is not decoded
+Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way
