@@ -38,14 +38,12 @@ constexpr int kAcqLog2 = 10, kAcqN = 1 << kAcqLog2, kAcqBlocks = 48;
 constexpr int kRateLog2 = 14, kRateN = 1 << kRateLog2, kRateBlocks = 96;
 constexpr int kWideLog2 = 13, kWideN = 1 << kWideLog2, kWideBlocks = 40;
 constexpr int kSearchSyms = 40000;      // symbols the code search looks at
-// No signal: between two code searches the receiver waits 0.15 s of symbols (holdSyms). When the Es/N0 estimate also says there is
-// nothing there (under -4 dB; the code needs about +3 dB and the estimate reads 0.05 - 0.16 on white noise, 1.0 at +1 dB), the
-// demodulator runs on one block of input in eight during that wait and the rest goes by. The loops keep running on what they see; a
-// signal that comes up lifts the estimate within a block and the receiver runs on every sample again.
-constexpr int kIdleBlock = 32768;        // input samples processed per idle cycle
-constexpr int kIdleSkip = 7;             // blocks let go by after each one processed
-constexpr float kIdleSnr = 0.4f;
-constexpr int64_t kWarmSyms = 20000;     // symbols run after a skip before the next code search collects any
+// No signal: the receiver rests. A look at a short block of the input every kLookEvery seconds decides whether anything else runs.
+constexpr double kLookEvery = 0.06, kLookSyms = 5000;   // s; symbols of a look at the least
+constexpr float kLookClip = 4;          // no sample of a look counts more than this times the median amplitude
+constexpr float kBinClip = 16;          // and no bin of its spectrum more than this times the level around it: a signal is flat there and stays as it is, a steady carrier goes
+constexpr double kLookLine = 20;        // a line this far over the bins around it is a signal
+constexpr double kGiveUp = 4, kGiveUpKnown = 1;   // s awake without a frame: rest again (known: at the symbol rate and carrier of the last frames)
 constexpr double kSearchHzLband = 75000; // coarse carrier search range (L-band Doppler is up to about +-40 kHz)
 
 double rrcTap(double t, double a) {     // t in symbols
@@ -397,6 +395,7 @@ struct Fy3Receiver::Impl {
     int64_t nSym = 0, symAbs = 0;
     int loopStage = 0;
     double dbgE = 0; int64_t dbgN = 0;
+    const bool kDebug = getenv("FY3_DEBUG") != nullptr;
     const bool kDebug2 = getenv("FY3_DEBUG2") != nullptr;   // the angle error print (an atan2 a symbol: only when asked for)
     float lockAvg = 0, m2 = 0, m4 = 0, snrLin = 1;
     float iqRate = 2e-5f;
@@ -434,7 +433,7 @@ struct Fy3Receiver::Impl {
     int frameBits = 0, misses = 0;
     uint8_t frame[meteor::kCodedBytes];
     int64_t sinceFrame = 0;
-    double lastGoodSec = -1e9, lastAsmSec = -1e9, startSec = 0, lockLostSec = 0, railSec = -1e9;
+    double lastGoodSec = -1e9, lastAsmSec = -1e9, startSec = 0, railSec = -1e9;
     float railQ[2] = {};
 
     // instruments
@@ -465,10 +464,17 @@ struct Fy3Receiver::Impl {
     Fy3Telemetry tel, pub;
     uint64_t seq = 0;
     int64_t nIn = 0;
-    int64_t idleLeft = 0, idleRun = 0;   // input samples still to let go by; processed since the last skip
-    uint64_t idleTotal = 0;              // input samples let go by (tests)
-    bool idled = false;
-    bool idle() const { return !railLocked && holdSyms > kWarmSyms && stage >= 1 && coarseDone && !wideOn && nSym > 4000 && snrLin < kIdleSnr; }
+    // rest: a look at a block of input now and then, the rest goes by
+    bool resting = true;
+    std::vector<cf32> hold;              // the input of the next look
+    size_t lookLen = 0;
+    int64_t idleLeft = 0;                // input samples to let go by until then
+    uint64_t idleTotal = 0;              // input samples no demodulator has seen (tests)
+    FftBuf lookRe, lookIm, lineRe, lineIm;
+    std::vector<float> lookPow;
+    double wokeSec = 0;
+    bool known = false;                  // rs, alpha and goodHz gave frames: the next wake starts from them
+    double goodHz = 0;                   // the carrier at the last good frame, against offset: the loops wander on the noise after it
     double nextReport = 0, power = 0;
     int64_t nPower = 0;
     std::vector<std::pair<float, float>> constel;
@@ -600,17 +606,149 @@ struct Fy3Receiver::Impl {
         { std::lock_guard<std::mutex> lk(mu); rate = rateSet; offset = offsetSet; rsUser = rsSet; alphaUser = alphaSet; }
         presetRun = presetSet.load();
         autoIdx = 0; rsMeasured = 0;
-        idleLeft = 0; idleRun = 0; idled = false;
         stage = 0;
         pickRate();
         coarseHz = 0; wideDone = false; wideUsed = false; rsDesignWide = 0;
         mixer.ph = 0;
         dcRe = dcIm = 0; iqZr = iqZi = iqPf = iqWr = iqWi = 0; iqInv = 1;
         initDemod();
+        known = false;
+        rest();
         startSec = nowSec(); lastGoodSec = -1e9; lastAsmSec = -1e9;
         tel.satSetting = presetRun;
         tel.product = prod;
         if (rate > 0 && !rateFits()) say("the sample rate is too low for " + std::to_string(rs / 1e6) + " Msym/s: " + std::to_string(workRate(rs) / 1e6) + " Msps at the least, " + std::to_string(fy3MinSampleRate(rs, alpha) / 1e6) + " Msps for the whole signal");
+    }
+
+    // --- rest: is there a signal? ------------------------------------------------------------------------------------------------------
+    // The rates to look for: the one in use when it is given or has given frames, else each candidate (2.6 and 2.8 Msym/s are one for a look)
+    int lookRates(double* r, double* a) const {
+        if (known || rsUser > 0 || presetRun > 0) { r[0] = rs; a[0] = alpha; return 1; }
+        double cr[8], ca[8];
+        const int n = fy3Candidates(prod, rate, cr, ca, 8);
+        int m = 0;
+        for (int i = 0; i < n; i++) if (m == 0 || cr[i] > 1.1 * r[m - 1]) { r[m] = cr[i]; a[m++] = ca[i]; }
+        return m;
+    }
+    int lookLog2(double r) const {
+        int k = 12;
+        while (k < 18 && (double)(1 << k) < kLookSyms * rate / r) k++;
+        return k;
+    }
+    void rest() {
+        resting = true;
+        double r[8], a[8];
+        lookLen = 0;
+        for (int i = lookRates(r, a); i-- > 0;) lookLen = std::max(lookLen, (size_t)1 << lookLog2(r[i]));
+        hold.clear(); idleLeft = 0;
+        coarseHz = known ? goodHz : 0; omega = 0; spsEst = sps; lockAvg = 0;
+        constel.clear(); constelPos = 0;
+        resetChain();
+    }
+
+    void wake() {
+        resting = false; wokeSec = nowSec();
+        wideDone = known; wideUsed = false;
+        if (!known) { stage = 0; coarseHz = 0; pickRate(); }
+        initDemod();
+        coarseDone = known;
+    }
+
+    bool look() {
+        // no sample counts more than a few times the median: an impulse must not hide a signal
+        double e = 0;
+        for (cf32& c : hold) {
+            if (!(std::fabs(c.real()) < kAbsurd && std::fabs(c.imag()) < kAbsurd)) c = cf32(0, 0);
+            e += std::norm(c);
+        }
+        power += e; nPower += (int64_t)hold.size();
+        double r[8], a[8];
+        const int n = lookRates(r, a);
+        for (int i = 0; i < n; i++) if (hasLine(r[i], a[i])) return true;
+        return false;
+    }
+
+    // QPSK has a line at four times its carrier in the fourth power. The samples go through the matched filter first, in the spectrum: the power
+    // law loses with the noise of the whole band otherwise.
+    bool hasLine(double r, double al) {
+        const int lg = lookLog2(r), N = 1 << lg;
+        lookRe.resize((size_t)N); lookIm.resize((size_t)N); lookPow.resize((size_t)N);
+        const int step = N >> 11;
+        for (int i = 0; i < 2048; i++) lookPow[(size_t)i] = std::norm(hold[(size_t)(i * step)]);
+        std::nth_element(lookPow.begin(), lookPow.begin() + 1024, lookPow.begin() + 2048);
+        const float most = kLookClip * kLookClip * lookPow[1024];
+        double mr = 0, mi = 0;
+        for (int i = 0; i < N; i++) {
+            const cf32 c = hold[(size_t)i];
+            const float p = std::norm(c), g = p > most ? std::sqrt(most / p) : 1.f;
+            lookRe[(size_t)i] = c.real() * g; lookIm[(size_t)i] = c.imag() * g;
+            mr += lookRe[(size_t)i]; mi += lookIm[(size_t)i];
+        }
+        const float dr = (float)(mr / N), di = (float)(mi / N);   // the DC spike of the radio
+        const int edge = N / 8;
+        for (int i = 0; i < N; i++) { lookRe[(size_t)i] -= dr; lookIm[(size_t)i] -= di; }
+        for (int i = 0; i < edge; i++) {
+            const float w = (float)(0.5 - 0.5 * std::cos(kPi * (i + 0.5) / edge));
+            lookRe[(size_t)i] *= w; lookIm[(size_t)i] *= w; lookRe[(size_t)(N - 1 - i)] *= w; lookIm[(size_t)(N - 1 - i)] *= w;
+        }
+        fftSplit(lookRe.data(), lookIm.data(), lg, false);
+        // the level in bands of 64 bins; band b is the one from (b - bands / 2) * 64 bins on
+        constexpr int kBand = 64;
+        const int bands = N / kBand;
+        const double bin = rate / N, wide = bin * kBand, f1 = r * (1 - al) / 2, f2 = r * (1 + al) / 2;
+        const auto at = [&](int k) { return (size_t)((k + N) & (N - 1)); };
+        std::vector<double> level((size_t)bands), sum((size_t)bands);
+        for (int i = 0; i < N; i++) lookPow[(size_t)i] = lookRe[(size_t)i] * lookRe[(size_t)i] + lookIm[(size_t)i] * lookIm[(size_t)i];
+        for (int b = 0; b < bands; b++) for (int k = 0; k < kBand; k++) level[(size_t)b] += lookPow[at((b - bands / 2) * kBand + k)] / kBand;
+        for (int b = 0; b < bands; b++) {
+            const float top = kBinClip * (float)std::min(level[(size_t)((b + bands - 1) % bands)], level[(size_t)((b + 1) % bands)]);
+            for (int k = 0; k < kBand; k++) {
+                const size_t j = at((b - bands / 2) * kBand + k);
+                if (lookPow[j] > top) { const float g = std::sqrt(top / lookPow[j]); lookRe[j] *= g; lookIm[j] *= g; lookPow[j] = top; }
+                sum[(size_t)b] += lookPow[j];
+            }
+        }
+        // where the signal is: its shape fitted to the levels
+        const double reach = rate > 2 * f2 + 0.5e6 ? rate / 2 - f2 : std::min(std::max(kSearchHzLband, 0.04 * r), std::max(0.0, rate / 2 - f2));
+        const int shifts = (int)(reach / wide), half = (int)(f2 / wide) + 1;
+        double best = -1; int place = 0;
+        for (int s = -shifts; s <= shifts; s++) {
+            double t = 0;
+            for (int b = -half; b <= half; b++) {
+                const int c = b + s + bands / 2;
+                if (c < 0 || c >= bands) continue;
+                const double f = std::fabs((b + 0.5) * wide);
+                t += sum[(size_t)c] * (f >= f2 ? 0 : f <= f1 ? 1 : 0.5 * (1 + std::cos(kPi * (f - f1) / (r * al))));
+            }
+            if (t > best) { best = t; place = s; }
+        }
+        // that part alone, at two samples a symbol or a little more, to the fourth power
+        int lm = 10;
+        while (lm < lg && (1 << lm) * bin < 2 * r) lm++;
+        const int M = 1 << lm, k2 = std::min((int)(f2 / bin), M / 2 - 1);
+        lineRe.assign((size_t)M, 0.f); lineIm.assign((size_t)M, 0.f);
+        const float unit = (float)(1 / std::sqrt(std::max(1e-30, best)));
+        for (int k = -k2; k <= k2; k++) {
+            const int src = k + place * kBand;
+            if (src < -N / 2 || src >= N / 2) continue;
+            const double f = std::fabs(k * bin);
+            const float g = unit * (float)(f <= f1 ? 1 : std::cos(kPi / 2 * (f - f1) / (r * al)));
+            lineRe[(size_t)((k + M) & (M - 1))] = lookRe[at(src)] * g; lineIm[(size_t)((k + M) & (M - 1))] = lookIm[at(src)] * g;
+        }
+        fftSplit(lineRe.data(), lineIm.data(), lm, true);
+        for (int i = 0; i < M; i++) {
+            float x = lineRe[(size_t)i], y = lineIm[(size_t)i];
+            for (int t = 0; t < 2; t++) { const float u = x * x - y * y; y = 2 * x * y; x = u; }
+            lineRe[(size_t)i] = x; lineIm[(size_t)i] = y;
+        }
+        fftSplit(lineRe.data(), lineIm.data(), lm, false);
+        int top = 0;
+        for (int i = 0; i < M; i++) { lookPow[(size_t)i] = lineRe[(size_t)i] * lineRe[(size_t)i] + lineIm[(size_t)i] * lineIm[(size_t)i]; if (lookPow[(size_t)i] > lookPow[(size_t)top]) top = i; }
+        double around = 0;
+        for (int d = 4; d < 132; d++) around += lookPow[(size_t)((top + d) & (M - 1))] + lookPow[(size_t)((top - d + M) & (M - 1))];
+        const double line = lookPow[(size_t)top] / std::max(1e-30, around / 256);
+        if (kDebug) fprintf(stderr, "look: %.2f Msym/s at %+.0f kHz, line %.1f\n", r / 1e6, place * wide / 1e3, line);
+        return line >= kLookLine;
     }
 
     void newImages() {
@@ -627,6 +765,11 @@ struct Fy3Receiver::Impl {
         rtRe[(size_t)rtFill] = p; rtIm[(size_t)rtFill] = 0;
         if (++rtFill < kRateN) return;
         rtFill = 0;
+        // impulses: no power counts more than a few times the median, or theirs would hide the line of the signal
+        std::copy(rtRe.begin(), rtRe.begin() + kRateN, rtIm.begin());
+        std::nth_element(rtIm.begin(), rtIm.begin() + kRateN / 2, rtIm.begin() + kRateN);
+        const float most = kLookClip * kLookClip * rtIm[kRateN / 2];
+        for (int i = 0; i < kRateN; i++) rtRe[(size_t)i] = std::min(rtRe[(size_t)i], most);
         double mean = 0;
         for (int i = 0; i < kRateN; i++) mean += rtRe[(size_t)i];
         mean /= kRateN;
@@ -681,7 +824,6 @@ struct Fy3Receiver::Impl {
         }
         stage = 1;
         initDemod();   // (the carrier the wide search found stays)
-        startSec = nowSec();
     }
 
     // --- coarse carrier: the raised-cosine shape fitted to the averaged power spectrum ---------------------------------------------------
@@ -1250,6 +1392,7 @@ struct Fy3Receiver::Impl {
         if (!fy3::decodeCadu(frame, c)) { tel.blocksBad++; return; }
         tel.blocksOk++; tel.rsCorrected += (uint64_t)c.rsErrors;
         lastGoodSec = nowSec();
+        known = true; goodHz = coarseHz + omega * rs / (2 * kPi);
         onCadu(c);
     }
 
@@ -1395,6 +1538,7 @@ struct Fy3Receiver::Impl {
             railLocked = false; frameLock = false; inFrame = false;
             sbI.clear(); sbQ.clear(); holdSyms = 0;
             tel.railLock = false; tel.diffMode = -1;
+            if (known) { say("no frames: looking for the signal again"); rest(); return; }
             say("no frames: searching the code again");
         }
         // acquisition aid: when the carrier loop has been lost for a while after it had settled, open it up again
@@ -1402,22 +1546,17 @@ struct Fy3Receiver::Impl {
             if (lowLockSince < 0) lowLockSince = now;
             else if (now - lowLockSince > 0.75) { loopStage = 0; nSym = 0; loopGains(0.02); lowLockSince = -1; }
         } else lowLockSince = -1;
-        const double since = now - std::max(lastGoodSec, startSec);
-        if (stage >= 1 && !railLocked && since > 12 && now - lockLostSec > 2) {
-            lockLostSec = now;
-            autoIdx++;
-            stage = 0;
-            coarseHz = 0; wideDone = false; wideUsed = false;
-            if (presetRun == 0 && rsUser <= 0) pickRate();
-            initDemod();
-            startSec = now;
+        if (!railLocked && now - std::max(lastGoodSec, wokeSec) > (known ? kGiveUpKnown : kGiveUp)) {
+            if (!known) autoIdx++;
+            known = false;
+            rest();
         }
     }
 
     std::string whyNot(double now) const {
         if (rate > 0 && !rateFits()) return "The sample rate is too low for this symbol rate: use " + std::to_string((int)std::ceil(fy3MinSampleRate(rs, alpha) / 1e6)) + " Msps or more.";
-        if (stage == 0) return "Measuring the symbol rate.";
-        if (!coarseDone) return "Looking for the carrier.";
+        if (!resting && stage == 0) return "Measuring the symbol rate.";
+        if (!resting && !coarseDone) return "Looking for the carrier.";
         if (tel.state >= 3) return {};
         if (now - startSec < 2) return "Looking for the signal.";
         if (tel.carrierLock < 0.5f) return "No QPSK signal at this symbol rate yet. FY-3 passes are short (about 10 minutes): is the satellite above the horizon and the dish pointing at it? Check the LNA power and the product (AHRPT or MPT) and symbol rate.";
@@ -1429,7 +1568,7 @@ struct Fy3Receiver::Impl {
 
     void report() {
         if (kDebug2 && dbgN) { fprintf(stderr, "angle error rms %.3f rad, omega %.5f, lalpha %.5f snrLin %.2f\n", std::sqrt(dbgE / (double)dbgN), omega, lalpha, snrLin); dbgE = 0; dbgN = 0; }
-        supervise();
+        if (!resting) supervise();
         const double now = nowSec();
         tel.seq = ++seq;
         tel.product = prod; tel.satSetting = presetRun;
@@ -1437,7 +1576,7 @@ struct Fy3Receiver::Impl {
         tel.cfoHz = coarseHz + omega * rs / (2 * kPi);
         tel.clockPpm = (sps / spsEst - 1) * 1e6;
         tel.carrierLock = std::clamp(lockAvg, 0.f, 1.f);
-        tel.snrDb = stage >= 1 && coarseDone ? (float)(10 * std::log10(std::max(1e-3f, snrLin))) : 0.f;
+        tel.snrDb = !resting && stage >= 1 && coarseDone ? (float)(10 * std::log10(std::max(1e-3f, snrLin))) : 0.f;
         tel.levelDb = nPower ? (float)(10 * std::log10(std::max(1e-20, power / (double)nPower))) : -200.f;
         power = 0; nPower = 0;
         tel.frameLock = frameLock;
@@ -1458,6 +1597,39 @@ struct Fy3Receiver::Impl {
         }
         std::lock_guard<std::mutex> lk(mu);
         pub = tel;
+    }
+
+    // samples of the radio, any number
+    void run(const cf32* x, size_t n) {
+        while (n > 0) {
+            size_t k;
+            if (!resting) {
+                const double toReport = std::max(1.0, std::ceil(nextReport - (double)nIn));
+                k = std::min({n, (size_t)kChunk, (size_t)std::min(toReport, 1e9)});
+                input(x, k);
+            } else if (idleLeft > 0) {
+                k = (size_t)std::min<int64_t>(idleLeft, (int64_t)n);
+                idleLeft -= (int64_t)k; nIn += (int64_t)k; idleTotal += k;
+            } else {
+                k = std::min(n, lookLen - hold.size());
+                hold.insert(hold.end(), x, x + k);
+                if (hold.size() == lookLen) {   // they count as input from here on: a signal is demodulated from the start of the look
+                    if (look()) {
+                        std::vector<cf32> v;
+                        v.swap(hold);
+                        power = 0; nPower = 0;
+                        wake();
+                        run(v.data(), v.size());
+                    } else {
+                        nIn += (int64_t)lookLen; idleTotal += lookLen;
+                        hold.clear();
+                        idleLeft = std::max((int64_t)0, (int64_t)(kLookEvery * rate) - (int64_t)lookLen);
+                    }
+                }
+            }
+            x += k; n -= k;
+            if ((double)nIn >= nextReport) { nextReport += kPubSec * rate; report(); }
+        }
     }
 
     // n <= kChunk samples of the radio
@@ -1550,35 +1722,7 @@ void Fy3Receiver::feed(const cf32* x, size_t n) {
         if (m.rate > 0) { m.nIn += (int64_t)n; if ((double)m.nIn >= m.nextReport) { m.nextReport += kPubSec * m.rate; m.report(); } }
         return;
     }
-    for (size_t i = 0; i < n; i++) {
-        if (m.idleLeft > 0) {   // no signal: let this stretch go by (the wait between code searches counts it)
-            const int64_t k = std::min<int64_t>(m.idleLeft, (int64_t)(n - i));
-            m.idleLeft -= k;
-            m.nIn += k;
-            m.idleTotal += (uint64_t)k;
-            m.holdSyms = std::max<int64_t>(kWarmSyms, m.holdSyms - (int64_t)((double)k * m.rs / m.rate));
-            i += (size_t)k - 1;
-            if ((double)m.nIn >= m.nextReport) { m.nextReport += kPubSec * m.rate; m.report(); }
-            continue;
-        }
-        const double toReport = std::max(1.0, std::ceil(m.nextReport - (double)m.nIn));
-        const size_t k = std::min({n - i, (size_t)kChunk, (size_t)(kIdleBlock - m.idleRun), (size_t)std::min(toReport, 1e9)});
-        m.input(x + i, k);
-        i += k - 1;
-        if ((double)m.nIn >= m.nextReport) { m.nextReport += kPubSec * m.rate; m.report(); }
-        m.idleRun += (int64_t)k;
-        if (m.idleRun >= kIdleBlock) {
-            m.idleRun = 0;
-            if (m.idle()) { m.idleLeft = (int64_t)kIdleSkip * kIdleBlock; m.idled = true; }
-            else if (m.idled) {   // something came up: the carrier loop opens to pull it in, and the code search follows when it has settled
-                m.idled = false;
-                if (!m.railLocked) {
-                    m.loopStage = 0; m.nSym = 0; m.loopGains(0.02);
-                    m.holdSyms = std::min<int64_t>(std::max<int64_t>(m.holdSyms, 0), (int64_t)(m.rs * 0.03));
-                }
-            }
-        }
-    }
+    m.run(x, n);
 }
 
 uint64_t Fy3Receiver::idleInputSamples() const { return p_->idleTotal; }
