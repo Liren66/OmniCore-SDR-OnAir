@@ -424,7 +424,8 @@ void GnssReceiver::Impl::runAcq(double seconds) {
     int nLocked = 0;
     for (auto& t : trackers) nLocked += t->band == 0 && t->carrierLocked();
     // search less when the satellites expected in view are all tracked; harder while nothing is tracked (the channels cost nothing then)
-    const double rateNow = (double)acqRate.load() * (nLocked == 0 ? 2.0 : 1.0);
+    const bool geo = gpsMaskNow == gnssSystemBit(GnssSbas);      // see planSearch: the window with a satellite locked is narrower
+    const double rateNow = (double)acqRate.load() * (nLocked == 0 ? 2.0 : geo ? (2 * kGeoDopplerHz + 500.0) / (2 * kSatDopplerHz + 500.0) : 1.0);
     acqCredit = std::min(acqCredit + seconds * 1000.0 * rateNow, 1300.0);
     if (acqCredit < 8) return;
     std::vector<GnssAcqHit> hits;
