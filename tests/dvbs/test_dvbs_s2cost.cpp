@@ -43,12 +43,12 @@ struct Carrier {
     double most;                 // million products for a second of signal
 };
 constexpr double kLock = 0.6;    // s: the search and the first frames are not timed
-// The limits are twice what an Apple processor measured: 145 and 435 (580 while other programs ran). The receiver before its phase refinement, carrier
-// loop and impulse handling were made faster took 210 and 725 (1100): the limits let it through on a quiet computer. They catch a receiver that
-// becomes dearer than that.
+// The limits are twice what an Apple processor measured: 145 and 386 (590 while other programs ran). The receiver before its phase refinement, carrier
+// loop, impulse handling and demapper were made faster took 210 and 725 (1100): the limits let it through on a quiet computer. They catch a receiver
+// that becomes dearer than that.
 static const Carrier kCarriers[] = {
     {"QPSK 1/2, pilots, 2.6 Msym/s", kQpsk, 4, true, 2.6e6, 6e6, 5, 290},
-    {"8PSK 2/3, 10 Msym/s", k8psk, 5, false, 10e6, 20e6, 1.5, 870},
+    {"8PSK 2/3, 10 Msym/s", k8psk, 5, false, 10e6, 20e6, 1.5, 770},
 };
 
 static double product() {        // seconds for one
