@@ -5,7 +5,9 @@
 // over and keeps the list, Clear empties it; the synth starts and stops at once.
 #include "dect2/engine/engine.h"
 #include "dect2/sigreader/sigreader_gen.h"
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <thread>
@@ -73,21 +75,30 @@ static void reads(int which, sigreader::Family family, double rate) {
         size_t n = 0;
         for (const SigReaderResult& x : run.tel().results) n += x.frame && x.code == "CRC-16" && !x.text.empty();
         CHECK(n == run.tel().blocksOk, "%zu frame results for %llu frames", n, (unsigned long long)run.tel().blocksOk);
-        // a retune starts over, what was read stays; Clear empties it
+        // The tests play the signal many times faster than it is sent (DECT2_NOPACE), so it is read again, and the list filled again, within
+        // milliseconds: looked at here is what must hold afterwards, not the moment in between.
+        // A retune starts over: the signal that was being read goes to the list, and what was read stays.
+        const auto listed = [&] { size_t k = 0; for (const SigReaderResult& x : run.tel().results) k += !x.frame && x.keying == sigreader::familyName(family); return k; };
         TuneSettings t = run.t;
         t.centerHz += 30000;
         const double before = run.tel().read.timeSec;
+        const size_t had = listed();
         CHECK(run.e.retune(t), "retune");
-        CHECK(run.until(5, [&] { return run.tel().state != 2; }), "still reading after a retune");
-        size_t signals = 0;
-        for (const SigReaderResult& x : run.tel().results) signals += !x.frame && x.keying == sigreader::familyName(family);
-        CHECK(signals >= 1 && run.tel().results.size() > n && run.tel().read.timeSec >= before, "%zu results, %zu signals after a retune", run.tel().results.size(), signals);
+        CHECK(run.until(5, [&] { return listed() > had; }), "the signal is not listed after a retune: %zu, before %zu", listed(), had);
+        CHECK(run.tel().results.size() > n && run.tel().read.timeSec >= before, "%zu results after a retune", run.tel().results.size());
         // a new bandwidth alone reaches the receiver
         t.bandwidthMhz = 0.0031;
         CHECK(run.e.retune(t), "bandwidth");
         CHECK(run.until(5, [&] { return std::fabs(run.tel().widthHz - 3100) < 1; }), "width %.0f Hz", run.tel().widthHz);
+        // Clear: no frame listed before it is left, and the count starts again
+        double newest = 0;
+        for (const SigReaderResult& x : run.tel().results) if (x.frame) newest = std::max(newest, x.timeSec);
+        const double seen = run.tel().read.timeSec;
         run.e.clearResults(917);
-        CHECK(run.until(5, [&] { return run.tel().results.empty() && run.tel().blocksOk == 0; }), "%zu results after Clear", run.tel().results.size());
+        const auto old = [&] { size_t k = 0; for (const SigReaderResult& x : run.tel().results) k += x.frame && x.timeSec <= newest; return k; };
+        const auto frames = [&] { size_t k = 0; for (const SigReaderResult& x : run.tel().results) k += x.frame; return k; };
+        CHECK(run.until(5, [&] { return run.tel().read.timeSec > seen && old() == 0; }), "%zu results from before Clear", old());
+        CHECK(run.tel().results.size() >= kSigReaderResults || frames() == run.tel().blocksOk, "%zu frames listed, %llu counted after Clear", frames(), (unsigned long long)run.tel().blocksOk);
     }
     // a signal still being read at the final stop is kept in the results (asked of the receiver: a stopped engine publishes nothing more)
     if (which == sigreader::gen::TestSignal::Teletype) {
