@@ -202,6 +202,7 @@ struct Sd3Receiver::Impl {
     Lucky7Burst luckyB;
     bool burstLink = false;
     int defUse = -1;
+    bool plainBits = false;                           // each symbol is a bit of the frames
     uint64_t codedPat = 0;
     std::vector<int8_t> soft;
     int softSince = 0, xt = 0, slip = 0;
@@ -313,6 +314,7 @@ struct Sd3Receiver::Impl {
         s2 = P == kSd3Grb || P == kSd3Uhrit;
         frameBytes = (link.frameBits + 7) / 8;
         simpleQpsk = !link.conv && (link.mod == kSd3Qpsk || link.mod == kSd3Oqpsk) && !link.nrzm;
+        plainBits = !link.conv && !mdl && !gvar && !spino && !geoscan && !lucky7 && P != kSd3GoesSd && P != kSd3Erminaz && (link.mod == kSd3Bpsk || link.mod == kSd3Pm);
         auto frameCb = [this](const uint8_t* f) { onFrame(f); };
         for (int k = 0; k < 4; k++) {
             def[k].onFrame = [this, k](const uint8_t* f) { followSync(k); onFrame(f); };
@@ -623,6 +625,28 @@ struct Sd3Receiver::Impl {
         }
     }
 
+    // up to eight symbols. Inside a frame the bits of a link without a convolutional code go on together
+    void handleSyms(const float* I, const float* Q, int n) {
+        const bool pairs = simpleQpsk && defUse >= 0;
+        const int bits = pairs ? 2 * n : n, at = def[pairs ? defUse : 0].position();
+        if ((pairs || plainBits) && at >= 0 && at + bits < link.frameBits) {
+            uint32_t i = 0, q = 0;
+            if (!pairs) {
+                for (int k = 0; k < n; k++) i = i << 1 | (uint32_t)(I[k] > 0);
+                if (link.nrzm) { const uint32_t was = (i | (uint32_t)nrzPrev << n) >> 1; nrzPrev = (int)(i & 1); i ^= was; }
+                def[0].pushBits(i, n);
+                return;
+            }
+            // up to complement the four candidates are (i, q), (!q, i), (q, i), (!i, q)
+            for (int k = 0; k < n; k++) { i = i << 2 | (uint32_t)(I[k] > 0); q = q << 2 | (uint32_t)(Q[k] > 0); }
+            const uint32_t all = 0x5555u >> (16 - 2 * n);
+            const uint32_t v = defUse == 0 ? i << 1 | q : defUse == 1 ? (q ^ all) << 1 | i : defUse == 2 ? q << 1 | i : (i ^ all) << 1 | q;
+            def[defUse].pushBits(v, bits);
+            return;
+        }
+        for (int k = 0; k < n; k++) handleSym(I[k], Q[k]);
+    }
+
     void handleSym(float I, float Q) {
         const float sc = 60.f;
         const int8_t si = dsp::softBit8(I * sc), sq = dsp::softBit8(Q * sc);
@@ -759,7 +783,7 @@ struct Sd3Receiver::Impl {
     void process(const cf32* x, size_t n) {
         if (rate <= 0) return;
         if (s2) { if (dvb) dvb->feed(x, n); }
-        else dem.feed(x, n, [this](float I, float Q) { handleSym(I, Q); });
+        else dem.feed(x, n, [this](const float* I, const float* Q, int n) { handleSyms(I, Q, n); });
         if (gvar) gvarProcess();
         nIn += (int64_t)n;
         worked.store(dem.worked, std::memory_order_relaxed);
@@ -808,8 +832,11 @@ struct Sd3Receiver::Impl {
         else if (!dem.everyLink && since > kGiveUp && dem.gone == 0 && !ours && notOurs(dem.linePeak)) dem.giveUp(true);
     }
 
+    void endOfInput() { dem.drain([this](const float* I, const float* Q, int n) { handleSyms(I, Q, n); }); }
+
     void flushKept() {
-        dem.flush(fedIn == (int64_t)dem.kept(), [this](float I, float Q) { handleSym(I, Q); });
+        dem.flush(fedIn == (int64_t)dem.kept(), [this](const float* I, const float* Q, int n) { handleSyms(I, Q, n); });
+        endOfInput();
         if (sensor && !dem.resting) { tel.blocksOk = sdDec.frames(); if (sdDec.locked()) markGood(); }
         worked.store(dem.worked, std::memory_order_relaxed);
     }
@@ -928,6 +955,7 @@ void Sd3Receiver::setBlocking(bool b) { p_->blocking.store(b); if (p_->dvb) p_->
 void Sd3Receiver::flush() {
     if (p_->dvb) p_->dvb->flush();
     if (p_->dem.canRest && p_->rate > 0) p_->flushKept();
+    else if (p_->rate > 0 && !p_->s2) p_->endOfInput();
     p_->publish(true);
 }
 
