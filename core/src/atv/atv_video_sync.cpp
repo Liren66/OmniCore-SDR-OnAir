@@ -8,6 +8,7 @@
 namespace dect2 {
 
 void AtvVideo::Impl::process(const float* v, const float* i, const float* q, size_t n) {
+    DECT2_STAGE("atv.sync");
     const double inv1 = 1.0 / L1, inv2 = 1.0 / L2;
     constexpr size_t kPiece = 1024;                        // samples a piece: the rings run at most this far ahead of the pulse search
     for (size_t k0 = 0; k0 < n; k0 += kPiece) {
@@ -691,6 +692,7 @@ void AtvVideo::Impl::rescaleOnMiss(double tL) {
 }
 
 void AtvVideo::Impl::processLine(const LineRec& r) {
+    DECT2_STAGE("atv.line");
     const double tL = r.tL;
     curNo = r.no;
     lineCount++;

@@ -14,7 +14,7 @@ namespace sndvec {
 
 constexpr size_t kTurnBlk = 256;                // samples between two exact phasors
 
-// oi + j oq = x[i] * p * r^i, i < n: eight phasors that turn by r^8, set anew from double precision every 256 samples. p is moved on by n samples.
+// oi + j oq = x[i] * p * r^i, i < n (x == nullptr: oi and oq hold the input): eight phasors that turn by r^8, set anew from double precision every 256 samples. p is moved on by n samples.
 DECT2_SIMD_BODY void turnBody(const cf32* x, size_t n, std::complex<double>& p, std::complex<double> r, float* oi, float* oq) {
     double kr[9], ki[9];                        // r^0 .. r^8
     kr[0] = 1; ki[0] = 0;
@@ -25,9 +25,8 @@ DECT2_SIMD_BODY void turnBody(const cf32* x, size_t n, std::complex<double>& p, 
     const float* xf = reinterpret_cast<const float*>(x);
     for (size_t at = 0; at < n; at += kTurnBlk) {
         const size_t m = std::min(kTurnBlk, n - at);
-        const float* w = xf + 2 * at;
         float *a = oi + at, *b = oq + at, c0[8], s0[8];
-        for (size_t i = 0; i < m; i++) { a[i] = w[2 * i]; b[i] = w[2 * i + 1]; }
+        if (xf) { const float* w = xf + 2 * at; for (size_t i = 0; i < m; i++) { a[i] = w[2 * i]; b[i] = w[2 * i + 1]; } }
         for (int k = 0; k < 8; k++) { c0[k] = (float)(pr * kr[k] - pi * ki[k]); s0[k] = (float)(pr * ki[k] + pi * kr[k]); }
         Vec8f c, s, u, v;
         DECT2_VEC_LOAD(c, c0); DECT2_VEC_LOAD(s, s0);

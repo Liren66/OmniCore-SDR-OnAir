@@ -116,6 +116,7 @@ bool AtvVideo::Impl::stepLock(Lock& L, double tL, bool pal, double nominal, doub
 }
 
 void AtvVideo::Impl::burstAndColour(double tL, bool picture) {
+    DECT2_STAGE("atv.burst");
     (void)picture;
     const AtvFormat& F = fmt;
     if (colourKind < 0 || monoAuto) {                      // still deciding what the colour is: every candidate gets a loop of its own
@@ -269,6 +270,7 @@ void AtvVideo::Impl::secamBottle(double tL, double g, long L) {
 
 // Everything SECAM that one line needs: field identification lines, the lead-in during the colour search, and the colour of a picture line.
 void AtvVideo::Impl::secamLine(double tL, bool havePicture) {
+    DECT2_STAGE("atv.secam");
     const AtvFormat& F = fmt;
     const double g = lineGain();
     if (!secamReady || g <= 0) return;
