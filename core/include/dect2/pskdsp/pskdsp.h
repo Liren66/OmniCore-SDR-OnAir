@@ -50,6 +50,25 @@ std::vector<float> lowpassTaps(double cutoff, int taps);              // cutoff 
 // cubic (Catmull-Rom style Lagrange) interpolation of v at fractional index t; needs 1 sample before and 2 after floor(t)
 cf interpCubic(const cf* v, double frac);
 
+// The cheap question before findCarrier() (and all of analyse()): can there be a signal in the newest `window` samples of a stream? Each
+// stretch of the stream is transformed once, whatever number of looks it is part of. It asks for less than findCarrier() does, so it may say
+// yes to nothing but not no to a signal that findCarrier() would find.
+class SpanLook {
+public:
+    void configure(double fs, size_t window, double bandHz);
+    // hist: the newest `have` samples of the stream, which is `total` samples long by now. nearMaxHz as in findCarrier()
+    bool maybe(const cf* hist, size_t have, uint64_t total, double nearMaxHz);
+    uint64_t transforms() const { return transforms_; }   // so far (tests)
+private:
+    struct Part { uint64_t first = 0, last = 0; int n = 0; std::vector<float> sum; };   // the starts of its first and last transform
+    double fs_ = 0, band_ = 0;
+    size_t window_ = 0, nfft_ = 0;
+    int log2n_ = 0, perPart_ = 1;
+    uint64_t at_ = 0, transforms_ = 0;    // at_: where in the stream the next transform starts, a multiple of half its length
+    std::vector<float> win_, re_, im_;
+    std::vector<Part> parts_;             // oldest first
+};
+
 // Streaming channeliser: mixes offsetHz to 0, low-passes to passHz (two-sided width) and changes the rate from fsIn to about outRate()
 // (an integer decimation, or an integer interpolation, chosen so the output holds the signal with 3-6x oversampling of passHz).
 class Channeliser {
@@ -73,6 +92,14 @@ private:
     std::vector<cf> hist_;                // FIR history, doubled ring
     size_t hpos_ = 0;
     int firN_ = 0;
+    // without a CIC or an interpolator (the front of a wide receiver): the samples are mixed and filtered in blocks
+    static constexpr int kTurn = 64;      // samples a table of the oscillator holds; phase_ belongs to its first one
+    int turnAt_ = 0;                      // where in the table the next sample is
+    float turnRe_[kTurn] = {}, turnIm_[kTurn] = {};
+    std::vector<float> taps2_;            // fir_ for firDot
+    std::vector<cf> line_;                // the filter's reach, then the samples in work
+    size_t next_ = 0;                     // where in line_ the filter of the next output starts
+    void mixed(const cf* x, size_t n, cf* to);
 };
 
 struct DemodConfig {
@@ -161,6 +188,7 @@ struct Analysis {
     std::vector<cf> symbols;     // the trial demodulation's symbols with the chosen order (constellation)
 };
 Analysis analyse(const cf* x, size_t n, double fs, const AnalyseOptions& o = {});
+void noSignal(Analysis& a);   // what analyse() says when there is nothing above the noise
 // the standard rate nearest b when within tol (fraction), else 0
 double snapRate(double b, double tol = 0.006);
 // roll-off from the power spectrum of the channel and the symbol rate: alpha, and rect = true for rectangular (sinc^2) pulses

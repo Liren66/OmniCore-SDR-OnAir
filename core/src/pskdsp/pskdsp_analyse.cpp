@@ -161,6 +161,8 @@ double estimateRolloff(const cf* y, size_t n, double fs, double baud, bool* rect
     return std::clamp(occ / baud - 1.0, 0.05, 1.0);
 }
 
+void noSignal(Analysis& a) { a.status = "searching for a signal"; a.log.push_back("no signal above the noise"); }
+
 Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
     Analysis a;
     const cf* x = x0;
@@ -174,7 +176,7 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
         const Carrier c = findCarrier(x, n, fs, true, o.carrierHz, o.bwHz, o.bandHz);
         if (c.found) { a.carrier = c; }
     } else a.carrier = o.nearCentre ? findCarrier(x, n, fs, true, 0, o.nearMaxHz, o.bandHz) : findCarrier(x, n, fs, false, 0, 0, o.bandHz);
-    if (!a.carrier.found) { a.status = "searching for a signal"; a.log.push_back("no signal above the noise"); return a; }
+    if (!a.carrier.found) { noSignal(a); return a; }
     a.signal = true;
     const Carrier& c = a.carrier;
     std::snprintf(line, sizeof line, "signal at %+.1f Hz, -3 dB width %.1f Hz, 99 %% width %.1f Hz, SNR %.1f dB", c.offsetHz, c.bw3Hz, c.occHz, c.snrDb);

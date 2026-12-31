@@ -18,6 +18,7 @@ namespace dect2 {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kFrontSecs = 2;          // the search looks at the last two seconds
 
 PskdSettings sanitize(PskdSettings s) {
     s.order = std::clamp(s.order, 0, 4);
@@ -36,13 +37,15 @@ double lockEvmFor(pskd::Order o) { return o == pskd::Order::Psk8 ? 0.28 : o == p
 struct Hist {
     std::vector<pskd::cf> v;
     size_t cap = 0;
+    uint64_t total = 0;                   // samples since clear()
     void push(const std::vector<pskd::cf>& x) {
+        total += x.size();
         v.insert(v.end(), x.begin(), x.end());
         if (cap && v.size() > cap + cap / 4) v.erase(v.begin(), v.end() - (long)cap);
     }
     size_t size() const { return std::min(v.size(), cap ? cap : v.size()); }
     const pskd::cf* tail(size_t n) const { return v.data() + (v.size() - n); }
-    void clear() { v.clear(); }
+    void clear() { v.clear(); total = 0; }
 };
 } // namespace
 
@@ -60,6 +63,7 @@ struct PskdReceiver::Impl {
     pskd::Channeliser front;
     double frontRate = 0, span = 0;
     Hist histF;
+    pskd::SpanLook look;         // decides whether the front's history is analysed at all
     // zoom on a narrow signal
     bool zoomOn = false; int zoomMisses = 0;
     pskd::Channeliser zoom;
@@ -109,7 +113,8 @@ struct PskdReceiver::Impl {
         front.configure(rate, offset, span, 0);
         frontRate = front.outRate();
         histF.clear();
-        histF.cap = (size_t)std::min(2.0 * frontRate, 2.5e6);
+        histF.cap = (size_t)std::min(kFrontSecs * frontRate, 2.5e6);
+        look.configure(frontRate, std::min(histF.cap, (size_t)(kFrontSecs * frontRate)), span);
         tel.spanHz = span;
         syncBits = pskd::parseBitsOrHex(cfg.sync);
         nextAnalyse = (double)nIn + 0.4 * rate;
@@ -179,7 +184,9 @@ struct PskdReceiver::Impl {
             return;
         }
         if ((double)nF < 0.25 * frontRate) return;
-        pskd::Analysis a = pskd::analyse(histF.tail(nF), nF, frontRate, options(2, span / 2, span));
+        pskd::Analysis a;
+        if (look.maybe(histF.tail(nF), nF, histF.total, span / 2)) a = pskd::analyse(histF.tail(nF), nF, frontRate, options(kFrontSecs, span / 2, span));
+        else pskd::noSignal(a);
         copyAnalysis(a);
         if (!a.signal) { tel.state = 0; return; }
         tel.state = 1;
@@ -345,6 +352,7 @@ struct PskdReceiver::Impl {
         tel.bits.clear(); tel.syncAt.clear(); tel.bitsTotal = 0; tel.bitsBase = 0; tel.syncs = 0; tel.blocksOk = 0; tel.blocksBad = 0;
         tel.symbols = 0; tel.log.clear(); tel.bytesSaved = 0; tailForSync.clear();
     }
+    void step(const cf32* x, size_t n);
     void report() {
         tel.seq++;
         tel.timeSec = rate > 0 ? (double)nIn / rate : 0;
@@ -384,7 +392,19 @@ void PskdReceiver::feed(const cf32* x, size_t n) {
     if (m.clearReq.exchange(false)) m.clearAll();
     if (m.dirty.load()) m.rebuild();
     if (m.reanalyseReq.exchange(false)) { m.unlock(false); m.zoomOn = false; m.histZ.clear(); m.nextAnalyse = (double)m.nIn; m.addLog("analysing again"); }
-    if (m.rate <= 0 || n == 0) return;
+    if (m.rate <= 0) return;
+    // up to the next thing to do at a time, so that the search and the tracking happen at the same sample whatever the caller's blocks are
+    while (n > 0) {
+        const double due = (m.locked ? m.nextTrack : m.nextAnalyse) - (double)m.nIn;
+        const size_t k = due >= (double)n ? n : (size_t)std::max(1.0, std::ceil(due));
+        m.step(x, k);
+        x += k; n -= k;
+    }
+    while ((double)m.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); }
+}
+
+void PskdReceiver::Impl::step(const cf32* x, size_t n) {
+    Impl& m = *this;
     for (size_t i = 0; i < n; i++) {
         const float re = x[i].real(), im = x[i].imag();
         if (std::isfinite(re) && std::isfinite(im)) m.power += (double)re * re + (double)im * im;
@@ -407,7 +427,6 @@ void PskdReceiver::feed(const cf32* x, size_t n) {
     m.nIn += (int64_t)n;
     if (m.locked && (double)m.nIn >= m.nextTrack) { m.nextTrack = (double)m.nIn + 0.1 * m.rate; m.track(); }
     if (!m.locked && (double)m.nIn >= m.nextAnalyse) { m.nextAnalyse = (double)m.nIn + 0.5 * m.rate; m.analyseNow(); }
-    while ((double)m.nIn >= m.nextReport) { m.nextReport += 0.25 * m.rate; m.report(); }
 }
 
 bool PskdReceiver::telemetry(PskdTelemetry& out, uint64_t lastSeq) {
