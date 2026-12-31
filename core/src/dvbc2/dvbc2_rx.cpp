@@ -259,6 +259,7 @@ struct Dvbc2Receiver::Impl : Reception {
     std::condition_variable cv, idleCv;
     std::deque<std::vector<cf32>> queue;
     std::atomic<bool> stop{false};
+    std::atomic<bool> closed{false};               // configure() is at work: feed() and flush() return without taking mu, which it and the worker need
     bool doReset = false, ending = false;          // under mu
     // flush(), under mu: every call takes a number and is answered when the blocks queued before it have been worked on. Blocks go in on other
     // threads all the time: the queue need never be empty.
@@ -342,6 +343,7 @@ struct Dvbc2Receiver::Impl : Reception {
 
     // ---------------------------------------------------------------- configuration
     void configure(double rate) {
+        closed = true;
         join();
         {   // the worker is not running; until the new rate is in place feed() and flush() from other threads return at once
             std::lock_guard<std::mutex> lk(mu);
@@ -359,6 +361,7 @@ struct Dvbc2Receiver::Impl : Reception {
         { std::lock_guard<std::mutex> lk(mu); ok = good; }
         resetState();
         if (good) start();
+        closed = false;
     }
     // the state of a new receiver with the present settings
     void resetState() {
@@ -1385,7 +1388,7 @@ void Dvbc2Receiver::reset() {
     p_->cv.notify_one();
 }
 void Dvbc2Receiver::feed(const cf32* x, size_t n) {
-    if (n == 0) return;
+    if (n == 0 || p_->closed) return;
     std::unique_lock<std::mutex> lk(p_->mu);
     if (!p_->ok) return;
     if (p_->queue.size() >= kMaxQueue) {
@@ -1414,6 +1417,7 @@ void Dvbc2Receiver::setCenterHz(double hz) { p_->change(p_->wantCenter, hz); }
 void Dvbc2Receiver::selectPlp(int sliceId, int plpId) { p_->wantSlice = sliceId; p_->wantPlp = plpId; }
 void Dvbc2Receiver::setBlocking(bool b) { p_->blocking = b; }
 void Dvbc2Receiver::flush(bool end) {
+    if (p_->closed) return;
     std::unique_lock<std::mutex> lk(p_->mu);
     if (!p_->ok) return;
     const uint64_t was = p_->setup;
