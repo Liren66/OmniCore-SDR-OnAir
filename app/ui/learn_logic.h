@@ -104,6 +104,7 @@ inline const char* radioBlurb(const std::string& board, const std::string& name)
         {"usrp", N_("USRP: a laboratory-grade transceiver.")},
         {"hermes", N_("Hermes Lite 2: a short-wave transceiver on the network.")},
         {"netsdr", N_("RFspace NetSDR, SDR-IP or CloudIQ: a receiver on the network. Receive only.")},
+        {"eb200", N_("R&S PR100 or EB200: a monitoring receiver on the network, used over its remote control port. Receive only; not yet tried on a real unit.")},
         {"hpsdr2", N_("ANAN or OpenHPSDR Protocol 2 radio (ANAN-7000DLE, 8000DLE, G2) on the network. Receive only.")},
         {"kiwi", N_("KiwiSDR: a short-wave receiver somewhere on the internet, shared by its owner.")},
         {"spyserver", N_("SpyServer: a radio shared by another computer over the network.")},
