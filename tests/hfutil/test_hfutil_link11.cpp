@@ -77,7 +77,7 @@ void one(const char* name, const Case& c, double needFrac = 1.0) {
     if (v.size() != 1) return;
     CHECK(v[0].fast == c.fast, "%s: frame rate", name);
     CHECK(v[0].frames == c.frames, "%s: %d frames, want %d", name, v[0].frames, c.frames);
-    CHECK(std::fabs(v[0].dopplerHz - c.cfo) < 2, "%s: Doppler %.1f", name, v[0].dopplerHz);
+    CHECK(std::fabs(v[0].dopplerHz - c.cfo) < 1.2, "%s: Doppler %.1f", name, v[0].dopplerHz);
     CHECK(ok >= (int)std::ceil(needFrac * total), "%s: %d of %d phases", name, ok, total);
 }
 
