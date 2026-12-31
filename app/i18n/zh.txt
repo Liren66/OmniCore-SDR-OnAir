@@ -17145,3 +17145,4 @@ Only the channel at the dial is decoded. Click to turn this off.	目前只解码
 Show messages	显示提示信息
 Hide messages	隐藏提示信息
 reduce the gain (strong FM stations nearby)	请降低增益（附近有强 FM 电台）
+Dots and outlines: the positions and areas read from the message texts. Click one to read its message.	点和轮廓：从报文文本中读出的位置和区域。点击即可阅读对应报文。
