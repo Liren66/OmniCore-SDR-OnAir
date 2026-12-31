@@ -37,6 +37,10 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__) || defined(__GLIBC__)
+#include <execinfo.h>
+#define ONAIR_BACKTRACE 1
+#endif
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
 #define ONAIR_ASAN 1
@@ -263,6 +267,24 @@ int64_t gStage = nowMs(), gStartMs = 0, gStopMs = 0;
 bool startTimed(Engine& e, const DeviceInfo& dev, const TuneSettings& t, const FileOptions& fo) { const int64_t a = nowMs(); const bool ok = e.start(dev, t, fo); gStartMs += nowMs() - a; return ok; }
 void stopTimed(Engine& e) { const int64_t a = nowMs(); e.stop(); gStopMs += nowMs() - a; }
 
+// a failed check of the library (abort) or a bad access says where it was: the names need the program's symbols (ENABLE_EXPORTS in CMakeLists.txt)
+#ifdef ONAIR_BACKTRACE
+extern "C" void crashed(int sig) {
+    void* at[40];
+    const int n = backtrace(at, 40);
+    backtrace_symbols_fd(at, n, 1);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+#endif
+void traceCrashes() {
+#if defined(ONAIR_BACKTRACE) && !defined(ONAIR_ASAN)   // the sanitizer prints its own
+    void* first[1];
+    backtrace(first, 1);   // loads what it needs now, not in the handler
+    for (int s : {SIGABRT, SIGSEGV, SIGFPE, SIGILL}) signal(s, crashed);
+#endif
+}
+
 // a thread that never touches the engine: when the main loop has not moved for 60 s it prints HANG with the stacks (macOS sample) and exits
 void startWatchdog(const std::string& id) {
     gBeat = nowMs();
@@ -327,6 +349,7 @@ int child(const Entry& en, const std::vector<Entry>& partners, uint32_t seed, bo
     const double rate = en.rate;
     const size_t L = (size_t)std::min(rate * (lng ? 0.2 : 0.03), (double)(lng ? 1 << 20 : 1 << 16));
     const size_t nValid = (size_t)std::min(rate * (lng ? 2.0 : 0.25), (double)(lng ? 1 << 23 : 1 << 20));
+    traceCrashes();
     startWatchdog(en.id);
     STAGE("test signal");
     const std::vector<cf32> valid = testSignal(en, rate, nValid);
@@ -537,7 +560,7 @@ int main(int argc, char** argv) {
                 else if (WIFSIGNALED(st)) snprintf(why, sizeof why, "signal %d", WTERMSIG(st));
                 else snprintf(why, sizeof why, "exit %d", WEXITSTATUS(st));
                 printf("[%3d/%zu] %-14s FAILED (%s, %.1f s)%s\n%s", done, run.size(), en.id.c_str(), why, el, en.isNew() ? " [3.9 block: reported only]" : "",
-                       tail(live[j].log, 24).c_str());
+                       tail(live[j].log, 40).c_str());
                 if (en.isNew()) newFailed++; else { failed++; failures.push_back(en.id); }
             }
             fflush(stdout);

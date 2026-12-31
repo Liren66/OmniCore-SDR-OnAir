@@ -4110,6 +4110,7 @@ if(DECT2_BUILD_TESTS)
   if(NOT WIN32)   # a child process per mode (posix_spawn)
     add_executable(fuzz_engine_modes tests/fuzz/fuzz_engine_modes.cpp)
     target_link_libraries(fuzz_engine_modes PRIVATE dect2core)
+    set_target_properties(fuzz_engine_modes PROPERTIES ENABLE_EXPORTS ON)   # function names in the trace of a crash
     # 8 shards of the mode list (ONAIR_FUZZ_SHARD=k/N): one test of 2 h and more did not fit a CI runner (docs/CI-FAST.md (4.7))
     # two children at once: about half of a child's 7 s is waiting (each input is let drain for 300 ms, the lifecycle steps run for set times)
     foreach(k RANGE 1 8)
