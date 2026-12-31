@@ -50,7 +50,7 @@ inline cd against(cf z, const cd& c, double norm) {
 
 void Als162Phase::reset() {
     ring_.assign(kRing, cf(0, 0)); prof_.assign(1000, cf(1, 0)); acq_.clear(); acqN_ = 0;
-    n_ = 0; k_ = 0; sum_ = 0; sumN_ = 0; nco_ = 1; step_ = 1; prev_ = 0; slow_ = 0; last_ = 0; weak_ = 0; folded_ = 0; f_ = 0; df_ = 0; have_ = false;
+    n_ = 0; k_ = 0; sum_ = 0; sumN_ = 0; nco_ = 1; step_ = 1; prev_ = 0; slow_ = 0; last_ = 0; weak_ = 0; folded_ = 0; miss_ = 0; f_ = 0; df_ = 0; have_ = false;
 }
 
 void Als162Phase::acquire() {
@@ -95,6 +95,12 @@ bool Als162Phase::feed(cd z) {
     return true;
 }
 
+// sample i against the carrier c found around i0. The carrier still turns by df_: a radio that warms up leaves a steady 0.25 Hz at 0.05 Hz/s, 0.8 rad
+// at the ends of the second, as much as an element
+cd Als162Phase::rel(int64_t i, int64_t i0, const cd& c, double norm) const {
+    return against(at(i), c * std::polar(1.0, 2 * kPi * df_ * (double)(i - i0) / 1000.0), norm);
+}
+
 // the carrier over the 1 s around sample i0; coherence: its size against the rms of the samples (1 a clean carrier, 0.03 noise)
 cd Als162Phase::carrier(int64_t i0, double* coherence) const {
     double pw = 0;
@@ -133,19 +139,18 @@ Als162Phase::Second Als162Phase::second() {
             f_ += 0.2 * e;
             step_ = std::polar(1.0, -2 * kPi * f_ / 8000.0);
         }
-        prev_ = c;
+        prev_ = c; miss_ = 0;
         const double norm = 1 / std::norm(c);
         const float a = (float)std::max(0.15, 1.0 / ++folded_);
         for (int64_t i = mid - 500; i < mid + 500; i++) {
-            const cf z = at(i);
-            if (std::norm(z) == 0) continue;
-            const cd v = against(z, c, norm);
+            if (std::norm(at(i)) == 0) continue;
+            const cd v = rel(i, mid, c, norm);
             cf& p = prof_[(size_t)(i % 1000)];
             p += a * (cf((float)v.real(), (float)v.imag()) - p);
         }
         out.levelDb = (float)(20 * std::log10(std::abs(c) + 1e-12));
     } else {
-        prev_ = 0;
+        prev_ = 0; miss_++;
     }
     out.cfoHz = f_;
 
@@ -167,7 +172,8 @@ Als162Phase::Second Als162Phase::second() {
     const double den = a - 2 * b + d;
     const double dl = den < 0 ? std::max(-0.5, std::min(0.5, 0.5 * (a - d) / den)) : 0.0;
     out.phase = std::fmod((best + dl) / 1000.0 + 10.0, 1.0);
-    out.depth = coh > 0.25 ? std::max(0.0, std::min(1.0, (m[(size_t)best] + kE) / (2 * kE))) : 0.0;
+    // lost samples (up to 2 s) do not lose the second mark: what was folded before still says where it is
+    out.depth = coh > 0.25 || (miss_ <= 4 && folded_ >= 4) ? std::max(0.0, std::min(1.0, (m[(size_t)best] + kE) / (2 * kE))) : 0.0;
     if (out.depth < 0.4) weak_++; else weak_ = 0;
     return out;
 }
@@ -178,7 +184,7 @@ double Als162Phase::metric(int64_t i0, double offsetMs, const cd& c) const {
     for (int k = -50; k < 50; k++) {
         const int64_t i = i0 + (int64_t)std::floor(offsetMs) + k;
         const double e = als162Element(((double)(i - i0) + 0.5 - offsetMs) / 1000.0);
-        const cd v = against(at(i), c, norm);
+        const cd v = rel(i, i0, c, norm);
         s += v.real() * (std::cos(e) - 1) + v.imag() * std::sin(e);
     }
     return s;
@@ -195,8 +201,8 @@ uint8_t Als162Phase::read(double S, float& snrDb, float& extraRad) const {
     const double norm = 1 / std::norm(c);
     double pw = 0, q = 0, x = 0;
     for (int64_t i = i0 - 50; i < i0 + 150; i++) pw += std::norm(at(i));
-    for (int64_t i = i0 - 145; i < i0 - 55; i++) { const double v = against(at(i), c, norm).imag(); q += v * v; }
-    for (int64_t i = i0 + 180; i < i0 + 840; i++) { const double v = against(at(i), c, norm).imag(); x += v * v; }
+    for (int64_t i = i0 - 145; i < i0 - 55; i++) { const double v = rel(i, i0, c, norm).imag(); q += v * v; }
+    for (int64_t i = i0 + 180; i < i0 + 840; i++) { const double v = rel(i, i0, c, norm).imag(); x += v * v; }
     q /= 90; x /= 660;
     snrDb = (float)std::min(60.0, -10 * std::log10(std::max(q, 1e-6)));
     extraRad = (float)std::sqrt(std::max(0.0, x - q));

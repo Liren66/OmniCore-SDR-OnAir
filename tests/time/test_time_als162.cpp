@@ -71,6 +71,38 @@ static void codeTable() {
     CHECK(!decodeMinute(Als162, w.data(), g, 2026), "an element in second 59");
 }
 
+// seconds that could not be read: the checks of the code fill them, or the minute is refused; never another time
+static void lostSeconds() {
+    const std::vector<uint8_t> a = minuteWith({6, 13, 17, 20, 21, 22, 23, 27, 29, 34, 36, 37, 40, 42, 45, 46, 47, 51, 52, 55});
+    Fields right, g;
+    CHECK(decodeMinute(Als162, a.data(), right, 2026), "the whole minute");
+    CHECK(!decodeMinute(Als162, minuteWith({0}).data(), g, 2026) && !decodeMinuteLost(minuteWith({0}).data(), g, 2026), "a wrong minute without lost seconds");
+    int single = 0;
+    for (int i = 0; i < 59; i++) {
+        std::vector<uint8_t> w = a;
+        w[(size_t)i] = SUnknown;
+        CHECK(!decodeMinute(Als162, w.data(), g, 2026), "second %d lost: the plain decoder took it", i);
+        single += decodeMinuteLost(w.data(), g, 2026) && g.utcMinute == right.utcMinute;
+    }
+    CHECK(single == 59, "one lost second: %d of 59 filled", single);
+    std::mt19937 rng(4);
+    int filled = 0;
+    for (int k = 0; k < 4000; k++) {
+        std::vector<uint8_t> w = a;
+        for (int n = 0; n < 4; n++) w[rng() % 59] = SUnknown;
+        if (!decodeMinuteLost(w.data(), g, 2026)) continue;
+        filled++;
+        CHECK(g.utcMinute == right.utcMinute, "four lost seconds gave another time");
+    }
+    CHECK(filled > 3000, "four lost seconds: %d of 4000 filled", filled);
+    std::vector<uint8_t> w = a;
+    w[59] = SUnknown;
+    CHECK(!decodeMinuteLost(w.data(), g, 2026), "second 59 lost");
+    w = a;
+    for (int i = 22; i < 27; i++) w[(size_t)i] = SUnknown;
+    CHECK(!decodeMinuteLost(w.data(), g, 2026), "five lost seconds");
+}
+
 // ------------------------------------------------------------------ reception
 struct Trial {
     double snr = 40, cfo = 0, ppm = 0, secs = 140, rate = 48000;
@@ -275,6 +307,7 @@ static void nothing() {
 int main() {
     CHECK(stationForKhz(162, Msf) == Als162 && std::string(stationName(Als162)) == "ALS162" && stationKhz(Als162) == 162, "station by frequency");
     codeTable();
+    lostSeconds();
     clean();
     rollover();
     noiseAndErrors();

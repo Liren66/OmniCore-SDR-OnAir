@@ -578,6 +578,27 @@ bool decodeMinute(int st, const uint8_t* sym, Fields& f, int yearHint) {
     return false;
 }
 
+bool decodeMinuteLost(const uint8_t* sym, Fields& f, int yearHint) {
+    uint8_t w[60];
+    int at[4], n = 0;
+    for (int i = 0; i < 60; i++) {
+        w[i] = sym[i];
+        if (sym[i] != SUnknown) continue;
+        if (i == 1 || i == 2 || (i >= 13 && i <= 16)) { w[i] = S0; continue; }
+        if (n == 4 || i == 59) return false;
+        at[n++] = i;
+    }
+    int found = 0;
+    for (int k = 0; k < 1 << n; k++) {
+        for (int b = 0; b < n; b++) w[at[b]] = k >> b & 1 ? S1 : S0;
+        Fields g;
+        if (!decodeMinute(Als162, w, g, yearHint)) continue;
+        if (++found > 1) return false;
+        f = g;
+    }
+    return found == 1;
+}
+
 std::string fieldsText(const Fields& f, int st) {
     char b[112];
     const int64_t u = f.utcMinute + ((st == Dcf77 || st == Msf || st == Als162) ? 60 : 0) + (st == BpmC && f.second > 0 ? f.second : 0);   // the minute the frame names

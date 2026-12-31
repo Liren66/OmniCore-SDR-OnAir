@@ -93,6 +93,9 @@ std::vector<uint8_t> encodeMinute(int station, int64_t utcMinute, const EncodeOp
 // Decode the 60 symbols of a received minute (second 0 first). False when a fixed bit, a parity, a range or a marker is wrong.
 // yearHint: the year two-digit years are placed near (0: the computer's), and JJY's at minutes 15 and 45 (no year sent)
 bool decodeMinute(int station, const uint8_t* sym, Fields& f, int yearHint = 0);
+// ALS162: the same with seconds that could not be read (SUnknown): up to 4, not counting flags, and not second 59. Every filling is tried; true when exactly one passes all the
+// checks (fixed bits, three parities, the count of ones, ranges, weekday). The flags in seconds 1, 2, 13 - 16 have no check: unread they stay 0.
+bool decodeMinuteLost(const uint8_t* sym, Fields& f, int yearHint);
 // BPM coded: one second frame (52 elements), the minute frame at second 0 (46 elements, M excluded in the input: the 14 data bits are elements 32 - 45)
 std::vector<uint8_t> encodeBpmcSecond(int64_t utcSec, double dut1Ms);
 std::vector<uint8_t> encodeBpmcMinute(int dut1Tenth, int leapCount, bool leapAtMonthEnd);

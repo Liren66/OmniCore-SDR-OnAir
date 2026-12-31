@@ -742,6 +742,12 @@ struct TimeReceiver::Impl {
                     char t[96];
                     snprintf(t, sizeof t, "matches the predicted minute (%d of 60 symbols)", agree);
                     addLog(true, t, bits);
+                } else if (st == Als162 && decodeMinuteLost(w, f, yearHint())
+                           && (!anchored || anchorUtc + (c - 59 - anchorCount) == f.utcMinute)) {   // never against a time already known
+                    okN++;
+                    fields = f;
+                    setAnchor(c - 59, f.utcMinute);
+                    addLog(true, fieldsText(f, st), bits);
                 } else {
                     badN++;
                     addLog(false, "parity, a fixed bit or a range is wrong", bits);

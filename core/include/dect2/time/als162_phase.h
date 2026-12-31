@@ -43,13 +43,14 @@ private:
     static constexpr int kRing = 4096, kAcq = 16384;
     void acquire();
     std::complex<double> carrier(int64_t i0, double* coherence) const;
+    std::complex<double> rel(int64_t i, int64_t i0, const std::complex<double>& c, double norm) const;
     double metric(int64_t i0, double offsetMs, const std::complex<double>& c) const;
     std::complex<float> at(int64_t i) const { return ring_[(size_t)(i & (kRing - 1))]; }
     std::vector<std::complex<float>> ring_, acq_, prof_;
     size_t acqN_ = 0;
     int64_t n_ = 0;
     std::complex<double> sum_{0, 0}, nco_{1, 0}, step_{1, 0}, prev_{0, 0}, slow_{0, 0}, last_{0, 0};
-    int sumN_ = 0, weak_ = 0, folded_ = 0;
+    int sumN_ = 0, weak_ = 0, folded_ = 0, miss_ = 0;
     int64_t k_ = 0;
     double f_ = 0, df_ = 0;
     bool have_ = false;
