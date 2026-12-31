@@ -313,6 +313,7 @@ void Engine::configureReceiver(int a, double r) {
     case 910: rxP3i_.configure(r); break;
     case 912: rxThuraya_.configure(r); break;
     case 913: rxDtr_.configure(r); break;
+    case 915: rxHd_.configure(r); break;
     case 905: rxDvbNip_.configure(r); break;
     case 904: rxLrfhss_.configure(r); break;
     case 903: { double c; { std::lock_guard<std::mutex> lk(tuneMu_); c = lastTune_.centerHz; } rxAuracast_.configure(r, c); break; }   // Auracast: the capture's RF centre
@@ -582,6 +583,7 @@ void Engine::placeReceiver(int a, double o, double centreHz, double dialHz, doub
     case 910: off(rxP3i_); break;
     case 912: off(rxThuraya_); rxThuraya_.setDialFreqHz(dialHz > 0 ? dialHz : centreHz); break;
     case 913: off(rxDtr_); rxDtr_.setDialFreqHz(dialHz > 0 ? dialHz : centreHz); break;
+    case 915: break;   // HDZero finds the carrier itself
     case 904: off(rxLrfhss_); break;
     case 903: off(rxAuracast_); break;
     case 907: off(rxXf_); rxXf_.setCenterHz(centreHz); break;

@@ -861,7 +861,9 @@ void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& t
     if (wants(rxThuraya_)) rxThuraya_.setWallClock(true);
     if (wants(rxThuraya_)) rxThuraya_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDtr_)) rxDtr_.configure(rate_);
+    if (wants(rxHd_)) rxHd_.configure(rate_);
     if (wants(rxDtr_)) rxDtr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHd_)) rxHd_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDvbNip_)) rxDvbNip_.configure(rate_);
     if (wants(rxDvbNip_)) rxDvbNip_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxLrfhss_)) rxLrfhss_.configure(rate_);
