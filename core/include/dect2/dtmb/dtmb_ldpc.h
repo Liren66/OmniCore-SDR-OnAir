@@ -140,7 +140,21 @@ public:
     // Number of elements an element is delayed by after interleaving and deinterleaving: 51 * 52 * M
     long totalDelay() const { return (long)(kBranches - 1) * kBranches * m_; }
     void process(const T* in, T* out, size_t n) {
-        for (size_t i = 0; i < n; i++) {
+        // whole rounds of the branches: a branch at a time, so that its memory is walked in order
+        const size_t rounds = branch_ == 0 ? n / (size_t)kBranches : 0;
+        for (size_t b = 0; b < (size_t)kBranches && rounds > 0; b++) {
+            const T* x = in + b;
+            T* y = out + b;
+            if (len_[b] == 0) { for (size_t t = 0; t < rounds; t++) y[t * kBranches] = x[t * kBranches]; continue; }
+            for (size_t t = 0; t < rounds;) {
+                const size_t k = std::min(rounds - t, len_[b] - pos_[b]);
+                T* cell = &buf_[base_[b] + pos_[b]];
+                for (size_t j = 0; j < k; j++, t++) { const T v = x[t * kBranches]; y[t * kBranches] = cell[j]; cell[j] = v; }
+                pos_[b] += k;
+                if (pos_[b] == len_[b]) pos_[b] = 0;
+            }
+        }
+        for (size_t i = rounds * (size_t)kBranches; i < n; i++) {
             const size_t b = branch_;
             const size_t len = len_[b];
             if (len == 0) out[i] = in[i];

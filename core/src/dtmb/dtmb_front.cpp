@@ -7,10 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include "dtmb_simd.h"
-#ifdef DECT2_X86_DISPATCH
-#include <immintrin.h>
-#endif
+#include "dect2/dsp/simd.h"
 #include "dect2/common/window.h"
 
 namespace dect2::dtmb {
@@ -42,7 +39,8 @@ bool SrrcResampler::configure(double inRate, double symRate) {
     ratio_ = inRate / symRate;
     half_ = (int)std::ceil(kSpan * ratio_);
     taps_ = 2 * half_;
-    stride_ = (taps_ + 7) & ~7;
+    lead_ = (int)std::ceil(3 * ratio_ * 1.001) + 2;       // see filterLoop: how far the first of four outputs lies before the last
+    stride_ = (lead_ + taps_ + lead_ + 11) & ~7;
     bank_.assign((size_t)(phases_ + 1) * (size_t)stride_, 0.f);
     const double i0b = besselI0(kBeta);
     for (int p = 0; p <= phases_; p++) {
@@ -52,7 +50,7 @@ bool SrrcResampler::configure(double inRate, double symRate) {
             const double t = d / ratio_;                          // symbol periods
             const double u = t / kSpan;
             const double w = std::fabs(u) < 1.0 ? besselI0(kBeta * std::sqrt(1.0 - u * u)) / i0b : 0.0;
-            bank_[(size_t)p * (size_t)stride_ + (size_t)k] = (float)(srrcPulse(t) * w / ratio_);
+            bank_[(size_t)p * (size_t)stride_ + (size_t)(lead_ + k)] = (float)(srrcPulse(t) * w / ratio_);
         }
     }
     reset();
@@ -80,7 +78,7 @@ void SrrcResampler::push(const cf32* in, size_t n) {
     dc_im_ += std::min(1.0, alpha) * (si / (double)n - dc_im_);
     dcCount_ += n;
     const float dr = dcOn_ ? (float)dc_re_ : 0.f, di = dcOn_ ? (float)dc_im_ : 0.f;
-    if (fill_ + n + (size_t)stride_ + 16 > re_.size()) { re_.resize(fill_ + n + (size_t)stride_ + 16 + 65536); im_.resize(re_.size()); }
+    if (fill_ + n + (size_t)stride_ + 32 > re_.size()) { re_.resize(fill_ + n + (size_t)stride_ + 32 + 65536); im_.resize(re_.size()); }
     float* r = &re_[fill_];
     float* m = &im_[fill_];
     for (size_t i = 0; i < n; i++) { r[i] = in[i].real() - dr; m[i] = in[i].imag() - di; }
@@ -88,85 +86,105 @@ void SrrcResampler::push(const cf32* in, size_t n) {
 }
 
 size_t SrrcResampler::available() const {
-    // outputs with base + stride <= fill
-    const int64_t lastPos = (int64_t)(fill_ - (size_t)stride_ + (size_t)(half_ - 1)) * (int64_t)kOne;
+    // outputs with base + taps (in whole blocks of eight) <= fill
+    const int64_t lastPos = (int64_t)(fill_ - (size_t)((taps_ + 7) & ~7) + (size_t)(half_ - 1)) * (int64_t)kOne;
     if (lastPos < pos_) return 0;
     return (size_t)((lastPos - pos_) / step_) + 1;
 }
 
 namespace {
-// The polyphase filter over n outputs; compiled twice on x86-64 (baseline and AVX2 + FMA, see dect2/dsp/simd.h)
-DECT2_SIMD_BODY void filterLoopBaseBody(const float* re, const float* im, const float* bank, int stride, int half, int64_t& pos, int64_t step, size_t n, cf32* o) {
-    const int shift = 32 - 9;   // 512 phases
-    size_t k = 0;
-#if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
-    for (; k + 2 <= n; k += 2) {   // two outputs per pass (independent, so the second does not wait for the first); the positions are exact integers
-        long base[2]; const float* h[2];
-        for (int u = 0; u < 2; u++) {
-            int64_t i0 = pos >> 32;
-            uint32_t ph = (uint32_t)(((uint64_t)(pos & 0xFFFFFFFFll) + (1ull << (shift - 1))) >> shift);
-            if (ph >= 512) { ph = 0; i0++; }
-            base[u] = (long)i0 - (half - 1);
-            h[u] = bank + (size_t)ph * (size_t)stride;
-            pos += step;
-        }
-        float vr[2], vi[2];
-        dotRI2(re + base[0], im + base[0], h[0], re + base[1], im + base[1], h[1], stride, vr[0], vi[0], vr[1], vi[1]);
-        o[k] = cf32(vr[0], vi[0]); o[k + 1] = cf32(vr[1], vi[1]);
+typedef float Vec4 __attribute__((vector_size(16)));
+template <class V> DECT2_SIMD_BODY void load(V& v, const float* p) { std::memcpy(&v, p, sizeof v); }   // (no Vec8f by value: g++ warns)
+DECT2_SIMD_BODY Vec4 fold(Vec4 v) { return v; }
+DECT2_SIMD_BODY Vec4 fold(const Vec8f& v) { return __builtin_shufflevector(v, v, 0, 1, 2, 3) + __builtin_shufflevector(v, v, 4, 5, 6, 7); }
+// the sums of the lanes of two vectors, in halves: a, b, a, b
+DECT2_SIMD_BODY Vec4 pairSums(Vec4 a, Vec4 b) { return __builtin_shufflevector(a, b, 0, 4, 1, 5) + __builtin_shufflevector(a, b, 2, 6, 3, 7); }
+DECT2_SIMD_BODY Vec4 foursome(Vec4 p, Vec4 q) { return __builtin_shufflevector(p, q, 0, 1, 4, 5) + __builtin_shufflevector(p, q, 2, 3, 6, 7); }
+
+// Two outputs over the same input samples: h[u] is moved so that its taps meet the samples of output u, with zeros around them. An input
+// sample is read once for all outputs, which would otherwise be most of the work. n: a multiple of four.
+template <class V>
+DECT2_SIMD_BODY Vec4 twoOutputs(const float* re, const float* im, const float* const* h, int n) {
+    constexpr int W = (int)(sizeof(V) / sizeof(float));
+    V a0 = {}, a1 = {}, b0 = {}, b1 = {};
+    int t = 0;
+    for (; t + W <= n; t += W) {
+        V r, i, h0, h1; load(r, re + t); load(i, im + t); load(h0, h[0] + t); load(h1, h[1] + t);
+        a0 += r * h0; b0 += i * h0; a1 += r * h1; b1 += i * h1;
     }
-#endif
-    for (; k < n; k++) {
-        int64_t i0 = pos >> 32;
-        // nearest of the 512 phases; a carry moves to the next input sample
-        uint32_t ph = (uint32_t)(((uint64_t)(pos & 0xFFFFFFFFll) + (1ull << (shift - 1))) >> shift);
-        if (ph >= 512) { ph = 0; i0++; }
-        const long base = (long)i0 - (half - 1);
-        float vr, vi;
-        dotRI(re + base, im + base, bank + (size_t)ph * (size_t)stride, stride, vr, vi);
-        o[k] = cf32(vr, vi);
-        pos += step;
+    Vec4 c0 = fold(a0), c1 = fold(a1), d0 = fold(b0), d1 = fold(b1);
+    if (t < n) {
+        Vec4 r, i, h0, h1; load(r, re + t); load(i, im + t); load(h0, h[0] + t); load(h1, h[1] + t);
+        c0 += r * h0; d0 += i * h0; c1 += r * h1; d1 += i * h1;
     }
+    return foursome(pairSums(c0, d0), pairSums(c1, d1));
 }
-void filterLoopBase(const float* re, const float* im, const float* bank, int stride, int half, int64_t& pos, int64_t step, size_t n, cf32* o);
-#ifdef DECT2_X86_DISPATCH
-// AVX2 + FMA, four outputs per pass (eight independent accumulator chains: one output alone is bound by the multiply-add latency)
-__attribute__((target("avx2,fma")))
-void filterLoop4(const float* re, const float* im, const float* bank, int stride, int half, int64_t& pos, int64_t step, size_t n, cf32* o) {
+
+// Four at once (eight sums), where the processor has the registers for it
+template <class V>
+DECT2_SIMD_BODY void fourOutputs(const float* re, const float* im, const float* const* h, int n, float* o) {
+    constexpr int W = (int)(sizeof(V) / sizeof(float));
+    V a0 = {}, a1 = {}, a2 = {}, a3 = {}, b0 = {}, b1 = {}, b2 = {}, b3 = {};
+    int t = 0;
+    for (; t + W <= n; t += W) {
+        V r, i; load(r, re + t); load(i, im + t);
+        V h0; load(h0, h[0] + t); a0 += r * h0; b0 += i * h0;
+        V h1; load(h1, h[1] + t); a1 += r * h1; b1 += i * h1;
+        V h2; load(h2, h[2] + t); a2 += r * h2; b2 += i * h2;
+        V h3; load(h3, h[3] + t); a3 += r * h3; b3 += i * h3;
+    }
+    Vec4 c0 = fold(a0), c1 = fold(a1), c2 = fold(a2), c3 = fold(a3), d0 = fold(b0), d1 = fold(b1), d2 = fold(b2), d3 = fold(b3);
+    if (t < n) {
+        Vec4 r, i; load(r, re + t); load(i, im + t);
+        Vec4 h0, h1, h2, h3; load(h0, h[0] + t); load(h1, h[1] + t); load(h2, h[2] + t); load(h3, h[3] + t);
+        c0 += r * h0; d0 += i * h0; c1 += r * h1; d1 += i * h1; c2 += r * h2; d2 += i * h2; c3 += r * h3; d3 += i * h3;
+    }
+    const Vec4 x = foursome(pairSums(c0, d0), pairSums(c1, d1)), y = foursome(pairSums(c2, d2), pairSums(c3, d3));
+    std::memcpy(o, &x, sizeof x); std::memcpy(o + 4, &y, sizeof y);
+}
+
+struct Bank { const float* h; int stride, lead, taps, half; };
+
+// Output `at` of the filter: its first input sample and its taps (the nearest of the 512 phases; a carry moves to the next input sample)
+DECT2_SIMD_BODY long outputAt(const Bank& b, int64_t pos, const float*& h) {
     const int shift = 32 - 9;
+    const int64_t p = pos + (1ll << (shift - 1));
+    h = b.h + (size_t)((uint32_t)p >> shift) * (size_t)b.stride + b.lead;
+    return (long)(p >> 32) - (b.half - 1);
+}
+
+template <class V, bool Four>
+DECT2_SIMD_BODY void filterRun(const float* re, const float* im, const Bank& b, int64_t& pos, int64_t step, size_t n, float* o) {
     size_t k = 0;
-    for (; k + 4 <= n; k += 4) {
-        long base[4]; const float* h[4];
-        for (int u = 0; u < 4; u++) {
-            int64_t i0 = pos >> 32;
-            uint32_t ph = (uint32_t)(((uint64_t)(pos & 0xFFFFFFFFll) + (1ull << (shift - 1))) >> shift);
-            if (ph >= 512) { ph = 0; i0++; }
-            base[u] = (long)i0 - (half - 1);
-            h[u] = bank + (size_t)ph * (size_t)stride;
-            pos += step;
-        }
-        __m256 ar[4], ai[4];
-        for (int u = 0; u < 4; u++) ar[u] = ai[u] = _mm256_setzero_ps();
-        for (int t = 0; t < stride; t += 8)
-            for (int u = 0; u < 4; u++) {
-                const __m256 hv = _mm256_loadu_ps(h[u] + t);
-                ar[u] = _mm256_fmadd_ps(_mm256_loadu_ps(re + base[u] + t), hv, ar[u]);
-                ai[u] = _mm256_fmadd_ps(_mm256_loadu_ps(im + base[u] + t), hv, ai[u]);
-            }
-        for (int u = 0; u < 4; u++) {
-            __m128 a = _mm_add_ps(_mm256_castps256_ps128(ar[u]), _mm256_extractf128_ps(ar[u], 1)), b = _mm_add_ps(_mm256_castps256_ps128(ai[u]), _mm256_extractf128_ps(ai[u], 1));
-            a = _mm_hadd_ps(a, b); a = _mm_hadd_ps(a, a);   // re, im
-            o[k + u] = cf32(_mm_cvtss_f32(a), _mm_cvtss_f32(_mm_shuffle_ps(a, a, 1)));
-        }
+    const float* h[4]; long base[4];
+    if (Four) for (; k + 4 <= n; k += 4, pos += 4 * step) {
+        for (int u = 0; u < 4; u++) base[u] = outputAt(b, pos + u * step, h[u]);
+        for (int u = 1; u < 4; u++) h[u] -= base[u] - base[0];
+        fourOutputs<V>(re + base[0], im + base[0], h, (b.taps + (int)(base[3] - base[0]) + 3) & ~3, o + 2 * k);
     }
-    if (k < n) filterLoopBase(re, im, bank, stride, half, pos, step, n - k, o + k);
+    for (; k < n; k += 2) {
+        const bool both = k + 1 < n;   // (a single last output is computed twice)
+        for (int u = 0; u < 2; u++) base[u] = outputAt(b, both ? pos + u * step : pos, h[u]);
+        h[1] -= base[1] - base[0];
+        const Vec4 x = twoOutputs<V>(re + base[0], im + base[0], h, (b.taps + (int)(base[1] - base[0]) + 3) & ~3);
+        std::memcpy(o + 2 * k, &x, both ? 16 : 8);
+        pos += both ? 2 * step : step;
+    }
+}
+#ifdef DECT2_X86_DISPATCH
+DECT2_AVX2_TARGET void filterAvx2(const float* re, const float* im, const Bank& b, int64_t& pos, int64_t step, size_t n, float* o) {
+    filterRun<Vec8f, true>(re, im, b, pos, step, n, o);
 }
 #endif
-DECT2_AVX2_DISPATCH(void, filterLoopBase, (const float* re, const float* im, const float* bank, int stride, int half, int64_t& pos, int64_t step, size_t n, cf32* o), (re, im, bank, stride, half, pos, step, n, o))
-void filterLoop(const float* re, const float* im, const float* bank, int stride, int half, int64_t& pos, int64_t step, size_t n, cf32* o) {
+void filterLoop(const float* re, const float* im, const Bank& b, int64_t& pos, int64_t step, size_t n, float* o) {
 #ifdef DECT2_X86_DISPATCH
-    if (cpuHasAvx2()) { filterLoop4(re, im, bank, stride, half, pos, step, n, o); return; }
+    if (cpuHasAvx2()) { filterAvx2(re, im, b, pos, step, n, o); return; }
 #endif
-    filterLoopBase(re, im, bank, stride, half, pos, step, n, o);
+#ifdef __aarch64__
+    filterRun<Vec4, true>(re, im, b, pos, step, n, o);
+#else
+    filterRun<Vec4, false>(re, im, b, pos, step, n, o);
+#endif
 }
 }
 
@@ -176,7 +194,7 @@ size_t SrrcResampler::pull(std::vector<cf32>& out, size_t maxOut) {
     const size_t at = out.size();
     out.resize(at + n);
     cf32* o = out.data() + at;
-    filterLoop(re_.data(), im_.data(), bank_.data(), stride_, half_, pos_, step_, n, o);
+    filterLoop(re_.data(), im_.data(), Bank{bank_.data(), stride_, lead_, taps_, half_}, pos_, step_, n, reinterpret_cast<float*>(o));
     dropUsed();
     return n;
 }
