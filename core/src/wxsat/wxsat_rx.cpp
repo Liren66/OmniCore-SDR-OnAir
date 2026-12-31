@@ -133,9 +133,17 @@ public:
         spsNom_ = decRate / sym;
         seen = drained_ = 0;
         bank_.design((std::max(4, (int)std::ceil(4 * spsNom_)) + 1) & ~1, [&](double t) { return dsp::rrc(t / spsNom_, alpha); });
+        h1_.resize(bank_.h2.size() / 2);
+        for (size_t k = 0; k < h1_.size(); k++) h1_[k] = bank_.h2[2 * k];
         // loop bandwidths per symbol
         loopGains(m == Pm ? 0.004 * (spsNom_ / 4.0) : 0.005, 0.707, cA_, cB_);
-        loopGains(m == Bpsk ? 0.003 : 0.006, 0.9, tA_, tB_);   // BPSK has no error correction: every bit of jitter shows in its frames
+        const double carrierBl = 0.005, clockBl = m == Bpsk ? 0.003 : 0.006;   // BPSK has no error correction: every bit of jitter shows in its frames
+        loopGains(clockBl, 0.9, tA_, tB_);
+        for (int k = 0; k < 2; k++) {   // the calmer loops of a link that holds its frame sync (lineGate): Settle, then Steady
+            const double by = k == 0 ? kSettleBy : kSteadyBy;
+            loopGains(carrierBl / by, 0.707, calm_[k].cA, calm_[k].cB);
+            loopGains(clockBl / by, 0.9, calm_[k].tA, calm_[k].tB);
+        }
         resetAll();
     }
     void setOffset(double hz) { offsetHz = hz; updateStep(); }
@@ -190,7 +198,7 @@ public:
         const auto points = cons;
         const uint64_t at = seen;
         const size_t at2 = consPos;
-        const size_t zeros = (size_t)((2 * bank_.half + (more + 2 * M) * spsNom_ + fir_.n) * ratio_);
+        const size_t zeros = (size_t)((2 * bank_.half + (more + 2 * M + (lineGate ? kLong : 0)) * spsNom_ + fir_.n) * ratio_);
         const std::vector<cf32> none(((in_.size() + zeros) / kChunk + 1) * kChunk - in_.size(), cf32(0, 0));
         // only the symbols the input still holds: a frame cut short must not be filled up with nothing
         const double held = (double)(buf_.size() + pm_.size()) + (double)(in_.size() + (size_t)fir_.n / 2) / ratio_ - pos_;
@@ -207,6 +215,21 @@ private:
     static constexpr double kRestLine = 18;    // the same for a link that rests: noise alone gets there once in a thousand looks
     static constexpr size_t kLookEvery = 12;
     static constexpr int kGateSkip = 7;
+    // Before the whole look a quick one at its first kQuick samples: noise has no line of kQuickMin there (three looks in a thousand do, the whole
+    // look then decides), a signal at 0 dB Es/N0 one of 250. It is so cheap that it comes twice as often: every kQuickEvery blocks of kAcq.
+    static constexpr int kQuickLog = 12, kQuick = 1 << kQuickLog, kQuickEvery = 4;
+    static constexpr float kQuickMin = 14;
+    // A link with the line gate that holds its frame sync. The first sync word may be found while the clock still settles, or by chance: nothing
+    // changes for kProven symbols, five frames, by when a wrong one is given up. Up to kSettled the loops are kSettleBy times narrower, then the clock and
+    // the carrier are measured on the first eight of every kLong symbols only, with loops kSteadyBy times narrower (twice as much as the
+    // symbols are fewer: no more bit errors than with all of them; still 6 kHz and more), and of the other symbols only the real part is worked out.
+    static constexpr int kLong = 64, kProven = 5 * 8192, kSettled = kProven + 8192;
+    static constexpr double kSettleBy = 4, kSteadyBy = 16;
+    struct Gains { double cA = 0, cB = 0, tA = 0, tB = 0; };
+    Gains calm_[2];
+    int held_ = 0;                        // symbols since the frame sync, up to kSettled
+    std::vector<float> h1_;               // the taps of bank_, once each
+    std::vector<float> turnedRe_, turnedIm_;
     static constexpr double kGiveUp = 0.04, kRestMax = 0.16;   // s
     static constexpr double kPmStep = 0.02;    // phase modulation: the most the carrier may turn a sample before the mixer takes it over (rad)
     static constexpr double kAcqStep = 0.15;   // of the symbol rate
@@ -234,7 +257,7 @@ private:
     void startTracking() {
         buf_.assign((size_t)bank_.half, cfp(0, 0)); pm_.clear();
         phase_ = 0; freq_ = 0; sps_ = spsNom_; pos_ = bank_.half + spsNom_ / 2;
-        lastRe_ = lastIm_ = 0; since_ = 0;
+        lastRe_ = lastIm_ = 0; since_ = 0; held_ = 0;
     }
 
     size_t blockIn() const { return (size_t)kAcq * (size_t)ratio_; }   // input samples of one look
@@ -292,15 +315,23 @@ private:
 
     template<class S> void chunk(const cf32* x, S&& sink) {
         front(x, !acquired ? acq_ : mod == Pm ? pm_ : buf_);
+        if (!acquired && lineGate && acq_.size() == (size_t)kQuick && !quickLine()) {
+            acq_.clear(); acqPeak = 0; rests_ = 0;
+            skip_ = (uint64_t)(kQuickEvery * kAcq - kQuick) * (uint64_t)ratio_;
+            return;
+        }
         if (!acquired) { if (acq_.size() >= (size_t)kAcq) { acquire(); acq_.clear(); } return; }
         if (mod == Pm) { recentre(pm_, 0, kPmStep); carrierPm(); } else recentre(buf_, pos_, 0.001 * 2 * kPi / spsNom_);
         size_t n = 0;
         const size_t most = (size_t)((double)buf_.size() / (spsNom_ * 0.99)) + 2 * M;
         if (outI_.size() < most) { outI_.resize(most); outQ_.resize(most); }
+        if (!lineGate || !synced) held_ = 0;
+        const bool steady = held_ >= kSettled;
 #if defined(DECT2_X86_DISPATCH)
-        if (cpuHasAvx2()) n = trackAvx2(); else
+        if (cpuHasAvx2()) n = steady ? steadyAvx2() : trackAvx2(); else
 #endif
-        n = trackBody();
+        n = steady ? steadyBody() : trackBody();
+        if (lineGate && synced && !steady) held_ += (int)n;
         for (size_t k = 0; k < n; k += M) sink(&outI_[k], &outQ_[k]);
         const int64_t cut = std::clamp<int64_t>((int64_t)pos_ - bank_.half - 1, 0, (int64_t)buf_.size());
         buf_.erase(buf_.begin(), buf_.begin() + (std::ptrdiff_t)cut);
@@ -317,6 +348,20 @@ private:
     static const std::vector<float>& hann() {
         static const std::vector<float> w = [] { std::vector<float> h((size_t)kAcq); for (int i = 0; i < kAcq; i++) h[(size_t)i] = 0.5f - 0.5f * (float)std::cos(2 * kPi * i / kAcq); return h; }();
         return w;
+    }
+    // Is there anything like a line in the square of the first kQuick samples of acq_?
+    bool quickLine() const {
+        const std::vector<float>& win = hann();
+        std::vector<float> re((size_t)kQuick), im((size_t)kQuick);
+        const float* v = reinterpret_cast<const float*>(acq_.data());
+        for (int i = 0; i < kQuick; i++) {
+            const float a = v[2 * i], b = v[2 * i + 1], g = win[(size_t)(i * (kAcq / kQuick))] / std::max(1e-24f, a * a + b * b);
+            re[(size_t)i] = (a * a - b * b) * g; im[(size_t)i] = 2 * a * b * g;
+        }
+        fftSplit(re.data(), im.data(), kQuickLog, false);
+        float most = 0; double total = 0;
+        for (int i = 0; i < kQuick; i++) { const float p = re[(size_t)i] * re[(size_t)i] + im[(size_t)i] * im[(size_t)i]; total += p; most = std::max(most, p); }
+        return (double)most * kQuick >= kQuickMin * total;
     }
     struct Line { int bin = 0; double peak = 0, local = 0, delta = 0; };   // the strongest bin, against the mean of the range and of the bins around it
     static Line strongest(const std::vector<float>& pow, int maxBin) {
@@ -467,6 +512,7 @@ private:
     DECT2_SIMD_MEMBER_BODY size_t trackBody() {
         const double reach = bank_.half + 1;
         const float useQ = mod == Qpsk ? 1.f : 0.f;
+        const Gains g0 = held_ >= kProven ? calm_[0] : Gains{cA_, cB_, tA_, tB_};
         const cfp* x = buf_.data();
         size_t n = 0;
         for (; pos_ + (M + 1) * sps_ + reach < (double)buf_.size(); n += M) {
@@ -517,18 +563,108 @@ private:
             meanAbs_ += 0.003f * (sum(a4) - M * meanAbs_);
             if (mod != Pm) {
                 carrierLock += 0.002f * ((M - sum(l4)) - M * carrierLock);
-                phase_ += M * sps_ * freq_ + cA_ * cs;
+                phase_ += M * sps_ * freq_ + g0.cA * cs;
                 if (phase_ > 2 * kPi) phase_ -= 2 * kPi; else if (phase_ < -2 * kPi) phase_ += 2 * kPi;
-                freq_ += cB_ * cs / spsNom_;
+                freq_ += g0.cB * cs / spsNom_;
             }
-            pos_ += M * sps_ + tA_ * es * spsNom_ * 0.5;
-            sps_ = std::clamp(sps_ + tB_ * es * spsNom_, spsNom_ * 0.992, spsNom_ * 1.008);
+            pos_ += M * sps_ + g0.tA * es * spsNom_ * 0.5;
+            sps_ = std::clamp(sps_ + g0.tB * es * spsNom_, spsNom_ * 0.992, spsNom_ * 1.008);
             lastRe_ = ar[M]; lastIm_ = ai[M];
         }
-        if (n > 0) {   // the last symbols for the constellation
-            if (cons.size() < 256) cons.resize(256);
-            for (size_t k = n > 256 ? n - 256 : 0; k < n; k++) { cons[consPos] = {outI_[k], mod == Qpsk ? outQ_[k] : 0.f}; consPos = (consPos + 1) % 256; }
+        showLast(n);
+        return n;
+    }
+
+    void showLast(size_t n) {
+        if (n == 0) return;   // the last symbols for the constellation
+        if (cons.size() < 256) cons.resize(256);
+        for (size_t k = n > 256 ? n - 256 : 0; k < n; k++) { cons[consPos] = {outI_[k], mod == Qpsk ? outQ_[k] : 0.f}; consPos = (consPos + 1) % 256; }
+    }
+
+    // Four sums of L products (L 0: len) of the taps at h[k] with the samples at x[k]
+    typedef float V4f __attribute__((vector_size(16)));
+    static inline __attribute__((always_inline)) V4f load4(const float* p) { V4f v; std::memcpy(&v, p, 16); return v; }
+    template<int L> static inline __attribute__((always_inline)) V4f dots(const float* const* h, const float* const* x, int len) {
+        V4f a = load4(h[0]) * load4(x[0]), b = load4(h[1]) * load4(x[1]), c = load4(h[2]) * load4(x[2]), d = load4(h[3]) * load4(x[3]);
+        for (int k = 4, n = L ? L : len; k < n; k += 4) {
+            a += load4(h[0] + k) * load4(x[0] + k); b += load4(h[1] + k) * load4(x[1] + k);
+            c += load4(h[2] + k) * load4(x[2] + k); d += load4(h[3] + k) * load4(x[3] + k);
         }
+        const V4f ab = __builtin_shufflevector(a, b, 0, 1, 4, 5) + __builtin_shufflevector(a, b, 2, 3, 6, 7);
+        const V4f cd = __builtin_shufflevector(c, d, 0, 1, 4, 5) + __builtin_shufflevector(c, d, 2, 3, 6, 7);
+        return __builtin_shufflevector(ab, cd, 0, 2, 4, 6) + __builtin_shufflevector(ab, cd, 1, 3, 5, 7);
+    }
+    // n strobes (a multiple of four), the first at q, step apart (in 2^-kFine samples), of the real samples at x, to o
+    static constexpr int kFine = 32;
+    template<int L> inline __attribute__((always_inline)) void strobes(const float* x, int64_t q, int64_t step, int n, float* o) const {
+        const float* taps = h1_.data();
+        const int len = L ? L : bank_.len;
+        for (int k = 0; k < n; k += 4) {
+            const float *h[4], *v[4];
+            for (int j = 0; j < 4; j++, q += step) { h[j] = taps + (size_t)(q >> (kFine - 7) & 127) * (size_t)len; v[j] = x + (q >> kFine); }
+            const V4f r = dots<L>(h, v, len);
+            std::memcpy(o + k, &r, 16);
+        }
+    }
+
+    // trackBody() for a two phase link that holds its frame sync, in blocks of kLong symbols (see there)
+#if defined(DECT2_X86_DISPATCH)
+    DECT2_AVX2_TARGET size_t steadyAvx2() { return steadyBody(); }
+#endif
+    DECT2_SIMD_MEMBER_BODY size_t steadyBody() { return bank_.len == 12 ? steadyOf<12>() : steadyOf<0>(); }
+    template<int L> DECT2_SIMD_MEMBER_BODY size_t steadyOf() {
+        const Gains& G = calm_[1];
+        const double reach = bank_.half + 1;
+        size_t n = 0;
+        for (; pos_ + (kLong + 1) * sps_ + reach < (double)buf_.size(); n += kLong) {
+            // the samples the block's filters reach, turned by the carrier: the real part of all, the imaginary part for the first eight symbols
+            const int64_t from = (int64_t)pos_ - bank_.half + 1;
+            const int all = (int)(kLong * sps_) + bank_.len + 2, some = (int)(M * sps_) + bank_.len + 2;
+            if (turnedRe_.size() < (size_t)all + 8) { turnedRe_.resize((size_t)all + 8); turnedIm_.resize((size_t)all + 8); }
+            const int mid = all / 2;
+            const cfp base = FastSinCos::get().polar(1.f, -(phase_ + freq_ * ((double)(from + mid) - pos_)));
+            const float br = base.real(), bi = base.imag(), dw = (float)-freq_;
+            const float* v = reinterpret_cast<const float*>(&buf_[(size_t)from]);
+            float *re = turnedRe_.data(), *im = turnedIm_.data();
+            for (int k = 0; k < all; k++) {
+                const float w = dw * (float)(k - mid), w2 = w * w;   // a fifth of a turn at most: the series is exact to 1e-6
+                const float c = 1 - w2 * (0.5f - w2 * (1.f / 24)), s = w * (1 - w2 * (1.f / 6 - w2 * (1.f / 120)));
+                re[k] = v[2 * k] * (br * c - bi * s) - v[2 * k + 1] * (br * s + bi * c);
+            }
+            for (int k = 0; k < some; k++) {
+                const float w = dw * (float)(k - mid), w2 = w * w;
+                const float c = 1 - w2 * (0.5f - w2 * (1.f / 24)), s = w * (1 - w2 * (1.f / 6 - w2 * (1.f / 120)));
+                im[k] = v[2 * k] * (br * s + bi * c) + v[2 * k + 1] * (br * c - bi * s);
+            }
+            constexpr double kOne = (double)((int64_t)1 << kFine);
+            const int64_t step = (int64_t)(sps_ * kOne);
+            const int64_t q0 = (int64_t)((pos_ - (double)(from + bank_.half - 1) + 0.5 / dsp::StrobeBank::kPhases) * kOne), q1 = q0 + step / 2;
+            float mr[M], Q[M], *I = &outI_[n];
+            strobes<L>(re, q1, step, kLong, I);
+            strobes<L>(re, q0, step, M, mr);
+            strobes<L>(im, q1, step, M, Q);
+            const float g = 1 / agc, ge = g * g, last = I[kLong - 1];
+            float es = 0, cs = 0, off = 0, mags = 0, sizes = 0, vars = 0, prev = lastRe_;
+            for (int k = 0; k < M; k++) {
+                const float i = I[k] * g, q = Q[k] * g, a = std::fabs(i), e = std::clamp(I[k] > 0 ? q : -q, -1.f, 1.f), d = a - meanAbs_;
+                es += std::clamp((prev - I[k]) * mr[k] * ge, -1.f, 1.f);
+                prev = I[k];
+                cs += e; off += std::fabs(e); sizes += a; mags += std::sqrt(i * i + q * q); vars += d * d;
+            }
+            for (int k = 0; k < kLong; k++) I[k] *= g;
+            agc = std::max(1e-9f, agc + 0.002f * agc * (mags - M));
+            varAbs_ += 0.003f * (vars - M * varAbs_);
+            meanAbs_ += 0.003f * (sizes - M * meanAbs_);
+            carrierLock += 0.002f * ((M - off) - M * carrierLock);
+            constexpr double kFor = kLong / M;   // the eight stand for all of the block
+            phase_ += kLong * sps_ * freq_ + kFor * G.cA * cs;
+            if (phase_ > 2 * kPi) phase_ -= 2 * kPi; else if (phase_ < -2 * kPi) phase_ += 2 * kPi;
+            freq_ += kFor * G.cB * cs / spsNom_;
+            pos_ += kLong * sps_ + kFor * G.tA * es * spsNom_ * 0.5;
+            sps_ = std::clamp(sps_ + kFor * G.tB * es * spsNom_, spsNom_ * 0.992, spsNom_ * 1.008);
+            lastRe_ = last; lastIm_ = 0;
+        }
+        showLast(n);
         return n;
     }
 
@@ -734,13 +870,24 @@ struct WxsatReceiver::Impl {
     double now() const { return (double)nIn / std::max(1.0, rate); }   // the time of the signal: a recording runs at any speed
 
     // ---- bits ----
+    // the signs of eight symbols, the first one at the top; 1: above nothing
+    static inline __attribute__((always_inline)) unsigned signs8(const float* v) {
+        typedef float F4 __attribute__((vector_size(16)));
+        typedef int32_t I4 __attribute__((vector_size(16)));
+        static_assert(Demod::M == 8);
+        F4 a, b;
+        std::memcpy(&a, v, 16); std::memcpy(&b, v + 4, 16);
+        const F4 none = {};
+        const I4 w = ((I4)(a > none) & I4{128, 64, 32, 16}) | ((I4)(b > none) & I4{8, 4, 2, 1});
+        const I4 h = w | __builtin_shufflevector(w, w, 2, 3, 0, 1);
+        return (unsigned)(h[0] | h[1]);
+    }
     void symbols(const float* I, const float* Q) {
         if (P == kWxElektroRdas || P == kWxArktikaRdas || P == kWxNoaaGac) {   // hard bits, a block at a time
-            unsigned b = 0;
-            for (int k = 0; k < Demod::M; k++) b |= (unsigned)(I[k] > 0) << (Demod::M - 1 - k);
+            unsigned b = signs8(I);
             if (P != kWxNoaaGac) { const unsigned d = b ^ (b >> 1 | (unsigned)nrzPrev << (Demod::M - 1)); nrzPrev = (int)(b & 1); b = d;
                 const int at = def[0].position();
-                if (at >= 32) for (int k = 0; k < Demod::M && at + k < wxsat::kRdasSoft; k++) headSize[at + k] = std::fabs(I[k]);
+                if (at >= 32 && at < wxsat::kRdasSoft) for (int k = 0; k < Demod::M && at + k < wxsat::kRdasSoft; k++) headSize[at + k] = std::fabs(I[k]);
             }
             def[0].pushBits(b, Demod::M);
             dem.synced = def[0].locked();
