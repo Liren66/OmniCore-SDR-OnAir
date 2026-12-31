@@ -26,7 +26,7 @@ NUM_T = {"int": "int", "unsigned": "int", "unsigned int": "int", "uint32_t": "in
          "uint8_t": "int", "int8_t": "int", "size_t": "int", "long": "int", "float": "num", "double": "num", "bool": "bool"}
 # setters the engine, the radio settings or the app own; and anything about files, keys, sound devices or transmitting
 EXCLUDE = re.compile(r"(SignalOffset|Offset$|CenterHz|Centre|Center|SampleRate|Rate$|InputRate|Fs$|TimeBase|Clock|Now$|Time$|WallTime|Mute|Volume|"
-                     r"Silent|Listen$|Debug|Log|Verbose|Path|File|Dir$|Folder|Key|Password|Passcode|Secret|Token|Tx|Transmit|Record|Callback|"
+                     r"Silent|Listen$|Live$|Debug|Log|Verbose|Path|File|Dir$|Folder|Key|Password|Passcode|Secret|Token|Tx|Transmit|Record|Callback|"
                      r"Sink|Tap$|Thread|Seed|Reference|Lat$|Lon$|Position|Location|Gain$|Freq|Frequency|Tune|Device|Output|Monitor|Session|"
                      r"Store|Plugin|Codec|Cache|Test|Sim|Synth|Inject|Hook|Handler|Observer|Wide|Narrow|Channeli[sz]er|Receiver$|Instance|"
                      r"Id$|Index$|Ptr$|Buffer|Queue|ComputeMode|Synchronous|Offline|TableScale|AudioInput|Threads)", re.I)
