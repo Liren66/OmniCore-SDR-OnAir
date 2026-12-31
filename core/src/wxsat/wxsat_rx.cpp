@@ -145,6 +145,7 @@ public:
             loopGains(clockBl / by, 0.9, calm_[k].tA, calm_[k].tB);
         }
         resetAll();
+        gate_ = rests && m == Qpsk && humpShows(alpha);
     }
     void setOffset(double hz) { offsetHz = hz; updateStep(); }
     void resetAll() {
@@ -215,6 +216,12 @@ private:
     static constexpr double kRestLine = 18;    // the same for a link that rests: noise alone gets there once in a thousand looks
     static constexpr size_t kLookEvery = 12;
     static constexpr int kGateSkip = 7;
+    // Before the matched filters of a QPSK link that rests: a coarse power spectrum of the block. A signal is a hump of its symbol rate's width, 2 to 3
+    // times the noise beside it at the weakest that decodes; without one of kHumpMin the filters do not run. kPieces short transforms, evenly over the
+    // block up to its end. Nothing is learnt from one look for the next.
+    static constexpr int kPieces = 16, kPieceLog = 10;
+    static constexpr double kHumpMin = 1.5, kHumpSure = 1.8;   // kHumpSure: what a signal at 1 dB Es/N0 has to give, or the spectrum is not asked at all
+    static constexpr double kHumpSpan = 0.4;                   // of the rate after the decimation, to each side: a radio's own filter falls off beyond
     // Before the whole look a quick one at its first kQuick samples: noise has no line of kQuickMin there (three looks in a thousand do, the whole
     // look then decides), a signal at 0 dB Es/N0 one of 250. It is so cheap that it comes twice as often: every kQuickEvery blocks of kAcq.
     static constexpr int kQuickLog = 12, kQuick = 1 << kQuickLog, kQuickEvery = 4;
@@ -242,6 +249,7 @@ private:
     std::vector<cfp> in_, clean_, mixed_, acq_, buf_;   // buf_: the samples the clock has not passed yet, with the filter's reach before them
     std::vector<cf32> hold_;              // rests: the input since the block before the last look, whole blocks when a look is due
     size_t holdLen_ = 0;
+    bool gate_ = false;                   // the power spectrum decides whether the matched filters look
     std::vector<float> outI_, outQ_;
     FirBlock fir_;
     dsp::StrobeBank bank_;
@@ -262,8 +270,69 @@ private:
 
     size_t blockIn() const { return (size_t)kAcq * (size_t)ratio_; }   // input samples of one look
 
+    int pieceLog() const { int l = kPieceLog; while ((1 << (l - kPieceLog)) < ratio_ && l < kAcqLog) l++; return l; }
+    // The highest stretch of a power spectrum of the input (a quarter of the symbol rate wide) against its lowest (narrower: at 6 Msps the
+    // widest signal leaves little beside it), around the offset. A single bin counts for three times the median at most: a steady carrier is no hump.
+    double hump(const std::vector<float>& pow) const {
+        const int n = (int)pow.size(), half = (int)(kHumpSpan * decRate / inRate * n), count = 2 * half + 1;
+        const int64_t mid = std::llround(offsetHz / inRate * n);
+        std::vector<float> p((size_t)count);
+        for (int k = 0; k < count; k++) p[(size_t)k] = pow[(size_t)(((mid + k - half) % n + n) % n)];
+        std::vector<float> q = p;
+        std::nth_element(q.begin(), q.begin() + half, q.end());
+        const float most = 3 * q[(size_t)half];
+        std::vector<double> sum((size_t)count + 1, 0.0);
+        for (int k = 0; k < count; k++) sum[(size_t)k + 1] = sum[(size_t)k] + std::min(p[(size_t)k], most);
+        const int wide = std::clamp((int)(0.25 * sym / inRate * n), 1, count), thin = std::clamp((int)(0.075 * sym / inRate * n), 1, count);
+        double high = 0, low = 1e300;
+        for (int k = 0; k + wide <= count; k++) high = std::max(high, (sum[(size_t)(k + wide)] - sum[(size_t)k]) / wide);
+        for (int k = 0; k + thin <= count; k++) low = std::min(low, (sum[(size_t)(k + thin)] - sum[(size_t)k]) / thin);
+        return high > 0 ? high / std::max(low, 1e-9 * high) : 0;
+    }
+    // Does a weak signal stand out of the spectrum at this rate, wherever in the range of the search it is? At a low rate it fills the band.
+    bool humpShows(double alpha) const {
+        const int n = 1 << pieceLog();
+        const double maxHz = 0.45 * decRate / 4;
+        std::vector<float> pow((size_t)n);
+        for (const double at : {-maxHz, 0.0, maxHz}) {
+            for (int k = 0; k < n; k++) {
+                const double f = std::fabs(std::remainder((double)k / n * inRate - offsetHz - at, inRate)) / sym, a = (1 - alpha) / 2, b = (1 + alpha) / 2;
+                pow[(size_t)k] = (float)(1 + 1.26 * (f <= a ? 1 : f >= b ? 0 : 0.5 + 0.5 * std::cos(kPi * (f - a) / alpha)));
+            }
+            if (hump(pow) < kHumpSure) return false;
+        }
+        return true;
+    }
+    // Could there be a signal in this block of input?
+    bool humpIn(const cf32* x) const {
+        const int lg = pieceLog(), n = 1 << lg;
+        const size_t every = blockIn() / kPieces;
+        const auto power = [](cfp c) { const float p = std::norm(c); return p < kAbsurd * kAbsurd ? p : 0.f; };   // not a number: nothing, as in front()
+        // impulses: no sample counts more than a few times the median
+        std::vector<float> some;
+        some.reserve(1024);
+        for (size_t i = 0; i < 1024; i++) some.push_back(power(x[i * (blockIn() / 1024)]));
+        std::nth_element(some.begin(), some.begin() + 512, some.end());
+        const float most = some[512] > 0 ? kClip * kClip * some[512] : kAbsurd * kAbsurd;
+        const std::vector<float>& win = hann();
+        std::vector<float> re((size_t)n), im((size_t)n), pow((size_t)n, 0.f);
+        for (size_t s = 0; s < (size_t)kPieces; s++) {
+            const cf32* v = x + (s + 1) * every - n;
+            for (int i = 0; i < n; i++) {
+                const float p = power(v[i]);
+                const float g = p > most ? std::sqrt(most / p) : 1.f;
+                const cfp c = p > 0 ? cfp(v[i]) * (g * win[(size_t)i << (kAcqLog - lg)]) : cfp(0, 0);
+                re[(size_t)i] = c.real(); im[(size_t)i] = c.imag();
+            }
+            fftSplit(re.data(), im.data(), lg, false);
+            for (int i = 0; i < n; i++) pow[(size_t)i] += re[(size_t)i] * re[(size_t)i] + im[(size_t)i] * im[(size_t)i];
+        }
+        return hump(pow) >= kHumpMin;
+    }
+
     // One look at a block of input, on its own: the mixer and the filter start anew
     bool lookAt(const cf32* x, double& hz) {
+        if (gate_ && !humpIn(x)) { acqPeak = 0; return false; }
         cfoCoarse = 0; updateStep(); mixer_.ph = 0; fir_.clear(); acq_.clear();
         for (size_t i = 0; i < blockIn(); i += kChunk) front(x + i, acq_);
         double tuned = 0;
