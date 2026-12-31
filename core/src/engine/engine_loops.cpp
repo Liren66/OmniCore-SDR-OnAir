@@ -186,10 +186,11 @@ void Engine::analysisLoop() {
         {   // the fast scan's pre-roll goes into the receiver first
             std::vector<cf32> pre;
             { std::lock_guard<std::mutex> lk(primeMu_); pre.swap(prime_); }
-            for (size_t o = 0; o < pre.size(); o += buf.size()) { const size_t m = std::min(buf.size(), pre.size() - o); std::copy(pre.begin() + o, pre.begin() + o + m, buf.begin()); ingest(buf.data(), m); }
+            for (size_t o = 0; o < pre.size() && !stopReq_; o += buf.size()) { const size_t m = std::min(buf.size(), pre.size() - o); std::copy(pre.begin() + o, pre.begin() + o + m, buf.begin()); ingest(buf.data(), m); }
         }
         flushAfterSweepRetune();
-        while ((n = ring_.read(buf.data(), buf.size())) > 0) { ingest(buf.data(), n); flushAfterSweepRetune(); if (std::chrono::steady_clock::now() > next + std::chrono::milliseconds(250)) break; } // keep publishing spectrum/telemetry even when the receiver is behind
+        // stop() ends this between two pieces: a source faster than the receiver would hold it here for the whole 250 ms
+        while (!stopReq_ && (n = ring_.read(buf.data(), buf.size())) > 0) { ingest(buf.data(), n); flushAfterSweepRetune(); if (std::chrono::steady_clock::now() > next + std::chrono::milliseconds(250)) break; } // keep publishing spectrum/telemetry even when the receiver is behind
         finishRecording();
         // 30 spectrum / telemetry updates a second; half of that in Low power mode, a few a second while the window is hidden and the user chose to save power
         next += std::chrono::milliseconds(power::pauseWhenHidden() ? 200 : power::lowPower() ? 66 : 33);
@@ -369,7 +370,7 @@ void Engine::analysisLoop() {
             catchUp();
             size_t m = ring_.read(buf.data(), buf.size());
             if (m) { ingest(buf.data(), m); flushAfterSweepRetune(); }
-            else ring_.waitData(minN, std::chrono::duration_cast<std::chrono::microseconds>(next - now));
+            else ring_.waitData(minN, std::chrono::duration_cast<std::chrono::microseconds>(next - now), &stopReq_);
         }
     }
     rxPipeStop();
