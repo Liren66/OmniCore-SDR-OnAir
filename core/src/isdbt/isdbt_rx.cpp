@@ -624,13 +624,42 @@ struct IsdbtReceiver::Impl {
         }
     }
 
+    // the sum of a[i] conj(b[i]): in vectors of four, single precision over short pieces and double over all
+    static cd guardSum(const cf32* a, const cf32* b, int n) {
+        typedef float V4 __attribute__((vector_size(16)));
+        const float* x = reinterpret_cast<const float*>(a);
+        const float* y = reinterpret_cast<const float*>(b);
+        double re = 0, im = 0;
+        int i = 0;
+        while (i + 8 <= n) {
+            V4 r[4] = {}, q[4] = {};
+            for (const int e = i + std::min(256, (n - i) / 8 * 8); i < e; i += 8)
+                for (int k = 0; k < 4; k++) {
+                    V4 u, v;
+                    std::memcpy(&u, x + 2 * i + 4 * k, 16); std::memcpy(&v, y + 2 * i + 4 * k, 16);
+                    r[k] += u * v;                                                // the real part in pairs
+                    q[k] += u * V4{v[1], v[0], v[3], v[2]};                        // re im', im re'
+                }
+            const V4 rs = (r[0] + r[1]) + (r[2] + r[3]), qs = (q[0] + q[1]) + (q[2] + q[3]);
+            re += (double)(rs[0] + rs[1] + rs[2] + rs[3]);
+            im += (double)((qs[1] - qs[0]) + (qs[3] - qs[2]));
+        }
+        for (; i < n; i++) { const cd p = cd(a[i].real(), a[i].imag()) * std::conj(cd(b[i].real(), b[i].imag())); re += p.real(); im += p.imag(); }
+        return {re, im};
+    }
+
     void cpTrack(int64_t s, double& err, double& epsRaw, double& mag) {
         DECT2_STAGE("isdbt.guard");
         double bestM = -1; int bestD = 0; cd bestC = 0;
         double ms[13];
+        // one long sum, then a product leaves and a product enters for every step of the window
+        const cf32* const a0 = &at(s - 6);
+        const cf32* const b0 = a0 + N;
+        (void)at(s + 5 + G + N);
+        auto product = [&](int i) { const cf32 a = a0[i], b = b0[i]; return cf32(a.real() * b.real() + a.imag() * b.imag(), a.imag() * b.real() - a.real() * b.imag()); };
+        cd c = guardSum(a0, b0, G);
         for (int d = -6; d <= 6; d++) {
-            cd c = 0;
-            for (int i = 0; i < G; i++) { const cf32 a = at(s + d + i), b = at(s + d + i + N); c += cd(a.real(), a.imag()) * std::conj(cd(b.real(), b.imag())); }
+            if (d > -6) { const cf32 in = product(d + 5 + G), out = product(d + 5); c += cd((double)in.real() - out.real(), (double)in.imag() - out.imag()); }
             const double m = std::abs(c);
             ms[d + 6] = m;
             if (m > bestM) { bestM = m; bestD = d; bestC = c; }
