@@ -12,9 +12,11 @@
 #include "dect2/dtmb/dtmb_chain.h"
 #include "dect2/dtmb/dtmb_demod.h"
 #include "dect2/dtmb/dtmb_front.h"
+#include "dect2/dtmb/dtmb_look.h"
 #include "dect2/dtmb/dtmb_map.h"
 #include "dect2/dtmb/dtmb_sync.h"
 #include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -24,6 +26,7 @@
 #include <ctime>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <thread>
@@ -38,6 +41,20 @@ using dect2::math::kPi;
 constexpr float kPeakNoiseRatio = 25.f;    // a header counts when its strongest tap stands this far (power) above the estimation noise
 constexpr int kMaxSilentFrames = 3200;     // about 2 s of PN945 frames of exact silence, then the lock is given up as usual (a dead source)
 constexpr int kLostFrames = 12;            // frames without a usable header before the lock is given up
+
+// The sum of the squares of n values (a few thousand: summed in single precision)
+DECT2_SIMD_BODY double blockEnergyBody(const float* x, size_t n) {
+    typedef float Vec4 __attribute__((vector_size(16)));
+    Vec4 a[4] = {};
+    size_t i = 0;
+    for (; i + 16 <= n; i += 16)
+        for (int k = 0; k < 4; k++) { Vec4 v; std::memcpy(&v, x + i + 4 * k, sizeof v); a[k] += v * v; }
+    const Vec4 s = (a[0] + a[1]) + (a[2] + a[3]);
+    float e = s[0] + s[1] + s[2] + s[3];
+    for (; i < n; i++) e += x[i] * x[i];
+    return e;
+}
+DECT2_AVX2_DISPATCH(double, blockEnergy, (const float* x, size_t n), (x, n))
 }
 
 namespace {
@@ -135,7 +152,10 @@ struct DtmbReceiver::Impl {
     Acquirer acq;
     double symRate = kSymbolRate;   // 7.56 Msym/s, or 5.67 in a 6 MHz channel
     int hyp = 0;
-    int64_t sinceAttempt = 1 << 30;
+    HeaderLook look;
+    int64_t searchAt = 0;                  // first symbol of the block of the next attempt
+    bool looked = false;                   // the look has seen something in it
+    static constexpr int64_t kSearchEvery = 262144;   // symbols from one attempt to the next
     std::vector<cf32> block;
 
     // ---- tracking
@@ -271,7 +291,7 @@ struct DtmbReceiver::Impl {
         buf.clear(); base = 0;
         cfoHz = 0; derotPhase = 0;
         reportAt = (int64_t)(symRate * 0.25);
-        hyp = 0; sinceAttempt = 1 << 30;
+        hyp = 0; searchAt = 0; looked = false;
         state = 0; haveA = false; haveWide = false; frames = 0; lostRun = 0; silentRun = 0; lossAvg = 0;
         snrInit = false; timeInt = 0; timeJumpRun = 0;
         dropBodies();
@@ -286,18 +306,26 @@ struct DtmbReceiver::Impl {
     }
 
     // ------------------------------------------------------------------ search
+    // An attempt takes one block out of every kSearchEvery symbols. What lies between the blocks is passed over without filtering it, and of a
+    // block only its first half is made, for the look: the rest and the attempt itself only when that half repeats itself as headers do.
     void search() {
         for (;;) {
-            const size_t got = pullMore(65536);
-            if (!got) break;
-            sinceAttempt += (int64_t)got;
-            // keep the block the search needs and a little more
-            if (buf.size() > (size_t)(Acquirer::kBlock + 131072)) dropBefore(produced() - Acquirer::kBlock - 16384);
-            if ((int)buf.size() >= Acquirer::kBlock && sinceAttempt >= 262144) {
-                sinceAttempt = 0;
-                if (attempt()) return;
+            report();
+            if (produced() < searchAt) {
+                const size_t n = front.skip((size_t)(searchAt - produced()));
+                if (!n) return;
+                buf.clear(); base += (int64_t)n;
+                continue;
             }
-            if (report()) {}
+            const int64_t end = searchAt + (looked ? Acquirer::kBlock : HeaderLook::kLook);
+            if (!ensure(end)) return;
+            if (!looked && look.seen(at(searchAt))) { looked = true; continue; }
+            const bool found = looked && attempt();
+            looked = false;
+            hyp = (hyp + 1) % 11;
+            if (found) return;
+            base = produced(); buf.clear();
+            searchAt += kSearchEvery;
         }
     }
 
@@ -307,8 +335,7 @@ struct DtmbReceiver::Impl {
         // A UHF radio 50 ppm off is up to 43 kHz away: hypotheses out to +-40 kHz, the fit covering the rest
         static const double hyps[11] = {0, 8000, -8000, 16000, -16000, 24000, -24000, 32000, -32000, 40000, -40000};
         const double h = hyps[hyp];
-        hyp = (hyp + 1) % 11;
-        const int64_t first = produced() - Acquirer::kBlock;
+        const int64_t first = searchAt;
         block.resize((size_t)Acquirer::kBlock);
         const double dph = -2.0 * kPi * h / symRate;
         cf32 rot(1, 0), step((float)std::cos(dph), (float)std::sin(dph));
@@ -321,9 +348,12 @@ struct DtmbReceiver::Impl {
         if (!acq.run(block.data(), r)) return false;
         // The correlation peaks of a block that is still several kHz off are not reliable (the position in the super-frame can come out wrong), so
         // the block is derotated by the offset the headers gave and searched again: the second result is the one that counts.
+        // It has to agree with that offset: a chain at the wrong number in the super-frame fits its headers a few hundred hertz beside it, and an
+        // offset at the end of the range of the fit is only the way to the right one. Then the block is turned and searched once more.
         double extra = r.cfoHz;
-        if (std::fabs(extra) > 1000.0) {
-            const double dph2 = -2.0 * kPi * extra / symRate;
+        for (int pass = 0; std::fabs(r.cfoHz) > (pass ? 200.0 : 1000.0); pass++) {
+            if (pass == 4) return false;
+            const double dph2 = -2.0 * kPi * r.cfoHz / symRate;
             cf32 rot2(1, 0), step2((float)std::cos(dph2), (float)std::sin(dph2));
             for (int i = 0; i < Acquirer::kBlock; i++) {
                 block[(size_t)i] *= rot2;
@@ -390,9 +420,9 @@ struct DtmbReceiver::Impl {
         resetSi();
         if (chain) chain->reset();
         chain.reset();
-        sinceAttempt = 1 << 30;
         base = produced();
         buf.clear();
+        searchAt = base; looked = false;
         front.setSpacing(0);
     }
 
@@ -1087,7 +1117,7 @@ void DtmbReceiver::feed(const cf32* x, size_t n) {
     {
         Prof::Scope pl(s.prof, 10);
         double a = 0;
-        for (size_t i = 0; i < n; i++) a += std::norm(x[i]);
+        for (size_t i = 0; i < n; i += 4096) a += blockEnergy(reinterpret_cast<const float*>(x + i), 2 * std::min<size_t>(4096, n - i));
         if (!std::isfinite(a)) {
             // NaN or infinite samples (a broken file or driver) would stay in the filters and the loops for good: replace them by silence
             s.scrub.assign(x, x + n);
