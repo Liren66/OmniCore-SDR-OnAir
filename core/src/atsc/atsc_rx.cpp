@@ -1666,6 +1666,8 @@ struct Core {
     // ---- heavy echoes (atsc_echo.h): takes over when the equalisers above lose a tenth of the segments or more, or do not fit at all
     EchoEqualizer echo;
     bool echoOn = false;        // the fields go straight to it
+    static constexpr int kEchoLost = 3;
+    int echoLost = 0;           // fields in a row without a good packet
     int echoMild = 0;           // clean fields in a row on a channel the usual equalisers can do as well
     int echoWait = 0, echoPause = 0;   // fields until the next try, the pause after a try that did not help
     std::vector<float> echoPrev;   // the decided levels of the last field, when that was the one just before
@@ -1716,7 +1718,10 @@ struct Core {
             a = dl;
             if (st.rsFailed == 0) break;
         }
-        const bool good = std::isfinite(bestMse) && (bestSt.rsFailed * 2 < bestSt.segments || bestMse < 0.9);
+        // The trellis finds a path close to anything, so the distance alone would keep a response that fits nothing for ever (one learnt in a lock that did
+        // not last, on another place of the symbol clock): fields without one good packet end it, the third in a row or the first after a gap.
+        echoLost = bestSt.rsFailed >= bestSt.segments ? echoLost + 1 : 0;
+        const bool good = std::isfinite(bestMse) && (bestSt.rsFailed * 2 < bestSt.segments || (bestMse < 0.9 && echoLost < kEchoLost));
         echo.finish(good);
         if (rival ? bestSt.rsFailed >= rival->rsFailed : !good) { echoPrevF0 = kNoField; return false; }
         dec = bestDec;
@@ -1779,7 +1784,7 @@ struct Core {
         for (int i = 0; i < kSegSyms; i++) fsLv[i] = levelOf(fsSym[i]);
         static const bool noEcho = getenv("ATSC_NOECHO") != nullptr || getenv("ATSC_OLDDROP") != nullptr;   // test: without the heavy echo equaliser
         if (echoOn) {
-            if (job.afterGap || gapPending) { gapPending = false; dec.reset(); havePrev = false; cleanFields = 0; }
+            if (job.afterGap || gapPending) { gapPending = false; dec.reset(); havePrev = false; cleanFields = 0; echoLost = kEchoLost - 1; }
             if (runEcho(job, fsLv, dec, nullptr, tD0)) { if (echoMild >= 400) { echoOn = false; echoMild = 0; eqLast.ok = false; } return; }
             echoResult(false); echoWait = 0;
         }

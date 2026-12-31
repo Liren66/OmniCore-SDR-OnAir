@@ -4418,6 +4418,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_atsc_start tests/atsc/test_atsc_start.cpp)   # 8-VSB: time to the first good packet
   target_link_libraries(test_atsc_start PRIVATE dect2core)
   add_test(NAME atsc_start COMMAND test_atsc_start)
+  add_executable(test_atsc_relock tests/atsc/test_atsc_relock.cpp)   # 8-VSB: a response learnt in a lock that did not last is let go
+  target_link_libraries(test_atsc_relock PRIVATE dect2core)
+  add_test(NAME atsc_relock COMMAND test_atsc_relock)
   add_executable(test_atsc_mh tests/atsc/test_atsc_mh.cpp)   # ATSC-M/H presence (not decoded)
   target_link_libraries(test_atsc_mh PRIVATE dect2core)
   add_test(NAME atsc_mh COMMAND test_atsc_mh)
