@@ -39,11 +39,6 @@ pub use onair_usb as usb;
 pub use onair_vdl2 as vdl2;
 pub use onair_wisun as wisun;
 
-// The final no_std archive owns the allocator. Tests and other std consumers use
-// their normal global allocator, even when they link decoder rlibs.
-#[cfg(feature = "bare")]
-mod heap;
-
 /// Panics must never unwind into C++: abort.
 #[cfg(feature = "bare")]
 #[panic_handler]
