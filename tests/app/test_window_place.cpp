@@ -47,6 +47,19 @@ int main() {
     r = restore(z, two, 720, 460);
     CHECK(r.w == 720 && r.x == (1920 - 720) / 2, "after a reset the window opens centred at the default size");
 
+    // the main window: out = maximised
+    Place m = follow(Place(), false, {2000, 50, 1200, 800}, true, two);
+    CHECK(!m.out && m.placed && m.r.x == 2000 && m.r.w == 1200, "normal window: as it stands");
+    m = follow(m, true, {1920, 0, 1920, 1080}, true, two);
+    CHECK(m.out && m.r.x == 2000 && m.r.w == 1200 && m.r.h == 800, "maximised on the same screen: the size before is kept");
+    m = follow(m, true, {0, 0, 1920, 1080}, true, two);
+    CHECK(m.out && m.r.x == (1920 - 1200) / 2 && m.r.w == 1200, "maximised on the other screen: opens there");
+    m = follow(Place(), true, {1920, 0, 1920, 1080}, true, two);
+    CHECK(m.out && m.placed && m.r.w == 1440 && m.r.x >= 1920 && m.r.x + m.r.w <= 3840, "maximised from the start: a size that fits its screen");
+    CHECK(restore(parse(write(m)), two, 1500, 900).x == m.r.x, "and it comes back on that screen");
+    m = follow(p, false, {0, 0, 900, 700}, false, two);
+    CHECK(!m.placed && m.r.w == 900, "Wayland: the size only");
+
     if (!failures) std::printf("ok\n");
     return failures ? 1 : 0;
 }
