@@ -213,7 +213,7 @@ uint64_t drawAreas(ImDrawList* dl, const dect2::InmcTelemetry& t, ImVec2 click, 
             const bool sel = keyOf(*it) == S.selected;
             if (sel != (pass == 1) || !passes(*it)) continue;
             const ImVec4 c = prioColour(it->priority);
-            const ImU32 line = ImGui::ColorConvertFloat4ToU32(c), fill = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, sel ? 0.30f : 0.12f));
+            const ImU32 line = ImGui::ColorConvertFloat4ToU32(c), fill = ImGui::GetColorU32(line, sel ? 0.30f : 0.12f);
             const float width = (sel ? 3.f : 1.5f) * gUi;
             for (const dect2::InmcArea& a : it->areas) {
                 if (a.points.empty()) continue;
@@ -295,7 +295,7 @@ void mapView(App& a) {
         const bool sel = selArea == ar;
         const ImVec4 c = prioColour(sl.prio);
         const float r = (sl.prio >= 3 ? 11.f : 8.f) * gUi;
-        dl->AddCircleFilled(q, r, ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 0.35f)));
+        dl->AddCircleFilled(q, r, ImGui::GetColorU32(ImGui::ColorConvertFloat4ToU32(c), 0.35f));
         dl->AddCircle(q, r, ImGui::ColorConvertFloat4ToU32(c), 24, sel ? 3.f : 1.8f);
         char lb[24]; snprintf(lb, sizeof lb, "%s %d", dect2::inmc::romanNumeral(ar).c_str(), sl.n);
         const ImVec2 ts = ImGui::CalcTextSize(lb);
