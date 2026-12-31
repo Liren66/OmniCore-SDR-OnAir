@@ -408,6 +408,8 @@ void PulsarFolder::configure(const PulsarConfig& c) {
     win_.assign((size_t)fftN_, 0.f);
     for (int i = 0; i < fftN_; i++) win_[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * kPi * (i + 0.5) / fftN_));
     cfg_.bins = std::max(8, cfg_.bins);
+    // folded twice as fine as the profile shown: a pulse on the edge of two bins, or narrower than one, would lose up to 3 dB
+    foldBins_ = (size_t)cfg_.bins * (cfg_.periodS / (2 * cfg_.bins) >= cfg_.sampleSec ? 2 : 1);
     blockRows_ = std::max<size_t>(8, (size_t)(1.0 / cfg_.sampleSec));
     const std::vector<double> f = pulsarChannelsMHz(cfg_);
     delay_.resize(f.size());
@@ -417,8 +419,8 @@ void PulsarFolder::configure(const PulsarConfig& c) {
 
 void PulsarFolder::reset() {
     fft_.clear(); rowAcc_.assign((size_t)cfg_.channels, 0.0); rowCnt_ = 0; rowsIn_ = 0; block_.clear();
-    sum_.assign((size_t)cfg_.channels * (size_t)cfg_.bins, 0.0); cnt_ = sum_; partRows_ = partMid_ = partNoise_ = 0;
-    arc_ = PulsarArchive(); arc_.cfg = cfg_;
+    sum_.assign((size_t)cfg_.channels * foldBins_, 0.0); cnt_ = sum_; partRows_ = partMid_ = partNoise_ = 0;
+    arc_ = PulsarArchive(); arc_.cfg = cfg_; arc_.bins = foldBins_;
     // two blocks of just under a second, so the first search has its parts, and never under 1.5 periods
     partSec_ = std::max(1.9, 1.5 * cfg_.periodS);
 }
@@ -432,7 +434,7 @@ void PulsarFolder::pushRow(const float* p) {
 // Takes the level of each channel off the block, scales its noise to 1 and adds it to the profiles of the part
 void PulsarFolder::foldBlock() {
     constexpr size_t kMaxParts = 2048;
-    const size_t C = (size_t)cfg_.channels, B = (size_t)cfg_.bins, R = block_.size() / C;
+    const size_t C = (size_t)cfg_.channels, B = foldBins_, R = block_.size() / C;
     std::vector<char> lost(R, 0);
     size_t used = 0;
     double level = 0;
@@ -482,7 +484,7 @@ void PulsarFolder::foldBlock() {
 
 bool PulsarFolder::closePart(PulsarArchive& a) const {
     if (partRows_ <= 0) return false;
-    const size_t C = (size_t)cfg_.channels, B = (size_t)cfg_.bins;
+    const size_t C = (size_t)cfg_.channels, B = foldBins_;
     for (size_t k = 0; k < C; k++) {
         double mean = 0; size_t n = 0;
         for (size_t b = 0; b < B; b++) if (cnt_[k * B + b] > 0) { mean += sum_[k * B + b] / cnt_[k * B + b]; n++; }
@@ -548,7 +550,7 @@ double bestPulse(const std::vector<double>& prof, double noise, int* startBin, i
 PulsarResult PulsarArchive::search() const {
     PulsarResult res;
     res.observedSec = observedSec;
-    const size_t S = rows.size(), C = (size_t)cfg.channels, B = (size_t)cfg.bins, K = B / 2 - 1;
+    const size_t S = rows.size(), C = (size_t)cfg.channels, B = bins, K = B / 2 - 1;
     if (S < kPulsarMinParts) return res;
     typedef std::complex<float> cf;
     std::vector<cf> turn(B);
@@ -560,14 +562,14 @@ PulsarResult PulsarArchive::search() const {
     const std::vector<double> f = pulsarChannelsMHz(cfg);
     // harmonics 1 .. K of every part and channel, weighted with the part's share of the record
     std::vector<cf> harm(S * C * K);
+    std::vector<float> cosT(B * K), sinT(B * K), re(K), im(K);
+    for (size_t b = 0; b < B; b++) for (size_t k = 0; k < K; k++) { const cf t = turn[b * (k + 1) % B]; cosT[b * K + k] = t.real(); sinT[b * K + k] = t.imag(); }
     for (size_t s = 0; s < S; s++) for (size_t c = 0; c < C; c++) {
         const float* p = &parts[(s * C + c) * B];
         const float w = (float)(rows[s] / all / std::sqrt((double)C));
-        for (size_t k = 0; k < K; k++) {
-            float re = 0, im = 0;
-            for (size_t b = 0, i = 0; b < B; b++, i = (i + k + 1) % B) { re += p[b] * turn[i].real(); im += p[b] * turn[i].imag(); }
-            harm[(s * C + c) * K + k] = cf(re * w, im * w);
-        }
+        std::fill(re.begin(), re.end(), 0.f); std::fill(im.begin(), im.end(), 0.f);
+        for (size_t b = 0; b < B; b++) for (size_t k = 0; k < K; k++) { re[k] += p[b] * cosT[b * K + k]; im[k] += p[b] * sinT[b * K + k]; }
+        for (size_t k = 0; k < K; k++) harm[(s * C + c) * K + k] = cf(re[k] * w, im[k] * w);
     }
     // the channels [c0, c1) of each part together, moved from the nominal dispersion measure to dm
     auto combine = [&](double dm, size_t c0, size_t c1, std::vector<cf>& g) {
@@ -592,7 +594,7 @@ PulsarResult PulsarArchive::search() const {
     // trial periods close enough that the pulse moves by no more than a bin from one to the next over the whole record
     const double span = midSec.back() - midSec.front();
     const int nDm = std::max(1, cfg.dmSteps);
-    const int nP = std::max(cfg.periodSteps, cfg.periodSteps < 2 ? 1 : std::min(4001, 2 * (int)std::ceil(cfg.periodRelSpan * span * (double)B / cfg.periodS) + 1));
+    const int nP = std::max(cfg.periodSteps, cfg.periodSteps < 2 ? 1 : std::min(4001, 2 * (int)std::ceil(cfg.periodRelSpan * span * cfg.bins / cfg.periodS) + 1));
     auto dmOf = [&](int i) { return nDm == 1 ? cfg.dm : cfg.dm - cfg.dmSpan + 2 * cfg.dmSpan * i / (nDm - 1); };
     auto periodOf = [&](int i) { return nP == 1 ? cfg.periodS : cfg.periodS * (1.0 + cfg.periodRelSpan * (2.0 * i / (nP - 1) - 1.0)); };
     res.dmCurve.assign((size_t)nDm, 0.f);
@@ -628,31 +630,50 @@ PulsarResult PulsarArchive::search() const {
         // the catalogue knows the dispersion measure better than a narrow band shows it: another one has to be clearly better
         if (here.snr > best.snr + 0.5) best = std::move(here);
     }
-    // That noise is right only if it is white. So the pulse must also stand out against how much it varies from part to part, which holds for
-    // a wandering level, impulses and interference too; and it must be there in both halves of the band.
-    auto steady = [&](size_t c0, size_t c1) {
+    // That noise is right only if it is white. So the pulse found is compared with how much the profile varies from part to part, which holds for a wandering
+    // level, impulses and interference too. In units of the white noise: snr, the variance of the pulse itself, and that of a pulse anywhere in the period.
+    struct Pulse { double snr, own, all; };
+    auto pulse = [&](size_t c0, size_t c1) {
         combine(best.dm, c0, c1, g);
-        std::vector<double> v(S);
-        double sum = 0, var = 0;
+        const size_t W = (size_t)best.width;
+        std::vector<double> v(S * B);   // part x start: the sum over a pulse; the profiles have no mean, so it is also the difference to the rest of the period
         for (size_t s = 0; s < S; s++) {
             const cf r = turnOf(s, best.period);
             cf t = r;
             for (size_t k = 0; k < K; k++) { h[k] = g[s * K + k] * t; t *= r; }
             const std::vector<double> p = profileOf(h);
-            for (int b = 0; b < best.width; b++) v[s] += p[(size_t)(best.start + b) % B];
-            sum += v[s];   // the profiles have no mean, so this is also the difference to the rest of the period
+            double sum = 0;
+            for (size_t b = 0; b < W; b++) sum += p[b];
+            for (size_t b = 0; b < B; b++) { v[s * B + b] = sum; sum += p[(b + W) % B] - p[b]; }
         }
-        for (size_t s = 0; s < S; s++) { const double d = v[s] - sum * rows[s] / all; var += d * d; }
-        return sum / (std::sqrt(var * (double)S / (double)(S - 1)) + 1e-30);
+        const double white = noise * noise * (double)W * (1 - (double)W / (double)B) * (double)(c1 - c0) / (double)C;
+        Pulse out{0, 0, 0};
+        for (size_t b = 0; b < B; b++) {
+            double sum = 0, var = 0;
+            for (size_t s = 0; s < S; s++) sum += v[s * B + b];
+            for (size_t s = 0; s < S; s++) { const double d = v[s * B + b] - sum * rows[s] / all; var += d * d; }
+            var *= (double)S / (double)(S - 1) / white;
+            if ((int)b == best.start) { out.snr = sum / std::sqrt(white); out.own = var; }
+            out.all += var / (double)B;
+        }
+        return out;
     };
-    const double whole = steady(0, C), lower = steady(0, C / 2), upper = steady(C / 2, C);
-    res.snr = std::max(0.0, std::min({best.snr, whole, 2 * std::min(lower, upper)})); res.periodS = best.period; res.dm = best.dm;
+    const Pulse whole = pulse(0, C), lower = pulse(0, C / 2), upper = pulse(C / 2, C);
+    // The variance over the whole period is known well. That of the pulse comes from S values only and scatters by sqrt(2 / (S - 1)) of itself: it counts as far
+    // as it is more than white noise gives in 19 of 20 records. Dividing by it as it is loses most weak pulsars with the 10 parts of the first search.
+    const double spread = std::sqrt(std::max({1.0, whole.all, whole.own / (1 + 1.65 * std::sqrt(2.0 / (double)(S - 1)))}));
+    // A pulsar is in both halves of the band: noise makes their difference 1 here
+    const double apart = std::fabs(lower.snr - upper.snr) / std::sqrt(2.0) / spread;
+    res.snr = std::max(0.0, best.snr / spread - 2 * std::max(0.0, apart - 2)); res.periodS = best.period; res.dm = best.dm;
     const int pk = (best.start + best.width / 2) % (int)B;
     res.phasePeak = (double)pk / (double)B; res.dutyCycle = (double)best.width / (double)B;
     // in units of the scatter of its bins, the peak in the middle
-    res.profile.resize(B);
-    for (size_t b = 0; b < B; b++) res.profile[(b + B + B / 2 - (size_t)pk) % B] = (float)(best.prof[b] / noise);
-    res.ok = res.snr >= 7.0;
+    const size_t fine = B / (size_t)cfg.bins;
+    res.profile.assign((size_t)cfg.bins, 0.f);
+    for (size_t b = 0; b < B; b++) res.profile[(b + B + B / 2 - (size_t)pk) % B / fine] += (float)(best.prof[b] / noise / std::sqrt((double)fine));
+    // The usual 21 trial periods are some thousands of independent trials, and Gaussian noise is over 5.5 once in 5 * 10^7. The more periods a long record
+    // needs, the higher the threshold, so that the search of a long record reports noise no more often: 6.4 for 4001 of them.
+    res.ok = res.snr >= std::sqrt(5.5 * 5.5 + 2 * std::log(std::max(1.0, nP / 21.0)));
     return res;
 }
 

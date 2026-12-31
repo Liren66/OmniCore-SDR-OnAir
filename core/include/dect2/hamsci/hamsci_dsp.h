@@ -392,6 +392,7 @@ constexpr size_t kPulsarMinParts = 8;   // fewer parts do not show how much a pu
 // not depend on how long the observation is: when there are too many parts, neighbours are joined.
 struct PulsarArchive {
     PulsarConfig cfg;
+    size_t bins = 0;               // of the profiles here: cfg.bins or twice as many
     std::vector<float> parts;      // part x channel x bin, noise of every sample scaled to 1, mean of each profile 0
     std::vector<double> midSec;    // the middle of each part since the start
     std::vector<double> rows;      // how many samples each part has
@@ -417,6 +418,7 @@ private:
     void foldBlock();
     bool closePart(PulsarArchive& a) const;
     PulsarConfig cfg_;
+    size_t foldBins_ = 128;
     int fftN_ = 64;
     std::vector<std::complex<float>> fft_;
     std::vector<double> rowAcc_;
