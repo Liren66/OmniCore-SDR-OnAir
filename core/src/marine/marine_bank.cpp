@@ -29,7 +29,7 @@ double wrap(double p) { return std::remainder(p, 2 * kPi); }
 
 void DscBank::clear() { channels_.clear(); groups_.clear(); hist_.clear(); }
 
-void DscBank::configure(double rate, double centreHz, const std::vector<double>& want, CallCb cb) {
+void DscBank::configure(double rate, double centreHz, const std::vector<double>& want, double dialHz, CallCb cb) {
     clear();
     cb_ = std::move(cb);
     std::vector<double> hz = want;
@@ -65,7 +65,7 @@ void DscBank::configure(double rate, double centreHz, const std::vector<double>&
             c->hz = hz[k];
             c->step = -2 * kPi * (hz[k] - mid) / rate2_;
             // half way to the nearest neighbour, so that a channel does not take the call of the next one for its own
-            double nn = 1e9;
+            double nn = std::fabs(hz[k] - dialHz);
             if (k > 0) nn = std::min(nn, hz[k] - hz[k - 1]);
             if (k + 1 < hz.size()) nn = std::min(nn, hz[k + 1] - hz[k]);
             c->searchHz = std::clamp(nn * 0.5, 150.0, 600.0);

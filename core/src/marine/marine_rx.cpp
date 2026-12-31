@@ -47,12 +47,13 @@ Enabled chooseServices(int service, double f) {
 } // namespace
 
 namespace {
-// Two decodes of the same transmission, one of them through the edge of a neighbouring channel: nearly all the symbols both have agree
+// Two decodes of the same transmission, one of them through the edge of a neighbouring channel: nearly all the symbols both have agree.
+// Two that both pass their check must agree in every one: stations with near numbers send calls that differ in two symbols.
 bool sameCall(const DscCall& a, const DscCall& b) {
     const size_t n = std::min(a.symbols.size(), b.symbols.size());
     int known = 0, differ = 0;
     for (size_t i = 0; i < n; i++) if (a.symbols[i] >= 0 && b.symbols[i] >= 0) { known++; differ += a.symbols[i] != b.symbols[i]; }
-    return known >= 4 && differ * 5 <= known;
+    return known >= 4 && (a.eccOk && b.eccOk ? differ == 0 : differ * 5 <= known);
 }
 constexpr double kLeakHz = 1500.0;        // neighbouring channels: nearer than this, one transmission can be heard on both
 constexpr double kHoldSec = 1.0;          // a call waits this long for its other decodes before it is listed
@@ -268,7 +269,7 @@ struct MarineReceiver::Impl {
         std::vector<double> in;
         for (double f : parWant) if (f < 30e6 && inCapture(f) && std::fabs(f - dial) >= 500.0) in.push_back(f);     // the dial is the main channel
         if (in.empty()) return;
-        bank.configure(rate, captureCentre(), in, [this](const DscBank::Channel& ch, const DscCall& call) { onDsc(call, false, ch.hz, ch.peakDb); });
+        bank.configure(rate, captureCentre(), in, dial, [this](const DscBank::Channel& ch, const DscCall& call) { onDsc(call, false, ch.hz, ch.peakDb); });
         for (double f : in) mainSearchHz = std::min(mainSearchHz, std::max(150.0, std::fabs(f - dial) * 0.5));
     }
 

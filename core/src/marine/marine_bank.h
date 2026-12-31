@@ -30,8 +30,8 @@ public:
     };
     using CallCb = std::function<void(const Channel&, const DscCall&)>;
 
-    // centreHz: the frequency at 0 Hz of the input; hz: the channels, all inside the capture
-    void configure(double inputRate, double centreHz, const std::vector<double>& hz, CallCb cb);
+    // centreHz: the frequency at 0 Hz of the input; hz: the channels, all inside the capture; dialHz: the carrier decoded outside the bank
+    void configure(double inputRate, double centreHz, const std::vector<double>& hz, double dialHz, CallCb cb);
     void clear();
     bool empty() const { return channels_.empty(); }
     void feed(const cf32* x, size_t n);
