@@ -247,7 +247,7 @@ Factory iridiumMake(bool soft) {
 void sectionIridium() {
     iridiumFrames();
     const int n = trialsDefault(4);
-    Case o; o.oldNoise = true; o.m = findMode("iridium"); o.m.make = iridiumMake(false); prepare(o);
+    Case o; o.m = findMode("iridium"); o.m.make = iridiumMake(false); prepare(o);
     const Case s = withMake(o, iridiumMake(true));
     curve("Iridium", o, s, {14, 12, 10, 8, 6}, 0, 0, n, 0x41c1);
     curve("Iridium", o, s, {12, 10, 8}, 0, 50, n, 0x41c2);
@@ -262,7 +262,7 @@ Factory zigbeeMake(bool soft) {
 }
 void sectionZigbee() {
     const int n = trialsDefault(4);
-    Case o; o.oldNoise = true; o.m = findMode("zigbee"); o.m.make = zigbeeMake(false); prepare(o);
+    Case o; o.m = findMode("zigbee"); o.m.make = zigbeeMake(false); prepare(o);
     const Case s = withMake(o, zigbeeMake(true));
     curve("Zigbee", o, s, {3, 1.5, 0, -1.5}, 0, 0, n, 0x41d1);
     curve("Zigbee", o, s, {1.5, 0}, 48000, 0, n, 0x41d2);
@@ -280,7 +280,7 @@ Factory aeroMake(bool fast) {
 void sectionAero() {
     const int n = trialsDefault(4);
     for (double secs : {3.0, 6.0}) {
-        Case o; o.oldNoise = true; o.m = findMode("aero"); o.m.secs = secs; o.m.make = aeroMake(false); prepare(o);
+        Case o; o.m = findMode("aero"); o.m.secs = secs; o.m.make = aeroMake(false); prepare(o);
         const Case s = withMake(o, aeroMake(true));
         char name[32]; snprintf(name, sizeof name, "Aero %.0f s", secs);
         curve(name, o, s, {6, 3, 0, -2}, 0, 0, n, 0x41e1 + (uint64_t)secs);
