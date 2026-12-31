@@ -209,6 +209,17 @@ struct NicamRx::Impl {
     uint64_t lastBadMask = 0;                // which sound words of the last frame failed their parity check (diagnostics)
     bool badLock = false;
 
+    // the search rests while there is no NICAM: short looks, and everything from the first sign of it (see judge)
+    static constexpr double kFirstS = 1.0;   // searched without a pause after a reset
+    static constexpr double kHoldS = 3.0;    // and this long after the last sign
+    static constexpr double kRestS = 0.75;   // the pause between two looks: NICAM that begins is found within 2 s
+    static constexpr int kSettle = 6000, kJudge = 10000;   // symbols: the loops settle, then the eye is measured (44 ms in all)
+    uint64_t worked = 0;                     // input samples demodulated since the reset
+    uint64_t stayUntil = 0, restLeft = 0;    // in `worked` samples: no pause before this; input samples still to be left out
+    int settle = kSettle, judged = 0;
+    double eye = 0;                          // sum of the squared phase errors
+    int quarter[4] = {0, 0, 0, 0};           // symbols of each of the four phase steps
+
     Impl() { nicam::scrambler(prbs); }
 
     void configure(double rate) {
@@ -222,6 +233,13 @@ struct NicamRx::Impl {
     }
 
     void reset() {
+        restart();
+        worked = restLeft = 0;
+        stayUntil = (uint64_t)(kFirstS * fs);
+    }
+
+    void restart() {                         // the signal chain from nothing
+        settle = kSettle; judged = 0; eye = 0; std::fill(quarter, quarter + 4, 0);
         s1.reset(); mix.reset();
         if (rsOk) rs.reset();
         if (rs48Ok) rs48.reset();
@@ -417,6 +435,8 @@ struct NicamRx::Impl {
                 pushBit(b0, l, r, dualChannel);
                 pushBit(b1, l, r, dualChannel);
                 levelEma += (std::norm(s0) - levelEma) * 0.001;
+                if (settle > 0) settle--;
+                else { eye += res * res; quarter[k]++; judged++; }
             } else pos += 4.0;
             sPrev = s; havePrev = true;
         }
@@ -425,8 +445,25 @@ struct NicamRx::Impl {
         if (drop > 4096) { m.erase(m.begin(), m.begin() + drop); pos -= (double)drop; }
     }
 
+    // Is this NICAM? The phase steps sit near quarter turns (noise and picture: anywhere, a mean square error of 0.205) and, the bits being
+    // scrambled, all four come about as often (a carrier, FM sound or A2's second one, makes one or two of them). Far below the level a frame needs.
+    void judge() {
+        if (locked) stayUntil = worked + (uint64_t)(kHoldS * fs);
+        if (judged < kJudge) return;
+        const bool sign = eye < 0.19 * judged && *std::min_element(quarter, quarter + 4) > judged / 8;
+        eye = 0; judged = 0; std::fill(quarter, quarter + 4, 0);
+        if (sign) stayUntil = worked + (uint64_t)(kHoldS * fs);
+        else if (!locked && worked >= stayUntil) {
+            restart();
+            freq = 0;
+            restLeft = (uint64_t)(kRestS * fs);
+        }
+    }
+
     void process(const cf32* x, size_t n, double carrierHz, bool w, int dualChannel, std::vector<float>& l, std::vector<float>& r) {
         if (!rsOk || !rs48Ok || n == 0) return;
+        if (restLeft) { restLeft -= std::min<uint64_t>(restLeft, n); return; }
+        worked += n;
         if (!haveMf || w != wide) design(w);
         mix.run(x, n, carrierHz, fs);
         t1i.resize(n / (size_t)d1 + 4); t1q.resize(t1i.size());
@@ -450,6 +487,7 @@ struct NicamRx::Impl {
         symbols(l, r, dualChannel);
         st.levelDb = levelEma > 1e-12 ? (float)(10 * std::log10(levelEma)) : -120.f;
         st.carrierErrHz = theta / (2 * kPi) * nicam::kSymbolRate;
+        judge();
     }
 };
 
@@ -458,7 +496,11 @@ void NicamRx::reset() { if (p_ && p_->fs > 0) p_->reset(); }
 void NicamRx::process(const cf32* x, size_t n, double carrierHz, bool wide, int dualChannel, std::vector<float>& l, std::vector<float>& r) {
     if (p_ && p_->fs > 0) p_->process(x, n, carrierHz, wide, dualChannel, l, r);
 }
-NicamStatus NicamRx::status() const { return p_ ? p_->st : NicamStatus(); }
+NicamStatus NicamRx::status() const {
+    NicamStatus s = p_ ? p_->st : NicamStatus();
+    if (p_) s.worked = p_->worked;
+    return s;
+}
 bool NicamRx::audioValid() const {
     if (!p_) return false;
     const NicamStatus& s = p_->st;
