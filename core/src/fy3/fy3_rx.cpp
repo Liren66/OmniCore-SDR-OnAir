@@ -40,6 +40,7 @@ constexpr int kWideLog2 = 13, kWideN = 1 << kWideLog2, kWideBlocks = 40;
 constexpr int kSearchSyms = 40000;      // symbols the code search looks at
 // No signal: the receiver rests. A look at a short block of the input every kLookEvery seconds decides whether anything else runs.
 constexpr double kLookEvery = 0.06, kLookSyms = 5000;   // s; symbols of a look at the least
+constexpr int kLooksAtOnce = 6;         // looks without a pause at the start and after a loss of sync: one alone may fall on an impulse
 constexpr float kLookClip = 4;          // no sample of a look counts more than this times the median amplitude
 constexpr float kBinClip = 16;          // and no bin of its spectrum more than this times the level around it: a signal is flat there and stays as it is, a steady carrier goes
 constexpr double kLookLine = 20;        // a line this far over the bins around it is a signal
@@ -468,11 +469,13 @@ struct Fy3Receiver::Impl {
     bool resting = true;
     std::vector<cf32> hold;              // the input of the next look
     size_t lookLen = 0;
+    int looksAtOnce = 0;
     int64_t idleLeft = 0;                // input samples to let go by until then
-    uint64_t idleTotal = 0;              // input samples no demodulator has seen (tests)
+    uint64_t idleTotal = 0;              // input samples nothing has looked at (tests)
     FftBuf lookRe, lookIm, lineRe, lineIm;
     std::vector<float> lookPow;
     double wokeSec = 0;
+    int searches = 0;                    // for the code, since then
     bool known = false;                  // rs, alpha and goodHz gave frames: the next wake starts from them
     double goodHz = 0;                   // the carrier at the last good frame, against offset: the loops wander on the noise after it
     double nextReport = 0, power = 0;
@@ -631,8 +634,9 @@ struct Fy3Receiver::Impl {
         return m;
     }
     int lookLog2(double r) const {
+        const double syms = rate < 1.5 * r ? 2 * kLookSyms : kLookSyms;   // a signal wider than the capture has a weaker line
         int k = 12;
-        while (k < 18 && (double)(1 << k) < kLookSyms * rate / r) k++;
+        while (k < 18 && (double)(1 << k) < syms * rate / r) k++;
         return k;
     }
     void rest() {
@@ -640,22 +644,31 @@ struct Fy3Receiver::Impl {
         double r[8], a[8];
         lookLen = 0;
         for (int i = lookRates(r, a); i-- > 0;) lookLen = std::max(lookLen, (size_t)1 << lookLog2(r[i]));
-        hold.clear(); idleLeft = 0;
+        hold.clear(); idleLeft = 0; looksAtOnce = kLooksAtOnce;
         coarseHz = known ? goodHz : 0; omega = 0; spsEst = sps; lockAvg = 0;
         constel.clear(); constelPos = 0;
         resetChain();
     }
 
     void wake() {
-        resting = false; wokeSec = nowSec();
+        resting = false; wokeSec = nowSec(); searches = 0;
         wideDone = known; wideUsed = false;
         if (!known) { stage = 0; coarseHz = 0; pickRate(); }
         initDemod();
         coarseDone = known;
     }
 
+    // No sample counts more than a few times the median: an impulse must not hide a signal
+    static void limit(float* re, float* im, int n) {
+        float p[1024];
+        const int step = n / 1024;
+        for (int i = 0; i < 1024; i++) { const int j = i * step; p[i] = re[j] * re[j] + im[j] * im[j]; }
+        std::nth_element(p, p + 512, p + 1024);
+        const float most = kLookClip * kLookClip * p[512];
+        for (int i = 0; i < n; i++) { const float e = re[i] * re[i] + im[i] * im[i]; if (e > most) { const float g = std::sqrt(most / e); re[i] *= g; im[i] *= g; } }
+    }
+
     bool look() {
-        // no sample counts more than a few times the median: an impulse must not hide a signal
         double e = 0;
         for (cf32& c : hold) {
             if (!(std::fabs(c.real()) < kAbsurd && std::fabs(c.imag()) < kAbsurd)) c = cf32(0, 0);
@@ -673,17 +686,10 @@ struct Fy3Receiver::Impl {
     bool hasLine(double r, double al) {
         const int lg = lookLog2(r), N = 1 << lg;
         lookRe.resize((size_t)N); lookIm.resize((size_t)N); lookPow.resize((size_t)N);
-        const int step = N >> 11;
-        for (int i = 0; i < 2048; i++) lookPow[(size_t)i] = std::norm(hold[(size_t)(i * step)]);
-        std::nth_element(lookPow.begin(), lookPow.begin() + 1024, lookPow.begin() + 2048);
-        const float most = kLookClip * kLookClip * lookPow[1024];
+        for (int i = 0; i < N; i++) { lookRe[(size_t)i] = hold[(size_t)i].real(); lookIm[(size_t)i] = hold[(size_t)i].imag(); }
+        limit(lookRe.data(), lookIm.data(), N);
         double mr = 0, mi = 0;
-        for (int i = 0; i < N; i++) {
-            const cf32 c = hold[(size_t)i];
-            const float p = std::norm(c), g = p > most ? std::sqrt(most / p) : 1.f;
-            lookRe[(size_t)i] = c.real() * g; lookIm[(size_t)i] = c.imag() * g;
-            mr += lookRe[(size_t)i]; mi += lookIm[(size_t)i];
-        }
+        for (int i = 0; i < N; i++) { mr += lookRe[(size_t)i]; mi += lookIm[(size_t)i]; }
         const float dr = (float)(mr / N), di = (float)(mi / N);   // the DC spike of the radio
         const int edge = N / 8;
         for (int i = 0; i < N; i++) { lookRe[(size_t)i] -= dr; lookIm[(size_t)i] -= di; }
@@ -873,6 +879,7 @@ struct Fy3Receiver::Impl {
         wRe[(size_t)wFill] = x.real(); wIm[(size_t)wFill] = x.imag();
         if (++wFill < kWideN) return;
         wFill = 0;
+        limit(wRe.data(), wIm.data(), kWideN);
         for (int i = 0; i < kWideN; i++) { const float w = (float)(0.5 - 0.5 * std::cos(2 * kPi * i / kWideN)); wRe[(size_t)i] *= w; wIm[(size_t)i] *= w; }
         fftSplit(wRe.data(), wIm.data(), kWideLog2, false);
         for (int i = 0; i < kWideN; i++) wpsd[(size_t)i] += wRe[(size_t)i] * wRe[(size_t)i] + wIm[(size_t)i] * wIm[(size_t)i];
@@ -1095,7 +1102,7 @@ struct Fy3Receiver::Impl {
         if ((int)sbI.size() >= kSearchSyms) {
             railSearch();
             sbI.clear(); sbQ.clear();
-            if (!railLocked) holdSyms = (int64_t)(rs * 0.15);
+            if (!railLocked) holdSyms = (int64_t)(rs * (++searches < 6 ? 0.02 : 0.15));   // the first ones may come before the loops have settled
         }
     }
 
@@ -1621,9 +1628,10 @@ struct Fy3Receiver::Impl {
                         wake();
                         run(v.data(), v.size());
                     } else {
-                        nIn += (int64_t)lookLen; idleTotal += lookLen;
+                        nIn += (int64_t)lookLen;
                         hold.clear();
-                        idleLeft = std::max((int64_t)0, (int64_t)(kLookEvery * rate) - (int64_t)lookLen);
+                        if (looksAtOnce > 0) looksAtOnce--;
+                        else idleLeft = std::max((int64_t)0, (int64_t)(kLookEvery * rate) - (int64_t)lookLen);
                     }
                 }
             }
