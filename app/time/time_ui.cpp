@@ -162,9 +162,9 @@ void timeView(App& a) {
         if (t.station == Bpm) kvRow(a, N_("BPM seconds"), "%s", f.ut1 ? "UT1 (the ticks of this minute follow UT1; the offset allows for DUT1)" : "UTC");
         if (f.callBit) kvRow(a, N_("call bit"), "set: DCF77 runs on its reserve antenna");
         if (t.station == Als162) {
-            kvRow(a, N_("public holiday"), f.holiday && f.holidayEve ? "today and tomorrow (France)" : f.holiday ? "today (France)" : f.holidayEve ? "tomorrow (France)" : "not today, not tomorrow");
-            kvRow(a, N_("reserved bit"), f.reservedBit ? "set (second 15, reserved for abnormal operation)" : "clear (second 15)");
-            kvRow(a, N_("checks"), "three parity bits and the count of ones pass");
+            kvRow(a, N_("public holiday"), f.holiday && f.holidayEve ? tr("today and tomorrow (France)") : f.holiday ? tr("today (France)") : f.holidayEve ? tr("tomorrow (France)") : tr("not today, not tomorrow"));
+            kvRow(a, N_("reserved bit"), f.reservedBit ? tr("set (second 15, reserved for abnormal operation)") : tr("clear (second 15)"));
+            kvRow(a, N_("checks"), tr("three parity bits and the count of ones pass"));
         }
         kvRow(a, "last minute", "%.0f s ago, %llu decoded, %llu rejected", t.secsSinceFrame, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     }
@@ -295,7 +295,7 @@ void tuner(App& a, bool& retune) {
     }
     if (st < 0) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), tr("no station at this frequency")); }
     sameLineIf(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(tr("Listen")).x, 8 * gUi);
-    listenControls(a, S.listen, "timeListen", "time", "Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way");
+    listenControls(a, S.listen, "timeListen", "time", N_("Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way"));
 }
 
 void synth(App& a, bool& changed) {
@@ -345,7 +345,7 @@ void receiver(App& a) {
     kvRow(a, "carrier", "%.1f dBFS, offset %+.2f Hz from the dial", t.levelDb, t.cfoHz);
     if (t.station == Als162) {
         kvRow(a, N_("phase code"), "depth %.2f, SNR %.1f dB", t.depth, t.snrDb);
-        if (t.alsExtraRad >= 0) kvRow(a, N_("other data"), "%.2f rad rms between the second marks; the format is not published, so it is not decoded", t.alsExtraRad);
+        if (t.alsExtraRad >= 0) kvRow(a, N_("other data"), tr("%.2f rad rms between the second marks; the format is not published, so it is not decoded"), t.alsExtraRad);
     } else
         kvRow(a, stationIsHf(t.station) ? "ticks" : "keying", stationIsHf(t.station) ? "%.2f of the tick above the background, SNR %.1f dB" : "depth %.2f, SNR %.1f dB", t.depth, t.snrDb);
     if (t.station == Wwv) kvRow(a, N_("tick tones"), "1000 Hz (WWV) %.1f dB, 1200 Hz (WWVH) %.1f dB", t.tick1000Db, t.tick1200Db);
