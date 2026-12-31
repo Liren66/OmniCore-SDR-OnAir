@@ -4,6 +4,7 @@
 #include "dect2/dvbs/dvbs_gen.h"
 #include "dect2/dvbs/dvbs_rx.h"
 #include "dect2/common/stable_random.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -42,11 +43,12 @@ static double back(int standard, double gapSecs, unsigned seed) {
     for (size_t i = warm.size() - 100000; i < warm.size(); i++) p += std::norm(warm[i]) / 1e5;
     const float sigma = (float)std::sqrt(p * fs / rs / std::pow(10.0, 1.2) / 2);        // Es/N0 of 12 dB
     auto run = [&](double secs, bool on) {
-        for (long i = 0, m = std::lround(secs * fs / (double)B); i < m; i++) {
-            g.generate(b.data(), B);                    // the transmitter goes on in the gap
+        for (size_t left = (size_t)std::llround(secs * fs), n; left > 0; left -= n) {
+            n = std::min(B, left);
+            g.generate(b.data(), n);                    // the transmitter goes on in the gap
             const cf32* z = &pool[rng() % (pool.size() - B)];
-            for (size_t j = 0; j < B; j++) b[j] = (on ? b[j] : cf32(0, 0)) + sigma * z[j];
-            r.feed(b.data(), B);
+            for (size_t j = 0; j < n; j++) b[j] = (on ? b[j] : cf32(0, 0)) + sigma * z[j];
+            r.feed(b.data(), n);
         }
         r.flush();
     };
@@ -69,6 +71,15 @@ int main() {
                 printf("DVB-S%s gap %.1f s seed %u: %.0f %%\n", standard == 2 ? "2" : "", gap, s, 100 * part);
                 CHECK(part >= 0.78, "standard %d gap %.1f s seed %u: only %.0f %% of the packets after it", standard, gap, s, 100 * part);
             }
+    // The hunt looks at the signal every 0.16 s. When the return fell inside a look, the carrier loop stood still in about 1 start of 10 and no packets came
+    // for 0.8 s. These starts did that; the steps of 2.5 ms around them are for the small differences between machines.
+    struct Start { unsigned seed; double gap; };
+    for (const Start& t : {Start{45, 0.5925}, Start{50, 0.6050}, Start{115, 0.6075}, Start{117, 0.6125}})
+        for (int step = -1; step <= 1; step++) {
+            const double gap = t.gap + 0.0025 * step, part = back(1, gap, t.seed);
+            printf("DVB-S gap %.4f s seed %u: %.0f %%\n", gap, t.seed, 100 * part);
+            CHECK(part >= 0.78, "standard 1 gap %.4f s seed %u: only %.0f %% of the packets after it", gap, t.seed, 100 * part);
+        }
     printf(fails ? "%d FAILED\n" : "all good\n", fails);
     return fails ? 1 : 0;
 }
