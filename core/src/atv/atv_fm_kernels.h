@@ -4,7 +4,9 @@
 // FM video: the vector loops of the demodulator (atv_fm.cpp) and of the FPV sound (fpv_live.cpp).
 #pragma once
 #include "dect2/common/ring.h"
+#include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/simd.h"
+#include "atv_sound_kernels.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -68,6 +70,12 @@ DECT2_SIMD_BODY void addFir(const float* p, const float* c, int nc, float* o, in
         }
         DECT2_VEC_STORE(o + m, a0); DECT2_VEC_STORE(o + m + 8, a1); DECT2_VEC_STORE(o + m + 16, a2); DECT2_VEC_STORE(o + m + 24, a3);
     }
+    for (; m + 8 <= n; m += 8) {
+        Vec8f a, v;
+        DECT2_VEC_LOAD(a, o + m);
+        for (int j = 0; j < nc; j++) { DECT2_VEC_LOAD(v, p + m + j); a += v * (Vec8f{} + c[j]); }
+        DECT2_VEC_STORE(o + m, a);
+    }
     for (; m < n; m++) { float a = o[m]; for (int j = 0; j < nc; j++) a += p[m + j] * c[j]; o[m] = a; }
 }
 
@@ -93,6 +101,16 @@ DECT2_SIMD_BODY void decimFirBody(const float* x, const float* h, int nT, int D,
     }
 }
 DECT2_AVX2_DISPATCH(inline void, decimFir, (const float* x, const float* h, int nT, int D, float* o, size_t n), (x, h, nT, D, o, n))
+
+// The same sums, by the way that is the quickest for the filter at hand: whole blocks of outputs for a small decimation, sums of 32 products else.
+inline void fir(const float* x, int D, const float* h, float* o, int n, int nT) {
+#if defined(__APPLE__) && !defined(DECT2_PORTABLE)
+    desamp(x, D, h, o, n, nT);
+#else
+    if (D <= 4 && nT <= kMaxTaps) decimFir(x, h, nT, D, o, (size_t)n);
+    else sndvec::farFir(x, (size_t)D, h, (size_t)nT, o, (size_t)n);
+#endif
+}
 
 constexpr int kHilbertTaps = 8;                 // the odd lags 1, 3 .. 15
 

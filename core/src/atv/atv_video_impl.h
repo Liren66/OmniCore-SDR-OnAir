@@ -9,6 +9,7 @@
 #include "dect2/atv/atv_palplus.h"
 #include "dect2/atv/atv_vbi.h"
 #include "atv_video.h"
+#include "dect2/common/stage_prof.h"
 #include "atv_dsp.h"
 #include "atv_chroma_avg.h"
 #include "atv_secam.h"
