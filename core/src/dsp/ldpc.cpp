@@ -314,28 +314,34 @@ constexpr int kQMax = 96, kQMsg = 31;
 // whatever the neighbouring memory holds; they never reach a real lane.
 constexpr int kZ = 360, kLanes = 384;
 
-// 32 lanes as one value (one AVX2 register, two of SSE or NEON). Written out because the compilers' own vectoriser wants proof that the five or six
+// kVec lanes as one value: 32 on x86 (one AVX2 register, two of SSE), 16 elsewhere: GCC keeps a value of two NEON registers in memory. Written out because the compilers' own vectoriser wants proof that the five or six
 // arrays of these loops do not overlap, and takes the scalar path when it cannot have it.
-typedef int8_t Q8x32 __attribute__((vector_size(32)));
-DECT2_SIMD_BODY void q8Load(Q8x32& v, const int8_t* p) { std::memcpy(&v, p, sizeof v); }
-DECT2_SIMD_BODY void q8Store(int8_t* p, const Q8x32& v) { std::memcpy(p, &v, sizeof v); }
+#if defined(__x86_64__) || defined(__i386__)
+constexpr int kVec = 32;
+typedef int8_t Q8 __attribute__((vector_size(32)));
+#else
+constexpr int kVec = 16;
+typedef int8_t Q8 __attribute__((vector_size(16)));
+#endif
+DECT2_SIMD_BODY void q8Load(Q8& v, const int8_t* p) { std::memcpy(&v, p, sizeof v); }
+DECT2_SIMD_BODY void q8Store(int8_t* p, const Q8& v) { std::memcpy(p, &v, sizeof v); }
 
 // The values that reach the 360 checks of a layer: nc edges, src[j] the posteriors of edge j in the order of the checks, less the old messages. Keeps
 // them in L and finds the two smallest magnitudes, the edge of the smallest and the product of the signs.
 DECT2_SIMD_BODY void q8Input(const int8_t* const* src, const int8_t* msg, int8_t* L, int nc, int8_t* min1, int8_t* min2, int8_t* idx1, int8_t* sg) {
-    for (int m = 0; m < kLanes; m += 32) {
-        Q8x32 m1 = Q8x32{} + (int8_t)127, m2 = m1, ix = Q8x32{} - (int8_t)1, s = Q8x32{};
+    for (int m = 0; m < kLanes; m += kVec) {
+        Q8 m1 = Q8{} + (int8_t)127, m2 = m1, ix = Q8{} - (int8_t)1, s = Q8{};
         for (int j = 0; j < nc; j++) {
             const size_t at = (size_t)j * kLanes + (size_t)m;
-            Q8x32 x, o;
+            Q8 x, o;
             q8Load(x, src[j] + m); q8Load(o, msg + at);
             x -= o;
-            const Q8x32 n = x < 0, a = (x ^ n) - n;
-            const Q8x32 lt = a < m1, l2 = a < m2;
+            const Q8 n = x < 0, a = (x ^ n) - n;
+            const Q8 lt = a < m1, l2 = a < m2;
             m2 = (a & l2) | (m2 & ~l2);
             m2 = (m1 & lt) | (m2 & ~lt);
             m1 = (a & lt) | (m1 & ~lt);
-            ix = ((Q8x32{} + (int8_t)j) & lt) | (ix & ~lt);
+            ix = ((Q8{} + (int8_t)j) & lt) | (ix & ~lt);
             s ^= x;                       // only the sign bit is used
             q8Store(L + at, x);
         }
@@ -353,16 +359,16 @@ DECT2_SIMD_BODY void q8Scale(int8_t* v, int k32) {
 }
 // new message, and the posterior moved by the change of the message (held in +-kQMax: the limits are taken before the sum, which then fits 8 bits)
 DECT2_SIMD_BODY void q8Output(const int8_t* Lj, int8_t* mj, int8_t* dst, const int8_t* s1, const int8_t* s2, const int8_t* idx1, const int8_t* sg, int8_t j) {
-    const Q8x32 vj = (Q8x32{} + j), top = (Q8x32{} + (int8_t)kQMax);
-    for (int m = 0; m < kLanes; m += 32) {
-        Q8x32 x, o, d, m1, m2, ix, s;
+    const Q8 vj = (Q8{} + j), top = (Q8{} + (int8_t)kQMax);
+    for (int m = 0; m < kLanes; m += kVec) {
+        Q8 x, o, d, m1, m2, ix, s;
         q8Load(x, Lj + m); q8Load(o, mj + m); q8Load(d, dst + m); q8Load(m1, s1 + m); q8Load(m2, s2 + m); q8Load(ix, idx1 + m); q8Load(s, sg + m);
-        const Q8x32 eq = ix == vj, neg = (s ^ x) < 0;
-        const Q8x32 nm = (((m2 & eq) | (m1 & ~eq)) ^ neg) - neg;
-        const Q8x32 inc = nm - o, up = inc > 0;
-        const Q8x32 hi = top - (inc & up), lo = -top - (inc & ~up);
-        const Q8x32 gh = d > hi; d = (hi & gh) | (d & ~gh);
-        const Q8x32 gl = d < lo; d = (lo & gl) | (d & ~gl);
+        const Q8 eq = ix == vj, neg = (s ^ x) < 0;
+        const Q8 nm = (((m2 & eq) | (m1 & ~eq)) ^ neg) - neg;
+        const Q8 inc = nm - o, up = inc > 0;
+        const Q8 hi = top - (inc & up), lo = -top - (inc & ~up);
+        const Q8 gh = d > hi; d = (hi & gh) | (d & ~gh);
+        const Q8 gl = d < lo; d = (lo & gl) | (d & ~gl);
         q8Store(mj + m, nm);
         q8Store(dst + m, d + inc);
     }
@@ -389,7 +395,7 @@ DECT2_SIMD_BODY void q8BoxCorr(int8_t* __restrict min1, const int8_t* __restrict
     }
 }
 DECT2_SIMD_BODY void q8XorLanes(int8_t* dst, const int8_t* src) {
-    for (int m = 0; m < kLanes; m += 32) { Q8x32 a, b; q8Load(a, dst + m); q8Load(b, src + m); q8Store(dst + m, a ^ b); }
+    for (int m = 0; m < kLanes; m += kVec) { Q8 a, b; q8Load(a, dst + m); q8Load(b, src + m); q8Store(dst + m, a ^ b); }
 }
 DECT2_SIMD_BODY int q8Negative(const int8_t* v) {
     int n = 0;
