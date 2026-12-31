@@ -502,6 +502,8 @@ void applyBandwidth(App& a) {
             a.tune.sampleRate = halowWantedRateHz(); a.tune.bandwidthMhz = halowWantedWidthMhz(); a.tune.basebandFilterHz = 0;
         } else if (mt->stdMode == 16 && a.freqMhz > 156.9 && a.freqMhz < 161.9) {   // AIS between the pairs: one capture for AIS 1 + 2 and 75 + 76 (message 27)
             a.tune.bandwidthMhz = 5.4; a.tune.sampleRate = 8e6; a.tune.basebandFilterHz = 7e6;
+        } else if (mt->stdMode == 917) {   // Unknown signal reader: the width the user chose on its screen
+            a.tune.bandwidthMhz = sigReaderWidthHz() / 1e6;
         } else if (mt->stdMode == 12) {   // DRM: DRM+ (100 kHz) in the VHF bands, DRM30 below 30 MHz; the offset tuning keeps the DC spike outside it
             a.tune.bandwidthMhz = drmChannelMhz(a.freqMhz);
         } else if (mt->stdMode == 15 && dect2::sondeIsLbandMhz(a.freqMhz)) {   // LMS6-1680: wide FSK (~170 kHz)

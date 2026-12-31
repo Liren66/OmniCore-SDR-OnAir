@@ -4671,3 +4671,29 @@ phase code
 other data
 %.2f rad rms between the second marks; the format is not published, so it is not decoded
 Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way
+signal found	发现信号
+Text read	读出的文字
+No readable text. Encrypted or unknown contents stay as bits (see Bits).	没有可读的文字。加密或未知的内容保持为比特（见“比特”）。
+No text yet.	还没有文字。
+Frame bytes (hex)	帧字节（十六进制）
+The reader measures the signal inside the chosen width. It reports it once two measurements in a row agree, and says here why.	读取器在所选宽度内测量信号。连续两次测量结果一致后才报告，并在此说明原因。
+Nothing found yet. A narrower width helps: set it a little wider than the signal.	还没有发现信号。减小宽度会有帮助：设得比信号略宽即可。
+Nothing is decrypted or guessed: encrypted or unknown contents stay as bits.	不解密、不猜测：加密或未知的内容保持为比特。
+No bits yet.	还没有比特。
+Rows of %d bits, the length of the repeating frame.	每行 %d 比特，即重复帧的长度。
+Rows of 64 bits; no repeating frame found.	每行 64 比特；未发现重复帧。
+Signals that were read and frames that passed their check appear here.	读出的信号和通过校验的帧会显示在这里。
+signal width	信号宽度
+how sure	可信度
+point quality	星座点质量
+bit order	比特顺序
+The band the reader looks in, around the tuned frequency. It measures best when this is a little wider than the signal. Choose a preset or type any value: 800 Hz, 6.25k, 0.05 MHz.	读取器在调谐频率周围查看的频带。宽度略大于信号时测量效果最好。可选择预设值，或输入任意值：800 Hz、6.25k、0.05 MHz。
+other width	其他宽度
+Teletype text	电传文字
+Packet frames	分组帧
+Fixed-length frames	定长帧
+Read	读出
+Unknown signal reader	未知信号读取器
+Point it at any signal: it says what the signal is and shows its bits, text and frames. Encrypted or unknown contents stay as bits	对准任意信号：它会说明这是什么信号，并显示其比特、文字和帧。加密或未知的内容保持为比特
+Unknown signal reader, receive only: tune to a signal and set the width a little wider than it. It measures the keying (FSK, PSK, OOK), the symbol rate and the shift, says why, and shows the point picture, the bits in rows of the repeating frame, the text it can read and the frames that pass their check. Nothing is decrypted or guessed: encrypted or unknown contents stay as bits.	未知信号读取器，仅接收：调谐到一个信号，并把宽度设得比它略宽。它测量键控方式（FSK、PSK、OOK）、符号率和频移，说明理由，并显示星座点图、按重复帧分行的比特、能读出的文字以及通过校验的帧。不解密、不猜测：加密或未知的内容保持为比特。
+Identify and read any signal	识别并读取任意信号
