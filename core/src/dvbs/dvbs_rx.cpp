@@ -57,6 +57,7 @@ ModeTuning dvbsTuning() {
 namespace {
 using clk = std::chrono::steady_clock;
 constexpr size_t kHuntWindow = 49152;       // (DVB-S)        // symbols a DVB-S attempt looks at: 16384 for the carrier loop to settle, 32768 to find the code
+constexpr size_t kPllPiece = 4096;           // ... in pieces of this many for the levels of the loop
 constexpr size_t kHuntKeep = 294912;        // symbols kept for the frame search of DVB-S2: up to eight long frames, the more the weaker a signal it finds
 // After an attempt that found nothing, the next one comes after 0.15 s or more of symbols but looks only at the last kHuntKeep: the
 // input before those (less kHuntWarm for the timing loop) goes by without the front end.
@@ -897,7 +898,9 @@ struct DvbsReceiver::Impl {
         p.start(e.freq, e.phase, 0.02);
         p.process(w, 16384, yy.data());
         p.setBandwidth(0.005);
-        p.process(w + 16384, kHuntWindow - 16384, yy.data() + 16384);
+        // in pieces: the loop works its levels out once per call. When the signal came up inside the window, the mix of noise and signal gave a level
+        // of zero, and with that the loop stood still for all the rest: it turned out of the quadrant the code was found in, and no packets followed
+        for (size_t i = 16384; i < kHuntWindow; i += kPllPiece) p.process(w + i, kPllPiece, yy.data() + i);
         const S1Hypothesis h = s1Search(yy.data() + 16384, kHuntWindow - 16384);
         if (!h.ok) return false;
         pll = p;
