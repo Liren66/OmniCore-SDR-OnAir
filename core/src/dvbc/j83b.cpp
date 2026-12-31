@@ -3,6 +3,7 @@
 
 // J.83 Annex B: see j83b.h. The clause and figure numbers are of Rec. ITU-T J.83 (12/2007).
 #include "dect2/dvbc/j83b.h"
+#include "dect2/rs/fec.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -171,12 +172,16 @@ void rsEncode(uint8_t* b) {
     for (int n = 0; n < 127; n++) v ^= mul(b[n], pw(6 * (126 - n)));
     b[127] = (uint8_t)v;
 }
+// S[1..6] = c(alpha^j), the sixth with the extended symbol taken off; false when all are zero. The division is the one of the other RS codes (onair_fec).
+static bool syndromes(const uint8_t* b, int S[7]) {
+    uint8_t s[6];
+    const bool any = onair_fec_rs_j83b_syndromes(b, 128, s, 6) != 0;
+    for (int j = 1; j <= 6; j++) S[j] = s[j - 1];
+    return any;
+}
 int rsDecode(uint8_t* b) {
-    int S[7]; bool any = false;
-    for (int j = 1; j <= 6; j++) { int v = 0; for (int n = 0; n < 127; n++) v ^= mul(b[n], pw(j * (126 - n))); S[j] = v; }
-    S[6] ^= b[127];
-    for (int j = 1; j <= 6; j++) if (S[j]) any = true;
-    if (!any) return 0;
+    int S[7];
+    if (!syndromes(b, S)) return 0;
     // only the extended symbol wrong
     if (!S[1] && !S[2] && !S[3] && !S[4] && !S[5]) { b[127] ^= (uint8_t)S[6]; return 1; }
     // Berlekamp-Massey over the six syndromes, or (second pass: the extended symbol is taken as wrong too) over the first five, which see no error there
@@ -218,11 +223,11 @@ int rsDecode(uint8_t* b) {
     if (bad) continue;
     uint8_t t[128]; memcpy(t, b, 128);
     for (int i = 0; i < L; i++) t[rootsN[i]] ^= (uint8_t)e[i];
-    // check all six syndromes (this also catches an error in the extended symbol that went with others)
-    bool okS = true;
-    for (int j = 1; j <= 5 && okS; j++) { int v = 0; for (int n = 0; n < 127; n++) v ^= mul(t[n], pw(j * (126 - n))); if (v) okS = false; }
-    if (!okS) continue;
-    { int v = 0; for (int n = 0; n < 127; n++) v ^= mul(t[n], pw(6 * (126 - n))); t[127] = (uint8_t)v; }
+    // check the syndromes again, then set the extended symbol to c(alpha^6) (it may have been wrong with the others)
+    int T[7];
+    syndromes(t, T);
+    if (T[1] || T[2] || T[3] || T[4] || T[5]) continue;
+    t[127] ^= (uint8_t)T[6];
     memcpy(b, t, 128);
     return L;
     }

@@ -164,3 +164,31 @@ fn viterbi_decodes_and_neon_equals_scalar() {
     }
     assert!(crate::viterbi::range(&[0; 3], 2, &mut [0; 2], &mut [0; 2]).is_none());
 }
+
+#[test]
+fn rs_j83b_syndromes_equal_direct_evaluation() {
+    let f = crate::gf::Gf::with_poly(0x89, 127);
+    let eval = |w: &[u8; 128], j: usize| w[..127].iter().fold(0u8, |a, &b| f.mul(a, f.exp[j]) ^ b);
+    let mut s = 11u64;
+    for it in 0..2000 {
+        let mut w = [0u8; 128];
+        for b in w.iter_mut() {
+            *b = (lcg(&mut s) % 128) as u8;
+        }
+        if it % 2 == 0 {
+            // only the extended symbol and the last one differ from the all-zero word
+            w[..126].fill(0);
+            w[126] = 0;
+            w[127] = (it % 4) as u8;
+        }
+        let mut got = [0u8; 6];
+        let dirty = rs::j83b_syndromes(&w, &mut got);
+        let mut want = [0u8; 6];
+        for (i, v) in want.iter_mut().enumerate() {
+            *v = eval(&w, i + 1);
+        }
+        want[5] ^= w[127];
+        assert_eq!(got, want);
+        assert_eq!(dirty, want != [0; 6]);
+    }
+}

@@ -69,6 +69,16 @@ pub unsafe extern "C" fn onair_fec_rs_decode(code: i32, r: *mut u8, n: usize) ->
     }
 }
 
+/// Syndromes of a J.83 Annex B RS(128,122) word of `n` = 128 symbols into `s` (`n_s` = 6). Returns 0 for a word without errors (s all zero), 1 otherwise,
+/// -2 for a null pointer or a wrong length.
+#[no_mangle]
+pub unsafe extern "C" fn onair_fec_rs_j83b_syndromes(w: *const u8, n: usize, s: *mut u8, n_s: usize) -> i32 {
+    match (<&[u8; 128]>::try_from(rd(w, n)), <&mut [u8; 6]>::try_from(wr(s, n_s))) {
+        (Ok(w), Ok(s)) => rs::j83b_syndromes(w, s) as i32,
+        _ => -2,
+    }
+}
+
 /// Size in bytes of the BCH context the caller has to provide (8-byte aligned).
 #[no_mangle]
 pub extern "C" fn onair_fec_bch_ctx_size() -> usize {
