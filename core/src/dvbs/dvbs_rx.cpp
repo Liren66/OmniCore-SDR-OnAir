@@ -322,7 +322,6 @@ struct DvbsReceiver::Impl {
     // a locked receiver pulls in: the headers were found again and the frames lost again, for seconds. It starts again from that rate.
     bool hadFrames = false;                                // frames were decoded since the last lock
     bool returning = false;                                // the hunt is for a signal that was received
-    bool clockKept = false;                                // ... and the clock still runs on from it: right if the signal never went away
     bool huntSkipped = false;                              // input went by since the last symbols: the hunt buffer starts again
     int keptCycles = 0;                                    // huntCycles of the carrier hunted before the spectrum was measured again
     double keptCenterHz = 0, keptRate = 0;
@@ -629,7 +628,7 @@ struct DvbsReceiver::Impl {
         foundFine = nspec.averaged(); foundFineSegs = nspec.segments();
         spec.setReference({}, 0);
         rose = huntSpectrum = false;
-        hadFrames = returning = clockKept = false;
+        hadFrames = returning = false;
         sliding = false; awayLooks = 0;
         raw.clear();
         mode = kHunt;
@@ -695,7 +694,6 @@ struct DvbsReceiver::Impl {
                 searchAgain();
                 return;
             }
-            if (clockKept) { huntAt(rsNominal); return; }      // the signal is away
             // The spectrum gives the symbol rate to a percent or two at best, and in noise the timing loop cannot pull in much more than that:
             // after a few attempts the rate is moved a little and the front end starts again
             if (++huntFails >= 3 && huntBuf.size() >= 150000) {
@@ -739,16 +737,16 @@ struct DvbsReceiver::Impl {
         mode = kHunt; huntBuf.clear(); huntSinceTry = 0;
         if (hadFrames) {
             hadFrames = false;
-            returning = clockKept = true;
+            returning = true;
             rsNominal = rsUsed; rateSure = true;
-            huntFails = ditherIdx = huntCycles = 0;
-        } else if (returning) huntAt(rsNominal);       // headers, but no frames: the clock is wrong
+            ditherIdx = huntCycles = 0;
+        }
+        if (returning) huntAt(rsNominal);       // now, while no symbols are collected: at a low rate they take a second
     }
 
     // the hunt goes on at another symbol rate
     void huntAt(double rate) {
         huntFails = 0;
-        clockKept = false;
         DvbsFront::Config c = front.config();
         c.symbolRate = rate;
         front.configure(c);
