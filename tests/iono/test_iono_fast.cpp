@@ -82,12 +82,16 @@ int main() {
         double tRx = 1e9, tRef = 1e9;
         iono::cd z = 1.0, w = std::polar(1.0, 0.3), acc = 0;
         for (int round = 0; round < 5; round++) {
-            double t = threadCpuSecs();
-            for (int k = 0; k < 40; k++) p.feed(noise.data(), noise.size());
-            tRx = std::min(tRx, threadCpuSecs() - t);
-            t = threadCpuSecs();
-            for (int k = 0; k < 40; k++) iono::dechirpScalar(noise.data(), noise.size(), z, w, iono::cd(1.0), acc);
-            tRef = std::min(tRef, threadCpuSecs() - t);
+            // each for a quarter of a second at least: Windows counts this time in steps of 15.6 ms (3 steps against 1 read as 3.00 times)
+            auto cost = [](auto&& work) {
+                const double from = threadCpuSecs();
+                double t = 0;
+                int n = 0;
+                do { for (int k = 0; k < 40; k++) work(); n++; t = threadCpuSecs() - from; } while (t < 0.25);
+                return t / n;
+            };
+            tRx = std::min(tRx, cost([&] { p.feed(noise.data(), noise.size()); }));
+            tRef = std::min(tRef, cost([&] { iono::dechirpScalar(noise.data(), noise.size(), z, w, iono::cd(1.0), acc); }));
         }
         printf("  noise at 20 Msps: %.3f of a core, %.2f x the plain loop\n", tRx / (40 * (double)noise.size() / 20e6), tRx / tRef);
         CHECK(std::isfinite(std::abs(acc)), "the plain loop");
