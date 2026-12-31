@@ -3,6 +3,7 @@
 
 // PSK demodulator building blocks: filters, the streaming channeliser and the demodulator (matched filter, Gardner timing, Costas carrier).
 #include "dect2/pskdsp/pskdsp.h"
+#include "dect2/dsp/fir_dot.h"
 #include "dect2/dsp/scalar_math.h"
 #include <algorithm>
 #include <cmath>
@@ -112,14 +113,37 @@ void Channeliser::configure(double fsIn, double offsetHz, double passHz, double 
     taps = std::clamp(taps, 15, 1025);
     fir_ = lowpassTaps(cut / fsF, taps);
     if (up_ > 1) for (auto& v : fir_) v *= (float)up_;
+    taps2_ = firDoubleTaps(fir_.data(), (int)fir_.size());   // symmetric: the order of the samples does not matter
     setOffset(offsetHz);
     reset();
 }
 
-void Channeliser::setOffset(double hz) { off_ = hz; dphi_ = fsIn_ > 0 ? -2 * kPi * hz / fsIn_ : 0; }
+void Channeliser::setOffset(double hz) {
+    phase_ = std::remainder(phase_ + turnAt_ * dphi_, 2 * kPi);
+    turnAt_ = 0;
+    off_ = hz; dphi_ = fsIn_ > 0 ? -2 * kPi * hz / fsIn_ : 0;
+    for (int k = 0; k < kTurn; k++) { turnRe_[k] = (float)std::cos(k * dphi_); turnIm_[k] = (float)std::sin(k * dphi_); }
+}
+
+void Channeliser::mixed(const cf* x, size_t n, cf* to) {
+    while (n > 0) {
+        const int k = (int)std::min<size_t>((size_t)(kTurn - turnAt_), n);
+        const float br = (float)std::cos(phase_), bi = (float)std::sin(phase_);
+        const float* tr = turnRe_ + turnAt_, *ti = turnIm_ + turnAt_;
+        const float* __restrict v = reinterpret_cast<const float*>(x);
+        float* __restrict o = reinterpret_cast<float*>(to);
+        for (int i = 0; i < k; i++) {
+            const float c = br * tr[i] - bi * ti[i], s = br * ti[i] + bi * tr[i], re = v[2 * i], im = v[2 * i + 1];
+            o[2 * i] = re * c - im * s; o[2 * i + 1] = re * s + im * c;
+        }
+        x += k; to += k; n -= (size_t)k; turnAt_ += k;
+        if (turnAt_ == kTurn) { turnAt_ = 0; phase_ = std::remainder(phase_ + kTurn * dphi_, 2 * kPi); }
+    }
+}
 
 void Channeliser::reset() {
-    phase_ = 0;
+    phase_ = 0; turnAt_ = 0;
+    line_.assign(fir_.empty() ? 0 : fir_.size() - 1, cf(0, 0)); next_ = (size_t)firD_ - 1;
     i1_ = i2_ = i3_ = c1_ = c2_ = c3_ = {};
     cicN_ = 0; firN_ = 0;
     hist_.assign(fir_.size() * 2, cf(0, 0));
@@ -129,6 +153,16 @@ void Channeliser::reset() {
 void Channeliser::process(const cf* x, size_t n, std::vector<cf>& out) {
     if (fir_.empty()) return;
     const size_t L = fir_.size();
+    if (cicD_ <= 1 && up_ == 1) {
+        const size_t had = line_.size();
+        line_.resize(had + n);
+        mixed(x, n, line_.data() + had);
+        for (; next_ + L <= line_.size(); next_ += (size_t)firD_) out.push_back(firDot(taps2_.data(), &line_[next_], (int)L));
+        const size_t cut = std::min(next_, line_.size() - (L - 1));
+        line_.erase(line_.begin(), line_.begin() + (std::ptrdiff_t)cut);
+        next_ -= cut;
+        return;
+    }
     std::complex<double> ph(std::cos(phase_), std::sin(phase_));
     const std::complex<double> step(std::cos(dphi_), std::sin(dphi_));
     const double cicG = 1.0 / ((double)cicD_ * cicD_ * cicD_);
