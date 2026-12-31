@@ -29,7 +29,17 @@ namespace dvbt {
 class CleanViterbi {
 public:
     void reset() { state_ = -1; stretch_ = kShort; }
+    // For a receiver whose worse blocks are too much for one thread: long stretches of the exact decoder are shared out among `threads`, and with
+    // fast8 they take the 8-bit decoder where there is one (the soft values must then be within +-fecp::kViterbi8Max). Without this call: one
+    // thread and the exact decoder.
+    void shareLong(int threads, bool fast8) { threads_ = threads; fast8_ = fast8; }
     static int period(int rate) { static const int k[5] = {1, 2, 3, 5, 7}; return k[rate]; }   // steps of a puncturing period; it sends one value more
+    static size_t valueOf(int rate, size_t step) {   // how many values are sent before a step, counted from the start of a puncturing period
+        const size_t k = (size_t)period(rate), j = step % k;
+        size_t v = step / k * (k + 1);
+        for (size_t i = 0; i < j; i++) v += pattern(rate, (int)i) == 3 ? 2 : 1;
+        return v;
+    }
     // q: n received soft values in the order they were sent (> 0 is a 0 bit, 0 tells nothing), from the start of a puncturing period on.
     // Decides the steps from .. to - 1; the steps outside help the decision. The next call goes on at step `to` of this one.
     // rate: as in Viterbi::depuncture (0: 1/2 .. 4: 7/8). out: the bits, eight in a byte, the first one at the top (the last byte is filled
@@ -53,7 +63,7 @@ public:
                 fail = walk(i, (unsigned)s);
                 good = fail == steps_ ? to : std::min(to, fail > i + back ? fail - back : i);
                 for (size_t k = std::max(i, good - std::min(good, (size_t)6)); k < good; k++) s = ((s << 1) | (bits_[k >> 3] >> (7 - (k & 7)) & 1)) & 63;
-                stretch_ = good > i + kLong ? kShort : std::min(kMost, 2 * stretch_);
+                stretch_ = good > i + kLong ? kShort : std::min(threads_ > 1 ? kMostShared : kMost, 2 * stretch_);
             }
             if (good >= to) break;
             // the exact decoder: behind steps that force the known state, or from as far back as there is
@@ -64,7 +74,8 @@ public:
             part_.resize(head + 2 * (hi - lo) + 32);
             const size_t a = valueOf(lo);
             part_.resize(head + Viterbi::spread(q + a, valueOf(hi) - a, rate, (int)(lo % (size_t)period(rate)), part_.data() + head));
-            Viterbi::decode(part_, dec_, 1);   // in this thread: waking others for such short stretches costs a third more
+            if (threads_ > 1 && hi - lo >= kShare) Viterbi::decode(part_, dec_, threads_, nullptr, fast8_);
+            else Viterbi::decode(part_, dec_, 1);   // in this thread: waking others for such short stretches costs a third more
             const uint8_t* const d = dec_.data() + lead;
             const int before = s;
             s = 0;
@@ -95,7 +106,7 @@ public:
     }
 
 private:
-    static constexpr size_t kShort = 64, kLong = 2048, kMost = 65536, kTail = 192, kForce = 24;
+    static constexpr size_t kShort = 64, kLong = 2048, kMost = 65536, kTail = 192, kForce = 24, kShare = 32768, kMostShared = (size_t)1 << 20;
     static int pattern(int rate, int j) {   // what step j of a period sends: bit 0 the first output, bit 1 the second
         static const uint8_t p[5][7] = {{3, 0, 0, 0, 0, 0, 0}, {3, 2, 0, 0, 0, 0, 0}, {3, 2, 1, 0, 0, 0, 0}, {3, 2, 1, 2, 1, 0, 0}, {3, 2, 2, 2, 1, 2, 1}};
         return p[rate][j];
@@ -155,12 +166,7 @@ private:
             if (fill > 0) *p = (uint8_t)(acc << (8 - fill));
         }
     };
-    size_t valueOf(size_t step) const {   // where the values of a step begin in q
-        const size_t k = (size_t)period(rate_), j = step % k;
-        size_t v = step / k * (k + 1);
-        for (size_t i = 0; i < j; i++) v += pattern(rate_, (int)i) == 3 ? 2 : 1;
-        return v;
-    }
+    size_t valueOf(size_t step) const { return valueOf(rate_, step); }   // where the values of a step begin in q
     // neg_, zero_: a bit per received value, the first at the bottom of byte 0
     void packSigns() {
         neg_.resize(n_ / 8 + 8); zero_.resize(n_ / 8 + 8);
@@ -263,9 +269,10 @@ private:
     void force(int s) {
         const uint8_t* const par = parity();
         unsigned st = 0;
+        const int8_t v = fast8_ ? 31 : 127;   // (the most the 8-bit decoder takes)
         for (size_t k = 0; k < kForce; k++) {
             const unsigned u = k + 6 < kForce ? 0u : ((unsigned)s >> (kForce - 1 - k)) & 1u, p = par[st] ^ (u ? 3u : 0u);
-            part_.push_back(p & 1 ? -127 : 127); part_.push_back(p & 2 ? -127 : 127);
+            part_.push_back((int8_t)(p & 1 ? -v : v)); part_.push_back((int8_t)(p & 2 ? -v : v));
             st = (st << 1 | u) & 63;
         }
     }
@@ -274,6 +281,8 @@ private:
     int rate_ = 0;
     int state_ = -1;               // of the encoder before the next step to decide: the last six bits, the newest at the bottom; -1 not known
     size_t stretch_ = kShort;
+    int threads_ = 1;
+    bool fast8_ = false;
     std::vector<int8_t> part_;
     std::vector<uint8_t> neg_, zero_, bits_, dec_;
 };
