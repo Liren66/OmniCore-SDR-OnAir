@@ -58,6 +58,40 @@ double interp(const std::vector<double>& s, long k) {   // parabolic peak offset
     const double a = at(k - 1), b = at(k), c = at(k + 1), d = a - 2 * b + c;
     return d != 0 ? std::clamp(0.5 * (a - c) / d, -0.5, 0.5) : 0.0;
 }
+// Takes a ramp out: afterwards the carrier stays where it was at the last sample.
+void takeRampOut(std::vector<cd>& v, double hzPerSec, double fs) {
+    const double c = kPi * hzPerSec / fs / fs;
+    for (size_t i = 0; i < v.size(); i++) { const double d = (double)(v.size() - 1 - i); v[i] *= std::polar(1.0, -std::fmod(c * d * d, 2 * kPi)); }
+}
+// The carrier's ramp from the M-th power of the signal (its line is spread out by the ramp): the power times its own conjugate a while
+// earlier has a steady line at M x ramp x that while. Returns 0 unless taking the ramp out makes the power's line clearly stronger.
+double findRamp(const std::vector<cd>& power, int M, double fs, double maxHz) {
+    std::vector<cd> v(power);
+    for (cd& z : v) { const double m = std::abs(z); if (m > 0) z *= std::pow(m, 1.0 / M - 1); }   // the phase counts, not the peaks
+    auto line = [&](const std::vector<cd>& w, double most, double& hz) {
+        size_t N = 0;
+        const std::vector<double> S = spectrum(w, N);
+        const long r = std::clamp<long>((long)(most * (double)N / fs), 3, (long)N / 2 - 2), k = argmaxRange(S, -r, r);
+        hz = ((double)k + interp(S, k)) * fs / (double)N;
+        return lineDb(S, k, std::max<long>(24, (long)N / 512));
+    };
+    double hz = 0, ramp = 0;
+    const double before = line(v, fs / 2, hz);
+    const size_t n = v.size();
+    for (int pass = 0; pass < 2; pass++) {   // a short while first (a wide range of ramps), then a long one (exact)
+        const size_t lag = pass ? n / 2 : n / (size_t)(2 * M);
+        if (lag < 16) return 0;
+        std::vector<cd> p(n - lag);
+        for (size_t i = 0; i < p.size(); i++) p[i] = v[i + lag] * std::conj(v[i]);
+        const double db = line(p, pass ? 6 * fs * M / (double)n : maxHz, hz);
+        if (!pass && db < 9) return 0;
+        const double r = hz * fs / (double)lag / M;
+        takeRampOut(v, r * M, fs);
+        ramp += r;
+    }
+    const double after = line(v, fs / 2, hz);
+    return after > 12 && after > before + 3 ? ramp : 0;
+}
 double binHz(long k, size_t N, double fs) {   // signed frequency of a (fractional) bin
     double f = (double)k * fs / (double)N;
     if (f > fs / 2) f -= fs;
@@ -67,6 +101,21 @@ double binHz(long k, size_t N, double fs) {   // signed frequency of a (fraction
 // usedOdd: the share of the decisions on the odd points (QPSK: the second diagonal, 8PSK: the points between the QPSK ones); a lower order
 // sent through a higher order's demodulator leaves them almost empty
 struct Trial { double evm = 9; std::vector<cf> sym; DemodStats st; double slope = 0; double usedOdd = 0; };
+// c of the parabola a + b t + c t^2 that fits f(t) best, from the given point on
+double curve(const std::vector<double>& t, const std::vector<double>& f, size_t from) {
+    const double n = (double)(t.size() - from);
+    double mt = 0;
+    for (size_t i = from; i < t.size(); i++) mt += t[i] / n;
+    double s2 = 0, s3 = 0, s4 = 0, m = 0, y1 = 0, y2 = 0;
+    for (size_t i = from; i < t.size(); i++) m += f[i] / n;
+    for (size_t i = from; i < t.size(); i++) {
+        const double u = t[i] - mt, v = f[i] - m;
+        s2 += u * u; s3 += u * u * u; s4 += u * u * u * u; y1 += u * v; y2 += u * u * v;
+    }
+    const double q = s2 * (s4 - s2 * s2 / n) - s3 * s3;   // the normal equations, a and b taken out
+    return q > 0 ? (y2 * s2 - y1 * s3) / q : 0;
+}
+
 Trial trial(const std::vector<cf>& y, double fs, double baud, Order o, double alpha, double initHz) {
     Trial t;
     DemodConfig c;
@@ -75,13 +124,13 @@ Trial trial(const std::vector<cf>& y, double fs, double baud, Order o, double al
     Demod d;
     d.configure(c);
     std::vector<cf> sym;
-    // in chunks, so the loop frequency can be followed over the block (the Doppler slope)
-    const size_t chunks = 8, step = (y.size() + chunks - 1) / chunks;
+    // in chunks, so the carrier phase can be followed over the block (the Doppler slope)
+    const size_t chunks = 64, step = (y.size() + chunks - 1) / chunks;
     std::vector<double> ft, ff;
     for (size_t s = 0; s < y.size(); s += step) {
         d.process(y.data() + s, std::min(step, y.size() - s), sym);
         ft.push_back((double)(s + std::min(step, y.size() - s)) / fs);
-        ff.push_back(d.stats().freq * fs / (2 * kPi));
+        ff.push_back(d.stats().turned / (2 * kPi));
     }
     t.st = d.stats();
     if (sym.size() < 40) return t;
@@ -98,16 +147,9 @@ Trial trial(const std::vector<cf>& y, double fs, double baud, Order o, double al
     t.usedOdd = odd / n;
     const size_t keep = std::min<size_t>(sym.size() - from, 2048);
     t.sym.assign(sym.end() - (long)keep, sym.end());
-    // slope of the loop frequency over the second half of the block
-    if (ft.size() >= 4) {
-        const size_t a = ft.size() / 2;
-        double mt = 0, mf = 0;
-        for (size_t i = a; i < ft.size(); i++) { mt += ft[i]; mf += ff[i]; }
-        mt /= (double)(ft.size() - a); mf /= (double)(ft.size() - a);
-        double num = 0, den = 0;
-        for (size_t i = a; i < ft.size(); i++) { num += (ft[i] - mt) * (ff[i] - mf); den += (ft[i] - mt) * (ft[i] - mt); }
-        t.slope = den > 0 ? num / den : 0;
-    }
+    // Doppler: the curve of the carrier phase over the later part of the block, when the loop has settled. The loop's frequency at a few moments
+    // jumps with the noise (50 Hz/s rms at 9600 Bd and 16 dB); its phase is held to a small part of a turn.
+    if (ft.size() >= 16) t.slope = 2 * curve(ft, ff, ft.size() * 2 / 5);
     return t;
 }
 
@@ -161,6 +203,8 @@ double estimateRolloff(const cf* y, size_t n, double fs, double baud, bool* rect
     return std::clamp(occ / baud - 1.0, 0.05, 1.0);
 }
 
+void noSignal(Analysis& a) { a.status = "searching for a signal"; a.log.push_back("no signal above the noise"); }
+
 Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
     Analysis a;
     const cf* x = x0;
@@ -174,7 +218,7 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
         const Carrier c = findCarrier(x, n, fs, true, o.carrierHz, o.bwHz, o.bandHz);
         if (c.found) { a.carrier = c; }
     } else a.carrier = o.nearCentre ? findCarrier(x, n, fs, true, 0, o.nearMaxHz, o.bandHz) : findCarrier(x, n, fs, false, 0, 0, o.bandHz);
-    if (!a.carrier.found) { a.status = "searching for a signal"; a.log.push_back("no signal above the noise"); return a; }
+    if (!a.carrier.found) { noSignal(a); return a; }
     a.signal = true;
     const Carrier& c = a.carrier;
     std::snprintf(line, sizeof line, "signal at %+.1f Hz, -3 dB width %.1f Hz, 99 %% width %.1f Hz, SNR %.1f dB", c.offsetHz, c.bw3Hz, c.occHz, c.snrDb);
@@ -203,8 +247,32 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
         }
     }
     size_t Ne = 0, N2 = 0, N4 = 0, N8 = 0;
-    const std::vector<double> Se = spectrum(env, Ne), S2 = spectrum(sq, N2), S4 = spectrum(q4, N4), S8 = spectrum(q8, N8);
+    const std::vector<double> Se = spectrum(env, Ne);
     const double bwRef = c.bw3Hz > 0 ? c.bw3Hz : fsc / 8;
+    // A carrier ramp the trial loops below cannot follow (it holds them off the right phase by 0.05 rad or more, or makes them slip) has to go
+    // first: the wrong order fits best otherwise (QPSK is taken for 8PSK). Looked for in the newest 5000 symbols, like the trials.
+    {
+        const size_t m = std::min(y.size(), (size_t)std::max(2048.0, 5000.0 * fsc / bwRef));
+        const std::vector<cd>* const powers[] = {&sq, &q4, &q8};
+        double ramp = 0;
+        for (int i = 0; i < 3 && ramp == 0; i++) {
+            ramp = findRamp(std::vector<cd>(powers[i]->end() - (long)m, powers[i]->end()), 2 << i, fsc, 0.45 * bwRef);
+            if (std::fabs(ramp) < 2.8e-6 * bwRef * bwRef) ramp = 0;
+        }
+        if (ramp != 0) {
+            a.rampHzPerSec = ramp;
+            std::vector<cd> w(y.end() - (long)m, y.end());
+            takeRampOut(w, ramp, fsc);
+            y.resize(m); sq.resize(m); q4.resize(m); q8.resize(m);
+            for (size_t i = 0; i < m; i++) { y[i] = cf((float)w[i].real(), (float)w[i].imag()); }
+            double p = 0;
+            for (const cd& v : w) p += std::norm(v) / (double)m;
+            for (size_t i = 0; i < m; i++) { sq[i] = w[i] * w[i] / std::max(1e-300, p); q4[i] = sq[i] * sq[i]; q8[i] = q4[i] * q4[i]; }
+            std::snprintf(line, sizeof line, "the carrier moves by %+.1f Hz per second", ramp);
+            a.log.push_back(line);
+        }
+    }
+    const std::vector<double> S2 = spectrum(sq, N2), S4 = spectrum(q4, N4), S8 = spectrum(q8, N8);
     const double lo = std::max(0.45 * bwRef, 4 * fsc / (double)Ne), hi = std::min(1.75 * bwRef, fsc / 2.3);
     const long W = std::max<long>(24, (long)Ne / 512);
     // power-law lines: the carrier at M x the offset
@@ -214,7 +282,7 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
         return lineDb(S, k, std::max<long>(24, (long)N / 512));
     };
     double c2 = 0, c4 = 0, c8 = 0;
-    bool oqHint = false;
+    bool oqHint = false, oqPair = false;   // offset QPSK likely; and c2 is the middle of its line pair, twice the carrier
     a.line2 = powLine(S2, N2, c2); a.line4 = powLine(S4, N4, c4); a.line8 = powLine(S8, N8, c8);
     if (o.forceBaud > 0) {
         a.baud = o.forceBaud; a.baudConf = 1; a.rateFound = true;
@@ -257,7 +325,7 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
             const double mid = lineDb(S2, bk, std::max<long>(24, NN / 512));
             if (db2 > 9 && mid < db2 - 6) {
                 a.rates.push_back({(double)bd * fsc / (double)N2, db2, "x^2 line pair without a carrier line (offset QPSK)", false});
-                oqHint = true; c2 = binHz(bk, N2, fsc);
+                oqHint = oqPair = true; c2 = binHz(bk, N2, fsc);
             }
         }
         // OQPSK with a small roll-off: its envelope is nearly constant, so take the carrier phase from x^4 block by block (Viterbi and
@@ -332,7 +400,8 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
     std::snprintf(line, sizeof line, "symbol rate line at %.2f Bd (%s)%s", a.baudRaw, a.rates.empty() ? "" : a.rates[0].how.c_str(), a.baudSnapped ? ", near a standard rate" : "");
     a.log.push_back(line);
     // 4. order: a trial demodulation per order; a lower order wins unless a higher one is clearly better
-    auto initFor = [&](Order od) { if (od == Order::Oqpsk && oqHint) return c2 / 2; return od == Order::Bpsk ? (a.line2 > 10 ? c2 / 2 : 0) : od == Order::Psk8 ? (a.line8 > 10 ? c8 / 8 : 0) : (a.line4 > 10 ? c4 / 4 : 0); };
+    // (a small roll-off has no line pair in x^2: its strongest line is any peak of the data then, but the one of x^4 is four times the carrier)
+    auto initFor = [&](Order od) { if (od == Order::Oqpsk && oqPair) return c2 / 2; return od == Order::Bpsk ? (a.line2 > 10 ? c2 / 2 : 0) : od == Order::Psk8 ? (a.line8 > 10 ? c8 / 8 : 0) : (a.line4 > 10 ? c4 / 4 : 0); };
     const double alpha0 = o.forceAlpha >= 0 ? o.forceAlpha : o.forceAlpha == -1 ? 0.0 : 0.35;
     std::vector<Order> orders;
     if (o.forceOrder != Order::Auto) orders = {o.forceOrder}; else orders = {Order::Bpsk, Order::Qpsk, Order::Oqpsk, Order::Psk8};
@@ -392,7 +461,7 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
         if (!a.baudSnapped || std::fabs(raw - a.baud) / a.baud > 0.006) { if (o.forceBaud <= 0) a.baud = raw; a.baudSnapped = false; }
     }
     a.carrierHz = c.offsetHz + best.st.freq * fsc / (2 * kPi);
-    a.dopplerHzPerSec = best.slope;
+    a.dopplerHzPerSec = a.rampHzPerSec + best.slope;
     a.merDb = best.evm > 0 ? -20 * std::log10(best.evm) : 60;
     a.esn0Db = a.merDb;
     a.bitRate = a.baud * orderBits(bo);

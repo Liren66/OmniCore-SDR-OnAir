@@ -27,11 +27,12 @@ static std::vector<float> values(int n, int kind) {
 // what single precision may lose in a sum of terms of this total size
 static bool same(double got, double want, double size, int terms) { return std::fabs(got - want) <= 1.2e-7 * (terms + 4) * size + 1e-37; }
 
-static void filters() {
+// the kernels in the width that this processor gets (base false), and always in the baseline's
+static void filters(bool base) {
     for (int kind = 0; kind < 3; kind++) for (int n : kSizes) for (int taps : {1, 3, 12, 32}) {
         const std::vector<float> xr = values(n + taps, kind), xi = values(n + taps, kind), w = values(2 * taps, kind == 1 ? 0 : kind);
         std::vector<float> yr((size_t)n + 1, 77.f), yi((size_t)n + 1, 77.f);
-        firRow(xr.data(), xi.data(), w.data(), taps, yr.data(), yi.data(), n);
+        if (base) firRowBody<Vec4>(xr.data(), xi.data(), w.data(), taps, yr.data(), yi.data(), n); else firRow(xr.data(), xi.data(), w.data(), taps, yr.data(), yi.data(), n);
         for (int m = 0; m < n; m++) {
             cd s = 0; double size = 0;
             for (int i = 0; i < taps; i++) { const cd a(xr[(size_t)(m + i)], xi[(size_t)(m + i)]), b(w[(size_t)(2 * i)], w[(size_t)(2 * i + 1)]); s += a * b; size += (std::fabs(a.real()) + std::fabs(a.imag())) * (std::fabs(b.real()) + std::fabs(b.imag())); }
@@ -42,7 +43,7 @@ static void filters() {
         std::vector<std::vector<float>> rr, ri; std::vector<const float*> pr, pi;
         for (int i = 0; i < taps; i++) { rr.push_back(values(n, kind)); ri.push_back(values(n, kind)); }
         for (int i = 0; i < taps; i++) { pr.push_back(rr[(size_t)i].data()); pi.push_back(ri[(size_t)i].data()); }
-        rowSum(pr.data(), pi.data(), w.data(), taps, yr.data(), yi.data(), n);
+        if (base) rowSumBody<Vec4>(pr.data(), pi.data(), w.data(), taps, yr.data(), yi.data(), n); else rowSum(pr.data(), pi.data(), w.data(), taps, yr.data(), yi.data(), n);
         for (int m = 0; m < n; m++) {
             cd s = 0; double size = 0;
             for (int i = 0; i < taps; i++) { const cd a(pr[(size_t)i][m], pi[(size_t)i][m]), b(w[(size_t)(2 * i)], w[(size_t)(2 * i + 1)]); s += a * b; size += (std::fabs(a.real()) + std::fabs(a.imag())) * (std::fabs(b.real()) + std::fabs(b.imag())); }
@@ -138,8 +139,66 @@ static void pilotFilters() {
     }
 }
 
+// a row of carriers turned by a constant and by a phase of their own
+static void turns(int n, bool base) {
+    for (int kind = 0; kind < 3; kind++) {
+        const std::vector<float> in = values(2 * n, kind), tr = values(n, 0), ti = values(n, 0), c = values(2, 0);
+        std::vector<float> out((size_t)(2 * n) + 1, 77.f);
+        if (base) turnRowBody<Vec4>(in.data(), c[0], c[1], tr.data(), ti.data(), out.data(), n); else turnRow(in.data(), c[0], c[1], tr.data(), ti.data(), out.data(), n);
+        for (int k = 0; k < n; k++) {
+            const cd x(in[(size_t)(2 * k)], in[(size_t)(2 * k + 1)]), u(c[0], c[1]), t(tr[(size_t)k], ti[(size_t)k]), w = x * u * t; const double size = 4 * std::abs(x) * std::abs(u) * std::abs(t);
+            CHECK(same(out[(size_t)(2 * k)], w.real(), size, 2) && same(out[(size_t)(2 * k + 1)], w.imag(), size, 2), "turnRow kind %d n %d at %d: %g %g, not %g %g", kind, n, k, out[(size_t)(2 * k)], out[(size_t)(2 * k + 1)], w.real(), w.imag());
+        }
+        CHECK(out[(size_t)(2 * n)] == 77.f, "turnRow n %d writes past its end", n);
+    }
+}
+
+// rows of values one after the other in turn: every value once, on its own place
+static void weaves(int n) {
+    std::vector<std::vector<float>> r(4); const float* at[4];
+    for (int q = 0; q < 4; q++) { for (int m = 0; m < n; m++) r[(size_t)q].push_back((float)(10 * m + q)); at[q] = r[(size_t)q].data(); }
+    for (int rows : {3, 4}) {
+        std::vector<float> out((size_t)(rows * n) + 1, -1.f);
+        if (rows == 3) weave3(at[0], at[1], at[2], out.data(), n); else weave4(at, out.data(), n);
+        for (int i = 0; i < rows * n; i++) CHECK(out[(size_t)i] == (float)(10 * (i / rows) + i % rows), "weave%d n %d at %d: %g", rows, n, i, out[(size_t)i]);
+        CHECK(out[(size_t)(rows * n)] == -1.f, "weave%d n %d writes past its end", rows, n);
+    }
+}
+
+// equaliseRow until every carrier has had data 32 times, from there on equaliseSettled: 60 symbols against plain code that counts all the way
+static void settled(int n, bool base) {
+    std::vector<double> rp((size_t)n, 0.0), rq = rp; std::vector<int> rn((size_t)n, 0); int raised = 0, quiet = 0;
+    std::vector<float> pp((size_t)n, 0.f), pq = pp, cnt = pp, hr = pp, hi = pp, eq((size_t)(2 * n) + 1, 77.f), n0((size_t)n + 1, 77.f);
+    for (int l = 0; l < 108; l++) {
+        std::vector<float> h = values(2 * n, 0), y = values(2 * n, 0), he = values(n, 0), data((size_t)n); const float s2 = 0.01f;
+        for (int k = 0; k < n; k++) {
+            const size_t c = (size_t)k; data[c] = k % 11 != 10 && k % 4 != l % 4; he[c] = 0.01f * he[c] * he[c];   // a carrier has data in three symbols of four, some never
+            if (k % 7 == 3) h[2 * c] = h[2 * c + 1] = l % 2 ? 0.f : 1e-6f;   // a notch
+            const cd x = cd(h[2 * c], h[2 * c + 1]) * cd(0.7, -0.7);
+            y[2 * c] = (float)x.real() + 0.07f * y[2 * c] + (k % 9 == 5 ? 3.f : 0.f); y[2 * c + 1] = (float)x.imag() + 0.07f * y[2 * c + 1];   // an interferer on some
+            hr[c] = h[2 * c]; hi[c] = h[2 * c + 1];
+        }
+        if (l < 48) equaliseRow({y.data(), h.data(), he.data(), data.data(), pp.data(), pq.data(), cnt.data(), eq.data(), n0.data()}, s2, true, n);
+        else if (base) equaliseSettledBody<Vec4>({y.data(), hr.data(), hi.data(), he.data(), data.data(), pp.data(), pq.data(), eq.data(), n0.data()}, s2, n);
+        else equaliseSettled({y.data(), hr.data(), hi.data(), he.data(), data.data(), pp.data(), pq.data(), eq.data(), n0.data()}, s2, n);
+        for (int k = 0; k < n; k++) {
+            const size_t c = (size_t)k; const cd g(h[2 * c], h[2 * c + 1]), z(y[2 * c], y[2 * c + 1]); const double h2 = std::norm(g), r = 1 / std::max(h2, 1e-9), q = h2 + s2 + he[c], p = std::min(std::norm(z), 40 * q);
+            if (data[c] != 0) { rn[c]++; const double a = std::max(1.0 / rn[c], 1.0 / 32); rp[c] += a * (p - rp[c]); rq[c] += a * (q - rq[c]); }
+            if (l < 48) continue;
+            const cd want = z * std::conj(g) * r; const double more = rp[c] - 1.6 * rq[c], nz = (0.5 * s2 + 0.5 * he[c] + (more > 0 ? 0.5 * (rp[c] - rq[c]) : 0)) * r;
+            (more > 0 ? raised : quiet)++;
+            CHECK(std::abs(cd(eq[2 * c], eq[2 * c + 1]) - want) <= 1e-6 * std::abs(z) * std::sqrt(h2) * r + 1e-30, "settled cell n %d symbol %d at %d: %g %g, not %g %g", n, l, k, eq[2 * c], eq[2 * c + 1], want.real(), want.imag());
+            CHECK(std::fabs(pp[c] - rp[c]) <= 3e-6 * (rp[c] + 1) && std::fabs(pq[c] - rq[c]) <= 3e-6 * (rq[c] + 1), "settled averages n %d symbol %d at %d", n, l, k);
+            CHECK(std::fabs(more) < 1e-4 || std::fabs(n0[c] - nz) <= 1e-5 * (nz + (rp[c] + rq[c]) * r), "settled noise n %d symbol %d at %d: %g, not %g", n, l, k, n0[c], nz);
+        }
+    }
+    CHECK(eq[(size_t)(2 * n)] == 77.f && n0[(size_t)n] == 77.f, "equaliseSettled n %d writes past its end", n);
+    CHECK(n < 100 || (raised > 100 && quiet > 100), "equaliseSettled n %d: %d raised, %d not", n, raised, quiet);
+}
+
 int main() {
-    filters();
+    for (bool base : {false, true}) { filters(base); for (int n : kSizes) { turns(n, base); settled(n, base); } }
+    for (int n : kSizes) weaves(n);
     sums();
     for (int n : kSizes) { cells(false, n); cells(true, n); }
     pilotFilters();
