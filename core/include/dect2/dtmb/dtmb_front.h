@@ -47,7 +47,7 @@ private:
     static constexpr double kOne = 4294967296.0;  // positions are 32.32 fixed point, in input samples
     double inRate_ = 0, ratio_ = 1, spacing_ = 0;
     int64_t pos_ = 0, step_ = 0;
-    int half_ = 0, taps_ = 0, stride_ = 0, phases_ = 512;
+    int half_ = 0, taps_ = 0, lead_ = 0, stride_ = 0, phases_ = 512;
     std::vector<float> bank_;
     std::vector<float> re_, im_;    // buffered input
     size_t fill_ = 0;               // valid samples in re_ / im_
