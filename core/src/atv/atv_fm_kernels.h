@@ -4,10 +4,13 @@
 // FM video: the vector loops of the demodulator (atv_fm.cpp) and of the FPV sound (fpv_live.cpp).
 #pragma once
 #include "dect2/common/ring.h"
+#include "dect2/dsp/dsp_compat.h"
 #include "dect2/dsp/simd.h"
+#include "atv_sound_kernels.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace dect2 {
 namespace fmvec {
@@ -54,20 +57,36 @@ DECT2_AVX2_DISPATCH(inline void, discriminate, (const cf32* x, size_t n, float& 
 constexpr int kMaxDecim = 16, kMaxTaps = 256;   // the longest low-pass; a decimation above kMaxDecim takes the plain loop
 constexpr int kFirBlk = 512;                    // outputs a round
 
-// n sums of c[j] p[m + j] over j < nc, added to o[m]: 32 outputs at a time, the taps in the inner loop, so that no sum waits for the one before
+// One round of addFir: K vectors of outputs, the taps in the inner loop, so that no sum waits for the one before
+template <class V, int K>
+DECT2_SIMD_BODY void addFirRound(const float* p, const float* c, int nc, float* o) {
+    constexpr int L = (int)(sizeof(V) / sizeof(float));
+    V a[K];
+    for (int i = 0; i < K; i++) std::memcpy(&a[i], o + i * L, sizeof(V));
+    for (int j = 0; j < nc; j++) {
+        const V k = V{} + c[j];
+        for (int i = 0; i < K; i++) { V v; std::memcpy(&v, p + j + i * L, sizeof(V)); a[i] += v * k; }
+    }
+    for (int i = 0; i < K; i++) std::memcpy(o + i * L, &a[i], sizeof(V));
+}
+
+// n sums of c[j] p[m + j] over j < nc, added to o[m]. The vectors are as wide as the registers: GCC keeps wider ones in memory, which took
+// three times as long on ARM.
 DECT2_SIMD_BODY void addFir(const float* p, const float* c, int nc, float* o, int n) {
     int m = 0;
-    for (; m + 32 <= n; m += 32) {
-        Vec8f a0, a1, a2, a3, v0, v1, v2, v3;
-        DECT2_VEC_LOAD(a0, o + m); DECT2_VEC_LOAD(a1, o + m + 8); DECT2_VEC_LOAD(a2, o + m + 16); DECT2_VEC_LOAD(a3, o + m + 24);
-        for (int j = 0; j < nc; j++) {
-            const float* w = p + m + j;
-            const Vec8f k = Vec8f{} + c[j];
-            DECT2_VEC_LOAD(v0, w); DECT2_VEC_LOAD(v1, w + 8); DECT2_VEC_LOAD(v2, w + 16); DECT2_VEC_LOAD(v3, w + 24);
-            a0 += v0 * k; a1 += v1 * k; a2 += v2 * k; a3 += v3 * k;
-        }
-        DECT2_VEC_STORE(o + m, a0); DECT2_VEC_STORE(o + m + 8, a1); DECT2_VEC_STORE(o + m + 16, a2); DECT2_VEC_STORE(o + m + 24, a3);
-    }
+#if defined(__x86_64__)
+    for (; m + 32 <= n; m += 32) addFirRound<Vec8f, 4>(p + m, c, nc, o + m);
+    for (; m + 8 <= n; m += 8) addFirRound<Vec8f, 1>(p + m, c, nc, o + m);
+#else
+    typedef float Vec4 __attribute__((vector_size(16)));
+#if defined(__clang__)
+    constexpr int kSums = 8;
+#else
+    constexpr int kSums = 4;        // GCC moves the taps between registers and memory with more
+#endif
+    for (; m + 4 * kSums <= n; m += 4 * kSums) addFirRound<Vec4, kSums>(p + m, c, nc, o + m);
+    for (; m + 4 <= n; m += 4) addFirRound<Vec4, 1>(p + m, c, nc, o + m);
+#endif
     for (; m < n; m++) { float a = o[m]; for (int j = 0; j < nc; j++) a += p[m + j] * c[j]; o[m] = a; }
 }
 
@@ -93,6 +112,16 @@ DECT2_SIMD_BODY void decimFirBody(const float* x, const float* h, int nT, int D,
     }
 }
 DECT2_AVX2_DISPATCH(inline void, decimFir, (const float* x, const float* h, int nT, int D, float* o, size_t n), (x, h, nT, D, o, n))
+
+// The same sums, by the way that is the quickest for the filter at hand: whole blocks of outputs for a small decimation, sums of 32 products else.
+inline void fir(const float* x, int D, const float* h, float* o, int n, int nT) {
+#if defined(__APPLE__) && !defined(DECT2_PORTABLE)
+    desamp(x, D, h, o, n, nT);
+#else
+    if (D <= 4 && nT <= kMaxTaps) decimFir(x, h, nT, D, o, (size_t)n);
+    else sndvec::farFir(x, (size_t)D, h, (size_t)nT, o, (size_t)n);
+#endif
+}
 
 constexpr int kHilbertTaps = 8;                 // the odd lags 1, 3 .. 15
 
