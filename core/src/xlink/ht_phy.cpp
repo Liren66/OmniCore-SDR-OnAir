@@ -5,11 +5,13 @@
 #include "dect2/xlink/ht_phy.h"
 #include "dect2/common/mathconst.h"
 #include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/wifi/wifi_ofdm.h"
 #include "dect2/wifi/wifi_proto.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace dect2::xlink::ht {
 
@@ -19,8 +21,12 @@ using namespace dect2::wifi::ofdm;
 namespace {
 constexpr int kFftN = 64, kCpN = 16;
 constexpr int kOffLsig = 128, kOffHtSig = 208, kOffHtLtf = 448, kOffData = 528;   // from the start of the first L-LTF symbol
-constexpr int kW = 80, kLag = 16, kMinRun = 24, kSyncWait = 800, kSearch = 560, kKeep = 1600;
-constexpr float kThresh = 0.5f;
+constexpr int kW = 80, kLag = 16, kMinRun = 24, kSyncWait = 800, kSearch = 560, kKeep = 600;
+constexpr float kThresh = 0.5f, kRise = 2.5f;
+constexpr double kFloorUp = 1.0001;                                                  // growth of the learnt noise level in one sample
+constexpr int kStep = 16, kHist = kW / kStep, kBatch = 64;                           // the resting search: samples in a step, steps in the window, steps at a time
+constexpr size_t kChunk = 4096;
+static_assert(kStep <= kMinRun && kW % kStep == 0, "a run long enough to trigger must hold the last sample of a step");
 
 const int8_t kLtf[53] = {1, 1, -1, -1, 1, 1, -1, 1, -1, 1, 1, 1, 1, 1, 1, -1, -1, 1, 1, -1, 1, -1, 1, 1, 1, 1, 0,
                          1, -1, -1, 1, 1, -1, 1, -1, 1, -1, -1, -1, -1, -1, 1, 1, -1, -1, 1, -1, 1, -1, 1, 1, 1, 1};
@@ -91,6 +97,51 @@ void softAxis(float y, int n, float w, float* out) {
         }
         out[b] = (d0 - d1) * w;
     }
+}
+
+// A sample with a part that is not a finite number counts as zero
+DECT2_SIMD_BODY void copyFiniteBody(const float* __restrict x, float* __restrict o, size_t n) {
+    constexpr float top = std::numeric_limits<float>::max();
+    for (size_t i = 0; i < n; i++) {
+        const float re = x[2 * i], im = x[2 * i + 1];
+        const bool ok = ((int)(std::fabs(re) <= top) & (int)(std::fabs(im) <= top)) != 0;   // && would keep the loop from being vectorised
+        o[2 * i] = ok ? re : 0.f; o[2 * i + 1] = ok ? im : 0.f;
+    }
+}
+DECT2_AVX2_DISPATCH(void, copyFinite, (const float* x, float* o, size_t n), (x, o, n))
+
+// Sums over a step of kStep samples: the power, whole and of each quarter, and u conj(x) with u the sample kLag earlier
+struct StepSum { float quarter[4], power, re, im; };
+
+// The steps from x on. Reads kLag samples and one float before x, nothing behind the last step.
+typedef float Vec4f __attribute__((vector_size(16)));
+template <class V> DECT2_SIMD_MEMBER_BODY void stepSums(const float* x, size_t steps, StepSum* o) {
+    constexpr int w = (int)(sizeof(V) / sizeof(float));
+    for (size_t s = 0; s < steps; s++, x += 2 * kStep) {
+        V pw[4] = {}, re{}, up{}, dn{};
+        for (int i = 0; i < 2 * kStep; i += w) {
+            V v, u, a, b;
+            std::memcpy(&v, x + i, sizeof v);
+            std::memcpy(&u, x + i - 2 * kLag, sizeof u);
+            std::memcpy(&a, x + i - 2 * kLag + 1, sizeof a);     // the imaginary part of u beside the real part of x (even places)
+            std::memcpy(&b, x + i - 2 * kLag - 1, sizeof b);     // the real part of u beside the imaginary part of x (odd places)
+            pw[i / (kStep / 2)] += v * v; re += u * v; up += a * v; dn += b * v;
+        }
+        StepSum r{};
+        for (int k = 0; k < w; k += 2) { r.re += re[k] + re[k + 1]; r.im += up[k] - dn[k + 1]; }
+        for (int q = 0; q < 4; q++) { for (int k = 0; k < w; k += 2) r.quarter[q] += pw[q][k] + pw[q][k + 1]; }
+        r.power = (r.quarter[0] + r.quarter[1]) + (r.quarter[2] + r.quarter[3]);
+        o[s] = r;
+    }
+}
+#ifdef DECT2_X86_DISPATCH
+DECT2_AVX2_TARGET void sumStepsAvx2(const float* x, size_t steps, StepSum* o) { stepSums<Vec8f>(x, steps, o); }
+#endif
+void sumSteps(const float* x, size_t steps, StepSum* o) {
+#ifdef DECT2_X86_DISPATCH
+    if (cpuHasAvx2()) return sumStepsAvx2(x, steps, o);
+#endif
+    stepSums<Vec4f>(x, steps, o);
 }
 
 std::vector<cf32> ifftScaled(std::vector<cf32> X, int used) {
@@ -210,15 +261,20 @@ struct HtRx::Impl {
     Stats st;
     std::vector<cf32> b;
     int64_t base = 0, n = 0;
+    int64_t pos = kFirst;                 // the next sample to search
+    bool awake = false;                   // the search goes sample by sample (C, P, run, bestM and bestC hold)
     std::complex<double> C{0, 0};
     double P = 0;
-    int run = 0;
+    int run = 0, awakeFor = 0;
     double bestM = 0, floorP = 1e30;
     std::complex<double> bestC{0, 0};
-    int64_t trig = -1, skipUntil = 0;
+    StepSum sums[kHist + kBatch] = {};   // at rest: the first kHist are the steps before sumsAt
+    int64_t sumsAt = -1;
+    int64_t trig = -1;
     double cfoCoarse = 0;
     Fft fft{kFftN};
 
+    static constexpr int64_t kFirst = kW + kLag + 2;
     bool pending = false;
     int64_t pd = 0, pend = 0;
     double pcfo = 0;
@@ -230,7 +286,9 @@ struct HtRx::Impl {
 
     const cf32& at(int64_t i) const { return b[(size_t)(i - base)]; }
 
-    void reset() { b.clear(); base = n = 0; C = 0; P = 0; run = 0; bestM = 0; trig = -1; skipUntil = 0; pending = false; floorP = 1e30; }
+    void reset() { b.clear(); base = n = 0; pos = kFirst; trig = -1; pending = false; floorP = 1e30; rest(); sumsAt = -1; }
+    void rest() { awake = false; run = 0; bestM = 0; }
+    const float* flt(int64_t i) const { return reinterpret_cast<const float*>(b.data() + (i - base)); }
 
     cf32 rot(int64_t i, double f, int64_t ref) const {
         const double a = -2 * kPi * f * (double)(i - ref) / kRate;
@@ -245,20 +303,82 @@ struct HtRx::Impl {
         for (int k = -edge; k <= edge; k++) out[k + edge] = t[bin(k)];
     }
 
-    void feedOne(cf32 x) {
-        b.push_back(x);
-        const int64_t m = n++;
-        P += (double)std::norm(x);
-        if (m >= kLag) C += std::complex<double>(at(m - kLag)) * std::conj(std::complex<double>(x));
-        if (m >= kW) P -= (double)std::norm(at(m - kW));
-        if (m >= kW + kLag) { const cf32 u = at(m - kW - kLag), v = at(m - kW); C -= std::complex<double>(u) * std::conj(std::complex<double>(v)); }
-        if (m < kW + kLag + 2 || m < skipUntil || pending || trig >= 0) { if (trig < 0) run = 0; return; }
-        const double met = P > 1e-12 ? std::norm(C) / (P * P) : 0;
-        floorP = std::min(floorP * 1.0001, P);      // the quietest recent window: a short training must stand out of it
-        if (met > kThresh && P > 2.5 * floorP) {
-            if (met > bestM) { bestM = met; bestC = C; }
-            if (++run >= kMinRun) { trig = m; st.triggers++; cfoCoarse = -std::arg(bestC) * kRate / (2 * kPi * kLag); }
-        } else { run = 0; bestM = 0; }
+    // The trigger: kMinRun samples in a row at which the last kW samples repeat after kLag (|C|^2 > kThresh P^2) and stand out of the quietest
+    // recent window (P > kRise floorP). Such a run holds the last sample of at least one step of kStep samples, so at rest only those are looked at,
+    // with sums over whole steps; where one passes, the search goes back to the start of its step and on sample by sample.
+    void wake() {
+        C = 0; P = 0;
+        for (int64_t i = pos - kW; i < pos; i++) { P += (double)std::norm(at(i)); C += std::complex<double>(at(i - kLag)) * std::conj(std::complex<double>(at(i))); }
+        rest();
+        awake = true; awakeFor = 0;
+    }
+
+    void searchAwake() {
+        while (pos < n) {
+            const int64_t m = pos++;
+            const cf32 x = at(m), u = at(m - kLag), v = at(m - kW), w = at(m - kW - kLag);
+            P += (double)std::norm(x);
+            C += std::complex<double>(u) * std::conj(std::complex<double>(x));
+            P -= (double)std::norm(v);
+            C -= std::complex<double>(w) * std::conj(std::complex<double>(v));
+            const double met = P > 1e-12 ? std::norm(C) / (P * P) : 0;
+            floorP = std::min(floorP * kFloorUp, P);
+            if (met > kThresh && P > kRise * floorP) {
+                if (met > bestM) { bestM = met; bestC = C; }
+                if (++run >= kMinRun) { trig = m; st.triggers++; cfoCoarse = -std::arg(bestC) * kRate / (2 * kPi * kLag); rest(); return; }
+            } else { run = 0; bestM = 0; }
+            if (++awakeFor >= kStep && run == 0) { rest(); return; }
+        }
+    }
+
+    void searchResting() {
+        static const double up = std::pow(kFloorUp, kStep);
+        constexpr double under = 1 - 1e-5;          // the sums are of float: a little room, so that nothing the exact search takes is passed over
+        while (n - pos >= kStep) {
+            if (sumsAt != pos) sumSteps(flt(pos - kW), kHist, sums);
+            const int steps = (int)std::min<int64_t>(kBatch, (n - pos) / kStep);
+            sumSteps(flt(pos), (size_t)steps, sums + kHist);
+            for (int k = 0; k < steps; k++, pos += kStep) {
+                const StepSum* q = sums + k;        // q[0 .. 4] before this step, q[5] this step
+                const float *a = q[0].quarter, *z = q[5].quarter;
+                // Every window that ends in this step holds the four steps between and three quarters of the outer two: the noise level can only
+                // have been reached if one of these four sums does; only then it is followed sample by sample.
+                const float inner = q[1].power + q[2].power + q[3].power + q[4].power;
+                const float least = inner + std::min(std::min(a[1] + a[2] + a[3], z[0] + a[2] + a[3]), std::min(z[0] + z[1] + a[3], z[0] + z[1] + z[2]));
+                double f = floorP * up;
+                if (!((double)least * under > f)) {
+                    f = floorP;
+                    double p = (double)inner + q[0].power;
+                    for (int64_t i = pos; i < pos + kStep; i++) { p += (double)std::norm(at(i)) - (double)std::norm(at(i - kW)); f = std::min(f * kFloorUp, p); }
+                }
+                const double p = (double)inner + q[5].power, re = q[1].re + q[2].re + q[3].re + q[4].re + q[5].re, im = q[1].im + q[2].im + q[3].im + q[4].im + q[5].im;
+                if (re * re + im * im > kThresh * under * p * p && p > kRise * under * f) { wake(); return; }
+                floorP = f;
+            }
+            std::memmove(sums, sums + steps, sizeof(sums[0]) * kHist);
+            sumsAt = pos;
+        }
+    }
+
+    // Everything that can be done with the samples at hand
+    void work() {
+        for (;;) {
+            if (pending) {
+                if (n < pend + 4) return;
+                decodeData();
+                pending = false;
+                pos = std::max(pos, pend + 4);
+            } else if (trig >= 0) {
+                if (n < trig + kSyncWait) return;
+                pending = sync();
+                pos = trig + kSyncWait;
+                trig = -1;
+            } else {
+                if (awake) searchAwake(); else searchResting();
+                if (trig < 0 && !awake && n - pos < kStep) return;
+                if (trig < 0 && awake && pos >= n) return;
+            }
+        }
     }
 
     // 48 equalised symbols of a legacy-format symbol; quad: soft values from the Q axis
@@ -325,7 +445,7 @@ struct HtRx::Impl {
         uint8_t par = 0;
         for (int i = 0; i < 18; i++) par ^= lb[i];
         const int rate = lb[0] | lb[1] << 1 | lb[2] << 2 | lb[3] << 3;
-        if (par || rate != kRate6) { st.nonHt++; skipUntil = d0 + kOffLsig + 80; return false; }
+        if (par || rate != kRate6) { st.nonHt++; return false; }
         // HT-SIG: the two symbols must sit on the Q axis
         float s1[48], s2[48];
         legacySym(d0 + kOffHtSig, 1, true, s1);
@@ -434,28 +554,9 @@ struct HtRx::Impl {
         if (cb) cb(f.data(), nn, in);
     }
 
-    void step() {
-        for (;;) {
-            if (pending) {
-                if (n < pend + 4) return;
-                decodeData();
-                pending = false; skipUntil = pend; trig = -1; run = 0; bestM = 0;
-                continue;
-            }
-            if (trig >= 0 && n >= trig + kSyncWait) {
-                if (sync()) pending = true;
-                trig = -1; run = 0; bestM = 0;
-                if (pending) continue;
-            }
-            return;
-        }
-    }
-
     void trim() {
-        int64_t keep = n - kKeep;
-        if (trig >= 0) keep = std::min(keep, trig - 300);
-        if (pending) keep = std::min(keep, pd - 400);
-        if (keep - base > (1 << 17)) { b.erase(b.begin(), b.begin() + (ptrdiff_t)(keep - base)); base = keep; }
+        const int64_t keep = pending ? pd - 400 : (trig >= 0 ? trig : pos) - kKeep;
+        if (keep - base > 2 * (int64_t)kChunk) { b.erase(b.begin(), b.begin() + (ptrdiff_t)(keep - base)); base = keep; }
     }
 };
 
@@ -466,12 +567,15 @@ void HtRx::reset() { p_->reset(); }
 const HtRx::Stats& HtRx::stats() const { return p_->st; }
 void HtRx::feed(const cf32* x, size_t cnt) {
     Impl& m = *p_;
-    for (size_t i = 0; i < cnt; i++) {
-        const float re = x[i].real(), im = x[i].imag();
-        m.feedOne(std::isfinite(re) && std::isfinite(im) ? x[i] : cf32(0, 0));
-        if ((m.trig >= 0 && m.n >= m.trig + kSyncWait) || (m.pending && m.n >= m.pend + 4)) m.step();
+    while (cnt > 0) {
+        const size_t k = std::min(cnt, kChunk), had = m.b.size();
+        m.b.resize(had + k);
+        copyFinite(reinterpret_cast<const float*>(x), reinterpret_cast<float*>(m.b.data() + had), k);
+        m.n += (int64_t)k;
+        m.work();
+        m.trim();
+        x += k; cnt -= k;
     }
-    m.trim();
 }
 
 } // namespace dect2::xlink::ht
