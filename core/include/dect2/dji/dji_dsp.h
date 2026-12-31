@@ -97,8 +97,10 @@ public:
         return out;
     }
     std::vector<cf32> run(const std::vector<cf32>& in, double start, size_t nOut) const { return run(in.data(), in.size(), start, nOut); }
-private:
     static constexpr int kPhases = 256;
+    int taps() const { return taps_; }
+    const float* phase(int p) const { return &table_[(size_t)p * (size_t)taps_]; }   // the filter for an output p / kPhases after an input sample, p = 0 .. kPhases
+private:
     double inRate_, outRate_;
     int hw_ = 0, taps_ = 0;
     std::vector<float> table_;
