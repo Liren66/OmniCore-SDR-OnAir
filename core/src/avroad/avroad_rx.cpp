@@ -81,16 +81,16 @@ struct AvRoadReceiver::Impl : Sink {
     void feed(const cf32* x, size_t n) {
         if (!isReady && !note.empty() && now() >= nextReport) { nextReport = now() + kReportSec; publish(); }
         if (!isReady || !n) return;
-        mix.resize(n);
         double p = phase; const double dp = -2 * kPi * offsetHz / fs;
         float e = 0;
+        const cf32* s = x;
+        if (offsetHz != 0) { mix.resize(n); s = mix.data(); }
         if (offsetHz != 0) for (size_t i = 0; i < n; i++) { mix[i] = x[i] * cf32((float)std::cos(p), (float)std::sin(p)); p += dp; if (p > kPi) p -= 2 * kPi; else if (p < -kPi) p += 2 * kPi; }
-        else std::copy(x, x + n, mix.begin());
         phase = p;
-        for (size_t i = 0; i < n; i += 16) e += std::norm(mix[i]);
+        for (size_t i = 0; i < n; i += 16) e += std::norm(s[i]);
         level = toDb(e / (float)std::max<size_t>(1, n / 16));
         nIn += n;
-        dec->feed(mix.data(), n);
+        dec->feed(s, n);
         if (now() >= nextReport) { nextReport = now() + kReportSec; publish(); }
     }
 };

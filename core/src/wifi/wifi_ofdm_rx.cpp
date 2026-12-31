@@ -6,6 +6,8 @@
 // Stage 1: lag-16 autocorrelation of the short training; a plateau of |C|^2 / P^2 above 0.5 for 24 samples triggers. The metric is worked out in blocks
 //   at every 8th sample only (gridBlock); 24 samples in a row above the threshold hold three of those, so only where three in a row are above it
 //   is it followed sample by sample (follow). Nothing runs on from block to block, so a broken sample is forgotten after its window.
+//   With an input filter (setInputFilter: 802.11p) a cheap look over the unfiltered samples comes first (lookBlock) and the filter runs only where
+//   the look, the search or a frame needs its output.
 // Stage 2 (a few hundred samples later): coarse carrier offset from the plateau, cross-correlation with the long training symbol to find its
 //   start, fine offset from the two long symbols (64 apart), channel estimate, SIGNAL decode.
 // Stage 3 (when the whole frame is in the buffer): DATA symbols, soft Viterbi, descramble, FCS.
@@ -32,6 +34,9 @@ constexpr int kGrid = 8;                // samples between two values of the blo
 constexpr int kWinB = kW / kGrid;
 constexpr int kSpan = 512;              // samples searched in one go
 constexpr float kGridThresh = 0.49f;    // a little below kThresh: float sums here, double there
+constexpr int kLook = 16;               // samples between two values of the look; it uses the first 8 of every 16
+constexpr int kLookB = kW / kLook;
+constexpr float kLookThresh = 0.2f;     // half as many samples as the search and no filter: far below kThresh. Noise reaches it once in some 3000 values
 constexpr int kKeep = 1200;             // history kept behind the newest sample
 const int kPilotK[4] = {-21, -7, 7, 21};
 const int kPilotBase[4] = {1, 1, 1, -1};
@@ -72,6 +77,61 @@ DECT2_SIMD_BODY bool gridBlockBody(const cf32* x, int nb, uint8_t* f) {
 }
 DECT2_AVX2_DISPATCH(bool, gridBlock, (const cf32* x, int nb, uint8_t* f), (x, nb, f))
 
+typedef float Vec4f __attribute__((vector_size(16)));
+
+// The look: whether any of nb windows of 80 samples (window i ends with block i of 16 samples from x on) repeats after 16 samples. Of every block
+// only the first 8 samples count: what is 16 samples back is then the block before, and any part of the short training repeats as well as the whole.
+// x has 80 samples before it.
+DECT2_SIMD_BODY bool lookBlockBody(const cf32* x, int nb) {
+    constexpr int kE = kLookB - 1;
+    float c[3][kSpan / kLook + kE];
+    const float* p = reinterpret_cast<const float*>(x - kE * kLook);
+    for (int j = 0; j < nb + kE; j++, p += 2 * kLook) {
+        Vec4f re = {}, im = {}, pw = {};
+        for (int k = 0; k < kLook; k += 4) {
+            Vec4f v, a;
+            std::memcpy(&v, p + k, sizeof v); std::memcpy(&a, p + k - 2 * kLag, sizeof a);
+            re += a * v;                                                 // a conj(x)
+            im += a * __builtin_shufflevector(v, v, 1, 0, 3, 2);         // its imaginary part: the odd values less the even ones
+            pw += v * v;
+        }
+        c[0][j] = (re[0] + re[1]) + (re[2] + re[3]);
+        c[1][j] = (im[1] - im[0]) + (im[3] - im[2]);
+        c[2][j] = (pw[0] + pw[1]) + (pw[2] + pw[3]);
+    }
+    int any = 0;
+    for (int i = 0; i < nb; i++) {
+        float w[3];
+        for (int q = 0; q < 3; q++) w[q] = (c[q][i] + c[q][i + 1]) + (c[q][i + 2] + c[q][i + 3]) + c[q][i + 4];
+        any |= (int)(w[0] * w[0] + w[1] * w[1] > kLookThresh * w[2] * w[2]);
+    }
+    return any != 0;
+}
+DECT2_AVX2_DISPATCH(bool, lookBlock, (const cf32* x, int nb), (x, nb))
+
+// 16 outputs of a symmetrical filter of 2 m + 1 taps, h[0] the outermost and h[m] the middle one: output i is the filter over x[i] ... x[i + 2 m]
+constexpr int kFirOut = 16;
+template <class V> DECT2_SIMD_BODY void firBody(const cf32* x, const float* h, int m, float* out) {
+    constexpr int kL = (int)(sizeof(V) / sizeof(float)), kN = 2 * kFirOut / kL;
+    const float* a = reinterpret_cast<const float*>(x);
+    const float* z = a + 4 * m;
+    V s[kN];
+    for (int q = 0; q < kN; q++) { std::memcpy(&s[q], a + 2 * m + q * kL, sizeof(V)); s[q] = s[q] * h[m]; }
+    for (int k = 0; k < m; k++)
+        for (int q = 0; q < kN; q++) {
+            V u, v;
+            std::memcpy(&u, a + 2 * k + q * kL, sizeof u); std::memcpy(&v, z - 2 * k + q * kL, sizeof v);
+            s[q] += (u + v) * h[k];
+        }
+    std::memcpy(out, s, sizeof s);
+}
+#if defined(DECT2_X86_DISPATCH)
+DECT2_AVX2_TARGET void firAvx2(const cf32* x, const float* h, int m, float* out) { firBody<Vec8f>(x, h, m, out); }
+void fir16(const cf32* x, const float* h, int m, float* out) { if (cpuHasAvx2()) firAvx2(x, h, m, out); else firBody<Vec4f>(x, h, m, out); }
+#else
+void fir16(const cf32* x, const float* h, int m, float* out) { firBody<Vec4f>(x, h, m, out); }
+#endif
+
 // |sum over i of y[d + i] conj(L[i])| for d < n (n rounded up to 8 values written)
 DECT2_SIMD_BODY void ltfCorrBody(const float* yr, const float* yi, const float* lr, const float* li, int n, float* mm) {
     for (int d = 0; d < n; d += 8) {
@@ -95,6 +155,15 @@ struct OfdmRx::Impl {
     Stats st;
     std::vector<cf32> b;                // samples base ... base + b.size() - 1
     int64_t base = 0, n = 0;            // n: samples received in all
+
+    // With an input filter: the received samples are in `raw`, sample i (which is then the filter's output, half its length late) being the filter over
+    // raw[i - base] ... raw[i - base + 2 m], and b holds only the outputs f0 ... f1 - 1
+    std::vector<float> taps;            // the outermost to the middle one; empty: no filter
+    int m = 0;
+    std::vector<cf32> raw;
+    int64_t f0 = 0, f1 = 0;
+    int64_t searched = kFirst;          // the search does not go back before this
+    int64_t lookTo = 0;                 // up to here the look has said yes
     static constexpr int64_t kFirst = kW + kLag + 2;
     int64_t pos = kFirst;               // the next sample the search looks at
     int64_t trig = -1;                  // index where the plateau was recognised
@@ -114,7 +183,44 @@ struct OfdmRx::Impl {
 
     const cf32& at(int64_t i) const { return b[(size_t)(i - base)]; }
 
-    void reset() { b.clear(); base = n = 0; pos = kFirst; trig = -1; pending = false; lastEnd = 0; }
+    void reset() {
+        b.clear(); base = n = 0; pos = kFirst; trig = -1; pending = false; lastEnd = 0;
+        raw.assign((size_t)(2 * m), cf32(0, 0)); f0 = f1 = 0; searched = kFirst; lookTo = 0;
+    }
+
+    // Makes the filter's outputs from .. to - 1 (as far as they are received) be in b
+    void need(int64_t from, int64_t to) {
+        if (taps.empty()) return;
+        from = std::max(from, base); to = std::min(to, n);
+        if (from >= to) return;
+        if ((int64_t)b.size() < to - base) b.resize((size_t)(n - base));
+        if (f0 >= f1 || from > f1 || to < f0) f0 = f1 = from;
+        if (from < f0) { filter(from, f0); f0 = from; }
+        if (to > f1) { filter(f1, to); f1 = to; }
+    }
+    void filter(int64_t from, int64_t to) {
+        const size_t e = (size_t)(to - base);
+        size_t i = (size_t)(from - base);
+        for (; i + kFirOut <= e; i += kFirOut) fir16(raw.data() + i, taps.data(), m, reinterpret_cast<float*>(b.data() + i));
+        if (i == e) return;
+        cf32 t[kFirOut];                                             // the last ones: 16 that end with the last
+        const size_t s = e >= kFirOut ? e - kFirOut : 0;             // (the first 16 are received before anything is asked for)
+        fir16(raw.data() + s, taps.data(), m, reinterpret_cast<float*>(t));
+        std::copy(t + (i - s), t + (e - s), b.begin() + (ptrdiff_t)i);
+    }
+
+    // The look at the samples from pos on. False: nothing there, pos is after them (or, with too few of them, where it was: stuck)
+    bool look(int64_t end, bool& stuck) {
+        stuck = false;
+        if (pos < lookTo) return true;
+        const int64_t s = pos & ~(int64_t)(kLook - 1);
+        const int nb = (int)std::min<int64_t>((end - s) / kLook, kSpan / kLook);
+        if (nb < 1) { stuck = true; return false; }
+        if (!lookBlock(raw.data() + (s - base + m), nb)) { pos = s + nb * kLook; return false; }
+        lookTo = s + nb * kLook;
+        pos = std::max(searched, pos - 2 * kLook);                  // a run may have started before
+        return true;
+    }
 
     // Samples s .. s + cnt - 1 turned by -f (phase 0 at sample ref), into the real and imaginary rows: a table of 64 steps times the phase at the
     // start of every 64
@@ -179,10 +285,15 @@ struct OfdmRx::Impl {
     // The search from pos to sample `end` (not included; a multiple of 8). True: a trigger.
     bool search(int64_t end) {
         while (pos < end) {
+            if (!taps.empty()) {
+                bool stuck;
+                if (!look(end, stuck)) { if (stuck) return false; continue; }
+            }
             const int64_t start = pos, g0 = pos / kGrid;         // the first grid point at or after pos: sample 8 g0 + 7
             const int nb = (int)std::min<int64_t>(end / kGrid - g0, kSpan / kGrid);
             uint8_t fl[kSpan / kGrid + 3] = {};
             uint8_t* f = fl + 2;                                 // two points before the first, not above; one after the last
+            need(g0 * kGrid - kW - kLag, (g0 + nb) * kGrid);
             const bool any = gridBlock(b.data() + (g0 * kGrid - base), nb, f);
             const int64_t last = (g0 + nb) * kGrid - 1;
             if (any) {
@@ -201,6 +312,7 @@ struct OfdmRx::Impl {
             if (t == nb) pos = last + 1;
             else if (next > pos) pos = next;
             else if (pos <= start) return false;                 // too little to decide: wait for more samples (follow() may have moved pos past `next`: a steady carrier)
+            searched = pos;
         }
         return false;
     }
@@ -212,6 +324,7 @@ struct OfdmRx::Impl {
         const int64_t r0 = std::max({base, trig - 260, lastEnd});   // not back into the packet before: a stronger one would hide this one
         const int64_t rEnd = std::min(n - (kFft * 2 + 4), r0 + kSearch);
         if (rEnd <= r0) { st.noSync++; return false; }
+        need(r0, n);
         // derotate the search region once
         const size_t cnt = (size_t)(rEnd - r0) + 2 * kFft + 4;
         std::vector<float> yr(cnt + 8, 0.f), yi(cnt + 8, 0.f);
@@ -336,6 +449,7 @@ struct OfdmRx::Impl {
     }
 
     void decodeData() {
+        need(pd - 320, pend);
         const int cbps = pqpsk ? 96 : 48;
         std::vector<float> coded((size_t)pnsym * cbps);
         float err = 0;
@@ -374,11 +488,12 @@ struct OfdmRx::Impl {
             if (pending) {
                 if (n < pend + 4) return;
                 decodeData();
-                pending = false; pos = lastEnd = pend;
+                pending = false; searched = pos = lastEnd = pend;
             } else if (trig >= 0) {
                 if (n < trig + kSyncWait) return;
                 pos = trig + kSyncWait;
                 pending = sync();
+                searched = pos;
                 trig = -1;
             } else {
                 if (n - pos < kSpan || !search(n & ~(int64_t)(kGrid - 1))) return;
@@ -390,7 +505,13 @@ struct OfdmRx::Impl {
         int64_t keep = std::min(n, pos) - kKeep;
         if (trig >= 0) keep = std::min(keep, trig - 300);
         if (pending) keep = std::min(keep, pd - 400);
-        if (keep - base > (1 << 14)) { b.erase(b.begin(), b.begin() + (ptrdiff_t)(keep - base)); base = keep; }
+        if (keep - base <= (1 << 14)) return;
+        const ptrdiff_t drop = (ptrdiff_t)(keep - base);
+        base = keep;
+        if (taps.empty()) { b.erase(b.begin(), b.begin() + drop); return; }
+        raw.erase(raw.begin(), raw.begin() + drop);
+        if (f1 <= base) { b.clear(); f0 = f1 = base; }
+        else { b.erase(b.begin(), b.begin() + drop); f0 = std::max(f0, base); }
     }
 };
 
@@ -398,15 +519,21 @@ OfdmRx::OfdmRx() : p_(std::make_unique<Impl>()) {}
 OfdmRx::~OfdmRx() = default;
 void OfdmRx::setCallback(FrameCb cb) { p_->cb = std::move(cb); }
 void OfdmRx::setAllowQpsk(bool on) { p_->allowQpsk = on; }
+void OfdmRx::setInputFilter(const std::vector<float>& taps) {
+    p_->m = (int)(taps.size() / 2);
+    p_->taps.assign(taps.begin(), taps.begin() + (ptrdiff_t)((taps.size() + 1) / 2));
+    p_->reset();
+}
 void OfdmRx::reset() { p_->reset(); }
 const OfdmRx::Stats& OfdmRx::stats() const { return p_->st; }
 void OfdmRx::feed(const cf32* x, size_t cnt) {
     Impl& m = *p_;
     for (size_t i = 0; i < cnt;) {
         const size_t k = std::min<size_t>(cnt - i, 4096);
-        const size_t o = m.b.size();
-        m.b.resize(o + k);
-        copyClean(x + i, k, m.b.data() + o);
+        std::vector<cf32>& in = m.taps.empty() ? m.b : m.raw;
+        const size_t o = in.size();
+        in.resize(o + k);
+        copyClean(x + i, k, in.data() + o);
         m.n += (int64_t)k;
         m.work();
         m.trim();

@@ -110,13 +110,18 @@ namespace {
 class ItsDec : public Decoder {
 public:
     bool configure(double fs) override {
-        if (!ch_.configure(fs, 10e6, 4.6e6, 5.0e6)) return false;
+        native_ = std::fabs(fs - kFs) < 0.01;
+        if (!native_ && !ch_.configure(fs, kFs, 4.6e6, 5.0e6)) return false;
+        rx_.setInputFilter(native_ ? dmr::lowpassTaps(4.6e6, kFs / 2 - 1000, kFs, 50, 9) : std::vector<float>());   // at 10 Msps the receiver filters only where a frame may be
         rx_.setAllowQpsk(true);
         rx_.setCallback([this](const uint8_t* m, size_t n, const wifi::ofdm::Info& in) { frame(m, n, in); });
         return true;
     }
-    void reset() override { ch_.reset(); rx_.reset(); }
-    void feed(const cf32* x, size_t n) override { ch_.process(x, n, y_); rx_.feed(y_.data(), y_.size()); }
+    void reset() override { if (!native_) ch_.reset(); rx_.reset(); }
+    void feed(const cf32* x, size_t n) override {
+        if (native_) { rx_.feed(x, n); return; }
+        ch_.process(x, n, y_); rx_.feed(y_.data(), y_.size());
+    }
     void fill(AvRoadTelemetry& t) const override {
         t.headline = frames_ ? fmt("%llu safety messages", (unsigned long long)msgs_) : std::string("listening on the 10 MHz ITS channel");
         const auto& s = rx_.stats();
@@ -133,6 +138,8 @@ private:
         out->good(in.snrDb, in.cfoHz * 0.5);
         out->row(k.c_str(), id, txt, in.rssiDb, pos ? ll : nullptr, mo);
     }
+    static constexpr double kFs = 10e6;
+    bool native_ = true;                 // the input is at kFs already
     Chain ch_;
     wifi::ofdm::OfdmRx rx_;
     std::vector<cf32> y_;
