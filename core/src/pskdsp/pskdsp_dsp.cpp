@@ -257,11 +257,11 @@ void Demod::reset() {
     nextT_ = c_.sps * 2 + 4;
     spsAdj_ = 0;
     phase_ = 0; turned_ = 0;
-    freq_ = c_.initFreq;
+    freq_ = freqHome_ = c_.initFreq;
     agc_ = 0;
     prevSym_ = prevM_ = cf(0, 0);
     havePrev_ = false;
-    evmAcc_ = 0; phVar_ = 1;
+    evmAcc_ = 0; phVar_ = 1; held_ = heldFast_ = 0;
     nIn_ = nSym_ = 0;
 }
 
@@ -282,6 +282,12 @@ void Demod::process(const cf* x, size_t n, std::vector<cf>& sym, std::vector<flo
     const bool oq = c_.order == Order::Oqpsk;
     const double half = sps / 2;
     const int M = std::max(2, orderPoints(c_.order));
+    // The M-th power sees the carrier modulo 1/M of the symbol rate, so from more than half of that away the loop settles on a false
+    // carrier. Noise pushes the frequency about without end: keep it inside that range. The middle follows a carrier that is really held:
+    // the M-th power then turns little from symbol to symbol. The mean cosine of that turn is 0 on noise (0.02 rms over 1000 symbols) and
+    // negative from a quarter of 1/M away, so the middle never moves over to the next carrier.
+    // The fast mean sees the end of a signal, before the noise after it has moved the frequency far.
+    const double pull = 0.4 * 2 * kPi / M / sps;
     auto at = [&](double t) -> cf {   // the derotated matched-filter output at absolute fractional index t
         const double rel = t - bufBase_;
         long i = (long)std::floor(rel);
@@ -330,12 +336,21 @@ void Demod::process(const cf* x, size_t n, std::vector<cf>& sym, std::vector<flo
             cf zm = z;
             for (int k = 1; k < M; k++) zm *= z;
             double fe = 0;
-            if (havePrev_ && c_.fllGain > 0) fe = std::arg(zm * std::conj(prevM_)) / M;
+            if (havePrev_) {
+                const cf turn = zm * std::conj(prevM_);
+                if (c_.fllGain > 0) fe = std::arg(turn) / M;
+                const float mag = std::abs(turn);
+                const double c = mag > 0 ? turn.real() / mag : 0.f;
+                held_ += 0.002 * (c - held_);
+                heldFast_ += 0.01 * (c - heldFast_);
+            }
             const double fll = c_.fllGain * (phVar_ < 0.08 ? 0.25 : 1.0);
             freq_ += (cKi_ * pe + fll * fe) / sps;
             phase_ = dsp::wrapPi(phase_ + cKp_ * pe);
             turned_ += cKp_ * pe;
             phVar_ = 0.99 * phVar_ + 0.01 * pe * pe;
+            if (held_ > 0.15 && heldFast_ > 0.15) freqHome_ += 0.005 * (freq_ - freqHome_);
+            freq_ = std::clamp(freq_, freqHome_ - pull, freqHome_ + pull);
             const double ev = std::norm(z - d);
             evmAcc_ = nSym_ < 20 ? ev : 0.99 * evmAcc_ + 0.01 * ev;
             // eye diagram: the I rail from one symbol before the previous strobe to one after it
