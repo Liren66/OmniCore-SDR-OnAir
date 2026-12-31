@@ -439,8 +439,8 @@ struct DvbtReceiver::Impl {
         // fractional carrier-offset correction: an exact phasor at the start of every block of 64 samples and a table for the
         // offsets inside it, so no phasor recurrence runs through the whole symbol (and the multiplications vectorise)
         constexpr int B = 64;
-        cf32 tab[B];
-        for (int i = 0; i < B; i++) tab[i] = cf32((float)std::cos(dph * i), (float)std::sin(dph * i));
+        float tr[B], ti[B];
+        for (int i = 0; i < B; i++) { tr[i] = (float)std::cos(dph * i); ti[i] = (float)std::sin(dph * i); }
         const cf32* src = &at(w);
         // straight into the transform's split real / imaginary arrays (the same values Fft::forward made from fbuf, without its two copies)
         fre.resize((size_t)N); fim.resize((size_t)N);
@@ -449,16 +449,19 @@ struct DvbtReceiver::Impl {
         constexpr bool kBl = true; blankFrac = 0; const cf32* srcB = src;
         if (irOn && kBl) {   // runs of 8 samples with far more power than the symbol's own are impulse noise
             float e[1024]; const int Q = N / 8; double m = 0;
-            for (int q = 0; q < Q; q++) { float v = 0; for (int j = 0; j < 8; j++) v += std::norm(src[8 * q + j]); e[q] = v; }
-            static thread_local std::vector<float> t; t.assign(e, e + Q); std::nth_element(t.begin(), t.begin() + Q / 2, t.end()); m = t[Q / 2];
-            int nb = 0; for (int q = 0; q < Q; q++) nb += e[q] > 9 * m;
+            const float lim = energies8((const float*)src, e, Q) / 8.99f;
+            int below = 0; for (int q = 0; q < Q; q++) below += e[q] < lim;
+            int nb = 0;
+            if (below > Q / 2) {   // otherwise the median is at least a ninth of the largest: no run stands out, no need to look for it
+                static thread_local std::vector<float> t; t.assign(e, e + Q); std::nth_element(t.begin(), t.begin() + Q / 2, t.end()); m = t[Q / 2];
+                for (int q = 0; q < Q; q++) nb += e[q] > 9 * m;
+            }
             if (nb && nb < Q / 10) { blk.assign(src, src + N); int z = 0; for (int q = 0; q < Q; q++) { bool hit = false; for (int d = -1; d <= 1; d++) hit |= q + d >= 0 && q + d < Q && e[q + d] > 9 * m; if (hit) { for (int j = 0; j < 8; j++) blk[8 * q + j] = 0; z += 8; } } srcB = blk.data(); blankFrac = (double)z / N; }
         }
         src = srcB;
         for (int i0 = 0; i0 < N; i0 += B) {
             const double a = ph0 + dph * i0;
-            const cf32 c0((float)std::cos(a), (float)std::sin(a));
-            for (int j = 0; j < B; j++) { const cf32 v = src[i0 + j] * (c0 * tab[j]); re[i0 + j] = v.real(); im[i0 + j] = v.imag(); }
+            turnApart((const float*)(src + i0), (float)std::cos(a), (float)std::sin(a), tr, ti, re + i0, im + i0, B);
         }
         int lg = 0;
         while ((1 << lg) < N) lg++;

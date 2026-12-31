@@ -150,7 +150,27 @@ static void turns(int n, bool base) {
             CHECK(same(out[(size_t)(2 * k)], w.real(), size, 2) && same(out[(size_t)(2 * k + 1)], w.imag(), size, 2), "turnRow kind %d n %d at %d: %g %g, not %g %g", kind, n, k, out[(size_t)(2 * k)], out[(size_t)(2 * k + 1)], w.real(), w.imag());
         }
         CHECK(out[(size_t)(2 * n)] == 77.f, "turnRow n %d writes past its end", n);
+        // the same values, the parts apart
+        std::vector<float> re((size_t)n + 1, 77.f), im((size_t)n + 1, 77.f);
+        if (base) turnApartBody<Vec4>(in.data(), c[0], c[1], tr.data(), ti.data(), re.data(), im.data(), n); else turnApart(in.data(), c[0], c[1], tr.data(), ti.data(), re.data(), im.data(), n);
+        for (int k = 0; k < n; k++) CHECK(re[(size_t)k] == out[(size_t)(2 * k)] && im[(size_t)k] == out[(size_t)(2 * k + 1)], "turnApart kind %d n %d at %d", kind, n, k);
+        CHECK(re[(size_t)n] == 77.f && im[(size_t)n] == 77.f, "turnApart n %d writes past its end", n);
     }
+}
+
+// the energy of each run of eight samples, and the largest of them
+static void energies(int runs) {
+    const std::vector<float> x = values(16 * runs, 0);
+    std::vector<float> e((size_t)runs + 1, 77.f);
+    const float top = energies8(x.data(), e.data(), runs);
+    double most = 0;
+    for (int q = 0; q < runs; q++) {
+        double v = 0;
+        for (int j = 0; j < 16; j++) v += (double)x[(size_t)(16 * q + j)] * x[(size_t)(16 * q + j)];
+        CHECK(std::fabs(e[(size_t)q] - v) <= 1e-5 * v, "energies8 run %d of %d: %g, not %g", q, runs, e[(size_t)q], v);
+        most = std::max(most, (double)e[(size_t)q]);
+    }
+    CHECK((double)top == most && e[(size_t)runs] == 77.f, "energies8 of %d runs: the largest is %g, not %g", runs, top, most);
 }
 
 // rows of values one after the other in turn: every value once, on its own place
@@ -197,6 +217,7 @@ static void settled(int n, bool base) {
 }
 
 int main() {
+    for (int runs : {1, 7, 256, 1024}) energies(runs);
     for (bool base : {false, true}) { filters(base); for (int n : kSizes) { turns(n, base); settled(n, base); } }
     for (int n : kSizes) weaves(n);
     sums();
