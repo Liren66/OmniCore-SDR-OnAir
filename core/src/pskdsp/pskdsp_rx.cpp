@@ -240,8 +240,21 @@ struct PskdReceiver::Impl {
         const Hist& h = fromZoom ? histZ : histF;
         const size_t n = h.size();
         scratch3.clear();
-        chan.process(h.tail(n), n, scratch3);
-        demodulate(scratch3);
+        if (a.rampHzPerSec != 0) {
+            // the carrier was measured at the end of the history: take the ramp out, so that it is right at the start too and stays in the channel
+            const double hz = a.dopplerHzPerSec, r = fromZoom ? zoomRate : frontRate, c = kPi * hz / r / r;
+            std::vector<pskd::cf> level(h.tail(n), h.tail(n) + n);
+            for (size_t i = 0; i < n; i++) {
+                const double d = (double)(n - 1 - i), p = std::fmod(c * d * d, 2 * kPi);
+                level[i] *= pskd::cf((float)std::cos(p), (float)-std::sin(p));
+            }
+            chan.process(level.data(), n, scratch3);
+            demodulate(scratch3);
+            demod.setRamp(2 * kPi * hz / chan.outRate() / chan.outRate());
+        } else {
+            chan.process(h.tail(n), n, scratch3);
+            demodulate(scratch3);
+        }
         if (fromZoom) histZ.clear();
         else { zoomOn = false; histZ.clear(); }
     }
@@ -319,6 +332,7 @@ struct PskdReceiver::Impl {
         const double fHz = st.freq * chan.outRate() / (2 * kPi);
         if (st.spsNow > 0) tel.baudRaw = chan.outRate() / st.spsNow;
         tel.cfoHz = (viaZoom ? zoomOffset : 0) + chan.offset() + fHz;
+        if (st.ramp != 0) tel.dopplerHzPerSec = st.ramp * chan.outRate() * chan.outRate() / (2 * kPi);
         // follow the carrier: keep it in the middle of the channel filter (and the zoom's)
         if (cfg.followDoppler && std::fabs(fHz) > 0.01 * baud) {
             chan.setOffset(chan.offset() + fHz);

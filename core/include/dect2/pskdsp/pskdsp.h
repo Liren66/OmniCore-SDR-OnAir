@@ -114,6 +114,7 @@ struct DemodConfig {
 
 struct DemodStats {
     double freq = 0;             // NCO frequency, radians per sample
+    double ramp = 0;             // its steady change, radians per sample per sample (0 without setRamp)
     double turned = 0;           // the NCO's phase since reset, radians, not wrapped
     double spsNow = 0;           // the timing loop's samples per symbol (the measured symbol rate is fs / spsNow)
     double evm = 0;              // rms error vector over rms level, recent symbols
@@ -135,6 +136,9 @@ public:
     DemodStats stats() const;
     const DemodConfig& config() const { return c_; }
     void addFreq(double radPerSample) { freq_ += radPerSample; freqHome_ += radPerSample; }   // the channel ahead was retuned: keep the carrier where it is
+    // From here on the carrier moves steadily (radians per sample per sample): the frequency moves along, on noise too, and the loop corrects
+    // the ramp from the carrier it holds. Without it a ramp holds the loop off the right phase, or makes it slip.
+    void setRamp(double radPerSample2) { ramp_ = radPerSample2; ramped_ = true; }
 private:
     DemodConfig c_;
     std::vector<float> mf_;
@@ -145,6 +149,7 @@ private:
     double spsAdj_ = 0;          // timing loop integrator
     double tKp_ = 0, tKi_ = 0, cKp_ = 0, cKi_ = 0;
     double phase_ = 0, freq_ = 0, turned_ = 0;
+    double ramp_ = 0; bool ramped_ = false;
     double freqHome_ = 0;        // the frequency the loop may not leave: the starting one, then the one of the carrier it holds
     double held_ = 0, heldFast_ = 0;   // how surely it holds one: the mean cosine of the M-th power's turn per symbol
     double agc_ = 1;
@@ -185,6 +190,7 @@ struct Analysis {
     double alpha = 0.35; bool rect = false; std::string shape;   // pulse shape estimate
     double carrierHz = 0;        // final carrier from the samples' centre (channel offset + loop frequency)
     double dopplerHzPerSec = 0;  // from the carrier phase over the later part of the block
+    double rampHzPerSec = 0;     // the ramp taken out ahead of the trial demodulations; 0: none, or one the loops follow by themselves
     double evm = 0, merDb = 0, esn0Db = 0, ebn0Db = 0;
     double bitRate = 0;
     // displays

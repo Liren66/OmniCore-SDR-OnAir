@@ -256,7 +256,7 @@ void Demod::reset() {
     bufBase_ = 0;
     nextT_ = c_.sps * 2 + 4;
     spsAdj_ = 0;
-    phase_ = 0; turned_ = 0;
+    phase_ = 0; turned_ = 0; ramp_ = 0; ramped_ = false;
     freq_ = freqHome_ = c_.initFreq;
     agc_ = 0;
     prevSym_ = prevM_ = cf(0, 0);
@@ -268,6 +268,7 @@ void Demod::reset() {
 DemodStats Demod::stats() const {
     DemodStats s;
     s.freq = freq_;
+    s.ramp = ramp_;
     s.turned = turned_;
     s.spsNow = c_.sps + spsAdj_;
     s.evm = std::sqrt(std::max(0.0, evmAcc_));
@@ -309,6 +310,7 @@ void Demod::process(const cf* x, size_t n, std::vector<cf>& sym, std::vector<flo
         buf_.push_back(cf(re, im) * rot);
         phase_ = dsp::wrapPi(phase_ + freq_);
         turned_ += freq_;
+        if (ramped_) { freq_ += ramp_; freqHome_ += ramp_; }
         nIn_++;
         // symbol strobes whose samples (and the half-symbol lookahead of OQPSK) have arrived
         while (nextT_ + (oq ? half : 0) + 3 < bufBase_ + (double)buf_.size()) {
@@ -349,7 +351,10 @@ void Demod::process(const cf* x, size_t n, std::vector<cf>& sym, std::vector<flo
             phase_ = dsp::wrapPi(phase_ + cKp_ * pe);
             turned_ += cKp_ * pe;
             phVar_ = 0.99 * phVar_ + 0.01 * pe * pe;
-            if (held_ > 0.15 && heldFast_ > 0.15) freqHome_ += 0.005 * (freq_ - freqHome_);
+            if (held_ > 0.15 && heldFast_ > 0.15) {
+                freqHome_ += 0.005 * (freq_ - freqHome_);
+                if (ramped_) ramp_ += 0.07 * cKp_ * cKi_ * pe / (sps * sps);   // a third integrator, far below the loop's stability limit (1)
+            }
             freq_ = std::clamp(freq_, freqHome_ - pull, freqHome_ + pull);
             const double ev = std::norm(z - d);
             evmAcc_ = nSym_ < 20 ? ev : 0.99 * evmAcc_ + 0.01 * ev;

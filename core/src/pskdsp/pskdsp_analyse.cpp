@@ -58,6 +58,40 @@ double interp(const std::vector<double>& s, long k) {   // parabolic peak offset
     const double a = at(k - 1), b = at(k), c = at(k + 1), d = a - 2 * b + c;
     return d != 0 ? std::clamp(0.5 * (a - c) / d, -0.5, 0.5) : 0.0;
 }
+// Takes a ramp out: afterwards the carrier stays where it was at the last sample.
+void takeRampOut(std::vector<cd>& v, double hzPerSec, double fs) {
+    const double c = kPi * hzPerSec / fs / fs;
+    for (size_t i = 0; i < v.size(); i++) { const double d = (double)(v.size() - 1 - i); v[i] *= std::polar(1.0, -std::fmod(c * d * d, 2 * kPi)); }
+}
+// The carrier's ramp from the M-th power of the signal (its line is spread out by the ramp): the power times its own conjugate a while
+// earlier has a steady line at M x ramp x that while. Returns 0 unless taking the ramp out makes the power's line clearly stronger.
+double findRamp(const std::vector<cd>& power, int M, double fs, double maxHz) {
+    std::vector<cd> v(power);
+    for (cd& z : v) { const double m = std::abs(z); if (m > 0) z *= std::pow(m, 1.0 / M - 1); }   // the phase counts, not the peaks
+    auto line = [&](const std::vector<cd>& w, double most, double& hz) {
+        size_t N = 0;
+        const std::vector<double> S = spectrum(w, N);
+        const long r = std::clamp<long>((long)(most * (double)N / fs), 3, (long)N / 2 - 2), k = argmaxRange(S, -r, r);
+        hz = ((double)k + interp(S, k)) * fs / (double)N;
+        return lineDb(S, k, std::max<long>(24, (long)N / 512));
+    };
+    double hz = 0, ramp = 0;
+    const double before = line(v, fs / 2, hz);
+    const size_t n = v.size();
+    for (int pass = 0; pass < 2; pass++) {   // a short while first (a wide range of ramps), then a long one (exact)
+        const size_t lag = pass ? n / 2 : n / (size_t)(2 * M);
+        if (lag < 16) return 0;
+        std::vector<cd> p(n - lag);
+        for (size_t i = 0; i < p.size(); i++) p[i] = v[i + lag] * std::conj(v[i]);
+        const double db = line(p, pass ? 6 * fs * M / (double)n : maxHz, hz);
+        if (!pass && db < 9) return 0;
+        const double r = hz * fs / (double)lag / M;
+        takeRampOut(v, r * M, fs);
+        ramp += r;
+    }
+    const double after = line(v, fs / 2, hz);
+    return after > 12 && after > before + 3 ? ramp : 0;
+}
 double binHz(long k, size_t N, double fs) {   // signed frequency of a (fractional) bin
     double f = (double)k * fs / (double)N;
     if (f > fs / 2) f -= fs;
@@ -213,8 +247,32 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
         }
     }
     size_t Ne = 0, N2 = 0, N4 = 0, N8 = 0;
-    const std::vector<double> Se = spectrum(env, Ne), S2 = spectrum(sq, N2), S4 = spectrum(q4, N4), S8 = spectrum(q8, N8);
+    const std::vector<double> Se = spectrum(env, Ne);
     const double bwRef = c.bw3Hz > 0 ? c.bw3Hz : fsc / 8;
+    // A carrier ramp the trial loops below cannot follow (it holds them off the right phase by 0.05 rad or more, or makes them slip) has to go
+    // first: the wrong order fits best otherwise (QPSK is taken for 8PSK). Looked for in the newest 5000 symbols, like the trials.
+    {
+        const size_t m = std::min(y.size(), (size_t)std::max(2048.0, 5000.0 * fsc / bwRef));
+        const std::vector<cd>* const powers[] = {&sq, &q4, &q8};
+        double ramp = 0;
+        for (int i = 0; i < 3 && ramp == 0; i++) {
+            ramp = findRamp(std::vector<cd>(powers[i]->end() - (long)m, powers[i]->end()), 2 << i, fsc, 0.45 * bwRef);
+            if (std::fabs(ramp) < 2.8e-6 * bwRef * bwRef) ramp = 0;
+        }
+        if (ramp != 0) {
+            a.rampHzPerSec = ramp;
+            std::vector<cd> w(y.end() - (long)m, y.end());
+            takeRampOut(w, ramp, fsc);
+            y.resize(m); sq.resize(m); q4.resize(m); q8.resize(m);
+            for (size_t i = 0; i < m; i++) { y[i] = cf((float)w[i].real(), (float)w[i].imag()); }
+            double p = 0;
+            for (const cd& v : w) p += std::norm(v) / (double)m;
+            for (size_t i = 0; i < m; i++) { sq[i] = w[i] * w[i] / std::max(1e-300, p); q4[i] = sq[i] * sq[i]; q8[i] = q4[i] * q4[i]; }
+            std::snprintf(line, sizeof line, "the carrier moves by %+.1f Hz per second", ramp);
+            a.log.push_back(line);
+        }
+    }
+    const std::vector<double> S2 = spectrum(sq, N2), S4 = spectrum(q4, N4), S8 = spectrum(q8, N8);
     const double lo = std::max(0.45 * bwRef, 4 * fsc / (double)Ne), hi = std::min(1.75 * bwRef, fsc / 2.3);
     const long W = std::max<long>(24, (long)Ne / 512);
     // power-law lines: the carrier at M x the offset
@@ -403,7 +461,7 @@ Analysis analyse(const cf* x0, size_t n0, double fs, const AnalyseOptions& o) {
         if (!a.baudSnapped || std::fabs(raw - a.baud) / a.baud > 0.006) { if (o.forceBaud <= 0) a.baud = raw; a.baudSnapped = false; }
     }
     a.carrierHz = c.offsetHz + best.st.freq * fsc / (2 * kPi);
-    a.dopplerHzPerSec = best.slope;
+    a.dopplerHzPerSec = a.rampHzPerSec + best.slope;
     a.merDb = best.evm > 0 ? -20 * std::log10(best.evm) : 60;
     a.esn0Db = a.merDb;
     a.bitRate = a.baud * orderBits(bo);
