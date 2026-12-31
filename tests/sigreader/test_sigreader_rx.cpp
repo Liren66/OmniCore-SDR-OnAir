@@ -19,7 +19,7 @@ static bool right(const Telemetry& t, int w) {
     if (t.state != Telemetry::State::Reading || std::fabs(t.symbolRate / rate - 1) > 0.01) return false;
     if (t.family != (w == TestSignal::Frames ? Family::Qpsk : Family::Fsk2)) return false;
     switch (w) {
-    case TestSignal::Teletype: return t.text.find("SENDS ITS REPORT") != std::string::npos && t.codeName.find("ITA2") == 0 && std::fabs(t.shiftHz / 170 - 1) < 0.1;
+    case TestSignal::Teletype: return t.text.find("THE STATION SENDS ITS REPORT") != std::string::npos && t.codeName.find("ITA2") == 0 && std::fabs(t.shiftHz / 170 - 1) < 0.1;
     case TestSignal::Packet: return !t.frames.empty();
     case TestSignal::Frames: return t.frameBits == 256;
     default: return std::fabs(t.burstLengthSec - 0.050) < 0.003 && std::fabs(t.burstPeriodSec - 0.120) < 0.002;
@@ -69,6 +69,27 @@ static void kinds() {
         printf("%-22s right within 6 s: %d of %d (latest %.1f s)\n", TestSignal::name((TestSignal::Which)w), ok, seeds, took);
         CHECK(ok * 10 >= seeds * 9, "%s: %d of %d", TestSignal::name((TestSignal::Which)w), ok, seeds);
     }
+}
+
+// A weak teleprinter is known only after some seconds: its text must still begin with its first words, the samples are kept
+static void firstWords() {
+    const double fs = 48000;
+    int read = 0, whole = 0;
+    for (int s = 0; s < 10; s++) {
+        TestSignal sig(TestSignal::Teletype, fs, 13.0 * s - 60, 100, 100u + (unsigned)s);   // the noise added here: the same everywhere
+        std::mt19937 rng(9u + (unsigned)s);
+        dect2::normal_distribution<float> g(0.f, (float)std::sqrt(fs / 50 / std::pow(10.0, 1.3) / 2));   // Es/N0 13 dB
+        Run r(fs, 0, widthFor(TestSignal::Teletype), (unsigned)s);
+        bool text = false, begins = false;
+        r.until(11, [&](cf32* x, size_t n) { sig.generate(x, n); for (size_t i = 0; i < n; i++) x[i] += cf32(g(rng), g(rng)); }, [&](const Telemetry& t) {
+            text |= !t.text.empty();
+            begins |= t.text.find("THE STATION SENDS") != std::string::npos;
+            return false;
+        });
+        read += text; whole += begins;
+    }
+    printf("weak teleprinter: text in %d of 10, with its first words in %d\n", read, whole);
+    CHECK(read >= 5 && whole * 10 >= read * 8, "first words: %d of %d", whole, read);
 }
 
 static void changes() {
@@ -176,6 +197,7 @@ static void cost() {
 int main() {
     const double t0 = threadCpuSecs();
     kinds();
+    firstWords();
     changes();
     early();
     nothing();

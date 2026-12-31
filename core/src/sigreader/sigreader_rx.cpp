@@ -76,7 +76,7 @@ struct SigReaderRx::Impl {
     Measurement cur, pendM;
     bool reading = false;
     int wins = 0, against = 0, blanks = 0, unknowns = 0;   // for the pending verdict: looks that agree, disagree, show nothing
-    uint64_t nextMeasure = 0, pendFrom = 0, pendAt = 0;
+    uint64_t nextMeasure = 0, pendFrom = 0, pendAt = 0, heldTo = 0;   // heldTo: the last look that fitted a reading
 
     // reading
     uint64_t readFrom = 0, nextDemod = 0, lastReset = 0;
@@ -120,7 +120,7 @@ struct SigReaderRx::Impl {
     }
     void restart() {
         pend.clear(); hist.clear(); base = 0; looked = 0; phase = 0;
-        active = false; start = fresh = lastOn = 0;
+        active = false; start = fresh = lastOn = heldTo = 0;
         drop();
     }
     void drop() {   // forget what is being read
@@ -215,7 +215,7 @@ struct SigReaderRx::Impl {
         }
         const double age = (double)(t - fresh) / fs;
         nextMeasure = t + secs(reading ? 1.6 : age < 5 ? 0.6 : 1.5);
-        if (reading && agrees(cur, m)) { cur = m; wins = 0; unknowns = 0; return; }
+        if (reading && agrees(cur, m)) { cur = m; wins = 0; unknowns = 0; heldTo = t; return; }
         if (m.family == Family::Unknown) {
             if (wins && ++blanks >= 4) wins = 0;   // a look every 0.4 s while one is pending
             if (wins) nextMeasure = t + secs(0.4);
@@ -234,7 +234,8 @@ struct SigReaderRx::Impl {
         // two looks that lie almost on each other are one piece of evidence: an unsure verdict has to hold for some seconds
         if (!reading || std::max(m.confidence, pendM.confidence) >= kClear || t >= pendAt + secs(2.0)) {
             toList();
-            const uint64_t first = pendFrom;
+            // a new signal is read from where it was first heard, not from the look that knew it: its first words are kept
+            const uint64_t first = reading ? pendFrom : std::min(pendFrom, std::max(fresh, heldTo));
             drop();
             cur = m; reading = true;
             readFrom = first; nextDemod = t; lastReset = t;
