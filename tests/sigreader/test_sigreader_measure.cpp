@@ -14,6 +14,9 @@ using namespace dect2::sigreader;
 
 static const Family kWant[KindCount] = {Family::Fsk2, Family::Fsk2, Family::Fsk4, Family::Ook, Family::Bpsk, Family::Qpsk, Family::Psk8};
 
+// ONAIR_SIGREADER_SEED=<n>: other signals than the ones the thresholds were set with
+static const unsigned gSeed = getenv("ONAIR_SIGREADER_SEED") ? (unsigned)atoi(getenv("ONAIR_SIGREADER_SEED")) : 0;
+
 static Measurement run(const std::vector<cf>& x, double fs, double centre, double width) {
     return measureSignal(reinterpret_cast<const dect2::cf32*>(x.data()), x.size(), fs, centre, width);
 }
@@ -42,7 +45,7 @@ static void families(double esN0, bool judge) {
             int fam = 0, sr = 0;
             double shiftErr = 0;
             for (int s = 0; s < seeds; s++) {
-                std::mt19937 rng((unsigned)(1000 * k + s + (int)rate));
+                std::mt19937 rng(gSeed + (unsigned)(1000 * k + s + (int)rate));
                 const Mod m = draw(k, rate, rng);
                 auto x = modulate(m, (size_t)(m.fs * std::min(2.0, std::max(0.25, 3000 / rate))), rng);
                 addNoise(x, noisePower(m, esN0), rng);
@@ -70,7 +73,7 @@ static void nothingDigital() {
     for (int k = 0; k < 4; k++) {
         int bad = 0;
         for (int s = 0; s < seeds; s++) {
-            std::mt19937 rng((unsigned)(77000 + 100 * k + s));
+            std::mt19937 rng(gSeed + (unsigned)(77000 + 100 * k + s));
             std::uniform_real_distribution<double> u(0, 1);
             const double fs = 48000, cfo = (2 * u(rng) - 1) * 500;
             const size_t n = 48000;
@@ -91,7 +94,7 @@ static void bursts() {
     const double rate = 4800, fs = 48000, start = 0.0613, len = 0.050, period = 0.120;
     for (int k : {(int)Fsk2, (int)Qpsk, (int)Fsk4})
         for (int s = 0; s < testLongPick(2, 10); s++) {
-            std::mt19937 rng((unsigned)(88000 + 100 * k + s));
+            std::mt19937 rng(gSeed + (unsigned)(88000 + 100 * k + s));
             Mod m = draw(k, rate, rng);
             m.fs = fs;
             auto x = modulate(m, (size_t)fs, rng);
