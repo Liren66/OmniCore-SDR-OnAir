@@ -3,9 +3,10 @@
 
 // 4.0 sensitivity part 4 (docs/SENSITIVITY-4.0-A4.md): sonde symbols from tone energies (iMet-54, MRZ, iMS-100), table and guard. Each row is the mode's own
 // test signal through white noise (and a carrier / clock error) into a fresh receiver, seeded trials: the fraction of the clean run's units decoded must
-// reach `need` (the 3.9 receiver is below it), and noise alone must give nothing. Simulated signals only.
+// reach `need` (the 3.9 receiver is below it), and noise alone must give nothing. Simulated signals only. The trials are those of tools/sens/sens_trials.h.
 #include "sens_modes_d.h"
-#include <random>
+#include "sens_trials.h"
+#include <memory>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -15,23 +16,10 @@ namespace {
 int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { printf("FAIL: " __VA_ARGS__); printf("\n"); fails++; } } while (0)
 
-struct Case { Mode m; Sig base; double power = 0; size_t trialN = 0, maxOff = 0; double ref = 1; };
+struct Case { Mode m; std::unique_ptr<Prep> P; double ref = 1; };
 
-double trial(const Case& C, double snrDb, double cfoHz, double sroPpm, int noiseKind, uint64_t seed) {   // noiseKind 0 signal, 1 noise only, 2 noise only with a slow level drift
-    std::mt19937 rng((uint32_t)(seed ^ (seed >> 32)));
-    const size_t off = C.maxOff ? (size_t)(mix64(seed ^ 0x51ed) % C.maxOff) : 0;
-    Sig x(C.base.begin() + (long)off, C.base.begin() + (long)std::min(C.base.size(), off + C.trialN + 64));
-    if (sroPpm != 0) x = clockError(x, sroPpm);
-    if (x.size() > C.trialN) x.resize(C.trialN);
-    if (noiseKind) std::fill(x.begin(), x.end(), cf32(0, 0));
-    std::uniform_real_distribution<double> U(0, 2 * M_PI);
-    shift(x, cfoHz, C.m.rate, U(rng));
-    addNoise(x, C.power * (C.m.rate / C.m.bwHz) / std::pow(10.0, snrDb / 10), rng);
-    if (noiseKind == 2) for (size_t i = 0; i < x.size(); i++) x[i] *= (float)(1.0 + 0.03 * std::sin(2 * M_PI * (double)i / (C.m.rate * 7.0)));   // +-0.26 dB in 7 s
-    auto s = C.m.make(C.m.rate);
-    for (size_t o = 0; o < x.size(); o += 65536) s->feed(x.data() + o, std::min<size_t>(65536, x.size() - o));
-    s->finish();
-    return s->poll().good;
+double trial(const Case& C, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
+    return sens::trial(C.m, *C.P, snrDb, cfoHz, sroPpm, noiseOnly, seed).good;
 }
 
 Case makeCase(const char* id, double secs = 0, int sondeMask = 0) {
@@ -41,12 +29,14 @@ Case makeCase(const char* id, double secs = 0, int sondeMask = 0) {
     for (const auto& m : all) if (m.id == id) C.m = m;
     if (secs > 0) C.m.secs = secs;
     if (sondeMask) C.m.gen = [sondeMask](size_t n) { SynthConfig c; c.modeOpt[0] = sondeMask; c.modeOpt[1] = 1; return clean(15, c, 8e6, n); };
-    C.trialN = (size_t)(C.m.secs * C.m.rate);
-    C.maxOff = (size_t)(0.5 * C.m.secs * C.m.rate);
-    C.base = C.m.gen(C.trialN + C.maxOff + 64);
-    scaleTo(C.base, 0.2);
-    C.power = activePower(C.base);
-    C.ref = std::max(1.0, trial(C, 60, 0, 0, 0, 77));
+    C.P = std::make_unique<Prep>();
+    Prep& P = *C.P;
+    P.trialN = (size_t)(C.m.secs * C.m.rate);
+    P.maxOff = (size_t)(0.5 * C.m.secs * C.m.rate);
+    P.base = C.m.gen(P.trialN + P.maxOff + 64);
+    scaleTo(P.base, 0.2);
+    P.power = activePower(P.base);
+    C.ref = std::max(1.0, trial(C, 60, 0, 0, false, 77));
     return C;
 }
 double frac(const Case& C, double snr, double cfo, double sro, int n) {
@@ -76,9 +66,9 @@ int main() {
     Case S; int sMask = -1;
     auto noiseOnly = [&] {
         if (sMask < 0) return;
-        S.trialN = (size_t)(12.0 * S.m.rate); S.maxOff = (size_t)(6.0 * S.m.rate);
+        S.P->trialN = (size_t)(12.0 * S.m.rate); S.P->maxOff = (size_t)(6.0 * S.m.rate);
         double falses = 0;
-        for (int i = 0; i < 3; i++) falses += trial(S, 10, 0, 0, 1, 1000 + (uint64_t)i);
+        for (int i = 0; i < 3; i++) falses += trial(S, 10, 0, 0, true, 1000 + (uint64_t)i);
         CHECK(falses == 0, "mask %d noise-only %.0f", sMask, falses);
     };
     for (const SRow& r : rows) {
