@@ -3,8 +3,8 @@
 
 // DVB-T receive-side channel decoder: equalised data cells in, MPEG transport stream packets out.
 #pragma once
+#include "clean_viterbi.h"
 #include "dvbt.h"
-#include <deque>
 #include <cstdint>
 #include <vector>
 
@@ -48,21 +48,22 @@ private:
     std::vector<cf32> blkCells_;           // in-depth interleaver: the symbols of the block so far
     std::vector<float> blkN0_;
     bool blkOdd_ = false;
-    std::vector<int8_t> carry_;            // soft values of the last steps (history for the next window)
-    std::vector<uint8_t> bits_;            // decoded info bits not yet grouped into bytes
-    size_t bitsDropped_ = 0;
-    std::vector<uint8_t> bytes_;           // byte stream (interleaved domain) waiting for sync / interleaver
-    int bitOffset_ = -1;                   // bit phase of the byte boundary, -1 until found
+    std::vector<int8_t> window_;           // soft values as they were sent, from the start of a puncturing period on: the last ones of the block before, and the new ones behind them
+    size_t next_ = 0;                      // the step of window_ to decide next
+    CleanViterbi clean_;
+    std::vector<uint8_t> dec_;             // what the last block gave, eight bits to a byte
+    std::vector<uint8_t> bits_;            // decoded info bits, one to a byte, while the packet sync is being looked for
+    std::vector<uint8_t> bytes_;           // from the packet sync on: the byte stream waiting for the outer de-interleaver
+    bool aligned_ = false;                 // the byte boundary and the packet sync are known
     std::vector<uint8_t> after_;           // after the outer de-interleaver, waiting for 204-byte blocks
-    int syncBytePos_ = -1;
     ConvInterleaver deint_{true};
     int groupIdx_ = 0;
     bool haveGroup_ = false;
     int warm_ = 0;                         // blocks still to discard while the de-interleaver fills
     std::vector<uint8_t> out_;
-    int blocksSinceSync_ = 0, syncMisses_ = 0, syncSearches_ = 0;
-    float llrScale_ = 8.f;
-    unsigned prbs_ = 0xA9;
+    int syncMisses_ = 0, syncSearches_ = 0;
+    void dropCode();                       // forgets the code stream: the next block starts it again with the search for the puncturing phase
+    bool findSync();
     void descramblePacket(uint8_t* pkt, int g);
 };
 
