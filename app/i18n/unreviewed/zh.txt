@@ -4611,3 +4611,8 @@ Only the channel at the dial is decoded. Click to turn this off.
 Show messages
 Hide messages
 reduce the gain (strong FM stations nearby)
+Report balloons to SondeHub (amateur.sondehub.org)
+Sends the callsign, position, altitude and speed of each CATS balloon you receive to sondehub.org. Your callsign and station position go with it as the receiving station, and all of it is shown on a public map. Turn it off while you use a radio at another place.
+SondeHub reports
+%llu sent, %llu not sent%s%s
+%llu packets kept back (last: %s)

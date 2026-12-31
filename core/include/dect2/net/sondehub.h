@@ -71,6 +71,7 @@ std::string jsonEscape(const std::string& s);
 bool validUploader(const std::string& call);   // 3 - 64 printable characters
 // One telemetry object (no spaces), "" when the frame must not be sent (why: the reason). wallUtc: the computer's UTC now (time_received).
 std::string telemetryJson(const SondeHubConfig& c, const SondeHubStation& st, const SondeInfo& s, double wallUtc, std::string* why = nullptr, Ident* id = nullptr);
+std::string positionJson(const SondeHubConfig& c, const SondeHubStation& st);   // [lat,lon,alt], or null when it is not set or not shared
 std::string listenerJson(const SondeHubConfig& c, const SondeHubStation& st);
 std::string jsonArray(const std::vector<std::string>& objects);
 uint32_t crc32(const void* data, size_t n);

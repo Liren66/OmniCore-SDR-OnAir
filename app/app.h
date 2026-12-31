@@ -1101,6 +1101,7 @@ bool undoStep(App& a, bool redo);   // one undo or redo; false when there is non
 void applyStaleFromPrefs();   // the Settings > Decoding "remove after" times -> the trackers (dect2/limits.h)
 void applyFfmpegDirFromPrefs();   // Settings > Advanced: external FFmpeg folder + SDRconnect traffic log -> the core
 void applyFelinet(const dect2::FeedConfig& c);   // feeds_ui.cpp: start / stop the FELiNET upload from the settings
+void applyCatsHub(const dect2::FeedConfig& c);   // feeds_ui.cpp: the same for the CATS balloon reports to SondeHub
 void loadFeedPrefs(App& a);         // feeds_ui.cpp: the data feed settings, and starts the ones that are on
 void saveFeedPrefs(const App& a);
 // agc_ui.cpp: the radio's gain stages and the amp permission

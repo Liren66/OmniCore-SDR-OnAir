@@ -23,6 +23,7 @@ public:
     ~CatsReceiver();
     void configure(double inputRateHz);
     void setSignalOffset(double hz);
+    void setLive(bool on);   // the samples come from a radio: only then positions go to SondeHub (net/cats_report.h), never from a recording or the test signal
     bool ready() const;
     void reset();
     void feed(const cf32* x, size_t n);
