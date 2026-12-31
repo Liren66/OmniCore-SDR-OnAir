@@ -84,6 +84,31 @@ int main() {
         char m[80]; snprintf(m, sizeof m, "resampler accuracy, ratio %.4f", ratio);
         CHECK(db < -50.0 && std::fabs((double)y.size() - 40000.0 * ratio) < 3, m);
     }
+    // a wide input is halved ahead of the long filter: the channel keeps its level and a neighbour is as far down as with the long filter alone
+    for (double in : {10e6, 20e6, 40e6}) {
+        const double to = 6.912e6;
+        double least = 1e9, most = -1e9, stop = -1e9;
+        for (double f = 0; f < in / 2; f += in / 2 / 97) {
+            if (f > 0.40 * to && f < 0.60 * to) continue;
+            std::vector<cf32> x(6000), y;
+            for (size_t i = 0; i < x.size(); i++) { const double a = 2 * M_PI * std::fmod(f / in * (double)i, 1.0); x[i] = cf32((float)std::cos(a), (float)std::sin(a)); }
+            resampleExact(x.data(), x.size(), in, to, y);
+            double e = 0;
+            for (size_t i = 200; i + 200 < y.size(); i++) e += std::norm(y[i]);
+            const double db = 10 * std::log10(e / (double)(y.size() - 400) + 1e-20);
+            if (f < 0.5 * to) { least = std::min(least, db); most = std::max(most, db); } else stop = std::max(stop, db);
+        }
+        printf("  from %.0f Msamples/s: pass band %.4f to %.4f dB, stop band %.1f dB\n", in / 1e6, least, most, stop);
+        CHECK(least > -0.01 && most < 0.01 && stop < -78.0, "response of the resampler");
+        // the same block again from output 1000 on: what is before it stays, what follows is the same
+        std::vector<cf32> x(6000), all, rest(1000, cf32(7.f, 0.f));
+        for (cf32& v : x) { const float re = g(rng); v = cf32(re, g(rng)); }
+        resampleExactRot(x.data(), x.size(), in, to, all, 1234.0, 5.0, 0.25);
+        resampleExactRot(x.data(), x.size(), in, to, rest, 1234.0, 5.0, 0.25, 1000);
+        bool same = rest.size() == all.size();
+        for (size_t i = 0; same && i < all.size(); i++) same = i < 1000 ? rest[i] == cf32(7.f, 0.f) : std::abs(rest[i] - all[i]) < 1e-5f;
+        CHECK(same, "resampling from an output on");
+    }
     printf(fails ? "atsc3 sync: FAILED\n" : "atsc3 sync: ok\n");
     return fails ? 1 : 0;
 }
