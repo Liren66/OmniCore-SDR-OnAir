@@ -126,6 +126,7 @@ public:
     void setTaps(const std::vector<float>& re, const std::vector<float>& im) { twice(re, h_); if (im.empty()) g_.clear(); else twice(im, g_); }
     void reset() { hist_.assign(nt_ - 1, cf32(0, 0)); cnt_ = 0; }
     size_t length() const { return nt_; }
+    size_t wait() const { return d_ - 1 - cnt_; }   // how many samples come before the one that gives the next output
     // out becomes the outputs
     void process(const cf32* in, size_t n, std::vector<cf32>& out) {
         const size_t base = nt_ - 1, j0 = d_ - cnt_ - 1, nout = j0 < n ? (n - j0 + d_ - 1) / d_ : 0;
@@ -156,15 +157,17 @@ private:
     size_t nt_ = 1, d_ = 1, cnt_ = 0;
 };
 
-// x[i] *= e^{j (phase + i step)}, the phase carried from call to call; the turn inside a block of 64 comes from a table
+// x[i] *= e^{j (phase + lead + i step)}, the phase carried from call to call; the turn inside a block of 64 comes from a table
 class Turn {
 public:
     void set(double step) { step_ = step; for (int k = 0; k < kB; k++) { c_[k] = (float)std::cos(step * k); s_[k] = (float)std::sin(step * k); } }
-    void reset() { ph_ = 0; }
+    void reset(double phase) { ph_ = phase; }
+    void shift(double by) { ph_ += by; }
+    void lead(double by) { lead_ = by; }
     void run(cf32* x, size_t n) {
         float* a = reinterpret_cast<float*>(x);
         for (size_t i = 0; i < n; i += kB, a += 2 * kB) {
-            const float c = (float)std::cos(ph_), s = (float)std::sin(ph_);
+            const float c = (float)std::cos(ph_ + lead_), s = (float)std::sin(ph_ + lead_);
             const size_t m = std::min<size_t>(n - i, kB);
             for (size_t k = 0; k < m; k++) {
                 const float wr = c_[k] * c - s_[k] * s, wi = c_[k] * s + s_[k] * c, xr = a[2 * k], xi = a[2 * k + 1];
@@ -177,7 +180,7 @@ public:
 private:
     static constexpr int kB = 64;
     float c_[kB] = {}, s_[kB] = {};
-    double step_ = 0, ph_ = 0;
+    double step_ = 0, ph_ = 0, lead_ = 0;
 };
 
 // The channel at some offset of the input, on 0 Hz and at a rate 2^k below the input's: the same rate and the same passband (+-passHz) as
@@ -200,12 +203,18 @@ public:
             r /= steps[i];
         }
         first_ = steps.empty() ? 1 : steps[0];
+        w_ = 0;
         tune(0);
         reset();
     }
-    void reset() { for (Fir& f : st_) f.reset(); turn_.reset(); }
+    void reset() { for (Fir& f : st_) f.reset(); turn_.reset(-w_ * (double)(first_ - 1)); }
     void tune(double hz) {
+        // The phase is that of a mixer in front of the filter, started with the first sample (DSB takes the real part, so it shows there): the turn
+        // counts for the sample of the output, and the moved taps are symmetric around the filter's middle, which the lead makes up for.
         const double w = 2 * math::kPi * hz / in_;
+        turn_.shift((w_ - w) * (double)(st_.empty() ? 0 : st_[0].wait()));
+        turn_.lead(lp_.empty() ? 0 : w * (double)(lp_.size() - 1) / 2);
+        w_ = w;
         if (!lp_.empty()) {   // the low-pass moved to the channel
             std::vector<float> re(lp_.size()), im(lp_.size());
             for (size_t k = 0; k < lp_.size(); k++) { const double p = w * ((double)k - (double)(lp_.size() - 1) / 2); re[k] = (float)(lp_[k] * std::cos(p)); im[k] = (float)(lp_[k] * std::sin(p)); }
@@ -248,7 +257,7 @@ private:
         return best;
     }
     static constexpr double kStopDb = 80;
-    double in_ = 1, pass_ = 0, out_ = 1;
+    double in_ = 1, pass_ = 0, out_ = 1, w_ = 0;
     int first_ = 1;
     std::vector<Fir> st_;
     std::vector<float> lp_;
