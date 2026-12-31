@@ -357,13 +357,14 @@ void tuner(App& a, bool& retune) {
     const bool std1090 = std::fabs(a.freqMhz - 1090.0) < 0.001;
     if (ImGui::BeginCombo("##band", std1090 ? "1090 MHz  ADS-B / Mode S" : "custom frequency")) {
         if (ImGui::Selectable("1090 MHz  ADS-B / Mode S", std1090)) { a.freqMhz = 1090.0; retune = true; }
-        ImGui::BeginDisabled();
-        ImGui::Selectable(tr("978 MHz  UAT (US only)"), false);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("UAT is a separate system used by small aircraft in the US below 18,000 ft (FSK, not Mode S). OnAir SDR does not decode it yet."));
+        if (ImGui::Selectable(tr("978 MHz  UAT (US only)"), false)) {   // a mode of its own (#1134)
+            selectMode(a, 83);
+            if (a.family == 83 && std::fabs(a.freqMhz - 978.0) > 0.001) tuneFreq(a, 978.0);   // "Keep the frequency" is on: this row names one
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Opens the UAT mode: a separate system on 978 MHz, used by small aircraft in the US below 18,000 ft, with weather and traffic."));
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which is not decoded yet."));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which has a mode of its own."));
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Antenna position (for ranges and the map)")); ImGui::PopTextWrapPos(); }
     positionFields(a);
     double areaLat, areaLon, nearest;

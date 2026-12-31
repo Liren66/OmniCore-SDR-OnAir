@@ -1853,7 +1853,7 @@ ESK mask (0xA0)
 EU868: 868.1, 868.3 and 868.5 MHz (every network), and 867.1 - 867.9 MHz when the capture is wide enough, at SF7 - SF12, 125 kHz, and SF7 250 kHz on 868.3 MHz. US915: the 125 kHz uplink channels (902.3 + 0.2 n MHz, SF7 - SF10) and the 500 kHz ones inside the capture. Sync word 0x34 (public networks). Every spreading factor of each channel is searched at once. Downlinks (inverted chirps) are not received.
 EUI-64, vendor, role, PAN
 Europe 2027
-Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which is not decoded yet.
+Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which has a mode of its own.
 Europe: 136.675 - 136.975
 event %d, location %d, %s, extent %d
 every %.0f s, starts at +%.0f s; next %s
@@ -4085,7 +4085,7 @@ Typical datasheet loss; add about 0.2 dB per connector.
 Typical datasheet values, approximate; old or wet cable is worse.
 u8 %u   i8 %d   bits 
 UA type
-UAT is a separate system used by small aircraft in the US below 18,000 ft (FSK, not Mode S). OnAir SDR does not decode it yet.
+Opens the UAT mode: a separate system on 978 MHz, used by small aircraft in the US below 18,000 ft, with weather and traffic.
 UDRE index
 Uncorrectable packets are passed on with the transport_error_indicator set, so the player skips them.
 under it: %.2f, %.2f
