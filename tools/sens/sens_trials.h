@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// The trials of test_sens39c and test_sens40b: one clean signal per mode (Prep), a slice of it per trial with a carrier phase, offset, clock error
+// The trials of the sensitivity tests: one clean signal per mode (Prep), a slice of it per trial with a carrier phase, offset, clock error
 // and fresh noise, into a fresh receiver. Most of a sweep's time was making the signal of each trial, so:
 //  - noise from a table of Gaussian quantiles read at independent random places (about ten times cheaper than PortableNormal, nothing repeats);
 //  - a trial is made chunk by chunk in one pass, and only as far as the receiver is fed;
@@ -72,8 +72,10 @@ struct Prep {
     }
 };
 
-// early: the caller reads only ok and lockS, so a session whose good count only grows stops once it has both
-inline Res trial(const Mode& m, Prep& P, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed, bool early = false) {
+// The samples of one trial, made chunk by chunk and handed to take(x, n, end) until it returns false (end: samples made so far). Returns the
+// length of the whole trial.
+template <class Take>
+inline size_t trialChunks(const Mode& m, Prep& P, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed, Take&& take) {
     std::mt19937 rng((uint32_t)(seed ^ (seed >> 32)));
     const size_t off = P.maxOff ? (size_t)(mix64(seed ^ 0x51ed) % P.maxOff) : 0;
     const Sig& src = P.atClock(sroPpm);
@@ -83,9 +85,6 @@ inline Res trial(const Mode& m, Prep& P, double snrDb, double cfoHz, double sroP
     const double phase0 = U(rng), sigma2 = P.power * (m.rate / m.bwHz) / std::pow(10.0, snrDb / 10);
     const std::complex<float> turn((float)std::cos(phase0), (float)std::sin(phase0));
     const uint64_t key = mix64(seed ^ 0x6e6f697365ull);
-    auto s = m.make(m.rate);
-    early = early && s->goodOnlyGrows();
-    Res r;
     const size_t chunk = 65536;   // a multiple of shiftAt's 4096
     Sig x(std::min(chunk, len));
     for (size_t o = 0; o < len; o += chunk) {
@@ -97,15 +96,40 @@ inline Res trial(const Mode& m, Prep& P, double snrDb, double cfoHz, double sroP
             shiftAt(x.data(), k, o, cfoHz, m.rate, phase0);
             turnAddNoise(x.data(), x.data(), k, o, 1.f, sigma2, key);
         }
-        s->feed(x.data(), k);
-        if (r.lockS < 0) { s->settle(); if (s->poll().good >= 1) r.lockS = (double)std::min(len, o + chunk) / m.rate; }
-        if (early && r.lockS >= 0 && s->poll().good >= P.need) break;
+        if (!take(static_cast<const cf32*>(x.data()), k, o + k)) break;
     }
+    return len;
+}
+
+// early: the caller reads only ok and lockS, so a session whose good count only grows stops once it has both
+inline Res trial(const Mode& m, Prep& P, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed, bool early = false) {
+    auto s = m.make(m.rate);
+    early = early && s->goodOnlyGrows();
+    Res r;
+    const size_t len = trialChunks(m, P, snrDb, cfoHz, sroPpm, noiseOnly, seed, [&](const cf32* x, size_t k, size_t end) {
+        s->feed(x, k);
+        if (r.lockS < 0) { s->settle(); if (s->poll().good >= 1) r.lockS = (double)end / m.rate; }
+        return !(early && r.lockS >= 0 && s->poll().good >= P.need);
+    });
     s->finish();
     r.good = s->poll().good;
     if (r.lockS < 0 && r.good >= 1) r.lockS = (double)len / m.rate;
     r.ok = r.good >= P.need;
     return r;
+}
+
+// one trial fed to several receivers, the same samples made once: the good count of each. The modes differ in the receiver only (the first
+// one's rate and bandwidth make the signal). The receivers are not polled while they are fed.
+inline std::vector<double> trialGoods(const std::vector<const Mode*>& modes, Prep& P, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed) {
+    std::vector<std::unique_ptr<Session>> s;
+    for (const Mode* m : modes) s.push_back(m->make(m->rate));
+    trialChunks(*modes[0], P, snrDb, cfoHz, sroPpm, noiseOnly, seed, [&](const cf32* x, size_t k, size_t) {
+        for (auto& r : s) r->feed(x, k);
+        return true;
+    });
+    std::vector<double> good;
+    for (auto& r : s) { r->finish(); good.push_back(r->poll().good); }
+    return good;
 }
 
 // fraction of n trials that passed (threads in parallel), median lock time of those that did.
