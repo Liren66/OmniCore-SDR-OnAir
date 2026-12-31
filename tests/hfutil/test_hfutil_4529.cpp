@@ -23,7 +23,7 @@ struct Chan { double snr = 99, cfo = 0, ppm = 0, delayMs = 0, spreadHz = 0; bool
 struct Fade {
     std::vector<double> f, p;
     double spread;
-    Fade(double s, std::mt19937& g) : spread(s) { std::normal_distribution<double> n(0, s / 2); std::uniform_real_distribution<double> u(0, 6.2831853); for (int i = 0; i < 24; i++) { f.push_back(n(g)); p.push_back(u(g)); } }
+    Fade(double s, std::mt19937& g) : spread(s) { std::normal_distribution<double> n(0, s > 0 ? s / 2 : 1); std::uniform_real_distribution<double> u(0, 6.2831853); for (int i = 0; i < 24; i++) { f.push_back(n(g)); p.push_back(u(g)); } }
     cf32 at(double t) const { if (spread <= 0) return cf32(1, 0); double r = 0, q = 0; for (size_t i = 0; i < f.size(); i++) { const double a = 6.2831853 * f[i] * t + p[i]; r += std::cos(a); q += std::sin(a); } return cf32((float)(r / std::sqrt(24.0)), (float)(q / std::sqrt(24.0))); }
 };
 std::vector<cf32> channel(const std::vector<cf32>& in, const Chan& c, uint32_t seed) {
@@ -35,7 +35,7 @@ std::vector<cf32> channel(const std::vector<cf32>& in, const Chan& c, uint32_t s
     const size_t d = (size_t)(c.delayMs * 24);
     std::vector<cf32> o(in.size());
     const double r = 1 + c.ppm * 1e-6, ph0 = (double)(g() % 628) / 100;
-    std::normal_distribution<float> n(0, c.snr > 90 ? 0.f : (float)std::sqrt(pw / std::pow(10, c.snr / 10) * 8 / 2));
+    std::normal_distribution<float> n(0, (float)std::sqrt(pw / std::pow(10, c.snr / 10) * 8 / 2));
     cf32 ga, gb;
     for (size_t i = 0; i < o.size(); i++) {
         if (i % 48 == 0) { ga = a.at((double)i / 24000); gb = b.at((double)i / 24000); }

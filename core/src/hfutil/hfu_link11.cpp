@@ -14,6 +14,7 @@ constexpr double kFs = 24000.0;
 constexpr int kFastF = 320, kSlowF = 528;          // 13.33 ms and 22 ms at 24 kHz
 constexpr int kFastW = 218, kSlowW = 436;          // 1/110 s and 2/110 s: the tones (110 Hz apart) are orthogonal over these
 constexpr int kHop = 40;
+constexpr int kEdge = kFastW / kHop + 1;             // the first windows of a preamble, which its tones only partly fill: their phase is off by the Doppler
 constexpr int kTones = 15;
 const double kNoiseHz[4] = {1430.0, 1650.0, 1870.0, 2090.0};   // between the data tones and far from the Doppler and sync tones: the noise floor
 }  // namespace
@@ -124,7 +125,7 @@ struct Link11Rx::Impl {
                 preHops++;
                 if (es > 8 * floor && em < 0.2 * es) syncSeen++;
                 const cf d = dft(kL11Doppler, pos, kFastW);
-                if (haveLastDop) { dopSum += std::arg(d * std::conj(lastDop)); dopN++; }
+                if (haveLastDop && preHops > kEdge) { dopSum += std::arg(d * std::conj(lastDop)); dopN++; }
                 lastDop = d; haveLastDop = true;
                 if (preHops >= 12 && syncSeen >= 3) {   // 20 ms of the Doppler tone alone, the sync tone with it
                     dop = dopN ? dopSum / dopN * kFs / (2 * kPi * kHop) : 0;
