@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <map>
 #include <mutex>
+#include <new>
 #include <vector>
 
 namespace dect2 {
@@ -53,6 +54,18 @@ double rrcTap(double t, double a) {     // t in symbols
         return a / std::sqrt(2.0) * ((1 + 2 / kPi) * std::sin(kPi / (4 * a)) + (1 - 2 / kPi) * std::cos(kPi / (4 * a)));
     return (std::sin(kPi * t * (1 - a)) + 4 * a * t * std::cos(kPi * t * (1 + a))) / (kPi * t * (1 - 16 * a * a * t * t));
 }
+
+// Buffers of the FFT begin on 64 bytes: Apple's FFT rounds in another order when they lie on 16 (what malloc gives now and then), and the same
+// signal then gave another carrier in the last digits, and near the threshold other frames, from one run to the next.
+template<class T> struct OnLine {
+    using value_type = T;
+    OnLine() = default;
+    template<class U> OnLine(const OnLine<U>&) {}
+    T* allocate(size_t n) { return static_cast<T*>(::operator new(n * sizeof(T), std::align_val_t(64))); }
+    void deallocate(T* p, size_t) { ::operator delete(p, std::align_val_t(64)); }
+    template<class U> bool operator==(const OnLine<U>&) const { return true; }
+};
+using FftBuf = std::vector<float, OnLine<float>>;
 
 struct Fir {   // decimating FIR on a doubled ring, real and imaginary parts apart and the taps padded to 8 so the loop vectorizes
     std::vector<float> h, bre, bim;
@@ -388,13 +401,16 @@ struct Fy3Receiver::Impl {
     float iqZr = 0, iqZi = 0, iqPf = 0, iqWr = 0, iqWi = 0, iqInv = 1;   // blind IQ correction: E[y^2] / E[|y|^2]
     // wide carrier search: where in the whole capture the signal sits (the capture may be much wider than the signal, and the signal anywhere in it)
     bool wideOn = false;
-    std::vector<float> wRe, wIm, wpsd;
+    FftBuf wRe, wIm;
+    std::vector<float> wpsd;
     int wFill = 0, wBlocks = 0;
     // rate estimate and coarse carrier
-    std::vector<float> acqRe, acqIm, psd;
+    FftBuf acqRe, acqIm;
+    std::vector<float> psd;
     int acqFill = 0, acqBlocks = 0;
     bool coarseDone = false;
-    std::vector<float> rtRe, rtIm, rpsd;
+    FftBuf rtRe, rtIm;
+    std::vector<float> rpsd;
     int rtFill = 0, rtBlocks = 0;
     double rtMean = 0;
 
