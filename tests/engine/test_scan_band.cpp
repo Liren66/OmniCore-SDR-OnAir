@@ -157,10 +157,11 @@ static Wave terrestrial(int guard, bool qam64, int id, const std::string& name, 
     dvbt::Generator g(p, stream(id, name, network, qam64 ? 16128 : 4032, namesOften));   // packets in four super-frames
     return looped([&](std::vector<cf32>& s) { g.nextSymbol(s); }, 4 * 272 * (size_t)(8192 + (8192 >> (5 - guard))));
 }
-static Wave second(bool k32, int mod, int id, const std::string& name) {
+static Wave second(bool k32, int mod, int id, const std::string& name, bool lite = false) {
     TxParams p;
     p.s2field1 = k32 ? 5 : 1; p.giIdx = k32 ? 2 : 0; p.ext = k32; p.pp = k32 ? 1 : 3; p.dataSymbols = k32 ? 40 : 120;
     p.payload = true; p.plpMod = mod; p.plpCod = mod ? 2 : 0; p.plpTi = 1;
+    if (lite) { p.s1 = 3; p.plpShort = true; p.giIdx = 2; p.pp = 0; }   // T2-Lite (EN 302 755 annex I)
     const T2Generator probe(p);
     const int frames = (int)std::lround(1.1 * kNative / (double)probe.frameLength());
     const double sec = frames * (double)probe.frameLength() / kNative;
@@ -499,6 +500,12 @@ int main(int argc, char** argv) {
         const Short o = shortScan("network name", device(false, false), 5);
         complete("network name", o, 5);
         for (const ScanResult& r : o.res) if (r.t2) CHECK(r.networkName == "Net", "network name: %.0f MHz has the network \"%s\"", r.freqMHz, r.networkName.c_str());
+        stations = {{482, &alpha, 25, "DVB-T", "Alpha", ""}, {498, &bravo, 12, "DVB-T", "Bravo", ""}};
+    }
+    if (wanted("lite")) {   // a strong T2-Lite channel is visited first: the DVB-T2 (T2-Base) channels after it are found all the same
+        const Wave lite = second(false, 0, 10, "Juliett", true), base = second(true, 2, 4, "Delta");
+        stations = {{482, &lite, 30, "DVB-T2", "Juliett", ""}, {498, &base, 22, "DVB-T2", "Delta", ""}};
+        complete("lite", shortScan("lite", device(false, false), 5), 5);
         stations = {{482, &alpha, 25, "DVB-T", "Alpha", ""}, {498, &bravo, 12, "DVB-T", "Bravo", ""}};
     }
     if (wanted("atsc")) {   // a station, a carrier, and a carrier where an ATSC station has its pilot: only the station is ATSC, at any moment
