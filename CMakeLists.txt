@@ -4348,6 +4348,8 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_ofdm_csi_isdbt tests/ofdm/test_ofdm_csi_isdbt.cpp)
   target_link_libraries(test_ofdm_csi_isdbt PRIVATE dect2core)
   add_test(NAME ofdm_csi_isdbt COMMAND test_ofdm_csi_isdbt)
+  # packets counted at the end of a run must not depend on how far the layer decoders' worker thread is (as iq_modes)
+  set_property(TEST ofdm_csi_isdbt APPEND PROPERTY ENVIRONMENT "DECT2_ISDBT_THREADS=0")
   set_tests_properties(ofdm_csi ofdm_csi_isdbt PROPERTIES LABELS slow TIMEOUT 1800)   # threshold sweeps: 450 s on a fast Mac, over 600 s on the Linux runner
   add_executable(test_usb_drops tests/source/test_usb_drops.cpp)
   target_link_libraries(test_usb_drops PRIVATE dect2core)
