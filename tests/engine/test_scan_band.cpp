@@ -198,6 +198,7 @@ static struct Rig {
     double rate = kRate;                // what the scan has to ask for
     bool native = false;                // as the native drivers: a retune while the radio is away is accepted, and the radio opens itself again
     std::atomic<bool> away{false};      // unplugged
+    bool lateFirst = false;             // the same at the first opening: lateStart counts from the start of the scan
     double lateStart = 0;               // seconds the first blocks after a reopening come late (a busy computer), while the radio is away or was
     std::atomic<int> starts{0};
     std::atomic<bool> burst{false};     // `brief` is on the air
@@ -216,7 +217,7 @@ public:
         moves_.assign(1, {-1e9, s.centerHz});
         t0_ = Clock::now();
         run_ = true;
-        late_ = rig.starts++ ? rig.lateStart : 0;
+        late_ = rig.starts++ || rig.lateFirst ? rig.lateStart : 0;
         th_ = std::thread([this, &ring] { loop(ring); });
         return true;
     }
@@ -359,6 +360,7 @@ static DeviceInfo device(bool native, bool network) {
     rig.delay = rig.dc = rig.lateStart = 0;
     rig.starts = 0;
     rig.burst = false;
+    rig.lateFirst = false;
     rig.rate = kRate;
     DeviceInfo d;
     d.kind = native ? DeviceInfo::Native : DeviceInfo::HackRF;
@@ -468,6 +470,12 @@ int main(int argc, char** argv) {
         }), 5);
         CHECK(seen, "burst: the first look did not see it");
         brief.clear();
+    }
+    if (wanted("first")) {   // a busy computer when the scan starts: the first blocks come late, and what is late is of the channel before
+        const DeviceInfo dev = device(false, false);
+        rig.lateFirst = true;
+        rig.lateStart = 0.1;
+        complete("first blocks late", shortScan("first blocks late", dev, 5), 5);
     }
     if (wanted("native")) {   // a radio that takes every retune while it is away; every channel has a name
         stations = {{474, &bravo, 12, "DVB-T", "Bravo", ""}, {482, &alpha, 25, "DVB-T", "Alpha", ""}, {490, &bravo, 12, "DVB-T", "Bravo", ""}};

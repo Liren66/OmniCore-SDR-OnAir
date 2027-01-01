@@ -341,6 +341,11 @@ void Scanner::run() {
     Capture cap;
     e.setIqTap([&cap, &e](const cf32* x, size_t n, double rate) { const double t = Capture::now(); cap.push(x, n, rate, t, e.backlogSec()); });
     struct TapOff { Engine& e; ~TapOff() { e.setIqTap(nullptr); } } tapOff{e};
+    {   // as in recover() below: the clock is right from the first block that comes in time, and on a busy computer the first blocks of a start do not. Until
+        // then samples of the channel before count as new ones, and an empty channel next to a strong one got its name
+        std::vector<cf32> x;
+        cap.take(0, 0.5, e.radioRate(), x, cancel_);
+    }
     // how long the radio still sends the old channel: its synthesizer, and the block that was on its way (HackRF: 256 KiB)
     const fastscan::SweepCaps caps = fastscan::sweepCapsForBoard(dev_.kind == DeviceInfo::HackRF ? "hackrf" : dev_.board.empty() ? dev_.name : dev_.board, dev_.maxRateHz);
     const double usbSettle = caps.settleSec + caps.hopLatencySec + (dev_.kind == DeviceInfo::HackRF ? 131072 / e.radioRate() : 0.004);
