@@ -52,7 +52,7 @@ void T2Receiver::Impl::append(const cf32* x, size_t n) {
         dcIn[i] = cf32((float)(x[i].real() - mr), (float)(x[i].imag() - mi));
     }
     if (!std::isfinite(mr) || !std::isfinite(mi)) {
-        // NaN or infinite samples (a broken file or driver): one of them would stay in the estimate for good, and a reset keeps it. Again without them.
+        // NaN or infinite samples (the engine drops a driver's, other callers may not): one would stay in the estimate for good, over a reset too. Again without them.
         mr = dcRe; mi = dcIm;
         for (size_t i = 0; i < n; i++) {
             const cf32 v = std::isfinite(x[i].real()) && std::isfinite(x[i].imag()) ? x[i] : cf32(0, 0);

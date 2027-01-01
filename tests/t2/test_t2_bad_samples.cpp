@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
-// A driver or a file that hands over a sample that is no number (NaN, infinite) costs the DVB-T2 receiver at most the frames around it.
+// A sample that is no number (NaN, infinite) costs the DVB-T2 receiver at most the frames around it (the engine drops those of a radio before it).
 // The estimate of the DC offset takes every sample in and lives through a reset: one such sample used to end DVB-T2 until the program was restarted.
 #include "dect2/t2/t2gen.h"
 #include "dect2/t2/t2rx.h"
