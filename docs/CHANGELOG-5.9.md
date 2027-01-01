@@ -137,6 +137,8 @@ Many other modes need less too, above all while there is only noise.
 - **Time signals and weather alerts**: stations that send no year (HLA, CHU, SAME alerts) are no longer a year off around New Year.
 - **DVB-T2**: one T2-Lite signal, or interference that looked like one, no longer hides every normal DVB-T2 channel until the program is restarted.
 - **TV scan**: on a busy computer, an empty channel no longer shows the name of the strong one before it for a moment.
+- **Signal identifier**: a strong DRM station is no longer called "pulses", or missed, in a few captures of a thousand.
+- **AI control**: a scan on a busy computer waits for the new frequency before it names what is there.
 - **TV transmit**: audio timing in transport streams (#722).
 
 ## Thanks
