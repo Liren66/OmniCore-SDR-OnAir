@@ -473,9 +473,11 @@ int main(int argc, char** argv) {
         gone("native", shortScan("native", device(true, false), 3, [](const Scanner& s, double) {
             bool read = false;   // 482 MHz, the strongest, is visited first: pulled during the visit after it
             for (const auto& r : s.rows()) read |= r.result.freqMHz == 482 && r.result.t2 && !r.result.services.empty();
-            if (read && anyRow(s, ScanState::Decoding)) rig.away = true;
+            // by the channel the scan is on, not by the state "decoding": when the tables are there at once, that one is over before anybody sees it
+            if (read && std::fabs(s.progress().currentMHz - 482) > 1) rig.away = true;
             return true;
         }), 482);
+        CHECK(rig.away, "native: the radio was never away");
         stations = {{482, &alpha, 25, "DVB-T", "Alpha", ""}, {498, &bravo, 12, "DVB-T", "Bravo", ""}};
     }
     for (double d : {0.1, 0.25}) if (wanted("delay")) {
