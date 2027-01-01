@@ -135,6 +135,7 @@ Many other modes need less too, above all while there is only noise.
 - **Radiosondes**: GTH6 and CF-06-AH decode through long gaps (#214), MRZ drops old calibration data (#733), and DFM height goes to SondeHub as sent (#526).
 - **Bluetooth and Auracast**: strong packets that are off frequency are no longer lost, and a restarted Auracast broadcast is picked up again.
 - **Time signals and weather alerts**: stations that send no year (HLA, CHU, SAME alerts) are no longer a year off around New Year.
+- DVB-T2: a broken sample from a radio driver or a recording no longer stops DVB-T2 reception until the program is restarted.
 - **TV transmit**: audio timing in transport streams (#722).
 
 ## Thanks

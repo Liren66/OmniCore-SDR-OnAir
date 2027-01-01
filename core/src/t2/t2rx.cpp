@@ -51,6 +51,15 @@ void T2Receiver::Impl::append(const cf32* x, size_t n) {
         mr += kA * (x[i].real() - mr); mi += kA * (x[i].imag() - mi);
         dcIn[i] = cf32((float)(x[i].real() - mr), (float)(x[i].imag() - mi));
     }
+    if (!std::isfinite(mr) || !std::isfinite(mi)) {
+        // NaN or infinite samples (a broken file or driver): one of them would stay in the estimate for good, and a reset keeps it. Again without them.
+        mr = dcRe; mi = dcIm;
+        for (size_t i = 0; i < n; i++) {
+            const cf32 v = std::isfinite(x[i].real()) && std::isfinite(x[i].imag()) ? x[i] : cf32(0, 0);
+            mr += kA * (v.real() - mr); mi += kA * (v.imag() - mi);
+            dcIn[i] = cf32((float)(v.real() - mr), (float)(v.imag() - mi));
+        }
+    }
     dcRe = mr; dcIm = mi;
     x = dcIn.data();
     if (!sroOn) { buf.insert(buf.end(), x, x + n); return; }
