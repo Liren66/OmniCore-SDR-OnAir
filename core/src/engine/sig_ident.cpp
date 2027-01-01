@@ -493,6 +493,24 @@ bool ofdmTest(const Work& w, Features& f, OfdmCorr* oc = nullptr) {
     return true;
 }
 
+// A narrow OFDM signal (DRM) goes up and down by itself within a few carrier spacings, and in some captures gate() took that for bursts and left out the
+// quiet two thirds: no cyclic prefix was found in the rest, and a strong DRM station was "pulses". The samples as a whole tell: with the
+// kurtosis of Gaussian noise (2; real bursts of such a signal have 2 / duty) and a cyclic prefix in them, it was on all the time.
+bool ofdmNotBursts(Work& w, Features& f, OfdmCorr* oc) {
+    if (f.duty >= 0.97) return false;
+    double m2 = 0, m4 = 0;
+    for (const cf32& v : w.y) { const double p = std::norm(v); m2 += p; m4 += p * p; }
+    const double kurt = m2 > 0 ? m4 * (double)w.y.size() / (m2 * m2) : 0;
+    if (kurt < 1.6 || kurt > 2.6) return false;
+    std::vector<uint8_t> on(w.y.size(), 1);
+    on.swap(w.on);
+    if (!ofdmTest(w, f, oc)) { on.swap(w.on); return false; }
+    w.core.assign(w.y.size(), 1);
+    w.runs = {{0, w.y.size()}};
+    f.duty = 1; f.bursts = 0; f.burstMs = 0; f.burstPeriodMs = 0; f.envKurt = kurt;
+    return true;
+}
+
 // LoRa: y(t + T/4) y*(t) of a chirp of width B and length T = 2^SF / B is a tone at B/4 (3/4 of the time); at half the lag, B/8
 bool chirpTest(const Work& w, Features& f) {
     double B = f.obwHz > 0 ? f.obwHz : f.bw20Hz;
@@ -1233,7 +1251,7 @@ static std::vector<Result> identifyImpl(const cf32* x, size_t n, double fs, cons
     const bool constEnv = f.envKurt < 1.12;
     if (sigW < 400 && f.carrierDb > 15) f.mod = ModCarrier;
     else if (f.envKurt > 1.6 || (f.flatTop && f.envKurt > 1.45)) {
-        if (f.envKurt < 3.5 && ofdmTest(w, f, &oc)) f.mod = ModOfdm;   // Gaussian samples have a kurtosis of 2: spikier than that is a pulse train
+        if (f.envKurt < 3.5 && (ofdmTest(w, f, &oc) || ofdmNotBursts(w, f, &oc))) f.mod = ModOfdm;   // Gaussian samples have a kurtosis of 2: spikier than that is a pulse train
         else if (f.envKurt < 2.2 && f.carrierDb < 10 && std::max(f.lineDb[1], f.lineDb[2]) > 20) {}   // a PSK with a small roll-off (its envelope dips deep): the x^n analysis below
         else if (f.duty < 0.97 || le.db > 12) { f.mod = ModPulse; if (le.ok && le.db > 10) { f.symRate = le.hz; f.symLineDb = le.db; f.symSrc = 1; } }
         else f.mod = ModQam;

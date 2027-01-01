@@ -576,6 +576,8 @@ void evidenceJoin(std::vector<Piece>& p, const std::vector<Burst>& bs, double gr
             const Burst &x = bs[(size_t)p[j].time], &y = bs[(size_t)p[i].time];
             const double apart = std::max(p[i].lo - p[j].hi, p[j].lo - p[i].hi), w = std::max((double)(p[j].hi - p[j].lo + 1), grid);
             const double top = *std::max_element(x.a.begin(), x.a.end());
+            // never the one with more power of the two: after a join the timing can be that of a small part of it, and a faint burst took a strong signal away
+            if ((p[i].level - 1) * (p[i].hi - p[i].lo + 1) >= (p[j].level - 1) * (p[j].hi - p[j].lo + 1)) continue;
             if (x.timed && apart < 12 * w && top * (x.f.hi - x.f.lo + 1) > 4 * *std::max_element(y.a.begin(), y.a.end()) * (y.f.hi - y.f.lo + 1) && onlyWith(x, y.a) > 4) { p.erase(p.begin() + (long)i); again = true; }
         }
         for (size_t i = 0; i + 1 < p.size() && !again; i++) {       // a thin weak one at the foot of a wide one: where its skirt meets the floor

@@ -410,9 +410,17 @@ SigCtx sigContext(ToolCtx& c) {
     needSpectrumWait(c, s, 64, 6);
     SigCtx x;
     x.rate = c.eng->sampleRate() > 0 ? c.eng->sampleRate() : s.rateHz;
-    x.rc = s.ok && s.centreHz > 0 ? s.centreHz : status(c).numOr("frequencyHz", 0);
+    x.rc = c.eng->captureCentreHz();   // the engine's own: the last spectrum can be from before a retune or from the mode before
+    if (!(x.rc > 0)) x.rc = s.ok && s.centreHz > 0 ? s.centreHz : status(c).numOr("frequencyHz", 0);
     if (x.rate <= 0) throw ToolError("the receiver is not delivering samples yet; check get_receiver_health");
     return x;
+}
+
+// Waits until the samples the receivers get were taken `settle` seconds after `since` or later: on a busy computer samples from before a retune still
+// wait in the ring, and they were named as what is on the new frequency. At most 10 s (a computer that never catches up)
+void needFreshSamples(ToolCtx& c, double since, double settle) {
+    const double t0 = nowS();
+    while (nowS() - c.eng->backlogSec() < since + settle && nowS() - t0 < 10 + settle) sleepMs(20);
 }
 
 struct Found { double rfHz = 0, bwHz = 0, snr = 0, power = 0; sigid::Result res; };
@@ -491,10 +499,9 @@ std::vector<Found> scanRange(ToolCtx& c, double startHz, double stopHz, size_t m
         std::string err;
         if (std::fabs(x.rc - ctr) > 1.0 || centres.size() > 1) {
             if (!c.host.setFrequencyHz(ctr, err)) throw ToolError("could not tune to " + std::to_string(ctr / 1e6) + " MHz: " + err);
-            sleepMs((int)(500 * std::max(0.2, c.opt.scanDwellScale)));
-            SpecInfo s;
-            needSpectrumWait(c, s, 64, 4);
-            if (s.ok && s.centreHz > 0) x.rc = s.centreHz; else x.rc = ctr;
+            needFreshSamples(c, nowS(), 0.5 * std::max(0.2, c.opt.scanDwellScale));
+            x.rc = c.eng->captureCentreHz();
+            if (!(x.rc > 0)) x.rc = ctr;
             if (c.eng->sampleRate() > 0) x.rate = c.eng->sampleRate();
         }
         std::vector<Found> f = identifyAll(c, x, 16);
@@ -879,7 +886,7 @@ Tool identifySignalTool() {
         std::string err;
         if (std::fabs(hz - x.rc) > x.rate * 0.4) {   // outside the window: retune onto it
             if (!c.host.setFrequencyHz(hz, err)) throw ToolError("could not tune: " + err);
-            sleepMs((int)(600 * std::max(0.2, c.opt.scanDwellScale)));
+            needFreshSamples(c, nowS(), 0.6 * std::max(0.2, c.opt.scanDwellScale));
             x = sigContext(c);
         }
         if (a.has("bandwidth_khz")) {
