@@ -157,10 +157,11 @@ static Wave terrestrial(int guard, bool qam64, int id, const std::string& name, 
     dvbt::Generator g(p, stream(id, name, network, qam64 ? 16128 : 4032, namesOften));   // packets in four super-frames
     return looped([&](std::vector<cf32>& s) { g.nextSymbol(s); }, 4 * 272 * (size_t)(8192 + (8192 >> (5 - guard))));
 }
-static Wave second(bool k32, int mod, int id, const std::string& name) {
+static Wave second(bool k32, int mod, int id, const std::string& name, bool lite = false) {
     TxParams p;
     p.s2field1 = k32 ? 5 : 1; p.giIdx = k32 ? 2 : 0; p.ext = k32; p.pp = k32 ? 1 : 3; p.dataSymbols = k32 ? 40 : 120;
     p.payload = true; p.plpMod = mod; p.plpCod = mod ? 2 : 0; p.plpTi = 1;
+    if (lite) { p.s1 = 3; p.plpShort = true; p.giIdx = 2; p.pp = 0; }   // T2-Lite (EN 302 755 annex I)
     const T2Generator probe(p);
     const int frames = (int)std::lround(1.1 * kNative / (double)probe.frameLength());
     const double sec = frames * (double)probe.frameLength() / kNative;
@@ -197,6 +198,7 @@ static struct Rig {
     double rate = kRate;                // what the scan has to ask for
     bool native = false;                // as the native drivers: a retune while the radio is away is accepted, and the radio opens itself again
     std::atomic<bool> away{false};      // unplugged
+    bool lateFirst = false;             // the same at the first opening: lateStart counts from the start of the scan
     double lateStart = 0;               // seconds the first blocks after a reopening come late (a busy computer), while the radio is away or was
     std::atomic<int> starts{0};
     std::atomic<bool> burst{false};     // `brief` is on the air
@@ -215,7 +217,7 @@ public:
         moves_.assign(1, {-1e9, s.centerHz});
         t0_ = Clock::now();
         run_ = true;
-        late_ = rig.starts++ ? rig.lateStart : 0;
+        late_ = rig.starts++ || rig.lateFirst ? rig.lateStart : 0;
         th_ = std::thread([this, &ring] { loop(ring); });
         return true;
     }
@@ -358,6 +360,7 @@ static DeviceInfo device(bool native, bool network) {
     rig.delay = rig.dc = rig.lateStart = 0;
     rig.starts = 0;
     rig.burst = false;
+    rig.lateFirst = false;
     rig.rate = kRate;
     DeviceInfo d;
     d.kind = native ? DeviceInfo::Native : DeviceInfo::HackRF;
@@ -468,15 +471,22 @@ int main(int argc, char** argv) {
         CHECK(seen, "burst: the first look did not see it");
         brief.clear();
     }
+    if (wanted("first")) {   // a busy computer when the scan starts: the first blocks come late, and what is late is of the channel before
+        const DeviceInfo dev = device(false, false);
+        rig.lateFirst = true;
+        rig.lateStart = 0.1;
+        complete("first blocks late", shortScan("first blocks late", dev, 5), 5);
+    }
     if (wanted("native")) {   // a radio that takes every retune while it is away; every channel has a name
         stations = {{474, &bravo, 12, "DVB-T", "Bravo", ""}, {482, &alpha, 25, "DVB-T", "Alpha", ""}, {490, &bravo, 12, "DVB-T", "Bravo", ""}};
-        gone("native", shortScan("native", device(true, false), 3, [](const Scanner& s, double) {
-            bool read = false;   // 482 MHz, the strongest, is visited first: pulled during the visit after it
-            for (const auto& r : s.rows()) read |= r.result.freqMHz == 482 && r.result.t2 && !r.result.services.empty();
-            // by the channel the scan is on, not by the state "decoding": when the tables are there at once, that one is over before anybody sees it
-            if (read && std::fabs(s.progress().currentMHz - 482) > 1) rig.away = true;
+        double first = 0;   // the channel read first: 482 MHz, the strongest, unless its short visit was not enough on a busy machine and it comes last
+        const Short o = shortScan("native", device(true, false), 3, [&](const Scanner& s, double) {
+            if (first == 0) for (const auto& r : s.rows()) if (r.result.t2 && !r.result.services.empty()) { first = r.result.freqMHz; break; }
+            // pulled during the visit after it: by the channel the scan is on, not by the state "decoding": when the tables are there at once, that one is over before anybody sees it
+            if (first > 0 && std::fabs(s.progress().currentMHz - first) > 1) rig.away = true;
             return true;
-        }), 482);
+        });
+        gone("native", o, first);
         CHECK(rig.away, "native: the radio was never away");
         stations = {{482, &alpha, 25, "DVB-T", "Alpha", ""}, {498, &bravo, 12, "DVB-T", "Bravo", ""}};
     }
@@ -499,6 +509,12 @@ int main(int argc, char** argv) {
         const Short o = shortScan("network name", device(false, false), 5);
         complete("network name", o, 5);
         for (const ScanResult& r : o.res) if (r.t2) CHECK(r.networkName == "Net", "network name: %.0f MHz has the network \"%s\"", r.freqMHz, r.networkName.c_str());
+        stations = {{482, &alpha, 25, "DVB-T", "Alpha", ""}, {498, &bravo, 12, "DVB-T", "Bravo", ""}};
+    }
+    if (wanted("lite")) {   // a strong T2-Lite channel is visited first: the DVB-T2 (T2-Base) channels after it are found all the same
+        const Wave lite = second(false, 0, 10, "Juliett", true), base = second(true, 2, 4, "Delta");
+        stations = {{482, &lite, 30, "DVB-T2", "Juliett", ""}, {498, &base, 22, "DVB-T2", "Delta", ""}};
+        complete("lite", shortScan("lite", device(false, false), 5), 5);
         stations = {{482, &alpha, 25, "DVB-T", "Alpha", ""}, {498, &bravo, 12, "DVB-T", "Bravo", ""}};
     }
     if (wanted("atsc")) {   // a station, a carrier, and a carrier where an ATSC station has its pilot: only the station is ATSC, at any moment
