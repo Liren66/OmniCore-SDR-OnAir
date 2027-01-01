@@ -124,7 +124,9 @@ void T2Receiver::Impl::resetAll() {
     frames.clear();
     cfoEst = cpCorrAvg = timingAvg = 0;
     lowCount = 0;
-    gridOff = 0;
+    layerLocked = 0; otherLayerSeen = false; otherLayerP1 = 0; otherLayerRun = 0;   // the layer belongs to the channel: kept, one T2-Lite (or false) P1 hid every T2-Base channel after it
+    haveRejected = false;
+    gridOff = pendingGridOff = 0;
     symbols = symCounter = 0;
     prevCells.clear();
     prevSymAbs = -1;
