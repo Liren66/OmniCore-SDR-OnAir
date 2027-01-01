@@ -465,7 +465,7 @@ struct GlBackend : Backend {
         static double nextTry = 0;
         static int tries = 0;
         if (!::power::displayMoved() && !forced) return;
-        if (tries && glfwGetTime() < nextTry) return;
+        if (tries && glfwGetTime() < nextTry) { recoverForced = forced; return; }   // a forced renewal stays one until its next try
         ::power::displaySettled();   // first: a further change during this is seen on the next frame
         // Only Intel's driver is known to lose its context here; elsewhere the pictures are just sent again
         bool fresh = false;
