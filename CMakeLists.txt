@@ -5090,9 +5090,10 @@ if(DECT2_BUILD_TESTS)
   # status request ran past its 4 s (run 52410510593); beside lighter ones all 410 modes answer. protolab_sweep: one analysis took 23.9 s of
   # its 20 s beside other tests (run 52424663022)
   # thuraya_cost: the receiver's processor time as a ratio inside one run
+  # ism_cpu: the same; 7.2 against a limit of 6 beside three other tests on Windows (run 53082459775), alone below it ten times (run 53092344736)
   # diversity_source, scan_band: play a radio in real time; beside other tests on macOS the scan skipped 7.9 million samples and never ended (runs
   # 53044892114 and 53052078779, there one time in five)
-  foreach(_t sonde_all_rf hfdl_speed thuraya_cost diversity_source scan_band specan_stepped spectran specx_idmatrix_quick adsb_rx webapp protolab_sweep)
+  foreach(_t sonde_all_rf hfdl_speed thuraya_cost ism_cpu diversity_source scan_band specan_stepped spectran specx_idmatrix_quick adsb_rx webapp protolab_sweep)
     if(TEST ${_t})
       set_property(TEST ${_t} APPEND PROPERTY LABELS timing)
     endif()
