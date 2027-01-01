@@ -91,8 +91,11 @@ struct EncodeOpts { bool leapAnnounce = false; int leapSign = 1; int dut1 = 0; i
                     bool holiday = false, holidayEve = false, reservedBit = false; };   // ALS162
 std::vector<uint8_t> encodeMinute(int station, int64_t utcMinute, const EncodeOpts& o = {});
 // Decode the 60 symbols of a received minute (second 0 first). False when a fixed bit, a parity, a range or a marker is wrong.
-// yearHint: the year two-digit years are placed near (0: the computer's), and JJY's at minutes 15 and 45 (no year sent)
-bool decodeMinute(int station, const uint8_t* sym, Fields& f, int yearHint = 0);
+// yearHint: the year two-digit years are placed near (0: the computer's). HLA and JJY at minutes 15 and 45 send the day of the year and no year: with
+// nearUtc it is the year that puts the day closest to that time, else yearHint, else the one closest to the computer's clock.
+bool decodeMinute(int station, const uint8_t* sym, Fields& f, int yearHint = 0, int64_t nearUtc = 0);
+// The year in which day doy (1 - 366) is closest to nearUtc (0: the computer's clock): around New Year that is not always the year of nearUtc.
+int yearOfDay(int doy, int64_t nearUtc);
 // ALS162: the same with seconds that could not be read (SUnknown): up to 4, not counting flags, and not second 59. Every filling is tried; true when exactly one passes all the
 // checks (fixed bits, three parities, the count of ones, ranges, weekday). The flags in seconds 1, 2, 13 - 16 have no check: unread they stay 0.
 bool decodeMinuteLost(const uint8_t* sym, Fields& f, int yearHint);

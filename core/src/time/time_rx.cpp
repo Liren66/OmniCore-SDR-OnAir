@@ -592,6 +592,12 @@ struct TimeReceiver::Impl {
         if (anchored) { int y, m, d; civilFromDays(anchorUtc / 86400, y, m, d); return y; }
         return 0;
     }
+    // a time known to be close to second S, for the stations that send no year: the decoded clock, else the time the samples came at, 0: not known
+    int64_t nearUtc(double S) const {
+        if (anchored) return anchorUtc;
+        const double w = wallOf(S);
+        return std::isnan(w) ? 0 : (int64_t)w;
+    }
 
     // BPM coded: the 52 code elements after this second's S burst (10 ms apart, a burst in the first 5 ms is a 1). A second frame names the whole
     // time, so one good frame sets the clock; the minute frame (M, 300 ms) only brings the 0.1 ms DUT1 digit and the leap second data.
@@ -669,8 +675,7 @@ struct TimeReceiver::Impl {
             if (chuBytes(S, b)) {
                 int doy, h, m, sec;
                 if (chuParseA(b, doy, h, m, sec)) {
-                    int y = yearHint();
-                    if (!y) { int mo, d; civilFromDays((int64_t)time(nullptr) / 86400, y, mo, d); }
+                    const int y = yearOfDay(doy, nearUtc(S));
                     const int64_t utc = (daysFromCivil(y, 1, 1) + doy - 1) * 86400 + h * 3600 + m * 60 + sec;
                     const bool first = !anchored || anchorUtc + (c - anchorCount) != utc;
                     setAnchor(c, utc);
@@ -733,7 +738,7 @@ struct TimeReceiver::Impl {
                 } else if (st == Rwm) {
                     badN++;
                     addLog(false, "the doubled pulses are not a DUT1 / dUT1 code", bits);
-                } else if (decodeMinute(st, w, f, yearHint())) {
+                } else if (decodeMinute(st, w, f, yearHint(), nearUtc(S))) {
                     okN++;
                     fields = f;
                     setAnchor(c - 59, f.utcMinute);

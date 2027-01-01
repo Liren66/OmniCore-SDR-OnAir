@@ -19,6 +19,12 @@ int main() {
     int y, m, d;
     civilFromDays(daysFromCivil(2024, 2, 29), y, m, d);
     CHECK(y == 2024 && m == 2 && d == 29, "leap day");
+    // the year of a day number sent without one: the closest to a known time, also around New Year
+    const int64_t ny = daysFromCivil(2027, 1, 1) * 86400;
+    CHECK(yearOfDay(365, ny + 60) == 2026 && yearOfDay(1, ny + 60) == 2027, "just after New Year");
+    CHECK(yearOfDay(365, ny - 60) == 2026 && yearOfDay(1, ny - 60) == 2027, "just before New Year");
+    CHECK(yearOfDay(285, ny) == 2026 && yearOfDay(100, ny) == 2027, "the closest day");
+    CHECK(yearOfDay(366, ny + 86400 * 365) == 2028 && yearOfDay(366, daysFromCivil(2025, 1, 1) * 86400) == 2024, "day 366 only in a leap year");
     // EU summer time 2026: 29 March 01:00 UTC to 25 October 01:00 UTC
     CHECK(!euSummerTime(daysFromCivil(2026, 3, 29) * 86400 + 3599) && euSummerTime(daysFromCivil(2026, 3, 29) * 86400 + 3600), "EU start");
     CHECK(euSummerTime(daysFromCivil(2026, 10, 25) * 86400 + 3599) && !euSummerTime(daysFromCivil(2026, 10, 25) * 86400 + 3600), "EU end");

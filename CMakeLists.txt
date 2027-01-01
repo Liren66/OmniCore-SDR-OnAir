@@ -4348,6 +4348,8 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_ofdm_csi_isdbt tests/ofdm/test_ofdm_csi_isdbt.cpp)
   target_link_libraries(test_ofdm_csi_isdbt PRIVATE dect2core)
   add_test(NAME ofdm_csi_isdbt COMMAND test_ofdm_csi_isdbt)
+  # packets counted at the end of a run must not depend on how far the layer decoders' worker thread is (as iq_modes)
+  set_property(TEST ofdm_csi_isdbt APPEND PROPERTY ENVIRONMENT "DECT2_ISDBT_THREADS=0")
   set_tests_properties(ofdm_csi ofdm_csi_isdbt PROPERTIES LABELS slow TIMEOUT 1800)   # threshold sweeps: 450 s on a fast Mac, over 600 s on the Linux runner
   add_executable(test_usb_drops tests/source/test_usb_drops.cpp)
   target_link_libraries(test_usb_drops PRIVATE dect2core)
@@ -4865,7 +4867,7 @@ if(DECT2_BUILD_TESTS)
   # socket/thread timing tests and CPU speed limits: label "timing"; CI runs these apart from the -j 4 run, a failed one twice (ci.yml)
   foreach(t voice_inversion atsc3_synth_basic scan_synth dvbs_engine isdbt_rx radio_mode_glue atv_switch tx wifi_engine multitone_engine native_netradio native_sdrpp feeds feed_targets rooms_net discord_rpc remote_api plugin ais_engine marine_engine inmc_engine scan_soapy dvbc_engine qo100_dvbs_second asterix_engine tx_quality_b tx_quality_a_rt
           halow_engine wisun_engine iono_engine dtmb_engine mesh_rates kaft_engine ebicab_engine rpr_engine cats_engine mobitex_engine p3i_engine thuraya_engine sidewalk_engine dvbnip_engine lrfhss_engine auracast_engine whart_engine protolab time_ntp native_tci native_kiwisdr iridium_engine native_openwebrx native_iqstream muse_engine
-          time_machine pskdsp_engine atsc3_rxqueue ism_stall inmsat_engine winlink_extmodem sferics_ltpos audio_engine)   # wall-clock deadlines: failed next to the longest tests when ctest started those first (run 42886049629)
+          time_machine pskdsp_engine atsc3_rxqueue ism_stall inmsat_engine winlink_extmodem sferics_ltpos audio_engine fastscan)   # wall-clock deadlines: failed next to the longest tests when ctest started those first (run 42886049629; fastscan: a radio in real time, run 53058670117)
     if(TEST ${t})
       set_property(TEST ${t} APPEND PROPERTY LABELS timing)
     endif()
