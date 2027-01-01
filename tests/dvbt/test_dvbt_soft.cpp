@@ -110,7 +110,7 @@ int main() {
         plain = std::min(plain, t["test.plain"]); own = std::min(own, t["dvbt.demap"] + t["dvbt.quantise"]);
     }
     prof::stageProfEnable(false);
-    printf("  the soft values cost %.2f of the plain way\n", own / plain);
+    printf("  the soft values cost %.2f of the plain way (%.3f ms against %.3f ms)\n", own / plain, own * 1e3, plain * 1e3);
 #if DVBT_SOFT_NEON || DVBT_SOFT_SSE2
     CHECK(own > 0 && own < 0.6 * plain, "the soft values cost %.2f of the plain way", own / plain);
 #endif

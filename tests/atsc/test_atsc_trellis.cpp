@@ -27,9 +27,15 @@ static double chainNs() {
         const float m = seed;
         float v = 1.f;
         const double t0 = processCpuSecs();
-        for (int i = 0; i < n; i++) v *= m;
+        // Windows counts this time in ticks of 15.6 ms, and a fast processor does the loop in less: one product then took "0 ns". There it goes on for half a second
+        double took = 0, done = 0;
+        do {
+            for (int i = 0; i < n; i++) v *= m;
+            done += n;
+            took = processCpuSecs() - t0;
+        } while (cpuClockCoarse() && took < 0.5);
         seed = v;
-        best = std::min(best, (processCpuSecs() - t0) / n * 1e9);
+        best = std::min(best, took / done * 1e9);
     }
     return best;
 }
