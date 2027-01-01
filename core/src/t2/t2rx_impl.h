@@ -260,6 +260,7 @@ struct T2Receiver::Impl {
     int layerLocked = 0;               // the layer in use, 0 = none yet
     bool otherLayerSeen = false;       // P1 symbols of the other layer turned up: P1 spacing is not regular, so no windowed search
     uint64_t otherLayerP1 = 0;
+    int otherLayerRun = 0;             // P1 symbols of the other layer in a row, without one of the layer in use
     bool l1preOk = false, l1postOk = false;
     bool haveGoodL1 = false;       // the last L1 that passed its CRC, kept to bridge frames whose own L1 fails
     L1Pre goodPre; L1Post goodPost;

@@ -4034,6 +4034,12 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_t2_plp_stop tests/t2/test_t2_plp_stop.cpp)   # closing a receiver never waits forever for its decoder thread
   target_link_libraries(test_t2_plp_stop PRIVATE dect2core)
   add_test(NAME t2_plp_stop COMMAND test_t2_plp_stop)
+  add_executable(test_t2_bad_samples tests/t2/test_t2_bad_samples.cpp)   # a sample that is no number does not end DVB-T2 for good
+  target_link_libraries(test_t2_bad_samples PRIVATE dect2core)
+  add_test(NAME t2_bad_samples COMMAND test_t2_bad_samples)
+  add_executable(test_t2_layer_reset tests/t2/test_t2_layer_reset.cpp)   # the T2 layer followed belongs to the channel, not to the receiver
+  target_link_libraries(test_t2_layer_reset PRIVATE dect2core)
+  add_test(NAME t2_layer_reset COMMAND test_t2_layer_reset)
   add_executable(test_t2_plps tests/t2/test_t2_plps.cpp)   # common PLP, type 2 sub-slices, annex D merge
   target_link_libraries(test_t2_plps PRIVATE dect2core)
   add_test(NAME t2_plps COMMAND test_t2_plps)

@@ -441,7 +441,14 @@ void T2Receiver::Impl::handleP1Candidate(int64_t d, float metric) {
         const int cls = r.s1 >= 3 ? 2 : 1, wanted = layerWant.load();
         if (wanted != 0 && wanted != layerLocked) { layerLocked = wanted; }
         if (layerLocked == 0) layerLocked = cls;
+        if (cls != layerLocked && wanted == 0 && l1preGood == 0 && ++otherLayerRun >= 4) {
+            // automatic, and the layer in use never decoded while the other one keeps coming: its P1 was a false one (interference, a bare carrier)
+            layerLocked = cls; otherLayerSeen = false; otherLayerP1 = 0;
+            state = 0; prevPos = -1; haveRejected = false;
+            frames.clear(); frameCells.clear(); p2cells.clear();
+        }
         if (cls != layerLocked) { otherLayerSeen = true; otherLayerP1++; lastP1Abs = d; return; }
+        otherLayerRun = 0;
     }
 
     // Once the frame length is known, a P1 that does not land where the previous frame predicts is suspicious (a false

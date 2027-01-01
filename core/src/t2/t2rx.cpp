@@ -51,6 +51,15 @@ void T2Receiver::Impl::append(const cf32* x, size_t n) {
         mr += kA * (x[i].real() - mr); mi += kA * (x[i].imag() - mi);
         dcIn[i] = cf32((float)(x[i].real() - mr), (float)(x[i].imag() - mi));
     }
+    if (!std::isfinite(mr) || !std::isfinite(mi)) {
+        // NaN or infinite samples (the engine drops a driver's, other callers may not): one would stay in the estimate for good, over a reset too. Again without them.
+        mr = dcRe; mi = dcIm;
+        for (size_t i = 0; i < n; i++) {
+            const cf32 v = std::isfinite(x[i].real()) && std::isfinite(x[i].imag()) ? x[i] : cf32(0, 0);
+            mr += kA * (v.real() - mr); mi += kA * (v.imag() - mi);
+            dcIn[i] = cf32((float)(v.real() - mr), (float)(v.imag() - mi));
+        }
+    }
     dcRe = mr; dcIm = mi;
     x = dcIn.data();
     if (!sroOn) { buf.insert(buf.end(), x, x + n); return; }
@@ -115,7 +124,9 @@ void T2Receiver::Impl::resetAll() {
     frames.clear();
     cfoEst = cpCorrAvg = timingAvg = 0;
     lowCount = 0;
-    gridOff = 0;
+    layerLocked = 0; otherLayerSeen = false; otherLayerP1 = 0; otherLayerRun = 0;   // the layer belongs to the channel: kept, one T2-Lite (or false) P1 hid every T2-Base channel after it
+    haveRejected = false;
+    gridOff = pendingGridOff = 0;
     symbols = symCounter = 0;
     prevCells.clear();
     prevSymAbs = -1;
