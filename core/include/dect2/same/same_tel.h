@@ -29,7 +29,7 @@ struct SameAlert {
     float snrDb = 0;
     double cfoHz = 0;
     double toneSec = 0;             // length of the 1050 Hz attention tone that followed (0 none)
-    int year = 0;                   // the computer clock's year when decoded (the message has day of year only)
+    int year = 0;                   // the year whose day issueDay is closest to the computer's clock (the message has the day of the year only)
     same::Message msg;              // the parsed fields (valid only)
 };
 

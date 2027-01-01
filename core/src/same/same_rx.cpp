@@ -7,6 +7,7 @@
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/packet/packet_demod.h"
 #include "dect2/same/same_proto.h"
+#include "dect2/time/time_proto.h"
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -288,14 +289,7 @@ struct SameReceiver::Impl {
     // ---- messages
     void addAlert(SameAlert a) {
         a.wall = (int64_t)std::time(nullptr);
-        std::tm g {};
-        const time_t tt = (time_t)a.wall;
-#ifdef _WIN32
-        gmtime_s(&g, &tt);
-#else
-        gmtime_r(&tt, &g);
-#endif
-        a.year = g.tm_year + 1900;
+        a.year = dect2::timesig::yearOfDay(a.msg.issueDay, a.wall);   // an alert of 31 December is still read on 1 January
         a.timeSec = now();
         if (a.valid) okCount++; else badCount++;
         if (!a.eom && a.valid) {

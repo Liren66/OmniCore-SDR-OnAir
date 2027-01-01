@@ -399,7 +399,22 @@ static bool decodeBpc(const uint8_t* sym, Fields& f, int yearHint) {
         return true;
 }
 
-bool decodeMinute(int st, const uint8_t* sym, Fields& f, int yearHint) {
+int yearOfDay(int doy, int64_t nearUtc) {
+    if (nearUtc == 0) nearUtc = (int64_t)time(nullptr);
+    const int64_t today = (nearUtc - ((nearUtc % 86400) + 86400) % 86400) / 86400;
+    int y0, m, d;
+    civilFromDays(today, y0, m, d);
+    int best = y0;
+    int64_t bestOff = INT64_MAX;
+    for (int y = y0 - 1; y <= y0 + 1; y++) {
+        if (doy > (isLeap(y) ? 366 : 365)) continue;
+        const int64_t off = std::abs(daysFromCivil(y, 1, 1) + doy - 1 - today);
+        if (off < bestOff) { bestOff = off; best = y; }
+    }
+    return best;
+}
+
+bool decodeMinute(int st, const uint8_t* sym, Fields& f, int yearHint, int64_t nearUtc) {
     if (st == Bpc) return decodeBpc(sym, f, yearHint);
     f = Fields();
     if (st == Rwm) {   // the minute pulse, then single or doubled pulses; the 10 pulse minutes carry no DUT1
@@ -515,7 +530,7 @@ bool decodeMinute(int st, const uint8_t* sym, Fields& f, int yearHint) {
                 for (int i : {38, 40, 55, 56, 57, 58}) if (a[i]) return false;
                 if (a[36] != parity(a, 12, 18) || a[37] != parity(a, 1, 8)) return false;
                 if (f.minute == 15 || f.minute == 45) {   // the call sign replaces the year and weekday
-                    f.year = yearHint > 0 ? yearHint : curYear();
+                    f.year = nearUtc == 0 && yearHint > 0 ? yearHint : yearOfDay(doy, nearUtc);
                 } else {
                     const Field yr[] = {{41, 80}, {42, 40}, {43, 20}, {44, 10}, {45, 8}, {46, 4}, {47, 2}, {48, 1}};
                     const Field wd[] = {{50, 4}, {51, 2}, {52, 1}};
@@ -565,7 +580,7 @@ bool decodeMinute(int st, const uint8_t* sym, Fields& f, int yearHint) {
         const Field dy[] = {{41, 200}, {40, 100}, {38, 80}, {37, 40}, {36, 20}, {35, 10}, {33, 8}, {32, 4}, {31, 2}, {30, 1}};
         int doy;
         if (!get(a, mi, 7, f.minute) || !get(a, hr, 6, f.hour) || !get(a, dy, 10, doy)) return false;
-        f.year = yearHint > 0 ? yearHint : curYear();
+        f.year = nearUtc == 0 && yearHint > 0 ? yearHint : yearOfDay(doy, nearUtc);
         if (f.minute > 59 || f.hour > 23 || !doyOk(doy, doy / 100) || doy > (isLeap(f.year) ? 366 : 365)) return false;
         f.doy = doy;
         const int64_t days = daysFromCivil(f.year, 1, 1) + doy - 1;
