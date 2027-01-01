@@ -9,7 +9,6 @@
 #include "dect2/common/stable_random.h"
 #include "dect2/common/stage_prof.h"
 #include "dect2/dsp/exact_resampler.h"
-#include "../common/cpu_time.h"
 #include "../common/test_util.h"
 #include <algorithm>
 #include <random>
@@ -21,24 +20,33 @@ static double resampleSecs() {
     return 0;
 }
 
-// The receiver's time (its resampler stage alone if stage) against the reference's, the smallest of five runs of each; pictures: of the last run
+// The clock the stages are timed with, for both sides. Windows has no fine CPU clock of a thread: there it is the wall clock, and more runs find one
+// that nothing interrupted (its CPU times step by 15.6 ms, as long as a run of the resampler: run 53058670117 read 1.12 for 0.7).
+static double secs() { return 1e-9 * (double)prof::threadCpuNs(); }
+#ifdef _WIN32
+static constexpr int kRuns = 15;
+#else
+static constexpr int kRuns = 5;
+#endif
+
+// The receiver's time (its resampler stage alone if stage) against the reference's, the smallest of kRuns runs of each; pictures: of the last run
 static double cost(const std::vector<cf32>& x, double rate, bool stage, uint64_t& pictures) {
     double best = 1e9, ref = 1e9;
     std::vector<cf32> out;
     ExactResampler r;
     r.configure(rate, kWideRate);
     r.process(x.data(), 16384, out);   // builds the filter, outside the times
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < kRuns; i++) {
         r.reset();
-        double t0 = threadCpuSecs();
+        double t0 = secs();
         for (size_t k = 0; k < x.size(); k += 16384) { out.clear(); r.process(&x[k], std::min<size_t>(16384, x.size() - k), out); }
-        ref = std::min(ref, threadCpuSecs() - t0);
+        ref = std::min(ref, secs() - t0);
         Receiver rx(rate);
         const double before = resampleSecs();
         prof::stageProfEnable(stage);
-        t0 = threadCpuSecs();
+        t0 = secs();
         for (size_t k = 0; k < x.size(); k += 16384) rx.push(&x[k], std::min<size_t>(16384, x.size() - k));
-        best = std::min(best, stage ? resampleSecs() - before : threadCpuSecs() - t0);
+        best = std::min(best, stage ? resampleSecs() - before : secs() - t0);
         prof::stageProfEnable(false);
         pictures = rx.telemetry().pictures;
     }
