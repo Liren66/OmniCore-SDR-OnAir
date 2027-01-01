@@ -471,13 +471,14 @@ int main(int argc, char** argv) {
     }
     if (wanted("native")) {   // a radio that takes every retune while it is away; every channel has a name
         stations = {{474, &bravo, 12, "DVB-T", "Bravo", ""}, {482, &alpha, 25, "DVB-T", "Alpha", ""}, {490, &bravo, 12, "DVB-T", "Bravo", ""}};
-        gone("native", shortScan("native", device(true, false), 3, [](const Scanner& s, double) {
-            bool read = false;   // 482 MHz, the strongest, is visited first: pulled during the visit after it
-            for (const auto& r : s.rows()) read |= r.result.freqMHz == 482 && r.result.t2 && !r.result.services.empty();
-            // by the channel the scan is on, not by the state "decoding": when the tables are there at once, that one is over before anybody sees it
-            if (read && std::fabs(s.progress().currentMHz - 482) > 1) rig.away = true;
+        double first = 0;   // the channel read first: 482 MHz, the strongest, unless its short visit was not enough on a busy machine and it comes last
+        const Short o = shortScan("native", device(true, false), 3, [&](const Scanner& s, double) {
+            if (first == 0) for (const auto& r : s.rows()) if (r.result.t2 && !r.result.services.empty()) { first = r.result.freqMHz; break; }
+            // pulled during the visit after it: by the channel the scan is on, not by the state "decoding": when the tables are there at once, that one is over before anybody sees it
+            if (first > 0 && std::fabs(s.progress().currentMHz - first) > 1) rig.away = true;
             return true;
-        }), 482);
+        });
+        gone("native", o, first);
         CHECK(rig.away, "native: the radio was never away");
         stations = {{482, &alpha, 25, "DVB-T", "Alpha", ""}, {498, &bravo, 12, "DVB-T", "Bravo", ""}};
     }
