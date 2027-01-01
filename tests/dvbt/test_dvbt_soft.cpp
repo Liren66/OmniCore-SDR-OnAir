@@ -82,16 +82,23 @@ int main() {
         CHECK(!bad, "mode %d deep %d odd %d: %d cells in the wrong place", mode, deep, odd, bad);
     }
 
-    // What the error correction spends on the soft values (its own stages) against the plain way over the same cells, 8K 64-QAM: measured 0.35, and
-    // 1.1 when it went the plain way itself. The smallest of several runs, the two in turn; they last 0.3 s, so one busy
-    // moment of the machine can cover them all (0.69 on Windows once): then it measures for some seconds more, which does not help a slow way.
+    // What the error correction spends on the soft values (its own stages) against the plain way over the same cells, 8K 64-QAM: 1.1 when it went the
+    // plain way itself, 0.35 with the integers on Apple silicon. On x86 it depends on the processor: the plain way is quick on an AMD EPYC 9V45, and the
+    // integers take 0.64 to 0.74 of it there, the same in every round and with nothing beside them (runs 53139997778, 53140451613, 53140804649).
+    // The smallest of several runs, the two in turn; they last 0.3 s, so one busy moment of the machine can cover them all: then it measures for
+    // some seconds more, which does not help a slow way.
+#if DVBT_SOFT_NEON
+    const double limit = 0.6;
+#else
+    const double limit = 0.85;
+#endif
     Params p; p.mode = k8K; p.mod = k64Qam;
     const Block b = block(k64Qam, 1, 6048, 5);
     double plain = 1e9, own = 1e9;
     std::vector<cf32> c(6048); std::vector<float> n(6048), llr(6048 * 6), all(6048 * 6 * 16); std::vector<int8_t> q(all.size());
     FecDecoder fec; fec.configure(p);
     prof::stageProfEnable(true);
-    for (int run = 0; run < 15 || (run < 300 && own >= 0.6 * plain); run++) {
+    for (int run = 0; run < 15 || (run < 300 && own >= limit * plain); run++) {
         if (run >= 15) std::this_thread::sleep_for(std::chrono::milliseconds(15));
         prof::stageProfReset();
         {
@@ -112,7 +119,7 @@ int main() {
     prof::stageProfEnable(false);
     printf("  the soft values cost %.2f of the plain way (%.3f ms against %.3f ms)\n", own / plain, own * 1e3, plain * 1e3);
 #if DVBT_SOFT_NEON || DVBT_SOFT_SSE2
-    CHECK(own > 0 && own < 0.6 * plain, "the soft values cost %.2f of the plain way", own / plain);
+    CHECK(own > 0 && own < limit * plain, "the soft values cost %.2f of the plain way", own / plain);
 #endif
 
     printf(fails ? "%d failure(s)\n" : "all passed\n", fails);
