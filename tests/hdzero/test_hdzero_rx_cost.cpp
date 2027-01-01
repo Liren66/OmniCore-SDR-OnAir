@@ -73,8 +73,9 @@ int main() {
 #else
     const double room = 2;
 #endif
-    // on a Mac: 0.68 and 0.48; 1.17 and 5.9 with the long filter and a new filter bank for every search
-    CHECK(signal < 0.85, "with a signal the resampler stage costs %.2f of the long resampler", signal);
+    // the resampler stage: 0.69 to 0.85 on a Mac, 0.81 to 0.84 on Linux, 0.88 to 0.89 on Windows; with the long filter (the filter of before) 1.31, 1.07 to
+    // 1.09 and 1.10 to 1.11. On noise 0.48 on a Mac, 5.9 with a new filter bank for every search
+    CHECK(signal < 0.98, "with a signal the resampler stage costs %.2f of the long resampler", signal);
     CHECK(idle < 1.5 * room, "on noise the receiver costs %.2f of the resampler", idle);
     return testSummary("hdzero rx cost");
 }
