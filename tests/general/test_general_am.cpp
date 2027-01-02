@@ -54,13 +54,13 @@ static std::vector<cf32> make(const Sig& s, double secs) {
     return x;
 }
 
-static std::vector<float> demod(const std::vector<cf32>& x, int det, bool nb = false, bool autoQ = false, std::string* status = nullptr) {
+static std::vector<float> demod(const std::vector<cf32>& x, int det, bool nb = false, bool autoQ = false, std::string* status = nullptr, double width = 9000) {
     GeneralReceiver r;
     r.configure(kRate);
     r.setSignalOffset(0);
     r.setSilent(true);
     r.setDemod(GenAm);
-    r.setWidthHz(9000);
+    r.setWidthHz(width);
     r.setSquelch(false, false, -100);
     r.setAmDetector(det);
     r.setNoiseBlanker(nb, 12);
@@ -100,6 +100,30 @@ static double thd(const std::vector<float>& a) { return 10 * std::log10(tonePow(
 static const char* const kDet[4] = {"envelope", "sync", "sync upper", "sync lower"};
 
 int main() {
+    {   // a narrowed filter cuts off what lies beside the station, with every detector and with Auto quality (#1095): interference moving 1.5 to 2.5 kHz
+        // below the carrier, a tone of 800 Hz on the station, a filter 2.2 kHz wide
+        const size_t n = (size_t)(8 * kRate);
+        std::vector<cf32> x(n);
+        double ph = 0;
+        std::mt19937 rng(5);
+        std::normal_distribution<float> nd(0, 0.0005f);
+        for (size_t i = 0; i < n; i++) {
+            const double t = i / kRate;
+            ph -= 2 * kPi * (2000 + 500 * std::sin(2 * kPi * 0.7 * t)) / kRate;
+            x[i] = cf32((float)(0.2 * (1 + 0.5 * std::sin(2 * kPi * 800 * t))), 0) + std::polar(0.05f, (float)std::fmod(ph, 2 * kPi)) + cf32(nd(rng), nd(rng));
+        }
+        for (int autoQ = 0; autoQ < 2; autoQ++)
+            for (int d = 0; d < 4; d++) {
+                double rest[2];
+                for (int w = 0; w < 2; w++) {
+                    const auto a = demod(x, d, false, autoQ != 0, nullptr, w ? 2200 : 6000);
+                    const double p = tonePow(a, 800);
+                    rest[w] = 10 * std::log10(std::max(1e-15, acPow(a) - p - tonePow(a, 1600)) / std::max(1e-15, p));
+                }
+                printf("beside, %s%-10s  rest against the tone: 6 kHz filter %6.1f dB, 2.2 kHz filter %6.1f dB\n", autoQ ? "auto, " : "", kDet[d], rest[0], rest[1]);
+                CHECK(rest[1] < -25, "%s%s: a 2.2 kHz filter leaves the interference beside it at %.1f dB", autoQ ? "auto, " : "", kDet[d], rest[1]);
+            }
+    }
     {   // clean and noisy: the synchronous detectors give the same level as the envelope one and no worse noise (both sidebands)
         for (double cnr : {40.0, 20.0, 8.0}) {
             Sig s; s.cnrDb = cnr;

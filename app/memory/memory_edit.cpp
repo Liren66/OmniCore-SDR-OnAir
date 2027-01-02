@@ -4,6 +4,8 @@
 // The Memory panel's dialogs: edit a memory (also where "Store current" lands, with the name prefilled) and the question when the same
 // frequency and mode are stored already.
 #include "memory_ui.h"
+#include "../ui/ui_common.h"
+#include "dect2/channels/group_path.h"
 #include "mode_bookmark.h"
 #include "../gfx/autolabel_logic.h"
 #include "../state/receivers.h"
@@ -34,7 +36,7 @@ struct E {
     std::map<std::string, std::string> modeSet;   // the mode's settings the bookmark keeps (mode_bookmark.h); edited as one: kept or not
     uint64_t id = 0, dupId = 0, stored = 0;
     dect2::Memory m;
-    char name[96] = "", group[64] = "", tags[128] = "", notes[512] = "", radio[96] = "", opts[768] = "";
+    char name[96] = "", group[256] = "", tags[128] = "", notes[512] = "", radio[96] = "", opts[768] = "";
     double mhz = 0, rateKhz = 0, bwKhz = 0;
     float col[3] = {1, 0.6f, 0.2f};
     char modeFilter[32] = "";
@@ -160,17 +162,18 @@ uint64_t editDialogs() {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("The mode's settings, one key=value per line (demodulator, de-emphasis, widths ...)."));
             ImGui::TreePop();
         }
-        label(tr("Group")); ImGui::InputText("##mgroup", e.group, sizeof e.group);
+        label(tr("Group")); ImGui::InputTextWithHint("##mgroup", tr("Parent/Child"), e.group, sizeof e.group);
         {
-            const std::vector<std::string> g = memoryBank().groups();
+            const std::vector<dect2::grouppath::Node> g = dect2::grouppath::tree(memoryBank().groups());   // the parents too
             if (!g.empty()) {
                 ImGui::SameLine();
                 if (ImGui::SmallButton("v##mgl")) ImGui::OpenPopup("##mgpop");
                 if (ImGui::BeginPopup("##mgpop")) {
-                    for (const std::string& s : g) if (ImGui::Selectable(s.c_str())) put(e.group, sizeof e.group, s);
+                    for (const auto& n : g) if (ImGui::Selectable(n.path.c_str())) put(e.group, sizeof e.group, n.path);
                     ImGui::EndPopup();
                 }
             }
+            ImGui::SameLine(); helpHint(tr("Sub-groups"), tr("A \"/\" puts a group inside another: Public Safety/City/Fire. With a blank beside it (Fire / EMS) the \"/\" is part of the name."));
         }
         label(tr("Tags")); ImGui::InputText("##mtags", e.tags, sizeof e.tags);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Words separated by commas; the search finds them."));

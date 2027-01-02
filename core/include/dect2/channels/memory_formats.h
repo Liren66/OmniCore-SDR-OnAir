@@ -61,11 +61,10 @@ class ListSet {
 public:
     const std::vector<ListInfo>& lists() const { return v_; }
     void sync(const MemoryBank& bank);                        // a list for every group of the bank (new ones last, enabled); lists with no memory left are dropped unless `keepEmpty`
-    void setKeepEmpty(bool k) { keepEmpty_ = k; }
     bool enabled(const std::string& name) const;              // unknown names count as enabled; the empty group ("no list") is always enabled
     bool setEnabled(const std::string& name, bool on);
     bool move(size_t from, size_t to);                        // order of the lists in the panel
-    bool rename(MemoryBank& bank, const std::string& from, const std::string& to);   // renames the group of every memory in it
+    bool rename(MemoryBank& bank, const std::string& from, const std::string& to);   // renames the group of every memory in it, and of the groups below it (group_path.h)
     // indexes into bank.all(): memories of enabled lists that match the query, lists in the set's order, memories in the bank's order inside a list
     std::vector<size_t> visible(const MemoryBank& bank, const MemoryQuery& q = MemoryQuery()) const;
     // the starred memories of the enabled lists, for the quick-tune bar that is shown in every mode (at most n)

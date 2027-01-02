@@ -2480,24 +2480,7 @@ Nothing is recorded while the silence gate holds the sound off.	Rien n'est enreg
 Reset to the preset	Revenir au préréglage
 # auto gain (AGC): the gear button, the amp switch, what the AGC is doing
 Auto gain	Gain automatique
-AGC settings	Réglages de l'AGC
-Let AGC turn the amp on/off by itself	Laisser l'AGC allumer et éteindre l'ampli tout seul
-Off by default. With this off the AGC only moves the LNA and VGA and never touches the amp: it stays as you set it. The amp is the first stage and can be damaged by strong signals.	Désactivé par défaut. Quand c'est désactivé, l'AGC ne déplace que le LNA et le VGA et ne touche jamais à l'ampli : il reste comme vous l'avez réglé. L'ampli est le premier étage et des signaux forts peuvent l'endommager.
-This radio has no amp for the AGC to switch.	Cette radio n'a pas d'ampli que l'AGC puisse commuter.
-The amp can fry itself on strong signals while on	L'ampli peut griller sur des signaux forts tant qu'il est allumé
-Aims for: %s	Objectif : %s
-wide channel: ADC headroom	canal large : marge du CAN
-narrow channel: lowest noise, neighbours kept out	canal étroit : bruit minimal, voisins écartés
-pulsed signals: peaks decide	signaux impulsionnels : les crêtes décident
-strong stations: front end protected	stations fortes : entrée protégée
 Now: %s	Maintenant : %s
-cut after an overload	réduit après une surcharge
-lowering the gain	baisse du gain
-raising the gain	hausse du gain
-strong neighbour: front gain limited	voisin fort : gain d'entrée limité
-decoder locked: gain frozen	décodeur verrouillé : gain figé
-at the end of the gain range	en bout de plage de gain
-holding the level	niveau maintenu
 # transmit panel: top bar, Basic / Advanced, per-signal parameters
 CTCSS tone	Tonalité CTCSS
 Choose a signal in the list.	Choisissez un signal dans la liste.
@@ -2910,8 +2893,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Décoder les canaux MF/HF choisis dans la même capture
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Décode en même temps chaque canal choisi situé dans la bande passante de la radio (les canaux d'un groupe sont espacés de 0,5 kHz, les canaux de détresse de plusieurs MHz). Demande une fréquence d'échantillonnage de 250 kHz ou plus.
 scanning:	balayage :
-extra channels:	canaux supplémentaires :
-none inside the capture	aucun dans la capture
 Ship and coast station names	Noms des navires et des stations côtières
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	entrées ; les noms, indicatifs et types de navires sont appris de l'AIS (données statiques) et vous pouvez importer votre propre liste.
 Export list	Exporter la liste
@@ -6134,7 +6115,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	observé
 best S/N	meilleur S/N
 detected	détecté
-not detected: needs 7	non détecté : il en faut 7
+not detected	non détecté
 period, DM	période, DM
 Folded profile (one pulse period)	Profil replié (une période d'impulsion)
 S/N against dispersion measure	S/N en fonction de la dispersion
@@ -6959,7 +6940,6 @@ Scanning the span: %.0f s of signal. Pages come in bursts, so give it a minute.	
 Frequency MHz	Fréquence MHz
 Pages	Messages
 no pages yet	aucun message pour l'instant
-least attenuation: this radio sets its own level	atténuation minimale : ce récepteur règle son propre niveau
 can be damaged by strong signals	peut être endommagé par les signaux forts
 The amp can fry itself on strong signals while it is on. Leave it off unless the antenna is weak and nothing strong is near.	L'ampli peut se détruire sur les signaux forts quand il est allumé. Laissez-le éteint sauf si l'antenne est faible et qu'aucun signal fort n'est à proximité.
 IP datagrams	Datagrammes IP
@@ -8025,7 +8005,6 @@ Video fills the screen (press F or Esc to leave)	La vidéo remplit l'écran (app
 Deinterlace##tvdeint	Désentrelacer##tvdeint
 Removes the comb lines of an interlaced picture (576i, 1080i); a progressive picture is shown as it is	Supprime les lignes en peigne d'une image entrelacée (576i, 1080i) ; une image progressive s'affiche telle quelle
 Picture shape: Fit keeps the shape, Stretch widens a 4:3 picture to 16:9, Zoom fills the window and crops the edges, Fill stretches to the window	Forme de l'image : Ajuster garde la forme, Étirer élargit une image 4:3 en 16:9, Zoom remplit la fenêtre et rogne les bords, Remplir étire à la fenêtre
-Audio##tvaudio	Audio##tvaudio
 no programme information is broadcast for this service	aucune information de programme n'est diffusée pour ce service
 Msym/s	Msym/s
 stopped - showing saved results	arrêté - affichage des résultats enregistrés
@@ -8061,7 +8040,6 @@ Schedule	Programme
 min	min
 Open TS file...##tvopents	Ouvrir un fichier TS...##tvopents
 Plays a transport stream (.ts) from disk in the player, T2-MI recordings too.	Lit un flux de transport (.ts) depuis le disque dans le lecteur, y compris les enregistrements T2-MI.
-Choose a signal first.	Choisissez d'abord un signal.
 Radio filter	Filtre du récepteur
 The radio's analogue filter in front of its transmit converter. Automatic follows the sample rate (about 95 percent of it; the HackRF picks its own nearest width). A width is sent to the driver as typed; the driver takes its nearest.	Le filtre analogique du récepteur, placé devant son convertisseur d'émission. Automatique suit le débit d'échantillonnage (environ 95 pour cent de celui-ci ; le HackRF choisit sa largeur la plus proche). Une largeur est transmise au pilote telle que saisie ; le pilote prend la plus proche.
 Automatic##txbw	Automatique##txbw
@@ -8164,3 +8142,28 @@ Record TV	Enregistrer la TV
 Separate files	Fichiers séparés
 One file with both	Un fichier avec les deux
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Enregistre l'image et le son reçus. L'image est en MPEG-2 dans un fichier .mkv ; le son est en WAV ou FLAC selon le choix à côté de Enregistrer l'audio.
+Driver transmit settings	Réglages d'émission du pilote
+This driver lists no transmit settings of its own.	Ce pilote ne liste aucun réglage d'émission propre.
+The driver's own transmit settings show up here once this radio has been opened once.	Les réglages d'émission propres au pilote apparaissent ici une fois cette radio ouverte.
+A transmit setting of the radio's SoapySDR driver (%s).	Un réglage d'émission du pilote SoapySDR de la radio (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (réglage du pilote SoapySDR %s, pour tout l'appareil)
+%s (SoapySDR driver setting %s, transmit)	%s (réglage du pilote SoapySDR %s, émission)
+Low-noise amplifier	Amplificateur à faible bruit
+Variable-gain amplifier	Amplificateur à gain variable
+Transimpedance amplifier	Amplificateur de transimpédance
+Programmable-gain amplifier	Amplificateur à gain programmable
+RF amplifier	Amplificateur RF
+RF gain	Gain RF
+IF gain	Gain FI
+Baseband gain	Gain en bande de base
+Mixer gain	Gain du mélangeur
+Attenuator	Atténuateur
+IF gain reduction	Réduction de gain FI
+RF gain reduction (LNA state)	Réduction de gain RF (état LNA)
+LNA gain	Gain LNA
+Tuner gain	Gain du syntoniseur
+Output pad	Atténuateur de sortie
+Intermediate amplifier	Amplificateur intermédiaire
+Gain stage	Étage de gain
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Un élément de gain d'émission du pilote de la radio (%s), en dB. Réglé à la main, il est appliqué après le gain global et remplace ce que le gain global donne à cet étage ; les autres étages suivent toujours le gain global. Envoyé au pilote au démarrage et lors d'un réaccord.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	La sortie d'antenne d'émission de la radio, telle que la liste son pilote SoapySDR. Envoyée au pilote au démarrage et lors d'un réaccord.

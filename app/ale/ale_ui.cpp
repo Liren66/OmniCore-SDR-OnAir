@@ -7,6 +7,7 @@
 #include "dect2/common/incognito.h"
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/common/diag.h"
 #include "ui/kit/mode_export_ui.h"
 #include "dect2/export/mode_exports.h"
@@ -76,7 +77,7 @@ void channelEditor() {
     if (ImGui::BeginTable("##alech", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("On")); ImGui::TableSetupColumn(tr("kHz")); ImGui::TableSetupColumn(tr("Label"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Order")); ImGui::TableSetupColumn(tr("Remove"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < S.chans.size(); i++) {
             dect2::AleChannel& c = S.chans[i];
             ImGui::PushID((int)i);
@@ -190,7 +191,7 @@ void eventsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Type"));
     ImGui::TableSetupColumn("BER"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("AMD / commands"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& e : ev) {
@@ -222,7 +223,7 @@ void stationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Count")); ImGui::TableSetupColumn("dB");
     ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& s : st) {
@@ -244,7 +245,7 @@ void wordsView(App& a) {
     if (!ImGui::BeginTable("##alew", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Text")); ImGui::TableSetupColumn(tr("Vote")); ImGui::TableSetupColumn("Golay", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& x : w) {
@@ -301,7 +302,7 @@ void lqaView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Best now (MHz)")); ImGui::TableSetupColumn(tr("Score")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("Heard"));
         ImGui::TableSetupColumn(tr("Why"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : best) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -401,17 +402,12 @@ void receiver(App& a) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
+    const bool on = live(a);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Sync", !on ? 0 : a.rx.ale.state == 2 ? 1 : 0); flowNext(10 * gUi);
     lamp("Words", !on ? 0 : a.rx.ale.dataValid ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::aleSummary(a.rx.ale).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::aleSummary(a.rx.ale); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

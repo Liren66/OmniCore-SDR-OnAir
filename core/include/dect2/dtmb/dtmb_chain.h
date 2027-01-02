@@ -7,6 +7,7 @@
 #pragma once
 #include "dtmb_defs.h"
 #include "dtmb_ldpc.h"
+#include "dtmb_map.h"
 #include "dect2/common/ring.h"
 #include <atomic>
 #include <condition_variable>
@@ -58,7 +59,6 @@ public:
     // Waits for the queue to drain (tools and tests)
     void flush(const PacketCb& cb);
     bool aligned() const { return aligned_; }
-    int framesUntilPrimed() const { return primed_ > frames_ ? (int)(primed_ - frames_) : 0; }
     ChainStats stats() const;
     // soft output of the last decoded codeword, for the display: mean LLR magnitude
     const Profile& profile() const { return prof_; }
@@ -66,6 +66,7 @@ public:
 private:
     struct Job { uint64_t seq; std::vector<float> llr; int groupIndex; };
     struct Result { bool ok = false, dropped = false, skipped = false; int iterations = 0, bchCorrected = 0; double ldpcSec = 0, tsSec = 0; std::vector<uint8_t> packets; };
+    void appendFrame(const cf32* sym, const float* var, bool erased);
     void llrFrame(const cf32* sym, const float* var, std::vector<float>& out);
     void trySearch();
     void dispatch();
@@ -84,17 +85,15 @@ private:
     uint64_t frames_ = 0, primed_ = 0;
     bool aligned_ = false;
     int searchWait_ = 0;                         // frames until the next alignment attempt
-    int failRun_ = 0;                            // consecutive failed codewords (receiver thread only)
+    std::atomic<int> failRun_{0};                // consecutive failed codewords: counted by poll(), read where the words are cut (another thread)
     std::vector<float> llr_;                     // LLRs of the stream, valid from llr0_
     size_t llr0_ = 0;
     uint64_t cwIndex_ = 0;
     ConvInterleaver<float> bitDe_;               // 4QAM-NR bit de-interleaver
-    struct SymVar { cf32 s; float v; };
-    ConvInterleaver<SymVar> symDe_;
+    ConvInterleaver<SoftCell> symDe_;
     // per-frame scratch of llrFrame (receiver thread only), kept so a frame does not allocate
-    std::vector<SymVar> scrIn_, scrDe_;
-    std::vector<cf32> scrXs_;
-    std::vector<float> scrVs_, scrRaw_, scrInfo_, scrDeint_;
+    std::vector<SoftCell> scrIn_, scrDe_;
+    std::vector<float> scrRaw_, scrInfo_, scrDeint_;
     LdpcCode::Decoder syncDec_;                  // used by the alignment search and the synchronous mode
 
     // worker pool

@@ -11,6 +11,7 @@
 #include "ui/kit/mode_frame.h"
 #include "../adsb/adsb_map.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "map/pos_predict.h"
 #include "map/derived_kin.h"
 #include "state/results_export.h"
@@ -170,7 +171,7 @@ void tick(App& a) {
     gLog.feed(a.rx.vdl2);
     feedEstimates(a.rx.vdl2);
     if (!a.engine.running()) { S.wasRunning = false; S.pushedChans[0] = '\x01'; S.pushedChans[1] = 0; return; }
-    a.engine.vdl2().setWholeSpan(a.family == 27 && a.wideDecode);   // the Whole span switch (top right of the spectrum)
+    a.engine.vdl2().setWholeSpan(a.family == 27 && a.wideDecode && !onlyTunedHere(a));   // the Whole span switch (top right of the spectrum)
     if (std::strcmp(S.pushedChans, S.chans) != 0) {
         std::vector<double> hz;
         const char* p = S.chans;
@@ -267,7 +268,7 @@ void logExportRow() {
         }
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Every frame heard since the receiver started (not only the list below), each with its UTC date and time, ground stations and link frames included."));
-    ImGui::SameLine(0, 6 * gUi);
+    sameLineIf(ImGui::CalcTextSize(tr("Clear log"), nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x, 6 * gUi);
     if (ImGui::SmallButton(tr("Clear log"))) { gLog.clear(); note.clear(); }
     if (!note.empty()) { ImGui::SameLine(0, 8 * gUi); ImGui::TextDisabled("%s", tr(note.c_str())); }
 }
@@ -284,7 +285,7 @@ void messageView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
         ImGui::TableSetupColumn(tr("Frame")); ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         if (on) {
             for (const auto& m : t.messages) {
@@ -568,7 +569,7 @@ void aircraftView(const App& a) {
     ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn("ADS-B");
     ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Ground st.")); ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Dist"));
     ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track")); ImGui::TableSetupColumn("V/S");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (live(a))
         for (const auto& c : t.aircraft) {
             ImGui::TableNextRow();
@@ -607,7 +608,7 @@ void stationView(const App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn("MHz");
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Airports")); ImGui::TableSetupColumn(tr("Location"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (live(a))
     {
         ImGuiListClipper clip;
@@ -685,7 +686,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##vdl_s", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn(tr("Reg / flight")); ImGui::TableSetupColumn(tr("Frames"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;   // 10000 aircraft are one scroll away: only the visible rows are drawn
     clip.Begin((int)t.aircraft.size());
     while (clip.Step()) for (int ci = clip.DisplayStart; ci < clip.DisplayEnd; ci++) {
@@ -719,12 +720,10 @@ void receiver(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const dect2::Vdl2Telemetry& t = a.rx.vdl2;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;
     int act = 0;
     for (const auto& c : t.channels) act += c.active;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Bursts", !on ? 0 : t.state >= 1 ? 1 : 0); flowNext(12 * gUi);
     lamp("Frames", !on ? 0 : t.state == 2 ? 1 : t.blocksOk > 0 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
@@ -761,10 +760,10 @@ void tuner(App& a, bool&) {
         plat::prefs().setS("vdl2Chans", S.chans);
     };
     if (ImGui::SmallButton(tr("Europe"))) { S.chans[0] = 0; plat::prefs().setS("vdl2Chans", S.chans); }
-    ImGui::SameLine();
+    sameLineIf(ImGui::CalcTextSize(tr("Europe 2027")).x + 2 * ImGui::GetStyle().FramePadding.x);
     if (ImGui::SmallButton(tr("Europe 2027"))) fill(dect2::vdl2Europe2027Channels());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("The 12 channels 136.700 .. 136.975 MHz that Europe brings in from January 2027."));
-    ImGui::SameLine();
+    sameLineIf(ImGui::CalcTextSize(tr("North America")).x + 2 * ImGui::GetStyle().FramePadding.x);
     if (ImGui::SmallButton(tr("North America"))) S.chans[0] = 0, snprintf(S.chans, sizeof S.chans, "136.100 136.300 136.650 136.800 136.975"), plat::prefs().setS("vdl2Chans", S.chans);
 }
 

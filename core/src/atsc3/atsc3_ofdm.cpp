@@ -78,18 +78,6 @@ static const std::vector<uint8_t>& referenceCached(int count) {
 
 std::vector<uint8_t> referenceSequence(int count) { return referenceCached(count); }
 
-std::vector<uint8_t> referenceSequenceSlow(int count) {
-    std::vector<uint8_t> r(count);
-    int x[13] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1};   // x1 .. x13
-    for (int i = 0; i < count; i++) {
-        r[i] = x[12];
-        int fb = x[8] ^ x[9] ^ x[11] ^ x[12];   // 1 + X^9 + X^10 + X^12 + X^13
-        for (int j = 12; j > 0; j--) x[j] = x[j - 1];
-        x[0] = fb;
-    }
-    return r;
-}
-
 double preamblePilotAmplitude(const PreambleParams& p) {
     double db = 0;
     if (p.fftSize == 8192) db = p.dx == 16 ? 5.3 : p.dx == 8 ? 3.6 : p.dx == 6 ? 2.9 : p.dx == 4 ? 1.8 : 0.9;
@@ -120,31 +108,26 @@ std::vector<int> preambleDataCarriers(const PreambleParams& p, int cred) {
     return v;
 }
 
-int preamblePilotCount(const PreambleParams& p, int cred) {
-    auto kind = carrierKinds(p, cred);
-    int n = 0;
-    for (auto k : kind) n += k != 0;
-    return n;
-}
-
 static std::vector<int> interleaverUncached(int fftSize, int nData, int l);
 
-std::vector<int> frequencyInterleaverSequence(int fftSize, int nData, int l) {
+std::shared_ptr<const std::vector<int>> frequencyInterleaverShared(int fftSize, int nData, int l) {
     // the sequence depends on the symbol only through its parity (wire permutation) and l / 2 (offset): cached, because it is slow to make
     static std::mutex mu;
-    static std::map<std::tuple<int, int, int>, std::vector<int>> cache;
+    static std::map<std::tuple<int, int, int>, std::shared_ptr<const std::vector<int>>> cache;
     const auto key = std::make_tuple(fftSize, nData, l);
     {
         std::lock_guard<std::mutex> lk(mu);
         auto it = cache.find(key);
         if (it != cache.end()) return it->second;
     }
-    std::vector<int> h = interleaverUncached(fftSize, nData, l);
+    auto h = std::make_shared<const std::vector<int>>(interleaverUncached(fftSize, nData, l));
     std::lock_guard<std::mutex> lk(mu);
     if (cache.size() > 600) cache.clear();
     cache[key] = h;
     return h;
 }
+
+std::vector<int> frequencyInterleaverSequence(int fftSize, int nData, int l) { return *frequencyInterleaverShared(fftSize, nData, l); }
 
 static std::vector<int> interleaverUncached(int fftSize, int nData, int l) {
     const int nr = fftSize == 8192 ? 13 : fftSize == 16384 ? 14 : 15;   // log2 of Mmax
@@ -245,17 +228,55 @@ std::vector<cf32> modulatePreambleSymbol(const PreambleParams& p, int cred, int 
 // (one comb period, a quarter of it before the first path; the guard interval is 1/16 to 1/4 of N), so an echo up to 0.75 of a comb period is kept.
 // The loss it removes: with linear interpolation between noisy pilots every cell carries the pilot noise of two pilots on top of its own (a constant
 // 0.5 to 1.5 dB at any SNR for the usual pilot boost).
-bool cirDenoiseChannel(int N, int noc, int D, int k0, const std::vector<cf32>& est, const std::vector<uint8_t>& ok, std::vector<cf32>& hch) {
-    if (D < 1 || noc < 16 || (int)est.size() < noc) return false;
-    const int mid = (noc - 1) / 2;
-    std::vector<int> ks;
-    std::vector<cf32> hv;
-    std::vector<uint8_t> have;
-    for (int k = k0; k < noc; k += D) { ks.push_back(k); hv.push_back(ok[k] ? est[k] : cf32(0, 0)); have.push_back(ok[k]); }
-    const int M = (int)ks.size();
-    if (M < 16) return false;
+//
+// The pilots stand D = 2^m d carriers apart (d is 1 or 3), so apart from a phase that turns evenly the response repeats every N / 2^m samples: a
+// transform of that size gives all of it.
+namespace {
+struct Comb {
+    int d, n, log2n, W, pre;   // step in bins of the short transform, its size, the delays looked at and how many of them come before the first path
+    Comb(int N, int D) : d(D), n(N), log2n(0) {
+        while (!(d & 1) && n > 1) { d >>= 1; n >>= 1; }
+        while ((1 << log2n) < n) log2n++;
+        W = std::min(N, (int)std::lround((double)N / D));
+        pre = W / 4;
+    }
+};
+struct Scratch { std::vector<float> re, im, pw, srt; };
+Scratch& scratch() { static thread_local Scratch s; return s; }
+
+// power of the W delays of h[0..M) (times w, when given) in s.pw; the response itself stays in s.re, s.im
+void combResponse(const Comb& c, const cf32* h, const float* w, int M, Scratch& s) {
+    s.re.assign((size_t)c.n, 0.f);
+    s.im.assign((size_t)c.n, 0.f);
+    s.pw.resize((size_t)c.W);
+    for (int i = 0; i < M; i++) {
+        const size_t q = (size_t)((long long)i * c.d & (c.n - 1));
+        const float g = w ? w[i] : 1.f;
+        s.re[q] = h[i].real() * g;
+        s.im[q] = h[i].imag() * g;
+    }
+    fftSplit(s.re.data(), s.im.data(), c.log2n, true);
+    for (int j = 0; j < c.W; j++) {
+        const size_t q = (size_t)((j - c.pre) & (c.n - 1));
+        s.pw[(size_t)j] = s.re[q] * s.re[q] + s.im[q] * s.im[q];
+    }
+}
+
+const std::vector<cf32>& circle() {   // exp(2 pi i k / 32768)
+    static const std::vector<cf32> t = [] {
+        std::vector<cf32> v(32768);
+        for (int k = 0; k < 32768; k++) v[(size_t)k] = cf32((float)std::cos(2 * M_PI * k / 32768), (float)std::sin(2 * M_PI * k / 32768));
+        return v;
+    }();
+    return t;
+}
+} // namespace
+
+bool cirTaps(int N, int D, int c0, cf32* hv, const uint8_t* have, int M, CirTaps& t) {
+    t.c.clear();
+    if (D < 1 || M < 16) return false;
     int nHave = 0;
-    for (auto v : have) nHave += v;
+    for (int i = 0; i < M; i++) nHave += have[i] != 0;
     if (nHave < M * 3 / 4) {
         DIAG_DEBUG_EVERY(470941, 10.0, "Only %d of %d pilots have a usable channel estimate, so the ATSC 3.0 channel estimate is not denoised and plain interpolation is used.", nHave, M);
         return false;
@@ -265,76 +286,95 @@ bool cirDenoiseChannel(int N, int noc, int D, int k0, const std::vector<cf32>& e
         int a = i - 1, b = i + 1;
         while (a >= 0 && !have[a]) a--;
         while (b < M && !have[b]) b++;
-        if (a >= 0 && b < M) { const float t = (float)(i - a) / (float)(b - a); hv[i] = hv[a] * (1 - t) + hv[b] * t; }
+        if (a >= 0 && b < M) { const float u = (float)(i - a) / (float)(b - a); hv[i] = hv[a] * (1 - u) + hv[b] * u; }
         else hv[i] = a >= 0 ? hv[a] : hv[b];
     }
-    auto bin = [&](int k) { return ((k - mid) % N + N) % N; };
-    std::vector<cf32> b(N, cf32(0, 0));
-    for (int i = 0; i < M; i++) b[bin(ks[i])] = hv[i];
-    Fft fft(N);
-    fft.inverse(b.data());
-    const int W = std::min(N, (int)std::lround((double)N / D)), pre = W / 4;
-    std::vector<float> pw((size_t)W);
+    const Comb c(N, D);
+    Scratch& s = scratch();
+    combResponse(c, hv, nullptr, M, s);
     float pmax = 0;
-    for (int j = 0; j < W; j++) { pw[(size_t)j] = std::norm(b[((j - pre) % N + N) % N]); pmax = std::max(pmax, pw[(size_t)j]); }
-    std::vector<float> srt(pw);
-    std::nth_element(srt.begin(), srt.begin() + W / 4, srt.end());
-    const float meanNoise = srt[(size_t)(W / 4)] / 0.288f;           // 25th percentile of an exponential distribution
+    for (float v : s.pw) pmax = std::max(pmax, v);
+    s.srt.assign(s.pw.begin(), s.pw.end());
+    std::nth_element(s.srt.begin(), s.srt.begin() + c.W / 4, s.srt.end());
+    const float meanNoise = s.srt[(size_t)(c.W / 4)] / 0.288f;       // 25th percentile of an exponential distribution
     const float thr = std::max(4.f * meanNoise, 1e-4f * pmax);       // 6 dB over the noise, and never more than 40 dB under the strongest tap
-    std::vector<cf32> c(N, cf32(0, 0));
+    const std::vector<cf32>& turn = circle();
+    const float g = (float)D / (float)N;   // one comb period of the response (N/D samples long) goes back to N/D times the channel
+    t.pre = c.pre;
+    t.c.assign((size_t)c.W, cf32(0, 0));
     int kept = 0;
-    for (int j = 0; j < W; j++) {
-        if (pw[(size_t)j] < thr) continue;
-        const int n = ((j - pre) % N + N) % N;
-        c[n] = b[n]; kept++;
+    for (int j = 0; j < c.W; j++) {
+        if (s.pw[(size_t)j] < thr) continue;
+        const int n = j - c.pre;
+        const size_t q = (size_t)(n & (c.n - 1));
+        const cf32 w = turn[(size_t)(((long long)n * c0 & (N - 1)) * (32768 / N))];
+        t.c[(size_t)j] = cf32((s.re[q] * w.real() - s.im[q] * w.imag()) * g, (s.re[q] * w.imag() + s.im[q] * w.real()) * g);
+        kept++;
     }
-    if (kept == 0 || kept > W * 3 / 4) {
-        DIAG_DEBUG_EVERY(162198, 10.0, "The ATSC 3.0 channel impulse response has %d significant taps out of %d, which is not a usable echo profile, so plain interpolation is used.", kept, W);
+    if (kept == 0 || kept > c.W * 3 / 4) {
+        DIAG_DEBUG_EVERY(162198, 10.0, "The ATSC 3.0 channel impulse response has %d significant taps out of %d, which is not a usable echo profile, so plain interpolation is used.", kept, c.W);
+        t.c.clear();
         return false;
     }
-    fft.forward(c.data());
-    hch.resize(noc);
-    // One comb period of the response (N/D samples long) transforms back to N/D times the channel, however much of the band carries pilots.
-    const float g = (float)D / (float)N;
-    for (int k = 0; k < noc; k++) hch[k] = c[bin(k)] * g;
     return true;
 }
 
-float cirNoiseShare(int N, int noc, int D, int k0, const std::vector<cf32>& est, const std::vector<uint8_t>& ok) {
-    constexpr int kMinRun = 64;
-    if (D < 1 || noc < 16 || k0 < 0 || (int)est.size() < noc || (int)ok.size() < noc) return -1.f;
+void tapsToCarriers(int N, int noc, const CirTaps& t, std::vector<cf32>& hch) {
+    Scratch& s = scratch();
+    s.re.assign((size_t)N, 0.f);
+    s.im.assign((size_t)N, 0.f);
+    for (size_t j = 0; j < t.c.size(); j++) {
+        const size_t q = (size_t)(((int)j - t.pre) & (N - 1));
+        s.re[q] = t.c[j].real();
+        s.im[q] = t.c[j].imag();
+    }
+    int lg = 0;
+    while ((1 << lg) < N) lg++;
+    fftSplit(s.re.data(), s.im.data(), lg, false);
+    hch.resize((size_t)noc);
     const int mid = (noc - 1) / 2;
-    const int W = std::min(N, (int)std::lround((double)N / D)), pre = W / 4;
-    if (W < 4) return -1.f;
-    Fft fft(N);
-    std::vector<cf32> b((size_t)N);
-    std::vector<float> pw((size_t)W);
+    for (int k = 0; k < mid; k++) hch[(size_t)k] = cf32(s.re[(size_t)(N - mid + k)], s.im[(size_t)(N - mid + k)]);
+    for (int k = mid; k < noc; k++) hch[(size_t)k] = cf32(s.re[(size_t)(k - mid)], s.im[(size_t)(k - mid)]);
+}
+
+bool cirDenoiseChannel(int N, int noc, int D, int k0, const std::vector<cf32>& est, const std::vector<uint8_t>& ok, std::vector<cf32>& hch) {
+    if (D < 1 || noc < 16 || (int)est.size() < noc) return false;
+    std::vector<cf32> hv;
+    std::vector<uint8_t> have;
+    for (int k = k0; k < noc; k += D) { hv.push_back(ok[(size_t)k] ? est[(size_t)k] : cf32(0, 0)); have.push_back(ok[(size_t)k]); }
+    CirTaps t;
+    if (!cirTaps(N, D, k0 - (noc - 1) / 2, hv.data(), have.data(), (int)hv.size(), t)) return false;
+    tapsToCarriers(N, noc, t, hch);
+    return true;
+}
+
+float cirNoiseShare(int N, int D, const cf32* est, const uint8_t* ok, int M) {
+    constexpr int kMinRun = 64;
+    if (D < 1) return -1.f;
+    const Comb c(N, D);
+    if (c.W < 4) return -1.f;
+    Scratch& s = scratch();
     double sum = 0;
     int pilots = 0;
     // Each unbroken run of pilots on its own: filling or interpolating a hole would change the noise that is being measured.
-    int k = k0;
-    while (k < noc) {
-        if (!ok[(size_t)k]) { k += D; continue; }
-        const int first = k;
-        int len = 0;
-        for (; k < noc && ok[(size_t)k]; k += D) len++;
+    int i = 0;
+    while (i < M) {
+        if (!ok[i]) { i++; continue; }
+        const int first = i;
+        while (i < M && ok[i]) i++;
+        const int len = i - first;
         if (len < kMinRun) continue;
-        std::fill(b.begin(), b.end(), cf32(0, 0));
-        for (int i = 0; i < len; i++) {
-            const int c = first + i * D;
-            const float w = (float)(0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * (i + 0.5) / len));   // Hann
-            b[(size_t)(((c - mid) % N + N) % N)] = est[(size_t)c] * w;
-        }
-        fft.inverse(b.data());
+        s.srt.resize((size_t)len);
+        const cf32 turn((float)std::cos(2 * M_PI / len), (float)std::sin(2 * M_PI / len));
+        cf32 w((float)std::cos(M_PI / len), (float)std::sin(M_PI / len));
+        for (int q = 0; q < len; q++) { s.srt[(size_t)q] = 0.5f - 0.5f * w.real(); w *= turn; }   // Hann
+        combResponse(c, est + first, s.srt.data(), len, s);
         double total = 0;
-        for (int j = 0; j < W; j++) {
-            pw[(size_t)j] = std::norm(b[(size_t)(((j - pre) % N + N) % N)]);
-            total += pw[(size_t)j];
-        }
+        for (float v : s.pw) total += v;
         if (!(total > 0)) continue;
-        std::nth_element(pw.begin(), pw.begin() + W / 4, pw.end());
-        const double noise = pw[(size_t)(W / 4)] / 0.2877;   // noise power per tap is exponential: its 25th percentile is 0.2877 of the mean
-        sum += std::min(0.999, W * noise / total) * len;
+        std::nth_element(s.pw.begin(), s.pw.begin() + c.W / 4, s.pw.end());
+        const double noise = s.pw[(size_t)(c.W / 4)] / 0.2877;   // noise power per tap is exponential: its 25th percentile is 0.2877 of the mean
+        sum += std::min(0.999, c.W * noise / total) * len;
         pilots += len;
     }
     return pilots ? (float)(sum / pilots) : -1.f;

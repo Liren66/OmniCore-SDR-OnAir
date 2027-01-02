@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "../audio/ham_listen.h"
+#include "marine_bank.h"
 #include "dect2/automation/engine.h"
 #include "dect2/marine/marine_rx.h"
 #include "dect2/marine/marine_dsc.h"
@@ -43,22 +44,20 @@ Enabled chooseServices(int service, double f) {
     return e;
 }
 
-int64_t wallNow() { return dect2::unixNow(); }
 } // namespace
 
 namespace {
-// One more MF/HF DSC channel decoded from the same capture: its own mixer, FSK finder, slicer and decoders
-struct ParChannel {
-    double hz = 0;
-    Front front;
-    Spectrum spec;
-    FskSlicer fsk;
-    DscDecoder dec[2] = {DscDecoder(false, false), DscDecoder(true, false)};
-    std::vector<cf32> base;
-    Spectrum::Fsk info;
-    uint32_t calls = 0;
-};
+// Two decodes of the same transmission, one of them through the edge of a neighbouring channel: nearly all the symbols both have agree.
+// Two that both pass their check must agree in every one: stations with near numbers send calls that differ in two symbols.
+bool sameCall(const DscCall& a, const DscCall& b) {
+    const size_t n = std::min(a.symbols.size(), b.symbols.size());
+    int known = 0, differ = 0;
+    for (size_t i = 0; i < n; i++) if (a.symbols[i] >= 0 && b.symbols[i] >= 0) { known++; differ += a.symbols[i] != b.symbols[i]; }
+    return known >= 4 && (a.eccOk && b.eccOk ? differ == 0 : differ * 5 <= known);
 }
+constexpr double kLeakHz = 1500.0;        // neighbouring channels: nearer than this, one transmission can be heard on both
+constexpr double kHoldSec = 1.0;          // a call waits this long for its other decodes before it is listed
+} // namespace
 
 struct MarineReceiver::Impl {
     std::mutex mu;                 // the processing chain (feed, configure, reset)
@@ -97,9 +96,13 @@ struct MarineReceiver::Impl {
     uint64_t faxLinesSeen = 0, faxDone = 0;
     int prevFaxState = 0;
     bool dscVhfSeen = false;
-    std::vector<std::unique_ptr<ParChannel>> par;
+    DscBank bank;                  // the other chosen DSC channels inside the capture
     std::vector<double> parWant;
     bool parDirty = false;
+    double mainSearchHz = 600;     // narrowed while the bank has a channel next to the dial
+    struct Held { DscCall c; float level = 0; bool listed = false; double due = 0; };
+    std::vector<Held> held, recent;                 // calls waiting for their other decodes; those just listed
+    std::vector<std::pair<double, uint32_t>> chanCalls;   // calls listed per carrier (guarded by telMu)
     MarineTelemetry tel;           // the report in progress (guarded by telMu)
     double lastNow = 0;            // signal time of the last report (telMu): the kept messages move back by it when the clock starts again
     double fskNoise = 0;
@@ -128,7 +131,7 @@ struct MarineReceiver::Impl {
 
     void onNavtex(const NavtexMessage& m0) {
         NavtexMessage m = m0;
-        m.rxSec = secs(); m.rxTime = wallNow();
+        m.rxSec = secs(); m.rxTime = unixNow();
         std::lock_guard<std::mutex> lk(telMu);
         for (auto& e : tel.navtex) {
             if (e.header == m.header && e.text == m.text && !e.textCut && e.complete == m.complete) { e.repeats++; e.rxSec = m.rxSec; e.rxTime = m.rxTime; return; }
@@ -154,7 +157,7 @@ struct MarineReceiver::Impl {
         incidentFlush([this](const std::string& t) { say(t); });
     }
 
-    void onDsc(const DscCall& c0, bool vhfPath, double carrierHz = -1) {
+    void onDsc(const DscCall& c0, bool vhfPath, double carrierHz = -1, float level = 0) {
         // a call that failed its check and names no sender says nothing: noise that happened to pass for a call (a fading fax signal
         // gave one on the VHF path, "Unknown format from ? to ?", and switched the active service away from the fax)
         if (!c0.eccOk && c0.fromMmsi.empty()) { DIAG_DEBUG_EVERY(441282, 10.0, "A DSC call failed its check and names no sender, so it is dropped as noise."); return; }
@@ -162,7 +165,38 @@ struct MarineReceiver::Impl {
         DscCall c = c0;
         c.vhf = vhfPath;
         c.freqHz = carrierHz >= 0 ? carrierHz : (vhfPath ? 156.525e6 : freqHz.load());
-        c.rxSec = secs(); c.rxTime = wallNow();
+        c.rxSec = secs(); c.rxTime = unixNow();
+        if (vhfPath || bank.empty()) list(c);
+        else hold(c, carrierHz >= 0 ? level : (float)fskInfo.levelDb, chosen(c.freqHz));
+    }
+
+    bool chosen(double hz) const { for (double f : parWant) if (std::fabs(f - hz) < 500.0) return true; return false; }
+
+    // Keeps one decode of a transmission heard on neighbouring channels: a good check first, then a chosen channel, then the stronger tones
+    void hold(const DscCall& c, float level, bool listed) {
+        for (const Held& r : recent) if (std::fabs(r.c.freqHz - c.freqHz) > 1.0 && std::fabs(r.c.freqHz - c.freqHz) <= kLeakHz && c.rxSec - r.c.rxSec < 2.0 && sameCall(r.c, c)) return;
+        for (Held& h : held) {
+            if (std::fabs(h.c.freqHz - c.freqHz) <= 1.0 || std::fabs(h.c.freqHz - c.freqHz) > kLeakHz || !sameCall(h.c, c)) continue;
+            const bool better = c.eccOk != h.c.eccOk ? c.eccOk : listed != h.listed ? listed : level > h.level;
+            if (better) { h.c = c; h.level = level; h.listed = listed; }
+            return;
+        }
+        held.push_back({c, level, listed, c.rxSec + kHoldSec});
+    }
+
+    void flushHeld(bool all) {
+        const double now = secs();
+        for (size_t i = 0; i < held.size();) {
+            if (!all && now < held[i].due) { i++; continue; }
+            list(held[i].c);
+            recent.push_back(held[i]);
+            if (recent.size() > 32) recent.erase(recent.begin());
+            held.erase(held.begin() + (long)i);
+        }
+    }
+
+    void list(const DscCall& c) {
+        const bool vhfPath = c.vhf;
         if (automation::wants(automation::FDsc)) {   // the automations (automation/engine.h)
             automation::Event ev("dsc.call");
             ev.at(automation::wallNow(), "Marine", c.freqHz);
@@ -174,6 +208,10 @@ struct MarineReceiver::Impl {
             automation::emit(std::move(ev));
         }
         std::lock_guard<std::mutex> lk(telMu);
+        if (!vhfPath) {
+            auto it = std::find_if(chanCalls.begin(), chanCalls.end(), [&](const auto& e) { return std::fabs(e.first - c.freqHz) < 1.0; });
+            if (it == chanCalls.end()) chanCalls.push_back({c.freqHz, 1}); else it->second++;
+        }
         tel.dsc.push_back(c);
         if (tel.dsc.size() > 100) tel.dsc.erase(tel.dsc.begin());
         tel.dscCount++;
@@ -203,35 +241,36 @@ struct MarineReceiver::Impl {
     }
 
     void resetAll() {
+        flushHeld(true);
+        recent.clear();
         { std::lock_guard<std::mutex> lk(telMu); shiftTimes(-lastNow); lastNow = 0; }
         ars.reset(); front.reset(); spec.reset(); fsk.reset(); vhf.reset(); faxAudio.reset(); fax.reset(); listen.reset();
         for (auto& n : nav) n.reset();
         for (auto& d : dsc) d.reset();
         for (auto& d : dscv) d.reset();
-        base.clear(); audio.clear(); parDirty = true;
+        base.clear(); audio.clear(); parDirty = true; bank.clear();
         inSamples = 0; sinceReport = 0; fskInfo = Spectrum::Fsk();
         lastNavSec = lastDscSec = lastFaxSec = -1e9;
         faxLinesSeen = 0; prevFaxState = 0; faxDirty = true;
     }
 
+    // the frequency at 0 Hz of the input: offsetHz is where the dial sits in it
+    double captureCentre() const { return freqHz.load() - offsetHz; }
+    bool inCapture(double f) const { return std::fabs(f - captureCentre()) <= rate * 0.5 - 8000.0; }
+
     // the channels of parWant that lie inside the capture, built again after a change of the list, the rate or the dial frequency
     void rebuildPar() {
-        par.clear();
+        parDirty = false;
+        flushHeld(true);
+        bank.clear();
+        mainSearchHz = 600;
         const double dial = freqHz.load();
         if (rate < marineTuning().minSampleRate - 1 || dial <= 0 || dial > 30e6) return;
-        // the capture is centred where the dial would sit without the offset the radio uses: offsetHz is the dial's place in the input
-        const std::vector<double> in = dscInCapture(parWant, dial, 2.0 * (rate * 0.5 - std::fabs(offsetHz)));
-        for (double f : in) {
-            if (std::fabs(f - dial) < 500.0) continue;       // the main channel
-            auto c = std::make_unique<ParChannel>();
-            c->hz = f;
-            c->front.configure(rate);
-            c->front.setOffsetHz(offsetHz + (f - dial));
-            ParChannel* raw = c.get();
-            for (auto& d : c->dec) d.setCallback([this, raw](const DscCall& call) { raw->calls++; onDsc(call, false, raw->hz); });
-            par.push_back(std::move(c));
-        }
-        parDirty = false;
+        std::vector<double> in;
+        for (double f : parWant) if (f < 30e6 && inCapture(f) && std::fabs(f - dial) >= 500.0) in.push_back(f);     // the dial is the main channel
+        if (in.empty()) return;
+        bank.configure(rate, captureCentre(), in, dial, [this](const DscBank::Channel& ch, const DscCall& call) { onDsc(call, false, ch.hz, ch.peakDb); });
+        for (double f : in) mainSearchHz = std::min(mainSearchHz, std::max(150.0, std::fabs(f - dial) * 0.5));
     }
 
     void applyFaxSettings() {
@@ -271,11 +310,25 @@ void MarineReceiver::Impl::publish() {
             tel.navtexLiveText = b.size() > 20000 ? b.substr(b.size() - 20000) : b;   // a runaway body stays a small report
         } else { tel.navtexLiveHeader.clear(); tel.navtexLiveSubject.clear(); tel.navtexLiveText.clear(); }
     }
+    auto callsOn = [&](double hz) { for (const auto& e : chanCalls) if (std::fabs(e.first - hz) < 1.0) return e.second; return 0u; };
     tel.parallel.clear();
-    for (auto& pc : par) {
-        MarineTelemetry::ParInfo pi; pi.hz = pc->hz; pi.fsk = pc->info.found; pi.locked = pc->dec[0].locked() || pc->dec[1].locked(); pi.calls = pc->calls;
+    for (const auto& pc : bank.channels()) {
+        MarineTelemetry::ParInfo pi; pi.hz = pc->hz; pi.fsk = pc->info.found; pi.locked = pc->locked(); pi.calls = callsOn(pc->hz);
         tel.parallel.push_back(pi);
         if (pi.locked) tel.dscLocked = true;
+    }
+    tel.dscChannels.clear();
+    const double dial = freqHz.load();
+    for (double f : parWant) {
+        MarineTelemetry::DscChan d;
+        d.hz = f;
+        d.inSpan = iqOk && dial > 0 && inCapture(f);
+        if (std::fabs(f - dial) < 500.0) { d.inSpan = iqOk; d.fsk = fskInfo.found; d.locked = dsc[0].locked() || dsc[1].locked(); d.levelDb = (float)fskInfo.levelDb; d.calls = callsOn(dial); }
+        else {
+            d.calls = callsOn(f);
+            for (const auto& pc : bank.channels()) if (pc->hz == f) { d.fsk = pc->info.found; d.locked = pc->locked(); d.levelDb = (float)pc->info.levelDb; }
+        }
+        tel.dscChannels.push_back(d);
     }
     if (fs.state == 2 && fs.lines > faxLinesSeen) { lastFaxSec = now; }
     if (fs.state >= 1 && fs.state <= 2) lastFaxSec = now;
@@ -391,7 +444,7 @@ void MarineReceiver::feed(const cf32* x, size_t n) {
     const size_t nb = s.base.size();
     if (nb) {
         if (s.spec.push(b, nb)) {
-            s.fskInfo = s.spec.findFsk(170.0, 600.0);
+            s.fskInfo = s.spec.findFsk(170.0, s.mainSearchHz);
             if (s.fskInfo.found) s.fsk.setCentreHz(s.fskInfo.centreHz);
         }
         if (en.navtex || en.dscHf) {
@@ -399,16 +452,6 @@ void MarineReceiver::feed(const cf32* x, size_t n) {
                 if (en.navtex) { s.nav[0].pushBit(v); s.nav[1].pushBit(v); }          // B = 1 = the higher tone
                 if (en.dscHf) { s.dsc[0].pushBit(-v); s.dsc[1].pushBit(-v); }         // M.493: the higher tone is B = 0
             });
-        }
-        for (auto& pc : s.par) {
-            pc->base.clear();
-            pc->front.process(x, n, pc->base);
-            if (pc->base.empty()) continue;
-            if (pc->spec.push(pc->base.data(), pc->base.size())) {
-                pc->info = pc->spec.findFsk(170.0, 600.0);
-                if (pc->info.found) pc->fsk.setCentreHz(pc->info.centreHz);
-            }
-            pc->fsk.process(pc->base.data(), pc->base.size(), [&](float v) { pc->dec[0].pushBit(-v); pc->dec[1].pushBit(-v); });
         }
         if (en.dscVhf) {
             s.vhf.process(b, nb, [&](float v) { s.dscv[0].pushBit(v); s.dscv[1].pushBit(v); });   // 1300 Hz = Y = 1
@@ -421,6 +464,8 @@ void MarineReceiver::feed(const cf32* x, size_t n) {
         }
         if (s.listen.on.load()) s.listen.playBase(b, nb);   // fax tones, or the NAVTEX / DSC FSK tones
     }
+    if (!s.bank.empty()) s.bank.feed(x, n);
+    s.flushHeld(false);
     s.sinceReport += (double)n;
     const double per = 0.25 * s.rate;
     while (s.sinceReport >= per) {
@@ -457,6 +502,7 @@ void MarineReceiver::setFaxAutoSlant(bool on) { p_->faxAuto = on; p_->faxDirty =
 void MarineReceiver::clearMessages() {
     std::lock_guard<std::mutex> lk(p_->telMu);
     p_->tel.navtex.clear(); p_->tel.dsc.clear();
+    p_->chanCalls.clear();
     p_->tel.seq++;
 }
 void MarineReceiver::clearFax() {

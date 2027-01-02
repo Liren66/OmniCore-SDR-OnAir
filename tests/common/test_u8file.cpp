@@ -65,8 +65,13 @@ int main() {
         const fs::path wide = u8file("C:/Users/\xE4\xB8\xAD\xE6\x96\x87/AppData/Local/Temp") / "onair-voice";   // 中文 as a real path
         CHECK(u8str(wide).find("\xE4\xB8\xAD\xE6\x96\x87") != std::string::npos, "u8str lost the user name");
         CHECK(u8file(u8str(wide)) == wide, "u8str and u8file do not round-trip");
+        const std::string cnDir = dir + "/\xE4\xB8\xAD\xE6\x96\x87\xE6\xB5\x8B\xE8\xAF\x95\xE7\x9B\xAE\xE5\xBD\x95";   // 中文测试目录
+        fs::create_directories(u8file(cnDir + "/plugins"), ec);
+        CHECK(!ec && fs::is_directory(u8file(cnDir + "/plugins"), ec), "Chinese plugin folder check failed");
+        CHECK(u8str(u8file(cnDir + "/plugins").lexically_normal()).find("\xE4\xB8\xAD\xE6\x96\x87\xE6\xB5\x8B\xE8\xAF\x95\xE7\x9B\xAE\xE5\xBD\x95") != std::string::npos,
+              "u8str lost Chinese directory name");
     } catch (...) { threw = true; }
-    CHECK(!threw, "a non-English TEMP path threw (#1006)");
+    CHECK(!threw, "a non-English TEMP or Chinese install path threw (#1006)");
 
     fs::remove_all(u8file(dir), ec);
     if (fails) { printf("%d failure(s)\n", fails); return 1; }

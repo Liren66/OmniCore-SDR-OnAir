@@ -6,6 +6,7 @@
 // about the Codec 2 library the voice needs.
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "ease/ease_ui.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
@@ -16,7 +17,6 @@
 #include "dect2/m17/m17_tel.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -92,13 +92,6 @@ void presets(App& a) {
     flowEnd();
 }
 
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
-}
-
 void nowView(App& a) {
     presets(a);
     ImGui::Spacing();
@@ -139,7 +132,7 @@ void activityView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wideActive(a)) ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Type"));
     ImGui::TableSetupColumn("CAN"); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : log) {
         ImGui::TableNextRow();
         if (wideActive(a)) { ImGui::TableNextColumn(); wideCarrierCell(a, e.carrierId, e.carrierHz); }
@@ -163,7 +156,7 @@ void messageView(App& a) {
     if (!ImGui::BeginTable("##m17msg", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : m) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(e.wallTime).c_str());
@@ -307,17 +300,12 @@ void receiver(App& a) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
+    const bool on = live(a);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Sync", !on ? 0 : a.rx.m17.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     lamp("On air", !on ? 0 : a.rx.m17.state == 2 ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::m17Summary(a.rx.m17).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::m17Summary(a.rx.m17); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

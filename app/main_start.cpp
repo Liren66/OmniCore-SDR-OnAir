@@ -49,6 +49,9 @@ void startApp(App& app, int argc, char** argv) {
         guardNote = "OnAir SDR did not finish starting " + std::to_string(failedStarts) + " times in a row, so it starts with the default settings this time. "
                   + (kept.empty() ? std::string("The old settings could not be kept.") : "The old settings are kept in " + kept + ".");
     }
+    // the keys of an earlier use, listed before anything here writes settings of its own: else a new user counts as an existing one (#1110)
+    std::vector<std::string> keys;
+    for (const auto& it : plat::basePrefs().dumpAll()) keys.push_back(it.key);
     stationloc::migrate();   // #453: the older per-screen positions fold into the one station location before any screen reads them
     loadPrefs(app);
     modeVisibilityLoad(app);   // Modes shown has a file of its own that settings.conf resets do not touch
@@ -59,8 +62,6 @@ void startApp(App& app, int argc, char** argv) {
     // the setup wizard: only for a start with no settings of any earlier use (an update never shows it to an existing user), or one left unfinished
     bool setupPending = false;
     {
-        std::vector<std::string> keys;
-        for (const auto& it : plat::basePrefs().dumpAll()) keys.push_back(it.key);
         bool fresh = !plat::prefs().getB("setupDone", false);   // no settings of any earlier use (the wizard's own and the system's keys do not count)
         for (const std::string& k : keys) if (!setup::isOwnOrSystemKey(k) && k != "apiToken") fresh = false;   // the API token is made at the first start
         if (fresh) {   // 4.9: a fresh profile starts as a receiver (Open in: Listen (General)) with Auto from the band plan on; a saved choice is kept
@@ -263,7 +264,6 @@ void parseDevFlags(App& app, int argc, char** argv, DevOpts& o) {
         if (std::string(argv[i]) == "--fakeepg") app.fakeEpg = true;
         if (std::string(argv[i]) == "--agc") app.agcOn = true;
         if (std::string(argv[i]) == "--autogain-trace" && i + 1 < argc) autogainSetTrace(argv[i + 1]);
-        if (std::string(argv[i]) == "--agcgear") app.agcGearOpen = true;   // dev: open the AGC settings popup (screenshots)
         if (std::string(argv[i]) == "--fakehackrf") {   // dev: list a HackRF that is not there and select it, to see the gain controls of a radio in a screenshot
             DeviceInfo d; d.kind = DeviceInfo::HackRF; d.board = "HackRF One"; d.name = "HackRF One (screenshot)"; d.serial = "screenshot";
             app.devices.push_back(d); app.devIdx = (int)app.devices.size() - 1;

@@ -56,6 +56,7 @@ struct FusionTelemetry {
     int callMode = -1;              // CM: 0 group / CQ, 3 individual
     int routing = -1;               // MR: 0 direct, 1 downlink (uplink idle), 2 downlink (uplink busy)
     int voip = -1;                  // 0 local, 1 via internet
+    int narrow = -1;                // 1 narrow deviation, 0 normal
     int squelch = -1;               // 0 off, 1..126 code, 127 break-out
     int fn = 0, ft = 0, bn = 0, bt = 0;
     std::string dest, src, down, up;            // the callsign fields (empty: not received yet)
@@ -92,6 +93,7 @@ public:
     void setMuted(bool m);
     void setSilent(bool s);                                        // decode but do not open the sound device
     void setMbeFallback(bool on);                                  // V/D mode 1 through the user's mbelib when the 'ysf' plug-in is not there (default on)
+    void setChannelHz(double hz);   // the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)
     void setVoiceMonitor(voice::Monitor* m);   // the monitor that picks and records the call (voice_monitor.h); default voice::monitor("ysf") while not silent
     void setAudioTap(std::function<void(const float* x, size_t n, int sampleRate)> cb);   // tests: the decoded voice
 

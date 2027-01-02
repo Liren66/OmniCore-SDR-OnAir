@@ -32,11 +32,9 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
-#if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
-#include <arm_neon.h>
-#elif defined(__SSE2__) && !defined(DECT2_NO_SIMD)
-#include <emmintrin.h>
-#endif
+#include <limits>
+#include <memory>
+#include "dect2/dsp/simd.h"
 
 namespace dect2::cmmb {
 
@@ -50,7 +48,34 @@ inline void rowSet(uint64_t* row, int i) { row[i >> 6] |= 1ull << (i & 63); }
 inline bool bitAt(const uint8_t* buf, int i) { return (buf[i >> 3] >> (i & 7)) & 1u; }
 inline void bitSet(uint8_t* buf, int i) { buf[i >> 3] |= (uint8_t)(1u << (i & 7)); }
 
+// ---------------------------------------------------------------------------------------------------
+// H is quasi-cyclic: 256 blocks of rows, each block the one before it moved by 36 columns.
+constexpr int kRowBlocks = 256;
+constexpr int kColumnsPerBlock = kLdpcLength / kRowBlocks;
+
+template <int BlockRows, int RowWeight>
+std::vector<uint16_t> allCheckRows(const uint16_t (&firstRows)[BlockRows][RowWeight]) {
+    std::vector<uint16_t> all;
+    all.reserve((size_t)kRowBlocks * BlockRows * RowWeight);
+    for (int block = 0; block < kRowBlocks; block++) {
+        for (const auto& firstRow : firstRows) {
+            for (uint16_t column : firstRow) all.push_back((uint16_t)((column + block * kColumnsPerBlock) % kLdpcLength));
+            std::sort(all.end() - RowWeight, all.end());
+        }
+    }
+    return all;
+}
+
 } // namespace
+
+const uint16_t* ldpcCheckRow(LdpcRate rate, int row) {
+    if (rate == LdpcRate::Half) {
+        static const std::vector<uint16_t> half = allCheckRows(kFirstCheckRowsHalf);
+        return &half[(size_t)row * 6];
+    }
+    static const std::vector<uint16_t> threeQuarters = allCheckRows(kFirstCheckRowsThreeQuarters);
+    return &threeQuarters[(size_t)row * 12];
+}
 
 // ---------------------------------------------------------------------------------------------------
 // The shared per-rate data of the encoder (opaque in the header).
@@ -89,8 +114,9 @@ std::shared_ptr<const LdpcCodeData> buildCodeData(LdpcRate rate) {
     std::vector<uint64_t> inv((size_t)rows * w, 0);    // the identity, to become B^-1
     d->rowInfoStart.assign((size_t)rows + 1, 0);
     for (int r = 0; r < rows; r++) {
+        const uint16_t* checkRow = ldpcCheckRow(rate, r);
         for (int c = 0; c < rowLen; c++) {
-            const int v = (rate == LdpcRate::Half) ? kH1[r][c] : kH3q[r][c];
+            const int v = checkRow[c];
             const int rr = role[v];
             if (rr < 0) throw std::runtime_error("CMMB LDPC: a column of H outside the codeword");
             if (rr < d->nsym) rowSet(&b[(size_t)r * w], rr);
@@ -208,8 +234,10 @@ struct LdpcDecoderState {
     std::vector<float> c2v;             // 9216 * 3: the messages of the checks to the variables
     std::vector<float> llr;             // 9216: the channel values of the codeword positions
     std::vector<uint8_t> hard;          // 9216: the hard decisions of the codeword positions
+    std::unique_ptr<struct LdpcFast> fast;   // what decode() works in
     int iterations = 0;
     bool converged = false;
+    ~LdpcDecoderState();
 };
 
 namespace {
@@ -234,8 +262,9 @@ std::shared_ptr<LdpcDecoderState> buildDecoderState(LdpcRate rate) {
     s->checkEdge.assign((size_t)s->rows * s->deg, 0);
     std::vector<uint8_t> varCount((size_t)kLdpcLength, 0);
     for (int r = 0; r < s->rows; r++) {
+        const uint16_t* checkRow = ldpcCheckRow(rate, r);
         for (int i = 0; i < s->deg; i++) {
-            const int v = (rate == LdpcRate::Half) ? kH1[r][i] : kH3q[r][i];
+            const int v = checkRow[i];
             s->checkVars[(size_t)r * s->deg + i] = (uint16_t)v;
             const int slot = varCount[(size_t)v]++;
             if (slot >= 3) throw std::runtime_error("CMMB LDPC: a column of H heavier than three");
@@ -367,171 +396,166 @@ bool LdpcDecoder::decodeReference(const float* llr, uint8_t* out, int maxIterati
     return s.converged;
 }
 
-// The fast decoder: the same arithmetic as decodeReference (bit-exact), laid out for SIMD. The variable update runs four variables at a
-// time on the interleaved (3 per variable) message arrays; the check update gathers four checks into lanes, takes the two smallest
-// magnitudes without branches (min1 = min(min1, a), min2 = min(min2, max(min1, a))) and writes the messages back. An edge gets min2 when
-// its magnitude equals min1, which is the reference's rule too: with a tie min2 == min1.
-namespace {
-#if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
-struct F4 {
-    float32x4_t v;
-    static F4 set(float x) { return {vdupq_n_f32(x)}; }
-    static F4 load(const float* p) { return {vld1q_f32(p)}; }
-    void store(float* p) const { vst1q_f32(p, v); }
-    friend F4 vmin(F4 a, F4 b) { return {vminq_f32(a.v, b.v)}; }
-    friend F4 vmax(F4 a, F4 b) { return {vmaxq_f32(a.v, b.v)}; }
+// The fast decoder. H is quasi-cyclic: the checks come in 256 blocks of 18 (rate 1/2) or 9 (rate 3/4) rows, and every block is the one before
+// it moved by 36 columns. So the 256 checks that are the same row of all blocks form a layer that is worked on at once: its edge i sees the
+// 256 columns of one residue (column mod 36), turned by a fixed distance.
+//
+// - Layered: a layer sees what the layers before it found in the same round, so a codeword needs about half the rounds of the flooding decoder.
+// - 8 bits: the soft bits are brought to -31 .. 31 and so are the messages. A column has three messages, so a total stays within 4 * 31 = 124
+//   and nothing ever saturates; the total of a bit is always exactly its soft bit plus its three messages.
+// - Some rows meet the same residue twice (two bits of one check are 256-apart neighbours of a layer). The totals are therefore moved by the
+//   change of each message and not overwritten, which is right in that case too.
+struct LdpcFast {
+    static constexpr int kZ = 256, kBase = 36;
+    int layers = 0, deg = 0;
+    uint8_t col[18][12] = {}, shift[18][12] = {};   // the residue of every edge of a layer, and the distance it is turned by
+    alignas(64) int8_t total[kBase][2 * kZ];        // each column twice in a row, so that a turned one is read in one piece
+    alignas(64) int8_t msg[18][12][kZ];
+
+    explicit LdpcFast(LdpcRate rate) {
+        layers = rate == LdpcRate::Half ? 18 : 9;
+        deg = rate == LdpcRate::Half ? 6 : 12;
+        for (int l = 0; l < layers; l++) for (int i = 0; i < deg; i++) {
+            const int v = ldpcCheckRow(rate, l)[i];
+            col[l][i] = (uint8_t)(v % kBase); shift[l][i] = (uint8_t)(v / kBase);
+        }
+    }
 };
-#endif
+
+LdpcDecoderState::~LdpcDecoderState() = default;
+
+namespace {
+
+constexpr int kZ = LdpcFast::kZ;
+
+// The soft bits to 8 bits: their mean goes to kMeanLevel, whatever scale they come in, and nothing beyond kMaxLevel is kept. The strong ones are
+// cut early on purpose: what decides is how finely the weak ones of a fading channel (or the second bits of 16QAM) are told apart.
+// Returns how many soft bits say anything (are not 0), and 0 when they have no finite mean; q is not written then.
+constexpr float kMeanLevel = 20.f, kMaxLevel = 31.f;
+DECT2_SIMD_BODY int quantBody(const float* llr, int8_t* q) {
+    Vec8f sum = {};
+    for (int i = 0; i < kLdpcLength; i += 8) {
+        Vec8f v; DECT2_VEC_LOAD(v, llr + i);
+        sum += v < 0.f ? -v : v;
+    }
+    float s = 0;
+    for (int k = 0; k < 8; k++) s += sum[k];
+    if (!(s > 0.f && s <= std::numeric_limits<float>::max())) return 0;   // (false for a NaN too)
+    int known = 0;
+    for (int i = 0; i < kLdpcLength; i += 64) {   // (counted in bytes, 64 at a time, which takes a fraction of the time)
+        uint8_t some = 0;
+        for (int k = 0; k < 64; k++) some = (uint8_t)(some + (llr[i + k] != 0.f));
+        known += some;
+    }
+    const float g = kMeanLevel * (float)kLdpcLength / s;
+    for (int i = 0; i < kLdpcLength; i++) {
+        float v = llr[i] * g;
+        v = v > kMaxLevel ? kMaxLevel : v;
+        v = v < -kMaxLevel ? -kMaxLevel : v;
+        q[i] = (int8_t)(v + (v < 0.f ? -0.5f : 0.5f));
+    }
+    return known;
+}
+DECT2_AVX2_DISPATCH(int, quant, (const float* llr, int8_t* q), (llr, q))
+
+// Every parity check holds for the signs of the totals; stops at the first layer that does not
+DECT2_SIMD_BODY bool parityBody(const LdpcFast& f) {
+    for (int l = 0; l < f.layers; l++) {
+        alignas(64) int8_t acc[kZ] = {};
+        for (int i = 0; i < f.deg; i++) {
+            const int8_t* p = f.total[f.col[l][i]] + f.shift[l][i];
+            for (int z = 0; z < kZ; z++) acc[z] = (int8_t)(acc[z] ^ p[z]);
+        }
+        int8_t bad = 0;
+        for (int z = 0; z < kZ; z++) bad = (int8_t)(bad | acc[z]);
+        if (bad < 0) return false;
+    }
+    return true;
+}
+DECT2_AVX2_DISPATCH(bool, parity, (const LdpcFast& f), (f))
+
+// One round: every layer once. The normalised min-sum rule of the reference with its factor 3/4, rounded to the nearest.
+DECT2_SIMD_BODY void decodeRoundBody(LdpcFast& f) {
+    alignas(64) int8_t q[12][kZ], mag[12][kZ];
+    alignas(64) int8_t min1[kZ], min2[kZ], neg[kZ], d[2 * kZ];
+    for (int l = 0; l < f.layers; l++) {
+        std::memset(min1, 127, sizeof min1); std::memset(min2, 127, sizeof min2); std::memset(neg, 0, sizeof neg);
+        for (int i = 0; i < f.deg; i++) {
+            const int8_t *__restrict p = f.total[f.col[l][i]] + f.shift[l][i], *__restrict m = f.msg[l][i];
+            int8_t *__restrict v = q[i], *__restrict a = mag[i];
+            for (int z = 0; z < kZ; z++) {
+                const int8_t x = (int8_t)(p[z] - m[z]);
+                const int8_t ax = (int8_t)(x < 0 ? -x : x);
+                v[z] = x; a[z] = ax;
+                neg[z] = (int8_t)(neg[z] ^ x);
+                const int8_t hi = min1[z] > ax ? min1[z] : ax;
+                min2[z] = min2[z] < hi ? min2[z] : hi;
+                min1[z] = min1[z] < ax ? min1[z] : ax;
+            }
+        }
+        // the two smallest, limited and with the factor: (3 m + 2) / 4
+        alignas(64) int8_t w1[kZ], w2[kZ];
+        for (int z = 0; z < kZ; z++) {
+            const int8_t a = min1[z] < 41 ? min1[z] : (int8_t)41, b = min2[z] < 41 ? min2[z] : (int8_t)41;
+            w1[z] = (int8_t)(a - ((uint8_t)(a + 1) >> 2)); w2[z] = (int8_t)(b - ((uint8_t)(b + 1) >> 2));
+        }
+        for (int i = 0; i < f.deg; i++) {
+            int8_t *__restrict p = f.total[f.col[l][i]], *__restrict m = f.msg[l][i];
+            const int8_t *__restrict v = q[i], *__restrict a = mag[i];
+            for (int z = 0; z < kZ; z++) {
+                const int8_t w = a[z] == min1[z] ? w2[z] : w1[z];
+                const int8_t sg = (int8_t)((int8_t)(neg[z] ^ v[z]) < 0 ? -1 : 0);
+                const int8_t n = (int8_t)((w ^ sg) - sg);
+                d[z] = (int8_t)(n - m[z]);
+                m[z] = n;
+            }
+            std::memcpy(d + kZ, d, kZ);
+            const int8_t *__restrict e = d + kZ - f.shift[l][i];
+            for (int z = 0; z < kZ; z++) p[z] = (int8_t)(p[z] + e[z]);
+            std::memcpy(p + kZ, p, kZ);
+        }
+    }
+}
+DECT2_AVX2_DISPATCH(void, decodeRound, (LdpcFast& f), (f))
+
 } // namespace
 
+// The rounds are counted as decodeReference counts them: the checks are looked at before every round, so a codeword without an error takes one.
 bool LdpcDecoder::decode(const float* llr, uint8_t* out, int maxIterations) {
     LdpcDecoderState& s = *state_;
-    const int rows = s.rows, deg = s.deg;
-    const float alpha = 0.75f, kClip = 1000.f;
-    const int maxIter = maxIterations;
-    float* const v2c = s.v2c.data();
-    float* const c2v = s.c2v.data();
-    std::fill(s.c2v.begin(), s.c2v.end(), 0.f);
-    for (int v = 0; v < kLdpcLength; v++) {
-        const float l = llr[v];
-        s.llr[v] = l;
-        s.hard[v] = (uint8_t)(l < 0.f ? 1 : 0);
-        v2c[(size_t)v * 3] = v2c[(size_t)v * 3 + 1] = v2c[(size_t)v * 3 + 2] = l;
-    }
-    const uint16_t* const cv = s.checkVars.data();
-    const uint16_t* const ce = s.checkEdge.data();
-    const uint8_t* const hard = s.hard.data();
-    // early termination: the syndrome of the hard decisions, checked before every iteration, stops at the first broken check
-    auto parityOk = [&]() {
-        for (int r = 0; r < rows; r++) {
-            int p = 0;
-            for (int i = 0; i < deg; i++) p ^= hard[cv[(size_t)r * deg + i]];
-            if (p) return false;
-        }
-        return true;
-    };
+    if (!s.fast) s.fast = std::make_unique<LdpcFast>(rate_);
+    LdpcFast& f = *s.fast;
+    alignas(64) int8_t soft[kLdpcLength];
     s.iterations = 0;
     s.converged = false;
-    for (int iter = 1; iter <= maxIter; iter++) {
-        s.iterations = iter;
-        if (parityOk()) { s.converged = true; break; }
-        if (iter == maxIter) break;
-        // the variable nodes, four at a time
-        for (int v = 0; v < kLdpcLength; v += 4) {
-            float c0[4], c1[4], c2[4], l4[4];
-            for (int k = 0; k < 4; k++) { c0[k] = c2v[(size_t)(v + k) * 3]; c1[k] = c2v[(size_t)(v + k) * 3 + 1]; c2[k] = c2v[(size_t)(v + k) * 3 + 2]; l4[k] = s.llr[(size_t)v + k]; }
-            float tt[4];
-#if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
-            const F4 L = F4::load(l4), A = F4::load(c0), B = F4::load(c1), C = F4::load(c2);
-            F4 t = L;
-            t.v = vaddq_f32(vaddq_f32(vaddq_f32(L.v, A.v), B.v), C.v);
-            const F4 hi = F4::set(kClip), lo = F4::set(-kClip);
-            F4 m0 = {vsubq_f32(t.v, A.v)}, m1 = {vsubq_f32(t.v, B.v)}, m2 = {vsubq_f32(t.v, C.v)};
-            m0 = vmax(vmin(m0, hi), lo); m1 = vmax(vmin(m1, hi), lo); m2 = vmax(vmin(m2, hi), lo);
-            float o0[4], o1[4], o2[4];
-            m0.store(o0); m1.store(o1); m2.store(o2); t.store(tt);
-#elif defined(__SSE2__) && !defined(DECT2_NO_SIMD)
-            const __m128 L = _mm_loadu_ps(l4), A = _mm_loadu_ps(c0), B = _mm_loadu_ps(c1), C = _mm_loadu_ps(c2);
-            const __m128 t = _mm_add_ps(_mm_add_ps(_mm_add_ps(L, A), B), C);
-            const __m128 hi = _mm_set1_ps(kClip), lo = _mm_set1_ps(-kClip);
-            float o0[4], o1[4], o2[4];
-            _mm_storeu_ps(o0, _mm_max_ps(_mm_min_ps(_mm_sub_ps(t, A), hi), lo));
-            _mm_storeu_ps(o1, _mm_max_ps(_mm_min_ps(_mm_sub_ps(t, B), hi), lo));
-            _mm_storeu_ps(o2, _mm_max_ps(_mm_min_ps(_mm_sub_ps(t, C), hi), lo));
-            _mm_storeu_ps(tt, t);
-#else
-            float o0[4], o1[4], o2[4];
-            for (int k = 0; k < 4; k++) {
-                float total = l4[k]; total += c0[k]; total += c1[k]; total += c2[k];
-                tt[k] = total;
-                float a = total - c0[k], b = total - c1[k], c = total - c2[k];
-                a = a > kClip ? kClip : (a < -kClip ? -kClip : a); b = b > kClip ? kClip : (b < -kClip ? -kClip : b); c = c > kClip ? kClip : (c < -kClip ? -kClip : c);
-                o0[k] = a; o1[k] = b; o2[k] = c;
-            }
-#endif
-            for (int k = 0; k < 4; k++) {
-                v2c[(size_t)(v + k) * 3] = o0[k]; v2c[(size_t)(v + k) * 3 + 1] = o1[k]; v2c[(size_t)(v + k) * 3 + 2] = o2[k];
-                s.hard[(size_t)v + k] = (uint8_t)(tt[k] < 0.f ? 1 : 0);
-            }
-        }
-        // the check nodes, four at a time
-        for (int r = 0; r < rows; r += 4) {
-            float m[12][4];
-            const uint16_t* e = ce + (size_t)r * deg;
-            for (int i = 0; i < deg; i++)
-                for (int k = 0; k < 4; k++) m[i][k] = v2c[e[(size_t)k * deg + i]];
-            float out4[12][4];
-#if defined(__ARM_NEON) && !defined(DECT2_NO_SIMD)
-            const float32x4_t big = vdupq_n_f32(1e30f), zero = vdupq_n_f32(0.f), al = vdupq_n_f32(alpha), cl = vdupq_n_f32(kClip), ncl = vdupq_n_f32(-kClip);
-            float32x4_t min1 = big, min2 = big;
-            uint32x4_t neg = vdupq_n_u32(0);
-            float32x4_t a[12];
-            for (int i = 0; i < deg; i++) {
-                const float32x4_t x = vld1q_f32(m[i]);
-                neg = veorq_u32(neg, vcltq_f32(x, zero));
-                a[i] = vabsq_f32(x);
-                min2 = vminq_f32(min2, vmaxq_f32(min1, a[i]));
-                min1 = vminq_f32(min1, a[i]);
-            }
-            for (int i = 0; i < deg; i++) {
-                const float32x4_t x = vld1q_f32(m[i]);
-                const float32x4_t mag = vbslq_f32(vceqq_f32(a[i], min1), min2, min1);
-                // the sign is the product of the signs of the other messages: the parity of all, flipped by this one
-                const uint32x4_t flip = veorq_u32(neg, vcltq_f32(x, zero));
-                float32x4_t y = vmulq_f32(vbslq_f32(flip, vnegq_f32(mag), mag), al);
-                y = vmaxq_f32(vminq_f32(y, cl), ncl);
-                vst1q_f32(out4[i], y);
-            }
-#elif defined(__SSE2__) && !defined(DECT2_NO_SIMD)
-            const __m128 big = _mm_set1_ps(1e30f), zero = _mm_setzero_ps(), al = _mm_set1_ps(alpha), cl = _mm_set1_ps(kClip), ncl = _mm_set1_ps(-kClip);
-            const __m128 signBit = _mm_set1_ps(-0.f);
-            __m128 min1 = big, min2 = big, neg = zero;
-            __m128 a[12];
-            for (int i = 0; i < deg; i++) {
-                const __m128 x = _mm_loadu_ps(m[i]);
-                neg = _mm_xor_ps(neg, _mm_cmplt_ps(x, zero));
-                a[i] = _mm_andnot_ps(signBit, x);
-                min2 = _mm_min_ps(min2, _mm_max_ps(min1, a[i]));
-                min1 = _mm_min_ps(min1, a[i]);
-            }
-            for (int i = 0; i < deg; i++) {
-                const __m128 x = _mm_loadu_ps(m[i]);
-                const __m128 eq = _mm_cmpeq_ps(a[i], min1);
-                const __m128 mag = _mm_or_ps(_mm_and_ps(eq, min2), _mm_andnot_ps(eq, min1));
-                const __m128 flip = _mm_xor_ps(neg, _mm_cmplt_ps(x, zero));
-                __m128 y = _mm_mul_ps(_mm_xor_ps(mag, _mm_and_ps(flip, signBit)), al);
-                y = _mm_max_ps(_mm_min_ps(y, cl), ncl);
-                _mm_storeu_ps(out4[i], y);
-            }
-#else
-            for (int k = 0; k < 4; k++) {
-                float min1 = 1e30f, min2 = 1e30f, a[12];
-                int neg = 0;
-                for (int i = 0; i < deg; i++) {
-                    const float x = m[i][k];
-                    neg ^= x < 0.f;
-                    a[i] = std::fabs(x);
-                    const float hi = min1 > a[i] ? min1 : a[i];
-                    min2 = min2 < hi ? min2 : hi;
-                    min1 = min1 < a[i] ? min1 : a[i];
-                }
-                for (int i = 0; i < deg; i++) {
-                    const float mag = a[i] == min1 ? min2 : min1;
-                    const int flip = neg ^ (m[i][k] < 0.f);
-                    float y = (flip ? -mag : mag) * alpha;
-                    y = y > kClip ? kClip : (y < -kClip ? -kClip : y);
-                    out4[i][k] = y;
-                }
-            }
-#endif
-            for (int i = 0; i < deg; i++)
-                for (int k = 0; k < 4; k++) c2v[e[(size_t)k * deg + i]] = out4[i][k];
-        }
+    // Fewer known bits than information bits do not name a codeword, but the unknown ones count as zeros and the word of zeros passes every check.
+    // It is handed on as ones: the Reed-Solomon code would take the zeros for a good word as well.
+    if (quant(llr, soft) < s.info) {
+        std::fill(s.hard.begin(), s.hard.end(), (uint8_t)1);
+        if (out) std::memset(out, 0xFF, (size_t)(kLdpcLength / 8));
+        return false;
     }
-    std::memset(out, 0, (size_t)((kLdpcLength + 7) / 8));
-    for (int i = 0; i < kLdpcLength; i++)
-        if (s.hard[i]) bitSet(out, i);
+    for (int z = 0; z < kZ; z++)
+        for (int b = 0; b < LdpcFast::kBase; b++) f.total[b][z] = f.total[b][z + kZ] = soft[z * LdpcFast::kBase + b];
+    std::memset(f.msg, 0, sizeof f.msg);
+    for (int iter = 1; iter <= maxIterations; iter++) {
+        s.iterations = iter;
+        if (parity(f)) { s.converged = true; break; }
+        if (iter == maxIterations) break;
+        decodeRound(f);
+    }
+    // the hard decisions in the transmitted order, one byte each, and packed
+    for (int z = 0; z < kZ; z++)
+        for (int b = 0; b < LdpcFast::kBase; b++) s.hard[(size_t)(z * LdpcFast::kBase + b)] = (uint8_t)((uint8_t)f.total[b][z] >> 7);
+    if (out)
+        for (int i = 0; i < kLdpcLength / 8; i++) {
+            unsigned r = 0;
+            for (int k = 0; k < 8; k++) r |= (unsigned)s.hard[(size_t)i * 8 + (size_t)k] << k;
+            out[i] = (uint8_t)r;
+        }
     return s.converged;
 }
+
+const uint8_t* LdpcDecoder::hardBits() const { return state_->hard.data(); }
 
 } // namespace dect2::cmmb

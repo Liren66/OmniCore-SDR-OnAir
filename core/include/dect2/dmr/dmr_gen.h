@@ -42,11 +42,15 @@ struct DmrGenConfig {
     bool encrypted = false;      // the voice calls carry the privacy flag of the service options (the receiver must not decode them)
     int traffic = 0;             // 0 normal, 1 quiet, 2 busy
     uint32_t seed = 1;
+    double bitErrorRate = 0;     // base station: share of the bits of every burst sent wrong (tests of the reported error rate)
     // Tests: encrypt the voice with this 5-byte RC4 key. testPi: the PI header is sent; testKeyInF: burst F names algorithm and key; `encrypted`
     // still decides whether the headers are flagged. The plain 49 bits of every vocoder frame go to testPlain.
     std::vector<uint8_t> testKey;
     int testKeyId = 1;
     bool testPi = true, testKeyInF = true;
+    // testBasic: Motorola Basic Privacy with this 16 bit value instead (manufacturer 0x10 in the link control, no PI header); 0 is a clear call
+    // whose vocoder frames also go to testPlain. -1: off. Together with testKey only the manufacturer id is taken from it.
+    int testBasic = -1;
     std::vector<std::array<uint8_t, 49>>* testPlain = nullptr;
     bool textMessages = true, talkerAlias = true;
     bool motoLrrp = false;       // the text messages are a Motorola LRRP position behind a compressed IP/UDP header instead (#335: a real report)

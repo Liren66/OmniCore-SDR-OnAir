@@ -99,7 +99,7 @@ void carriersTable(App& a) {
     if (t.rows.empty()) { ImGui::TextDisabled("%s", tr("No carriers yet. Press Scan to walk the band.")); return; }
     if (ImGui::BeginTable("##bganrows", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH, ImVec2(0, ImGui::GetContentRegionAvail().y * 0.55f))) {
         for (const char* h : { tr("MHz"), tr("Bearer"), tr("State"), tr("C/N0"), tr("Spot"), tr("Beam"), tr("Satellite"), tr("Network"), tr("Load") }) ImGui::TableSetupColumn(h);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         char b[64];
         for (const auto& r : t.rows) {
             ImGui::TableNextRow();

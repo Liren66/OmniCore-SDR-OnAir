@@ -9,6 +9,7 @@
 // window only reads the state those jobs leave behind. Everything runs as child programs with logs under <data>/webshare/, so closing OnAir ends the sharing.
 // Docs: docs/ONAIR-WEB-SHARING.md and docs/ONAIR-WEB.md.
 #include "dect2/common/incognito.h"
+#include "dect2/common/u8file.h"
 #include "webshare.h"
 #include "webshare_core.h"
 #include "qr.h"
@@ -82,7 +83,7 @@ struct G {
 
 // ---------------------------------------------------------------- files and programs
 fs::path dir() {
-    fs::path d = fs::path(plat::dataDir()) / "webshare";
+    fs::path d = dect2::u8file(plat::dataDir()) / "webshare";
     std::error_code ec;
     fs::create_directories(d, ec);
     return d;
@@ -127,7 +128,7 @@ std::string serverBinary() {
 #else
     const char* nm = "onair-server";
 #endif
-    return (fs::path(exeDirPath()) / nm).string();
+    return dect2::u8str(dect2::u8file(exeDirPath()) / nm);
 }
 
 // cloudflared: an installed one, else the one we downloaded (with consent) into <data>/webshare/
@@ -142,7 +143,7 @@ std::string findHelper() {
     std::error_code ec;
     for (const char* c : cands) if (fs::is_regular_file(c, ec)) return c;
     const fs::path mine = dir() / nm;
-    if (fs::is_regular_file(mine, ec)) return mine.string();
+    if (fs::is_regular_file(mine, ec)) return dect2::u8str(mine);
     return {};
 }
 
@@ -1495,7 +1496,7 @@ void drawPopups(App& a) {
 
     // the helper download consent (a modal, as before)
     if (g.phase == Phase::NeedHelper) ImGui::OpenPopup("##wsHelper");
-    if (ImGui::BeginPopupModal("##wsHelper", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("##wsHelper", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextWrapped("%s", tr("To give your radio a public link right now OnAir SDR needs a small free helper program, cloudflared by Cloudflare (no account needed)."));
         ImGui::TextWrapped("%s", tr("It will be downloaded once from github.com/cloudflare/cloudflared into OnAir SDR's folder (about 30 MB). While you share, traffic to your page goes through Cloudflare."));
         if (ImGui::Button(tr("Download and continue"))) {

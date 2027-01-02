@@ -89,6 +89,8 @@ inline void wfImage(const plt::WfView& v, ImTextureID tex, int texW, int H, doub
     plt::PlotImage("a", tex, plt::Point(vx0, midY), plt::Point(vx1, top), ImVec2(0, (float)w / H), ImVec2(u1, (float)v.ring / H));
     if (w > 0) plt::PlotImage("b", tex, plt::Point(vx0, midY - (double)w * v.k), plt::Point(vx1, midY), ImVec2(0, 0), ImVec2(u1, (float)w / H));
     const float vNew = (w + 0.5f) / H;   // the gap above (a whole group in): the newest group, stretched
+    const double bottom = top - (double)v.ring * v.k;   // the newest row still coming in (frac below 0, live): the oldest one stretched over the part of a row missing below
+    if (frac < 0 && frac > -4 && bottom > -H) { const float vOld = ((w > 0 ? w : v.ring) - 0.5f) / H; plt::PlotImage("bottom", tex, plt::Point(vx0, -H), plt::Point(vx1, bottom), ImVec2(0, vOld), ImVec2(u1, vOld)); }
     if (top < 0) plt::PlotImage("top", tex, plt::Point(vx0, top), plt::Point(vx1, 0), ImVec2(0, vNew), ImVec2(u1, vNew));
 }
 

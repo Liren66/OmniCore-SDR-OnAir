@@ -353,6 +353,7 @@ void stopPlayback(App& a, bool backToLive) {
     s.file.close();
     s.playCues.clear();
     resetPlayerLocked();
+    if (!a.engine.running()) a.ts = TsSnapshot();
     a.engine.teletext().setPid(-1);
     if (backToLive && prev >= 0 && was != PmNone) a.playReq = prev;
     s.shiftSid = -2;
@@ -459,7 +460,11 @@ void tick(App& a) {
         s.scanGuideT = t;
         const auto res = a.scanner.guides();
         size_t sig = res.size();
-        for (const auto& r : res) if (r.guide) sig = sig * 31 + r.guide->size() * 7 + (size_t)r.bsid;
+        for (const auto& r : res) if (r.guide) {   // the programmes count too: the guide comes in parts, with the same services
+            size_t programmes = 0;
+            for (const auto& kv : *r.guide) programmes += kv.second.size();
+            sig = (sig * 31 + r.guide->size() * 7 + (size_t)r.bsid) * 31 + programmes;
+        }
         if (sig != s.scanGuideSig) {
             s.scanGuideSig = sig;
             bool named = false;
@@ -719,6 +724,22 @@ void tvRecOverrideTs(App& a) {
     if (!s.psnap.services.empty()) a.ts = s.psnap;
 }
 
+bool tvRecCarouselFiles(std::map<int, std::vector<dect2::DsmccFile>>& out) {
+    TvRec& s = S();
+    if (s.mode == PmNone) return false;
+    std::lock_guard<std::mutex> lk(s.pmu);
+    out = s.pdemux.carouselFiles(32u << 20);
+    return true;
+}
+
+size_t tvRecSaveCarouselFiles(const std::string& dir, bool& active) {
+    TvRec& s = S();
+    if (s.mode == PmNone) { active = false; return 0; }
+    active = true;
+    std::lock_guard<std::mutex> lk(s.pmu);
+    return s.pdemux.saveCarouselFiles(dir);
+}
+
 void tvRecShutdown(App& a) {
     TvRec& s = S();
     if (!s.init) return;
@@ -743,15 +764,16 @@ void tvGuideTab(App& a) {
     if (ImGui::SmallButton(tr("Now"))) { s.viewStart = 0; s.scrollNow = true; }
     ImGui::SameLine();
     if (ImGui::SmallButton("-6 h")) { s.viewStart -= 6 * 3600; s.rowsT = -10; }
-    ImGui::SameLine();
+    flowNext();
     if (ImGui::SmallButton("+6 h")) { s.viewStart += 6 * 3600; s.rowsT = -10; }
-    ImGui::SameLine();
+    flowNext();
     ImGui::SetNextItemWidth(90 * gUi);
     ImGui::SliderFloat("##gzoom", &s.pph, 80, 400, "%.0f px/h");
-    ImGui::SameLine();
+    flowNext();
     ImGui::Checkbox(tr("This multiplex only"), &s.onlyThisMux);
-    ImGui::SameLine();
+    flowNext();
     ImGui::TextDisabled("%zu %s   %s %s", s.epg.count(), tr("programmes"), tr("time zone:"), s.col.zones().empty() ? tr("this computer") : s.col.zones()[0].country.c_str());
+    flowEnd();
     if (!s.msg.empty() && glfwGetTime() - s.msgT < 12) ImGui::TextColored(pal::warnAmber(), "%s", s.msg.c_str());
     if (s.epg.count() == 0) {
         ImGui::PushTextWrapPos(0);

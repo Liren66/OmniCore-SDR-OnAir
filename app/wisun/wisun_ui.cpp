@@ -7,13 +7,13 @@
 // Receive only: nothing is ever sent, joined or answered; PAN configurations and data are encrypted (keys from an EAP-TLS exchange) and stay so.
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/wisun/wisun_proto.h"
 #include "dect2/wisun/wisun_rx.h"
 #include "dect2/wisun/wisun_tel.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -75,13 +75,6 @@ bool live(const App& a) { return a.rx.standard == 85; }   // the engine reports 
 std::string clock(int64_t t) {
     if (t <= 0) return "-";
     return dect2::timefmt::clock(t);
-}
-
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string lower(std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; }
@@ -152,7 +145,7 @@ void networksView(App& a) {
     ImGui::TableSetupColumn("PAN ID"); ImGui::TableSetupColumn(tr("Network name")); ImGui::TableSetupColumn(tr("Border router")); ImGui::TableSetupColumn(tr("Size"));
     ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Last seen"));
     ImGui::TableSetupColumn(tr("Schedule"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& p : t.pans) {
         ImGui::TableNextRow();
         ImGui::PushID((int)p.pan);
@@ -213,7 +206,7 @@ void nodesView(App& a) {
     ImGui::TableSetupColumn("EUI-64"); ImGui::TableSetupColumn(tr("Vendor")); ImGui::TableSetupColumn(tr("Role")); ImGui::TableSetupColumn("PAN"); ImGui::TableSetupColumn(tr("Cost"));
     ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Channels")); ImGui::TableSetupColumn(tr("Last seen"));
     ImGui::TableSetupColumn(tr("Frame types / last frame"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int shown = 0;
     for (const auto& d : t.nodes) {
         if (!passes(d)) continue;
@@ -275,7 +268,7 @@ void linksView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Acks"));
     ImGui::TableSetupColumn("RSL"); ImGui::TableSetupColumn(tr("Level here")); ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& l : t.links) {
         if (!S.sel.empty() && l.src != S.sel && l.dst != S.sel) continue;
         ImGui::TableNextRow();
@@ -329,7 +322,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("kbit/s"); ImGui::TableSetupColumn(tr("Type"));
     ImGui::TableSetupColumn(tr("Source > destination")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)rows.size());
     while (clip.Step())
@@ -428,19 +421,21 @@ void tuner(App& a, bool& retune) {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", plansText(*cur).c_str());
-    ImGui::SameLine(0, 8 * gUi);
     const double mid = (cur->loMhz + cur->hiMhz) / 2, needMsps = (cur->hiMhz - cur->loMhz) / 0.9;
+    sameLineIf(ImGui::CalcTextSize(tr("Centre on band")).x + 2 * ImGui::GetStyle().FramePadding.x, 8 * gUi);
     if (ImGui::SmallButton(tr("Centre on band"))) {
         if (!S.band.empty() || std::fabs(a.freqMhz - mid) > 0.01) { tuneFreq(a, mid); retune = true; }
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Tune to %.2f MHz, the middle of %s: the whole band at %.0f Msps or more,\nless of it (the channels around the centre) at a lower rate"), mid, cur->name, std::ceil(needMsps));
     if (live(a) && a.rx.wisun.loMhz > 0) {
-        ImGui::SameLine(0, 8 * gUi);
         const dect2::WisunTelemetry& t = a.rx.wisun;
-        ImGui::TextDisabled(tr("covers %.1f - %.1f MHz, %d of %zu channels"), t.loMhz, t.hiMhz, t.channelsCovered, t.chanMhz.size());
+        char b[160]; snprintf(b, sizeof b, tr("covers %.1f - %.1f MHz, %d of %zu channels"), t.loMhz, t.hiMhz, t.channelsCovered, t.chanMhz.size());
+        sameLineIf(ImGui::CalcTextSize(b).x, 8 * gUi);
+        ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", b); ImGui::PopTextWrapPos();
     } else if (live(a) && a.rx.wisun.inputRate > 0) {
-        ImGui::SameLine(0, 8 * gUi);
-        ImGui::TextColored(pal::warnAmber(), tr("no %s channel in the band taken in"), cur->id);
+        char b[160]; snprintf(b, sizeof b, tr("no %s channel in the band taken in"), cur->id);
+        sameLineIf(ImGui::CalcTextSize(b).x, 8 * gUi);
+        ImGui::PushTextWrapPos(0); ImGui::TextColored(pal::warnAmber(), "%s", b); ImGui::PopTextWrapPos();
     }
 }
 
@@ -520,16 +515,11 @@ void receiver(App& a) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
+    const bool on = live(a);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Frames", !on ? 0 : a.rx.wisun.state >= 1 ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::wisunSummary(a.rx.wisun).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::wisunSummary(a.rx.wisun); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

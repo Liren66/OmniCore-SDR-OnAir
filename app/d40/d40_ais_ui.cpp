@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // AIS: coverage by bearing with blind sectors, and the ship type mix. docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "d40_ui.h"
 #include "../ui/typography.h"
 #include "dect2/ais/ais_coverage.h"
@@ -27,7 +28,7 @@ void d40AisRangeCard(const AisTelemetry& t) {
     const auto sec = cov.sectors(now, 24 * 3600);
     if (ImGui::BeginTable("##d40aiscov", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("Bearing")); ImGui::TableSetupColumn(tr("Reports")); ImGui::TableSetupColumn(tr("Typical nm")); ImGui::TableSetupColumn(tr("Farthest nm"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& s : sec) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%03.0f - %03.0f", s.fromDeg, s.toDeg);

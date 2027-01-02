@@ -22,6 +22,8 @@ struct SondeFix {
     int corrected = 0;                  // symbols/bytes corrected by the frame's codes
     bool hasPos = false;
     double lat = 0, lon = 0, altM = 0;
+    int altRef = 0;                     // what the sonde sends its height above: 1 the GPS ellipsoid, 2 mean sea level, 0 not said here
+    double geoidM = 0;                  // altRef 1: ellipsoid height minus altM (a DFM sends both heights' difference, altM is sea level then)
     bool hasVel = false;
     double vSpeed = 0, hSpeed = 0, headingDeg = 0;
     int sats = -1;
@@ -58,7 +60,7 @@ std::unique_ptr<SondeBitDecoder> makeM20Decoder();
 std::unique_ptr<SondeBitDecoder> makeLms6Decoder();
 std::unique_ptr<SondeBitDecoder> makeImetDecoder();     // iMet-1 / iMet-4
 std::unique_ptr<SondeBitDecoder> makeImet54Decoder();
-std::unique_ptr<SondeBitDecoder> makeMrzDecoder();
+std::unique_ptr<SondeBitDecoder> makeMrzDecoder(bool adcHumidity = false);   // adcHumidity: also work out a missing humidity from the raw reading (not proven yet, tests only)
 std::unique_ptr<SondeBitDecoder> makeMeiseiDecoder();   // iMS-100
 std::unique_ptr<SondeBitDecoder> makeGthDecoder();      // Chinese GTH family: HT03G-1U / GTH3 / GTH6 (2400 baud, 109 byte frames)
 

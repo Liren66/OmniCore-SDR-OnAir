@@ -2480,24 +2480,7 @@ Nothing is recorded while the silence gate holds the sound off.	No se graba nada
 Reset to the preset	Restablecer al preajuste
 # auto gain (AGC): the gear button, the amp switch, what the AGC is doing
 Auto gain	Ganancia automática
-AGC settings	Ajustes del AGC
-Let AGC turn the amp on/off by itself	Dejar que el AGC encienda y apague el amplificador por sí solo
-Off by default. With this off the AGC only moves the LNA and VGA and never touches the amp: it stays as you set it. The amp is the first stage and can be damaged by strong signals.	Desactivado por defecto. Con esto desactivado, el AGC solo mueve el LNA y el VGA y nunca toca el amplificador: queda como lo pusiste. El amplificador es la primera etapa y las señales fuertes pueden dañarlo.
-This radio has no amp for the AGC to switch.	Esta radio no tiene un amplificador que el AGC pueda conmutar.
-The amp can fry itself on strong signals while on	El amplificador puede quemarse con señales fuertes mientras está encendido
-Aims for: %s	Objetivo: %s
-wide channel: ADC headroom	canal ancho: margen del ADC
-narrow channel: lowest noise, neighbours kept out	canal estrecho: mínimo ruido, vecinos fuera
-pulsed signals: peaks decide	señales pulsadas: deciden los picos
-strong stations: front end protected	emisoras fuertes: entrada protegida
 Now: %s	Ahora: %s
-cut after an overload	reducida tras una sobrecarga
-lowering the gain	bajando la ganancia
-raising the gain	subiendo la ganancia
-strong neighbour: front gain limited	vecino fuerte: ganancia de entrada limitada
-decoder locked: gain frozen	decodificador enganchado: ganancia fija
-at the end of the gain range	en el límite del rango de ganancia
-holding the level	manteniendo el nivel
 # transmit panel: top bar, Basic / Advanced, per-signal parameters
 CTCSS tone	Tono CTCSS
 Choose a signal in the list.	Elige una señal en la lista.
@@ -2910,8 +2893,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Decodificar los canales MF/HF elegidos en la misma captura
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Decodifica a la vez cada canal elegido que cae dentro del ancho de banda de la radio (los canales de un grupo están a 0,5 kHz, los de socorro a MHz de distancia). Requiere una frecuencia de muestreo de 250 kHz o más.
 scanning:	explorando:
-extra channels:	canales adicionales:
-none inside the capture	ninguno dentro de la captura
 Ship and coast station names	Nombres de barcos y estaciones costeras
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	entradas; los nombres, indicativos y tipos de barcos se aprenden de AIS (datos estáticos) y se puede importar una lista propia.
 Export list	Exportar lista
@@ -6142,7 +6123,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	observado
 best S/N	mejor S/N
 detected	detectado
-not detected: needs 7	no detectado: necesita 7
+not detected	no detectado
 period, DM	periodo, DM
 Folded profile (one pulse period)	Perfil plegado (un periodo de pulso)
 S/N against dispersion measure	S/N frente a la medida de dispersión
@@ -6678,3 +6659,29 @@ Record TV	Grabar TV
 Separate files	Archivos separados
 One file with both	Un archivo con ambos
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Guarda la imagen y el sonido que recibe. La imagen es MPEG-2 en un archivo .mkv; el sonido es WAV o FLAC según lo elegido junto a Grabar audio.
+Driver transmit settings	Ajustes de transmisión del controlador
+Loading driver settings...	Cargando los ajustes del controlador...
+This driver lists no transmit settings of its own.	Este controlador no lista ajustes de transmisión propios.
+The driver's own transmit settings show up here once this radio has been opened once.	Los ajustes de transmisión propios del controlador aparecen aquí una vez abierta esta radio.
+A transmit setting of the radio's SoapySDR driver (%s).	Un ajuste de transmisión del controlador SoapySDR de la radio (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (ajuste del controlador SoapySDR %s, de todo el dispositivo)
+%s (SoapySDR driver setting %s, transmit)	%s (ajuste del controlador SoapySDR %s, transmisión)
+Low-noise amplifier	Amplificador de bajo ruido
+Variable-gain amplifier	Amplificador de ganancia variable
+Transimpedance amplifier	Amplificador de transimpedancia
+Programmable-gain amplifier	Amplificador de ganancia programable
+RF amplifier	Amplificador de RF
+RF gain	Ganancia de RF
+IF gain	Ganancia de FI
+Baseband gain	Ganancia de banda base
+Mixer gain	Ganancia del mezclador
+Attenuator	Atenuador
+IF gain reduction	Reducción de ganancia de FI
+RF gain reduction (LNA state)	Reducción de ganancia de RF (estado de LNA)
+LNA gain	Ganancia de LNA
+Tuner gain	Ganancia del sintonizador
+Output pad	Atenuador de salida
+Intermediate amplifier	Amplificador intermedio
+Gain stage	Etapa de ganancia
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Un elemento de ganancia de transmisión del controlador de la radio (%s), en dB. Si se fija a mano, se escribe después de la ganancia general, anulando lo que la ganancia general da a esta etapa; las demás etapas siguen siguiendo la ganancia general. Se envía al controlador al Iniciar y al resintonizar.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	La salida de antena de transmisión de la radio, tal como la enumera su controlador SoapySDR. Se envía al controlador al iniciar y al resintonizar.

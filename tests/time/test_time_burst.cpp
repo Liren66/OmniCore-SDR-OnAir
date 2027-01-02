@@ -154,6 +154,20 @@ static void station(int st, double rate, double snr, double cfo, double ppm, con
     CHECK(t.confirmed, "%s %s: not confirmed", stationName(st), what);
 }
 
+// over New Year: HLA (at midnight in Korea) and CHU (at midnight UTC) send the day of the year and no year
+static void newYear(int st, int64_t midnight) {
+    TimeGenConfig c;
+    c.station = st; c.rate = 64000; c.snrDb = 40;
+    c.startUtc = (double)(midnight - 143);
+    const double secs = 290;
+    const Run R = run(c, secs);
+    printf("%-10s over New Year: %s\n", stationName(st), timeSummary(R.last).c_str());
+    CHECK(R.first.timeValid && R.last.timeValid, "%s over New Year: no time", stationName(st));
+    CHECK(R.firstAt < 140 && std::fabs(R.first.utcNow - (c.startUtc + R.firstAt)) < 3, "%s before New Year: %.0f s off", stationName(st), R.first.utcNow - (c.startUtc + R.firstAt));
+    CHECK(std::fabs(R.last.utcNow - (c.startUtc + secs)) < 1.5, "%s after New Year: %.0f s off", stationName(st), R.last.utcNow - (c.startUtc + secs));
+    CHECK(R.last.fields.doy == 1, "%s after New Year: day %d", stationName(st), R.last.fields.doy);
+}
+
 // ---- the real recordings
 static bool loadWav(const std::string& path, std::vector<float>& x, double& rate) {
     std::ifstream f(path, std::ios::binary);
@@ -229,6 +243,8 @@ int main() {
         printf("BPMc 2.55 %% slow: %s, ok %llu bad %llu\n", timeSummary(R.last).c_str(), (unsigned long long)R.last.blocksOk, (unsigned long long)R.last.blocksBad);
         CHECK(R.last.timeValid && R.last.fields.hour == 7 && R.last.fields.minute == 38 && std::fabs(R.last.fields.dut1Ms + 35.7) < 0.01, "BPMc slow clock");
     }
+    newYear(Hla, daysFromCivil(2026, 12, 31) * 86400 + 15 * 3600);
+    newYear(Chu, daysFromCivil(2027, 1, 1) * 86400);
     for (int st : {Bpc, Hla, BpmC}) {
         TimeGenConfig c;
         c.station = st; c.rate = 64000; c.startUtc = 1.7e9;

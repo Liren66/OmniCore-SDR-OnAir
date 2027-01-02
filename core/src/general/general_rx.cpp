@@ -12,6 +12,7 @@
 #include "dect2/voice/voice_monitor.h"
 #include "dect2/tones/tones_proto.h"
 #include "dect2/general/am_proc.h"
+#include "dect2/general/swbc.h"
 #include "dect2/amss/amss.h"
 #include "dect2/dsp/baseband_filter.h"
 #include "dect2/audio/flac_enc.h"
@@ -24,9 +25,9 @@
 #include "dect2/chanvoice/chv_subtone.h"
 #include "dect2/engine/channelizer.h"
 #include "dect2/dsp/fftutil.h"
-#include "dect2/qo100/qo100_dsp.h"
 #include "dect2/common/timecompat.h"
 #include "../hfdig/hfdig_usb.h"
+#include "gen_front.h"
 #include <algorithm>
 #include <cerrno>
 #include <atomic>
@@ -41,6 +42,7 @@
 #include <string>
 #include <vector>
 #include "dect2/common/mathconst.h"
+#include "dect2/common/stage_prof.h"
 
 namespace dect2 {
 
@@ -80,10 +82,7 @@ public:
         if (++pos_ >= T) pos_ = 0;
         if (++ph_ < decim_) return false;
         ph_ = 0;
-        const float* w = &hist_[(size_t)pos_];
-        float s = 0;
-        for (int k = 0; k < T; k++) s += taps_[(size_t)k] * w[k];   // symmetric taps: the order does not matter
-        y = s;
+        y = genfront::dot(taps_.data(), &hist_[(size_t)pos_], T);   // symmetric taps: the order does not matter
         return true;
     }
 private:
@@ -248,8 +247,6 @@ void generalFilterEdges(int d, double w, double& lo, double& hi) {
     else { lo = -w / 2; hi = w / 2; }
 }
 
-double generalDefaultDeemphUs(int d) { return d == GenWfm ? 50 : 0; }
-
 struct GeneralReceiver::Impl {
     std::mutex mu;
     Cfg cfgSet, cfg;
@@ -267,8 +264,7 @@ struct GeneralReceiver::Impl {
     double curRate = 0;
     bool wide = false, built = false;
     double mixHz = 1e300;
-    qo100::Nco nco;
-    qo100::Decimator dec;
+    genfront::Tuner front;
     ExactResampler rs;
     double decRate = 0, demodRate = kGeneralAudioRate;
     int adec = 1;                          // channel rate / 48 kHz (1 in every default case)
@@ -276,10 +272,9 @@ struct GeneralReceiver::Impl {
     std::vector<float> wAud, wDry;         // adec > 1: the wide demodulated audio of this feed, gated and dry
     std::function<void(const float*, size_t, double)> wtapSet, wtap;
     std::atomic<bool> wtapReq{false};
-    std::vector<cf32> clean, decd, base;
+    std::vector<cf32> decd, base, filt;
     // channel filter
-    std::vector<cf32> taps, hist;
-    int hpos = 0;
+    genfront::Fir chan;
     double fLo = 0, fHi = 0;
     // noise beside the channel
     std::unique_ptr<Fft> fft;
@@ -301,53 +296,6 @@ struct GeneralReceiver::Impl {
     bool carInit = false;
     float dcX = 0, dcY = 0, deY = 0;
     RealFir audLp;
-    // Synchronous AM: a PLL on the carrier (wide for the first half second, then 25 Hz; it holds its frequency while the carrier fades
-    // below a quarter of its level, so selective fading does not throw it off), the carrier taken out as the mean of the in-phase part,
-    // the gain from the carrier's level over a second (not the fast one: a fading carrier does not pump the sound). One sideband: the
-    // positive (upper) or negative (lower) frequencies of the derotated signal through a Hilbert filter, which leaves an interferer on the
-    // other side out.
-    static constexpr int kHilN = 127;
-    double samPh = 0, samFr = 0, samCar = 0, samCarLong = 0, samT = 0;
-    cf32 samCarC{0, 0};
-    bool samInit = false;
-    float hil[kHilN] = {};
-    cf32 samHist[2 * kHilN] = {};
-    int samHp = 0;
-    void samReset() {
-        samPh = samFr = samCar = samCarLong = samT = 0; samCarC = cf32(0, 0); samInit = false; samHp = 0;
-        for (auto& v : samHist) v = cf32(0, 0);
-        if (hil[0] == 0.f && hil[1] == 0.f) for (int k = 0; k < kHilN; k++) {
-            const int n = k - kHilN / 2;
-            const double w = 0.42 - 0.5 * std::cos(2 * kPi * k / (kHilN - 1)) + 0.08 * std::cos(4 * kPi * k / (kHilN - 1));
-            hil[k] = n % 2 ? (float)(2.0 / (kPi * n) * w) : 0.f;
-        }
-    }
-    float samDemod(cf32 z) {
-        const cf32 r = z * cf32((float)std::cos(-samPh), (float)std::sin(-samPh));
-        const double m = std::abs(z);
-        if (!samInit) { samCar = m; samCarLong = m; samCarC = cf32((float)m, 0); samInit = true; }
-        samCar += carK * (r.real() - samCar);
-        samCarC += (float)carK * (r - samCarC);
-        samCarLong += (1 - std::exp(-1.0 / demodRate)) * (m - samCarLong);
-        samT += 1 / demodRate;
-        const double bn = samT < 0.5 ? 120.0 : 25.0, wn = 2 * bn / (0.707 + 1 / (4 * 0.707)), wT = wn / demodRate;
-        const double e = std::atan2((double)r.imag(), (double)r.real());
-        if (std::abs(samCarC) >= 0.25 * samCarLong || samT < 0.5) { samFr += wT * wT * e; samPh += samFr + 2 * 0.707 * wT * e; }
-        else samPh += samFr;
-        samFr = std::clamp(samFr, -2 * kPi * 500 / demodRate, 2 * kPi * 500 / demodRate);
-        if (samPh > kPi) samPh -= 2 * kPi; else if (samPh < -kPi) samPh += 2 * kPi;
-        double s = r.real();
-        if (cfg.amDet >= 2) {   // audio of one sideband: Re(r) -+ H{Im r}, Re(r) delayed to the middle of the filter
-            samHp = (samHp + kHilN - 1) % kHilN;
-            samHist[samHp] = samHist[samHp + kHilN] = r;
-            const cf32* h = &samHist[samHp];
-            double hi = 0;
-            for (int k = 0; k < kHilN; k++) hi += hil[k] * h[k].imag();
-            s = cfg.amDet == 2 ? h[kHilN / 2].real() - hi : h[kHilN / 2].real() + hi;
-        }
-        const double c = samCarLong + 1e-9;
-        return (float)(cfg.agc ? (s - samCar) / c * kOutLevel : (s - samCar) * gLin);
-    }
     // noise blanker on the decimated channel (before the channel filter, where an impulse is still short): a sample whose power is more
     // than nbDb above the running mean (0.1 s, impulses left out of it) is replaced, with its neighbours, by the last good one
     double nbMean = -1;
@@ -399,6 +347,8 @@ struct GeneralReceiver::Impl {
         c.detector = cfg.amAuto ? (cfg.amDet > 0 ? cfg.amDet : -1) : cfg.amDet;
         // a channel wider than 20 kHz is a choice of the user: Auto quality (which stops at 10 kHz of sound) then keeps all of it
         c.bandwidthHz = cfg.amAuto && (cfg.amBw > 0 || cfg.width <= 20000) ? cfg.amBw : (int)std::lround(cfg.width / 2);
+        // a channel narrower than the usual one is a choice too: something beside the station is to be cut off, so Auto stays inside it (#1095)
+        c.maxBandwidthHz = cfg.amAuto && cfg.width < kSwAmWidthHz ? (int)std::lround(cfg.width / 2) : 0;
         c.nr = cfg.amAuto ? cfg.amNr : 0;
         c.nbDb = cfg.nbOn ? (int)std::lround(cfg.nbDb) : (cfg.amAuto ? -1 : 0);
         c.notch = cfg.amAuto ? -1 : 0;
@@ -604,8 +554,8 @@ struct GeneralReceiver::Impl {
         amssDec.reset(demodRate);
         adec = wide ? 1 : (int)std::lround(demodRate / kGeneralAudioRate);
         const double pass = wide ? 115000.0 : adec > 1 ? 0.5417 * demodRate : 26000.0;
-        dec.configure(curRate, pass, demodRate * (wide ? 1.0 : 2.0));
-        decRate = dec.outRate();
+        front.configure(curRate, pass, demodRate * (wide ? 1.0 : 2.0));
+        decRate = front.outRate();
         if (!rs.configure(decRate, demodRate)) return;
         blkLen = (int)std::lround(demodRate * kBlockSec);
         carK = 1 - std::exp(-1.0 / (0.05 * demodRate));
@@ -632,22 +582,21 @@ struct GeneralReceiver::Impl {
         const auto lp = bbf::overrideTaps("general", hfdig::lowpass(T0, 0.5 * w / demodRate, 7.0), demodRate, w);   // the user's baseband filter, if switched on
         const int T = (int)lp.size();
         const double w0 = 2 * kPi * 0.5 * (fLo + fHi) / demodRate, c = (T - 1) * 0.5;
-        taps.assign((size_t)T, cf32(0, 0));
+        std::vector<float> re((size_t)T), im;
+        if (w0 != 0) im.resize((size_t)T);   // a passband around 0 Hz: real taps
         for (int k = 0; k < T; k++) {
-            const cf32 h((float)(lp[(size_t)k] * std::cos(w0 * (k - c))), (float)(lp[(size_t)k] * std::sin(w0 * (k - c))));
-            taps[(size_t)(T - 1 - k)] = h;   // reversed: the history is kept oldest first
+            re[(size_t)k] = (float)(lp[(size_t)k] * std::cos(w0 * (k - c)));
+            if (w0 != 0) im[(size_t)k] = (float)(lp[(size_t)k] * std::sin(w0 * (k - c)));
         }
-        hist.assign(2 * (size_t)T, cf32(0, 0));
-        hpos = 0;
+        chan.design(re, im, 1);
         acc.assign(kNoiseN, 0.0); accN = 0; fbuf.clear(); noisePsd = -1; noisePsdIn = -1;   // the bins beside the channel moved
     }
 
     void clearState() {
-        nco.reset(); dec.reset(); rs.reset(); amssDec.reset(demodRate);
-        std::fill(hist.begin(), hist.end(), cf32(0, 0)); hpos = 0;
+        front.reset(); rs.reset(); amssDec.reset(demodRate); chan.reset();
         acc.assign(kNoiseN, 0.0); accN = 0; fbuf.clear(); noisePsd = -1; noisePsdIn = -1;
         amp.reset();   // its carrier lock, notches, noise estimate and queued audio belong to the old channel (#988)
-        prev = cf32(0, 0); pllPh = 0; pllW = 0; pllWeak = false; car = 0; env = 0; carInit = false; bfoPh = 0; samReset(); nbMean = -1; nbHold = 0; nbG1 = nbG2 = nbFill = cf32(0, 0);
+        prev = cf32(0, 0); pllPh = 0; pllW = 0; pllWeak = false; car = 0; env = 0; carInit = false; bfoPh = 0; nbMean = -1; nbHold = 0; nbG1 = nbG2 = nbFill = cf32(0, 0);
         dcX = dcY = deY = 0; audLp.reset(); dry.reset(); wideLp.reset(); wideLpDry.reset(); wAud.clear(); wDry.clear();
         blkPow = 0; blkN = 0; lvl = -1; open = false; hang = 0; ramp = 0;
         toneRd.setMissLimit(3); toneRd.clear(); toneBuf.clear(); toneDec = 0; toneNoCarrier = 0; cutRate = 0;
@@ -1094,7 +1043,7 @@ void GeneralReceiver::feed(const cf32* x, size_t n) {
         m.gLin = std::pow(10.0, c.gainDb / 20.0);
         m.deAl = c.deemphUs > 0 ? (float)(1 - std::exp(-1.0 / (kGeneralAudioRate * c.deemphUs * 1e-6))) : 1.f;
         if (rebuild) m.build();
-        else if (refilter) { m.design(); m.prev = cf32(0, 0); m.carInit = false; m.env = 0; m.deY = 0; m.samReset(); }
+        else if (refilter) { m.design(); m.prev = cf32(0, 0); m.carInit = false; m.env = 0; m.deY = 0; }
         if (!rebuild && demodCh) m.amp.reset();
         m.ampConfig();
         if (retuned && !rebuild) m.dmrClear();
@@ -1103,48 +1052,33 @@ void GeneralReceiver::feed(const cf32* x, size_t n) {
     if (m.resetReq.exchange(false) && m.built) m.clearState();
     if (!m.built || n == 0) return;
     const double f = m.sigOff.load() + m.cfg.chanOff;
-    if (f != m.mixHz) { m.mixHz = f; m.nco.set(f, m.curRate); }
+    if (f != m.mixHz) { m.mixHz = f; m.front.tune(f); }
     m.fmSetup(f);
     m.fmFeed(x, n);
-    m.clean.resize(n);
-    for (size_t i = 0; i < n; i++) {
-        float re = x[i].real(), im = x[i].imag();
-        if (!std::isfinite(re) || !std::isfinite(im)) re = im = 0;
-        m.clean[i] = m.nco.mix(cf32(std::clamp(re, -2.f, 2.f), std::clamp(im, -2.f, 2.f)));
-    }
-    m.decd.clear();
-    m.dec.process(m.clean.data(), n, m.decd);
+    { DECT2_STAGE("general.tuner"); m.front.process(x, n, m.decd); }
     if (m.cfg.nbOn && !m.useAmp()) m.blank(m.decd, m.decRate);   // AM through the processor has its own blanker
-    m.noiseFeed(m.decd.data(), m.decd.size());
+    { DECT2_STAGE("general.noise"); m.noiseFeed(m.decd.data(), m.decd.size()); }
     m.base.clear();
-    m.rs.process(m.decd.data(), m.decd.size(), m.base);
+    { DECT2_STAGE("general.resample"); m.rs.process(m.decd.data(), m.decd.size(), m.base); }
     m.aud.clear(); m.dryAud.clear(); m.iqBlk.clear(); m.wAud.clear(); m.wDry.clear();
     m.ampOut.clear();
-    if (m.useAmp()) m.amp.process(m.base.data(), m.base.size(), m.ampOut);
-    if (m.cfg.demod == GenAm) m.amssDec.feed(m.base.data(), m.base.size());
-    const int T = (int)m.taps.size();
+    if (m.useAmp()) { DECT2_STAGE("general.amproc"); m.amp.process(m.base.data(), m.base.size(), m.ampOut); }
+    if (m.cfg.demod == GenAm) { DECT2_STAGE("general.amss"); m.amssDec.feed(m.base.data(), m.base.size()); }
+    { DECT2_STAGE("general.filter"); m.chan.process(m.base.data(), m.base.size(), m.filt); }
+    DECT2_STAGE_VAR(stDemod, "general.demod");
     m.dmrSetup();
     const size_t piece = (size_t)std::max(1, m.blkLen);   // DMR first, 10 ms ahead, so that the FM sound is muted as soon as bursts decode
     for (size_t i = 0; i < m.base.size(); i++) {
         if (m.dmr && i % piece == 0) m.dmrFeed(m.base.data() + i, std::min(piece, m.base.size() - i));
-        const cf32 v = m.base[i];
-        m.hist[(size_t)m.hpos] = v; m.hist[(size_t)(m.hpos + T)] = v;
-        if (++m.hpos >= T) m.hpos = 0;
-        const cf32* w = &m.hist[(size_t)m.hpos];
-        float ar = 0, ai = 0;
-        for (int k = 0; k < T; k++) {
-            const cf32 h = m.taps[(size_t)k], s = w[k];
-            ar += h.real() * s.real() - h.imag() * s.imag();
-            ai += h.real() * s.imag() + h.imag() * s.real();
-        }
-        const cf32 z(ar, ai);
+        const cf32 z = m.filt[i];
         m.blkPow += std::norm(z);
         if (++m.blkN >= m.blkLen) m.squelchBlock();
         if (m.iqThis || m.wantIq.load(std::memory_order_relaxed)) m.iqBlk.push_back(z);
         m.demod(z);
     }
     for (float v : m.ampOut) m.emit(v);
-    m.play();
+    stDemod.stop();
+    { DECT2_STAGE("general.play"); m.play(); }
     m.pubAcc += n / m.curRate;
     if (m.pubAcc >= 0.1) { m.pubAcc = 0; m.publish(); }
 }
@@ -1225,7 +1159,6 @@ void GeneralReceiver::setNoiseBlanker(bool on, float thresholdDb) {
 }
 void GeneralReceiver::setVolume(float v) { p_->volume = std::clamp(v, 0.f, 1.f); }
 void GeneralReceiver::setNoiseRemover(bool on, float strength) { p_->nrSpk.setStrength(strength); p_->nrDry.setStrength(strength); p_->nrSpk.setEnabled(on); p_->nrDry.setEnabled(on); }
-float GeneralReceiver::noiseRemoverVad() const { return p_->nrSpk.enabled() ? p_->nrSpk.vad() : 0.f; }
 void GeneralReceiver::setAudioFilters(double hpHz, double lpHz, double notchHz) { p_->afHp = (float)hpHz; p_->afLp = (float)lpHz; p_->afNotch = (float)notchHz; }
 void GeneralReceiver::setMuted(bool m) { p_->muted = m; }
 bool GeneralReceiver::muted() const { return p_->muted.load(); }
@@ -1318,6 +1251,7 @@ ModeTuning generalTuning() {
     t.bandwidthMhz = 1.6;
     t.minSampleRate = 250000;
     t.tuneOffsetHz = 250000;      // the radio sits above the dial: the DC spike stays out of a channel up to WFM width
+    t.offsetByRate = true;
     return t;
 }
 

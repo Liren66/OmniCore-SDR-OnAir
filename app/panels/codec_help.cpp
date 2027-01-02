@@ -4,6 +4,7 @@
 // The "?" button next to the sound of each mode whose voice or audio needs a codec that OnAir does not ship (docs/CODECS.md). It says whether
 // the codec was found and where, what it is, how to install it on this computer, where to put it, a link to the full page, and "Look again".
 #include "../app.h"
+#include "dect2/common/u8file.h"
 #include "dect2/audio/ac4_dec.h"
 #include "dect2/tv/avsplus_dec.h"
 #include "dect2/cdr/cdr_dra.h"
@@ -266,15 +267,6 @@ Text textOf(CodecHelp c) {
 
 } // namespace
 
-const char* codecNeedMbe() {
-    static const std::string t = [] {
-        std::string n;
-        for (const auto& f : dect2::codecFileNameList(false)) n += (n.empty() ? "" : ", ") + f;
-        return "voice: needs mbelib (" + n + ")";
-    }();
-    return t.c_str();
-}
-
 // the plug-in codec id a help topic belongs to (the AMBE / IMBE family), or null
 static const char* pluginIdFor(CodecHelp c) {
     return c == CodecHelp::DmrAmbe || c == CodecHelp::NxdnAmbe || c == CodecHelp::DpmrAmbe ? "ambe2" : c == CodecHelp::DstarAmbe ? "ambe" : c == CodecHelp::P25Imbe ? "imbe" : c == CodecHelp::IridiumAmbe ? "iridium" : nullptr;
@@ -318,7 +310,7 @@ void codecHelpButton(CodecHelp c, const char* label) {
             if (!folders.empty()) {
                 if (ImGui::Button(tr("Open codecs folder"))) {
                     std::error_code ec;
-                    std::filesystem::create_directories(std::filesystem::path(folders.back()), ec);
+                    std::filesystem::create_directories(dect2::u8file(folders.back()), ec);
                     dect2::openUrl(folders.back());
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s\n(made if it does not exist)"), folders.back().c_str());

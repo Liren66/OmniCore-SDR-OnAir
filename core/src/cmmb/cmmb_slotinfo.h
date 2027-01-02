@@ -7,6 +7,7 @@
 #include "dect2/cmmb/cmmb_defs.h"
 
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace dect2::cmmb {
@@ -36,6 +37,40 @@ inline const NearestScattered& nearestScattered() {
     return n;
 }
 
+// The data carriers (5.5.3): neither a continuous nor a scattered pilot. They too only depend on the parity of the symbol number, so one list
+// of each kind is made once.
+struct DataCarriers {
+    std::vector<uint16_t> pos[2];   // the valid carriers of an even and an odd symbol, geometry().dataCarriers each
+    DataCarriers() {
+        const Geometry& g = geometry();
+        std::vector<char> continuous((size_t)g.validCarriers, 0);
+        for (int p : continuousPilotPositions()) continuous[(size_t)p] = 1;
+        for (int par = 0; par < 2; par++)
+            for (int i = 0; i < g.validCarriers; i++)
+                if (!continuous[(size_t)i] && !isScatteredPilot(par, i)) pos[par].push_back((uint16_t)i);
+    }
+    // where data carrier p of a slot stands among the carriers of the slot
+    size_t at(int p) const {
+        const Geometry& g = geometry();
+        const int s = p / g.dataCarriers;
+        return (size_t)s * (size_t)g.validCarriers + pos[s & 1][(size_t)(p % g.dataCarriers)];
+    }
+};
+inline const DataCarriers& dataCarriers() {
+    static const DataCarriers d;
+    return d;
+}
+
+// The scattered pilots (5.5.2) of an even and an odd symbol
+struct ScatteredPilots {
+    std::vector<uint16_t> pos[2];
+    ScatteredPilots() { for (int par = 0; par < 2; par++) for (int i = 0; i < geometry().validCarriers; i++) if (isScatteredPilot(par, i)) pos[par].push_back((uint16_t)i); }
+};
+inline const ScatteredPilots& scatteredPilots() {
+    static const ScatteredPilots p;
+    return p;
+}
+
 // The transmission indication information (5.5.1, Table 6): the sixteen pilots of every bit, the
 // value of the bit read from the BPSK constellation. The scattered pilots carry 1+0j, so they are
 // the channel: a pilot is derotated with the gain of its nearest scattered pilot before its sign is
@@ -44,7 +79,7 @@ inline bool slotTxInfo(const cf32* carriers, TxInfo& out) {
     const Geometry& g = geometry();
     const std::vector<int>& pos = txInfoPilotPositions();
     if (pos.size() < 64) return false;
-    const NearestScattered& near = nearestScattered();
+    const NearestScattered& scat = nearestScattered();
     double acc[16] = {0.0};
     for (int s = 0; s < g.symbols; s++) {
         const cf32* c = carriers + (size_t)s * (size_t)g.validCarriers;
@@ -52,7 +87,7 @@ inline bool slotTxInfo(const cf32* carriers, TxInfo& out) {
         for (int b = 0; b < 16; b++) {
             for (int k = 0; k < 4; k++) {
                 const int m = pos[(size_t)(b * 4 + k)];
-                const cf32 gain = c[(size_t)near.pos[par][m]];
+                const cf32 gain = c[(size_t)scat.pos[par][m]];
                 const float mag2 = std::norm(gain);
                 if (mag2 < 1e-12f) continue;
                 const cf32 val = c[(size_t)m] * std::conj(gain);
@@ -77,35 +112,10 @@ inline cf32 slotGain(const cf32* carriers) {
     int n = 0;
     for (int s = 0; s < g.symbols; s++) {
         const cf32* c = carriers + (size_t)s * (size_t)g.validCarriers;
-        for (int i = 0; i < g.validCarriers; i++) {
-            if (!isScatteredPilot(s, i)) continue;
-            acc += c[i];
-            n++;
-        }
+        for (int i : scatteredPilots().pos[s & 1]) { acc += c[i]; n++; }
     }
     if (!n) return cf32(1.0f, 0.0f);
     return acc / (float)n;
-}
-
-// The noise variance from the scattered pilots (5.5.2): they carry 1 + 0j, so the spread of their
-// values around that point is the noise power of one carrier, in the scale of the constellation.
-inline float slotNoiseVariance(const cf32* carriers, cf32 gain) {
-    const Geometry& g = geometry();
-    if (std::abs(gain) < 1e-12f) return 1.0f;
-    const cf32 inv = cf32(gain.real() / std::norm(gain), -gain.imag() / std::norm(gain));
-    double acc = 0;
-    int n = 0;
-    for (int s = 0; s < g.symbols; s++) {
-        const cf32* c = carriers + (size_t)s * (size_t)g.validCarriers;
-        for (int i = 0; i < g.validCarriers; i++) {
-            if (!isScatteredPilot(s, i)) continue;
-            const cf32 v = c[i] * inv;
-            const float dr = v.real() - 1.0f, di = v.imag();
-            acc += (double)dr * dr + (double)di * di;
-            n++;
-        }
-    }
-    return n > 0 ? (float)(acc / (double)n) : 1.0f;
 }
 
 } // namespace dect2::cmmb

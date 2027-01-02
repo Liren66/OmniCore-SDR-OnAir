@@ -3,6 +3,8 @@
 
 // Server > Data feeds > Wireshark: one switch per mode. The work is in core (core/src/wirecap, docs/WIRESHARK-3.8.md); every switch is off until the user turns it on.
 #include "../app.h"
+#include "dect2/common/exe_path.h"
+#include "dect2/common/u8file.h"
 #include "../ui/window_groups.h"
 #include "../ui/typography.h"
 #include "dect2/wirecap/wire.h"
@@ -32,23 +34,21 @@ std::string keyOf(int c) { return std::string("wire_") + wire::kChans[c].id; }
 std::string extcapProgram() {
     std::string exe;
 #if defined(_WIN32)
-    char p[MAX_PATH * 2] = {0};
-    if (GetModuleFileNameA(nullptr, p, (DWORD)sizeof p - 1)) exe = p;
+    exe = dect2::exePathWin();
     const char* name = "onair-extcap.exe";
 #elif defined(__APPLE__)
     char p[4096]; uint32_t n = sizeof p;
     if (_NSGetExecutablePath(p, &n) == 0) exe = p;
     const char* name = "onair-extcap";
 #else
-    char p[4096]; const ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
-    if (n > 0) exe.assign(p, (size_t)n);
+    exe = dect2::exePathPosix();
     const char* name = "onair-extcap";
 #endif
-    const std::string dir = fs::path(exe).parent_path().string();
+    const std::string dir = dect2::u8str(dect2::u8file(exe).parent_path());
     for (const char* rel : {"/", "/../Resources/", "/../lib/onair/"}) {
         std::error_code ec;
-        const fs::path h = fs::path(dir + rel + name).lexically_normal();
-        if (fs::exists(h, ec)) return h.string();
+        const fs::path h = dect2::u8file(dir + rel + name).lexically_normal();
+        if (fs::exists(h, ec)) return dect2::u8str(h);
     }
     return dir + "/" + name;
 }
@@ -108,7 +108,7 @@ void wiresharkWindow(App& a) {
         ImGui::TableSetupColumn(tr("On"));
         ImGui::TableSetupColumn(tr("Packets"));
         ImGui::TableSetupColumn(tr("Link type"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < wire::kChanCount; i++) {
             const wire::ChanInfo& c = wire::kChans[i];
             const wire::Stats s = hub.stats((wire::Chan)i);

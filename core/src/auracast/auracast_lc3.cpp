@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/win_library.h"
 #include "dect2/auracast/auracast_lc3.h"
 #include "dect2/codec/codec_paths.h"
 #include <algorithm>
@@ -34,7 +35,7 @@ Lib& lib() { static Lib l; return l; }
 
 void* openLib(const std::string& p) {
 #ifdef _WIN32
-    return reinterpret_cast<void*>(LoadLibraryExA(p.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH));
+    return reinterpret_cast<void*>(loadLibraryU8(p));
 #else
     return dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL);
 #endif

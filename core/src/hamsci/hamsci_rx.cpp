@@ -54,6 +54,7 @@ struct HamsciReceiver::Impl {
     std::atomic<bool> searching{false};
     hamsci::PulsarResult psrResult;
     double psrNext = 20.0;
+    int psrRun = 0;                 // counts the observations
     double psrNeeded = 0, psrFlux = 0;
     // state
     uint64_t n = 0;                 // input samples
@@ -81,7 +82,7 @@ struct HamsciReceiver::Impl {
         fsk.reset(); jt6.reset(); isc.reset(); pi4.reset(); thr.reset(); qrss.reset(); qrss.setDfcw(kind == kHsDfcw);
         sid.reset(); sidDirty = true;
         rio.reset(); rio.setStartUnix((double)startUtc);
-        psr.reset(); psrResult = hamsci::PulsarResult(); psrNext = 20.0;
+        restartPulsar();
         if (evt) { evt->setStartUnix((double)startUtc); evt->setSignalOffset(offsetHz); if (rate > 0) evt->configure(rate); }
         snap = HamsciTelemetry(); snap.kind = kind;
     }
@@ -254,17 +255,14 @@ struct HamsciReceiver::Impl {
     void startPulsarSearch() {
         if (searching.exchange(true)) return;
         if (worker.joinable()) worker.join();
-        const std::vector<float> copy = psr.series();
-        const hamsci::PulsarConfig cfg = psr.config();
-        hamsci::PulsarFolder* f = &psr;
-        (void)f;
-        worker = std::thread([this, copy, cfg] {
-            hamsci::PulsarFolder tmp(cfg);
-            hamsci::PulsarResult r = tmp.searchSeries(copy);
-            { std::lock_guard<std::mutex> l(mu); psrResult = r; }
+        worker = std::thread([this, archive = psr.archive(), run = psrRun] {
+            const hamsci::PulsarResult r = archive.search();
+            { std::lock_guard<std::mutex> l(mu); if (run == psrRun) psrResult = r; }
             searching = false;
         });
     }
+    // the observation from the start; a search still going on is of the old one
+    void restartPulsar() { psr.reset(); psrRun++; psrResult = hamsci::PulsarResult(); psrNext = 20.0; }
 
     void buildSnap() {
         HamsciTelemetry t;
@@ -319,11 +317,11 @@ void HamsciReceiver::setSignalOffset(double hz) { std::lock_guard<std::mutex> l(
 void HamsciReceiver::setCenterHz(double hz) {
     std::lock_guard<std::mutex> l(p_->mu);
     p_->centerHz = hz; p_->sidDirty = true;
-    if (kind_ == kHsPulsar && p_->rate > 0) { hamsci::PulsarConfig c = p_->psr.config(); if (std::fabs(c.centreHz - hz) > 1.0 && hz > 1e6) { c.centreHz = hz; p_->psr.configure(c); } }
+    if (kind_ == kHsPulsar && p_->rate > 0) { hamsci::PulsarConfig c = p_->psr.config(); if (std::fabs(c.centreHz - hz) > 1.0 && hz > 1e6) { c.centreHz = hz; p_->psr.configure(c); p_->restartPulsar(); } }
 }
 bool HamsciReceiver::ready() const { std::lock_guard<std::mutex> l(p_->mu); return p_->rate >= hamsciTuning(kind_).minSampleRate; }
 void HamsciReceiver::reset() { std::lock_guard<std::mutex> l(p_->mu); if (p_->rate > 0) p_->clearAll(); }
-void HamsciReceiver::clearResults() { std::lock_guard<std::mutex> l(p_->mu); p_->evtAux.clear(); p_->lines.clear(); p_->text.clear(); p_->okCount = p_->badCount = 0; p_->found.clear(); }
+void HamsciReceiver::clearResults() { std::lock_guard<std::mutex> l(p_->mu); p_->evtAux.clear(); p_->lines.clear(); p_->text.clear(); p_->okCount = p_->badCount = 0; p_->found.clear(); if (kind_ == kHsPulsar) p_->restartPulsar(); }
 void HamsciReceiver::setLogCallback(std::function<void(const std::string&)> cb) { std::lock_guard<std::mutex> l(p_->mu); p_->log = std::move(cb); }
 
 void HamsciReceiver::setAuto(bool on) {
@@ -347,8 +345,7 @@ void HamsciReceiver::setPulsarTarget(double periodS, double dm, double flux) {
     c.periodS = std::clamp(periodS, 0.0015, 10.0); c.dm = std::max(0.0, dm);
     p_->psrFlux = flux;
     p_->psr.configure(c);
-    p_->psrResult = hamsci::PulsarResult();
-    p_->psrNext = 20.0;
+    p_->restartPulsar();
 }
 void HamsciReceiver::setEvtThresholdDb(double db) { std::lock_guard<std::mutex> l(p_->mu); if (p_->evt) p_->evt->setThresholdDb(db); }
 std::string HamsciReceiver::evtExportCsv() const { std::lock_guard<std::mutex> l(p_->mu); std::vector<hamsci::EvtEvent> v(p_->evtAux.rbegin(), p_->evtAux.rend()); return hamsci::evtCsv(v, p_->startUtc); }
@@ -366,7 +363,8 @@ void HamsciReceiver::feed(const cf32* x, size_t cnt) {
     case kHsPulsar: {
         s.psr.feed(x, cnt);
         const double obs = s.psr.observedSec();
-        if (obs >= s.psrNext && !s.searching.load()) { s.psrNext = obs + std::max(15.0, obs * 0.3); s.startPulsarSearch(); }
+        // a long period has too few parts at first: the search waits for them
+        if (obs >= s.psrNext && s.psr.parts() >= hamsci::kPulsarMinParts && !s.searching.load()) { s.psrNext = obs + std::max(15.0, obs * 0.3); s.startPulsarSearch(); }
         break;
     }
     case kHsSchumann: case kHsWhistler: case kHsEme: case kHsJove: case kHsCallisto: case kHsAurora: s.feedEvt(x, cnt); break;

@@ -5,6 +5,8 @@
 #include "dect2/hfdl/hfdl_learn.h"
 #include "dect2/dsp/rrc.h"
 #include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/fir_dot.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/automation/engine.h"
 #include "dect2/common/threadpool.h"
 #include "dect2/results/results_io.h"
@@ -15,6 +17,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <ctime>
 #include <map>
@@ -34,6 +37,8 @@ constexpr double kCoarseStep = 100.0;   // Hz (covers +-400 Hz in 8-symbol chunk
 constexpr double kCoarseThr = 0.50;     // blind preamble correlation (noise alone averages 1/sqrt(8) = 0.35 per hypothesis, more as the best of 9)
 constexpr double kCoarseThrNearDc = 0.52; // dial channel sits on the LO: need a higher bar (DC spur false locks)
 constexpr double kNearDcHz = 2500.0;
+constexpr double kFineStep = 1.5;       // Hz, the grid of the coherent carrier search
+constexpr double kPeakGate = 0.15;      // burst(): the least share of the power in the best line of A1 + A2 (1: all of it)
 constexpr int kL = 12;               // feed-forward taps each side, half a symbol apart
 constexpr int kNb = 6;               // feedback taps
 constexpr double kDefCentre = 8.9e6;
@@ -41,11 +46,12 @@ constexpr double kDefCentre = 8.9e6;
 constexpr double kDecimMargin = 1.2;
 constexpr double kChanEdgeHz = 4000;
 // Shared FFT channeliser (setup(), channelise()). Selection rule, by the capture rate and the channels in band: it is used when
-// rate > kChanMinRate AND at least kChanMinChans channels are in band. The per-channel path costs about rate x channels (a mixer and a CIC
-// integrator per channel on every input sample); up to 16 MHz that is what it always was and stays bit-identical, above it (32 MHz holds
-// about the whole 19 MHz station table) the cost grows 4 to 5 times and the analysis thread falls behind, so one filter bank does the
-// per-sample work once for all channels (cost ~ rate, whatever the number of channels).
-constexpr double kChanMinRate = 1.5e6;
+// rate >= kChanMinRate AND at least kChanMinChans channels are in band. The per-channel path costs about rate x channels, the channeliser does the
+// per-sample work once for all of them.
+constexpr double kChanMinRate = 1e6;
+// The channels (and the channeliser's frames) are shared out to the pool's workers from this capture rate on. Below it one thread carries all of them
+// with a few hundredths of its time, and waking the workers for every block costs more than what they would take over.
+constexpr double kPoolMinRate = 24e6;
 constexpr int kChanMinChans = 3;
 constexpr double kChanMaxBinHz = 64000;   // sub-band spacing B = rate / N, N a power of two: B in (32, 64] kHz; the sub-band rate is 2 B
 constexpr int kChanFold = 4;               // prototype length = kChanFold x N taps
@@ -61,6 +67,95 @@ cf32 cubicAt(const std::vector<cf32>& x, double pos) {
     const cf32 c0 = b, c1 = 0.5f * (c - a), c2 = a - 2.5f * b + 2.f * c - 0.5f * d, c3 = 0.5f * (d - a) + 1.5f * (b - c);
     return ((c3 * f + c2) * f + c1) * f + c0;
 }
+
+// a value that is not finite becomes 0; the search for one is cheap (its exponent bits are all set), the replacement is rare
+void zeroNonFinite(cf32* x, size_t n) {
+    const float* p = reinterpret_cast<const float*>(x);
+    uint32_t bad = 0;
+    for (size_t i = 0; i < 2 * n; i++) { uint32_t u; std::memcpy(&u, p + i, 4); bad |= (uint32_t)((u & 0x7f800000u) == 0x7f800000u); }
+    if (bad) for (size_t i = 0; i < n; i++) if (!std::isfinite(x[i].real()) || !std::isfinite(x[i].imag())) x[i] = cf32(0, 0);
+}
+
+typedef float Vec4 __attribute__((vector_size(16)));
+inline Vec4 load4(const float* p) { Vec4 v; std::memcpy(&v, p, sizeof v); return v; }
+inline void store4(float* p, Vec4 v) { std::memcpy(p, &v, sizeof v); }
+inline Vec4 all4(float f) { return Vec4{f, f, f, f}; }
+#if defined(__SSE2__)
+inline Vec4 sqrt4(Vec4 v) { return (Vec4)_mm_sqrt_ps((__m128)v); }
+#else
+inline Vec4 sqrt4(Vec4 v) { for (int i = 0; i < 4; i++) v[i] = std::sqrt(v[i]); return v; }
+#endif
+
+// The blind preamble correlation at four places, half a symbol apart. A1 + A2 is taken in chunks of 8 symbols, the magnitude of each chunk is summed
+// for every trial offset, the best sum is divided by the sum of |x|. Inside a chunk the offsets are one small Fourier sum about its middle: symbols
+// i and 7 - i share a cosine and (with the other sign) a sine, and the offsets +h and -h share all products. The places are the lanes of a vector: re, im
+// and mag hold every second sample, so place l of symbol q is [2 q + l].
+struct CoarseTab {
+    static constexpr int kChunks = (kSearchSyms + kChunk - 1) / kChunk;
+    float sign[kChunks * kChunk] = {};                      // the reference, 0 after its end
+    float co[kCoarseHyp][kChunk / 2] = {}, si[kCoarseHyp][kChunk / 2] = {};
+    CoarseTab() {
+        const auto& ref = hfdlPreambleRef(0);
+        for (int q = 0; q < kSearchSyms; q++) sign[q] = ref[(size_t)q];
+        for (int h = 0; h < kCoarseHyp; h++)
+            for (int i = 0; i < kChunk / 2; i++) {
+                const double a = 2 * M_PI * (h + 1) * kCoarseStep * (i - (kChunk - 1) / 2.0) / kHfdlBaud;
+                co[h][i] = (float)std::cos(a); si[h][i] = (float)std::sin(a);
+            }
+    }
+};
+constexpr int kCoarseReach = 2 * CoarseTab::kChunks * kChunk + 2;      // values read from each of re, im and mag
+
+DECT2_SIMD_BODY void coarseFourBody(const CoarseTab& T, const float* re, const float* im, const float* mag, float* out) {
+    Vec4 sum0 = {}, up[kCoarseHyp] = {}, dn[kCoarseHyp] = {}, amp = {};
+    for (int q = 0; q < kSearchSyms; q++) amp += load4(mag + 2 * q);
+    for (int c = 0; c < CoarseTab::kChunks; c++) {
+        const float *r = re + 2 * kChunk * c, *m = im + 2 * kChunk * c, *g = T.sign + kChunk * c;
+        Vec4 ar[kChunk / 2], ai[kChunk / 2], br[kChunk / 2], bi[kChunk / 2];
+        for (int i = 0; i < kChunk / 2; i++) {
+            const int j = kChunk - 1 - i;
+            const Vec4 g0 = all4(g[i]), g1 = all4(g[j]);
+            const Vec4 r0 = load4(r + 2 * i) * g0, r1 = load4(r + 2 * j) * g1, m0 = load4(m + 2 * i) * g0, m1 = load4(m + 2 * j) * g1;
+            ar[i] = r0 + r1; br[i] = r0 - r1; ai[i] = m0 + m1; bi[i] = m0 - m1;
+        }
+        const Vec4 zr = ar[0] + ar[1] + ar[2] + ar[3], zi = ai[0] + ai[1] + ai[2] + ai[3];
+        sum0 += sqrt4(zr * zr + zi * zi);
+        for (int h = 0; h < kCoarseHyp; h++) {
+            const Vec4 c0 = all4(T.co[h][0]), c1 = all4(T.co[h][1]), c2 = all4(T.co[h][2]), c3 = all4(T.co[h][3]);
+            const Vec4 s0 = all4(T.si[h][0]), s1 = all4(T.si[h][1]), s2 = all4(T.si[h][2]), s3 = all4(T.si[h][3]);
+            const Vec4 cr = ar[0] * c0 + ar[1] * c1 + ar[2] * c2 + ar[3] * c3, ci = ai[0] * c0 + ai[1] * c1 + ai[2] * c2 + ai[3] * c3;
+            const Vec4 sr = br[0] * s0 + br[1] * s1 + br[2] * s2 + br[3] * s3, sm = bi[0] * s0 + bi[1] * s1 + bi[2] * s2 + bi[3] * s3;
+            up[h] += sqrt4((cr - sm) * (cr - sm) + (ci + sr) * (ci + sr));
+            dn[h] += sqrt4((cr + sm) * (cr + sm) + (ci - sr) * (ci - sr));
+        }
+    }
+    float s[4], v[4], a[4];
+    store4(a, amp); store4(s, sum0);
+    for (int h = 0; h < kCoarseHyp; h++) {
+        store4(v, up[h]); for (int l = 0; l < 4; l++) s[l] = std::max(s[l], v[l]);
+        store4(v, dn[h]); for (int l = 0; l < 4; l++) s[l] = std::max(s[l], v[l]);
+    }
+    for (int l = 0; l < 4; l++) out[l] = a[l] > 1e-6f * kSearchSyms ? s[l] / a[l] : 0.f;
+}
+DECT2_AVX2_DISPATCH(void, coarseFour, (const CoarseTab& T, const float* re, const float* im, const float* mag, float* out), (T, re, im, mag, out))
+
+// n outputs, one for every step complex inputs, of a filter with complex taps: tr / ti hold the real / imaginary parts of the taps, each twice, oldest
+// sample first; taps is a multiple of 4
+DECT2_SIMD_BODY void shiftFirBody(const float* x, int step, size_t n, const float* tr, const float* ti, int taps, float* out) {
+    for (size_t k = 0; k < n; k++, x += 2 * step) {
+        Vec4 p0 = {}, p1 = {}, q0 = {}, q1 = {};
+        for (int i = 0; i < 2 * taps; i += 8) {
+            const Vec4 a = load4(x + i), b = load4(x + i + 4);
+            p0 += a * load4(tr + i); p1 += b * load4(tr + i + 4);
+            q0 += a * load4(ti + i); q1 += b * load4(ti + i + 4);
+        }
+        float p[4], q[4];
+        store4(p, p0 + p1); store4(q, q0 + q1);
+        out[2 * k] = (p[0] + p[2]) - (q[1] + q[3]);
+        out[2 * k + 1] = (p[1] + p[3]) + (q[0] + q[2]);
+    }
+}
+DECT2_AVX2_DISPATCH(void, shiftFir, (const float* x, int step, size_t n, const float* tr, const float* ti, int taps, float* out), (x, step, n, tr, ti, taps, out))
 
 std::string hex6(uint32_t a) { char b[8]; snprintf(b, sizeof b, "%06X", a & 0xFFFFFF); return b; }
 
@@ -84,15 +179,16 @@ std::vector<double> hfdlChannelsNear(double c, double half) {
 struct HfdlReceiver::Impl {
     struct Chan {
         double dial = 0; double offHz = 0; int gsId = 0; bool inBand = false; int slot = -1;   // slot: the channeliser's bin slot
-        cd ph{1, 0}, rot{1, 0}; int phN = 0;
-        int D = 1; cd i1{0, 0}, i2{0, 0}, c1{0, 0}, c2{0, 0}; int dcnt = 0;
-        std::vector<cf32> fh; size_t fpos = 0; int M = 1, mcnt = 0;
-        double r2 = 0, tNext = 0; int64_t n2 = 0; cf32 h2[4] = {};
-        std::vector<cf32> mh; size_t mpos = 0;
-        std::vector<cf32> x; int64_t xBase = 0;          // matched filter output at 7200 Hz, x[0] is sample xBase
-        std::vector<float> xa;                           // std::abs(x[i]), stored once when the sample is made (coarse() reads it)
+        cd ph{1, 0}, rot{1, 0}; int phN = 0;             // the oscillator at the first stage's output: its value and its step from one output to the next
+        std::vector<float> tr, ti;                       // the first stage (shiftFir): shift to 0 Hz and a two-stage moving sum over D samples, every D-th output
+        std::vector<cf32> z;                             // its output, after the baseband filter's history
+        double tNext = 0; int64_t n2 = 0; cf32 h2[4] = {};
+        std::vector<cf32> y;                             // 7200 Hz, after the matched filter's history
+        std::vector<cf32> x; int64_t xBase = 0;          // matched filter output at 7200 Hz, x[0] is sample xBase (even)
+        std::vector<float> hr[2], hi[2], ha[2];          // the same (and its magnitude) as the preamble search reads it: the even and the odd samples
         int64_t searchAt = 0, waitUntil = 0;
         double noisePow = 0; double blkPow = 0; int blkN = 0;
+        Fft fft{1024}; std::vector<cf32> fbuf;           // burst(): the carrier offset
         HfdlChannelInfo info;
         std::vector<std::function<void()>> pend;        // what the channel found, applied to the shared lists after the parallel phase, in channel order (feed)
     };
@@ -104,6 +200,11 @@ struct HfdlReceiver::Impl {
     bool whole = false;                  // Whole span: the station table in the capture plus the user's list
     std::vector<Chan> ch;
     std::vector<float> fir, mf;
+    std::vector<float> fir2, mf2;             // the same with every tap twice (firDot)
+    int D = 1, M = 1, preTaps = 4;            // decimation of the first stage and of the baseband filter, taps of the first stage
+    double r2 = 0;                            // the rate after both
+    int dcnt = 0, mcnt = 0;                   // inputs since the last output of each stage: every channel is at the same place
+    std::vector<cf32> inb;                    // the channels' common input after the first stage's history (cz: cband holds the same per bin)
     std::vector<cf32> firC;                   // the baseband filter with a centre offset (empty: use fir)
     BasebandFilterCfg bbf;
     uint64_t nIn = 0;
@@ -111,7 +212,8 @@ struct HfdlReceiver::Impl {
     HfdlTelemetry tel;
     double lastGood = -1e9;
     std::atomic<double> lastBurst{-1e9};     // written by the channel jobs (all with the same value within one feed)
-    bool parallel = true;                     // false: the channels run one after the other on the caller (tests)
+    int poolForce = -1;                       // tests: 0 everything on the caller, 1 on the shared pool, -1 by the rule (kPoolMinRate)
+    bool pooled() const { return poolForce < 0 ? rate >= kPoolMinRate : poolForce > 0; }
     std::map<uint32_t, uint32_t> acIcao;      // gs << 8 | ac id -> ICAO
     std::map<int, bool> logged;
     // shared first stage (setup(), decimate()): F == 1 is the channel path as it was, nothing below is used
@@ -120,7 +222,7 @@ struct HfdlReceiver::Impl {
     std::vector<float> dfir;                  // its anti-alias low-pass
     std::vector<cf32> dhist, dz, dout;
     cd mixPh{1, 0}, mixRot{1, 0};
-    int mixN = 0, dcnt = 0;
+    int mixN = 0, dfCnt = 0;
     // shared FFT channeliser (cz): a weighted-overlap-add analysis filter bank, N bins of rate / N Hz, hop N / 2 (so each bin's stream runs at 2 rate / N,
     // twice its spacing: a channel is taken from the nearest bin, its residual offset is at most B / 2 and the 3.4 kHz channel stays inside the bin's pass-band)
     bool cz = false;
@@ -128,6 +230,7 @@ struct HfdlReceiver::Impl {
     int cN = 0, cH = 0, cL = 0;
     double cB = 0, cRate = 0;                 // bin spacing, sub-band rate
     std::vector<float> cw;                    // prototype low-pass, L = kChanFold x N taps, unit DC gain
+    std::vector<float> cw2;                   // the same with every tap twice, for the real and the imaginary part
     std::vector<cf32> cbuf;                   // input not yet consumed (sanitised)
     std::vector<Fft> cfft;
     std::vector<std::vector<cf32>> ctmp;
@@ -161,7 +264,7 @@ struct HfdlReceiver::Impl {
         {   // the channeliser rule (see kChanMinRate): decided by the rate and by how many channels are in band
             int nIn = 0;
             for (double f : list) if (std::fabs(f + kHfdlCarrierHz - c + offset) < half) nIn++;
-            cz = rate >= 1e6 && (czForce < 0 ? (rate > kChanMinRate && nIn >= kChanMinChans) : czForce > 0);
+            cz = rate >= kChanMinRate && (czForce < 0 ? nIn >= kChanMinChans : czForce > 0);
         }
         double passHz = 0;
         if (!list.empty() && !cz) {
@@ -187,6 +290,8 @@ struct HfdlReceiver::Impl {
                 cw[(size_t)i] = (float)v; acc += v;
             }
             for (auto& v : cw) v = (float)(v / acc);
+            cw2.resize(2 * cw.size());
+            for (size_t i = 0; i < cw.size(); i++) cw2[2 * i] = cw2[2 * i + 1] = cw[i];
             for (int t = 0; t < 8; t++) { cfft.emplace_back(cN); ctmp.emplace_back((size_t)cN); }
             cbinOf.assign((size_t)cN, -1);
         }
@@ -196,20 +301,23 @@ struct HfdlReceiver::Impl {
             // cut-off at rW / 2 (the output's Nyquist) with the transition centred on it: flat to passHz / 2, down by the stop band from rW - passHz / 2
             dfir = bbf::design(BasebandFilterCfg(), rW, rW - passHz, rate).h;
             dhist.assign(dfir.size() - 1, cf32(0, 0));
-            mixPh = cd(1, 0); mixRot = std::polar(1.0, -2 * M_PI * shiftHz / rate); mixN = 0; dcnt = 0;
+            mixPh = cd(1, 0); mixRot = std::polar(1.0, -2 * M_PI * shiftHz / rate); mixN = 0; dfCnt = 0;
         }
-        const int D = std::max(1, (int)std::floor(rW / 28800));
+        D = std::max(1, (int)std::floor(rW / 28800));
         const double r1 = rW / D;
-        const int M = std::max(1, (int)std::floor(r1 / kFs));
+        M = std::max(1, (int)std::floor(r1 / kFs));
+        r2 = r1 / M; dcnt = mcnt = 0;
+        preTaps = (2 * D - 1 + 3) / 4 * 4;
         const BbDesign bd = bbf::design(bbf, 3400, 2000, r1);   // default: 3.4 kHz Blackman, as before
         fir = bd.h;
         firC = bd.hc;                       // the delay line runs oldest first: a correlation, so the taps are conjugated to put the pass-band at +centre
         for (auto& v : firC) v = std::conj(v);
-        const int taps = (int)fir.size();
+        fir2 = firDoubleTaps(fir.data(), (int)fir.size());
         mf.clear();
         double s = 0;
         for (int i = -6 * kSps; i <= 6 * kSps; i++) { mf.push_back((float)rrc((double)i / kSps, kHfdlRrcAlpha)); s += mf.back(); }
         for (auto& v : mf) v = (float)(v / s);
+        mf2 = firDoubleTaps(mf.data(), (int)mf.size());
         for (double f : list) {
             Chan k;
             k.dial = f;
@@ -226,15 +334,21 @@ struct HfdlReceiver::Impl {
                 k.slot = cbinOf[(size_t)bi];
                 off = offIn - b * cB;
             }
-            k.rot = std::polar(1.0, -2 * M_PI * off / rW);
-            k.D = D; k.M = M;
-            k.fh.assign((size_t)taps, cf32(0, 0));
-            k.r2 = r1 / M;
-            k.mh.assign(mf.size(), cf32(0, 0));
+            const double w = -2 * M_PI * off / rW;
+            k.ph = std::polar(1.0, w * (D - 1)); k.rot = std::polar(1.0, w * D);
+            k.tr.assign(2 * (size_t)preTaps, 0.f); k.ti = k.tr;
+            for (int j = 0; j < 2 * D - 1; j++) {                  // j samples before the newest
+                const cd t = std::polar((double)std::min(j + 1, 2 * D - 1 - j) / ((double)D * D), -w * j);
+                const size_t i = 2 * (size_t)(preTaps - 1 - j);
+                k.tr[i] = k.tr[i + 1] = (float)t.real(); k.ti[i] = k.ti[i + 1] = (float)t.imag();
+            }
+            k.z.assign(fir.size() - 1, cf32(0, 0));
+            k.y.assign(mf.size() - 1, cf32(0, 0));
             k.info.freqHz = f; k.info.gsId = k.gsId; k.info.inBand = k.inBand;
             ch.push_back(std::move(k));
         }
-        cband.assign(cbins.size(), {});
+        cband.assign(cbins.size(), std::vector<cf32>((size_t)preTaps - 1, cf32(0, 0)));
+        inb.assign((size_t)preTaps - 1, cf32(0, 0));
         tel.inputRate = rate;
         tel.centerHz = center;
     }
@@ -243,35 +357,33 @@ struct HfdlReceiver::Impl {
     // Frame m is sum_n x[mH + n] w[n] e^{-j 2 pi k n / N} (folded to N points, one FFT), times e^{j pi k m} that the hop of N / 2 leaves behind.
     size_t channelise(const cf32* x, size_t n) {
         const size_t old = cbuf.size();
-        cbuf.resize(old + n);
-        for (size_t i = 0; i < n; i++) {
-            cf32 v = x[i];
-            if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0);
-            cbuf[old + i] = v;
-        }
+        cbuf.insert(cbuf.end(), x, x + n);
+        zeroNonFinite(cbuf.data() + old, n);
         const size_t frames = cbuf.size() >= (size_t)cL ? (cbuf.size() - (size_t)cL) / (size_t)cH + 1 : 0;
-        for (auto& o : cband) o.assign(frames, cf32(0, 0));
+        const size_t hist = (size_t)preTaps - 1;                   // cband keeps this much of the last call in front
+        for (auto& o : cband) o.resize(hist + frames);
         if (!frames) return 0;
         const size_t T = std::min<size_t>(cfft.size(), frames);
         auto job = [&](size_t t) {
             const size_t f0 = frames * t / T, f1 = frames * (t + 1) / T;
             cf32* tmp = ctmp[t].data();
             for (size_t f = f0; f < f1; f++) {
-                const cf32* in = cbuf.data() + f * (size_t)cH;
-                for (int j = 0; j < cN; j++) {
-                    cf32 acc(0, 0);
-                    for (int q = 0; q < kChanFold; q++) acc += in[j + q * cN] * cw[(size_t)(j + q * cN)];
-                    tmp[j] = acc;
-                }
+                // the fold as plain floats, the four parts side by side: this loop reads every input sample eight times and must run as vectors
+                static_assert(kChanFold == 4, "the fold below adds four parts");
+                const size_t R = 2 * (size_t)cN;
+                const float *a0 = reinterpret_cast<const float*>(cbuf.data() + f * (size_t)cH), *a1 = a0 + R, *a2 = a1 + R, *a3 = a2 + R;
+                const float *w0 = cw2.data(), *w1 = w0 + R, *w2 = w1 + R, *w3 = w2 + R;
+                float* __restrict o = reinterpret_cast<float*>(tmp);
+                for (size_t j = 0; j < R; j++) o[j] = a0[j] * w0[j] + a1[j] * w1[j] + a2[j] * w2[j] + a3[j] * w3[j];
                 cfft[t].forward(tmp);
                 const bool odd = ((cm + (int64_t)f) & 1) != 0;
                 for (size_t s = 0; s < cbins.size(); s++) {
                     const cf32 v = tmp[cbins[s]];
-                    cband[s][f] = (odd && (cbins[s] & 1)) ? -v : v;
+                    cband[s][hist + f] = (odd && (cbins[s] & 1)) ? -v : v;
                 }
             }
         };
-        if (parallel && T > 1 && frames >= 16) ThreadPool::shared().parallelFor(T, job);
+        if (pooled() && T > 1 && frames >= 16) ThreadPool::shared().parallelFor(T, job);
         else for (size_t t = 0; t < T; t++) job(t);
         cbuf.erase(cbuf.begin(), cbuf.begin() + (std::ptrdiff_t)(frames * (size_t)cH));
         cm += (int64_t)frames;
@@ -295,63 +407,59 @@ struct HfdlReceiver::Impl {
         }
         out.clear();
         for (size_t i = 0; i < n; i++) {
-            if (++dcnt < F) continue;
-            dcnt = 0;
+            if (++dfCnt < F) continue;
+            dfCnt = 0;
             cf32 acc(0, 0);
             for (size_t j = 0; j < L; j++) acc += dz[i + L - 1 - j] * dfir[j];
             out.push_back(acc);
         }
         dhist.assign(dz.begin() + (std::ptrdiff_t)n, dz.begin() + (std::ptrdiff_t)(n + L - 1));
     }
-    void push(Chan& k, cf32 v) {
-        const cd y = cd(v.real(), v.imag()) * k.ph;
-        k.ph *= k.rot;
-        if (++k.phN >= 4096) { k.ph /= std::abs(k.ph); k.phN = 0; }
-        k.i1 += y; k.i2 += k.i1;
-        if (++k.dcnt < k.D) return;
-        k.dcnt = 0;
-        const cd d1 = k.i2 - k.c1; k.c1 = k.i2;
-        const cd d2 = d1 - k.c2; k.c2 = d1;
-        const cf32 z = cf32(d2 / (double)(k.D * k.D));
-        k.fh[k.fpos] = z;
-        k.fpos = (k.fpos + 1) % k.fh.size();
-        if (++k.mcnt < k.M) return;
-        k.mcnt = 0;
-        // same taps, same order as the ring index (k.fpos + i) % T, split in two runs so there is no modulo per tap
-        cf32 acc(0, 0);
-        const size_t T = k.fh.size(), p0 = k.fpos, n1 = T - p0;
-        if (firC.empty()) {
-            for (size_t i = 0; i < n1; i++) acc += k.fh[p0 + i] * fir[i];
-            for (size_t i = n1; i < T; i++) acc += k.fh[i - n1] * fir[i];
-        } else {
-            for (size_t i = 0; i < n1; i++) acc += k.fh[p0 + i] * firC[i];
-            for (size_t i = n1; i < T; i++) acc += k.fh[i - n1] * firC[i];
+    // One channel's share of a feed: n new samples in b (after preTaps - 1 old ones). Every channel has the same D and M and sees the same number of
+    // samples, so the two decimation counters are common; feed() moves them on when all channels are done.
+    void push(Chan& k, const cf32* b, size_t n) {
+        const size_t skip = (size_t)(D - 1 - dcnt), n1 = n > skip ? (n - skip - 1) / (size_t)D + 1 : 0;
+        const size_t h1 = fir.size() - 1;
+        k.z.resize(h1 + n1);
+        if (n1) shiftFir(reinterpret_cast<const float*>(b + skip), D, n1, k.tr.data(), k.ti.data(), preTaps, reinterpret_cast<float*>(k.z.data() + h1));
+        for (size_t i = 0; i < n1; i++) {
+            cf32& v = k.z[h1 + i];
+            const float pr = (float)k.ph.real(), pi = (float)k.ph.imag(), re = v.real(), im = v.imag();
+            v = cf32(re * pr - im * pi, re * pi + im * pr);
+            k.ph = cd(k.ph.real() * k.rot.real() - k.ph.imag() * k.rot.imag(), k.ph.real() * k.rot.imag() + k.ph.imag() * k.rot.real());
+            if (++k.phN >= 4096) { k.ph /= std::abs(k.ph); k.phN = 0; }
         }
-        // cubic interpolation from r2 to 7200 Hz
-        k.h2[0] = k.h2[1]; k.h2[1] = k.h2[2]; k.h2[2] = k.h2[3]; k.h2[3] = acc;
-        k.n2++;
-        // h2[1] .. h2[2] spans input samples n2-3 .. n2-2
-        const double step = k.r2 / kFs;
-        while (k.tNext <= (double)(k.n2 - 2)) {
-            const double f = k.tNext - (double)(k.n2 - 3);
-            if (f >= 0) {
-                const float u = (float)f;
-                const cf32 a = k.h2[0], b = k.h2[1], c = k.h2[2], d = k.h2[3];
-                const cf32 c1 = 0.5f * (c - a), c2 = a - 2.5f * b + 2.f * c - 0.5f * d, c3 = 0.5f * (d - a) + 1.5f * (b - c);
-                symSample(k, ((c3 * u + c2) * u + c1) * u + b);
+        const double step = r2 / kFs;
+        const size_t h2 = mf.size() - 1;
+        for (size_t i = (size_t)(M - 1 - mcnt); i < n1; i += (size_t)M) {
+            cf32 acc(0, 0);
+            if (firC.empty()) acc = firDot(fir2.data(), &k.z[i], (int)fir.size());
+            else for (size_t j = 0; j < firC.size(); j++) acc += k.z[i + j] * firC[j];
+            // cubic interpolation from r2 to 7200 Hz
+            k.h2[0] = k.h2[1]; k.h2[1] = k.h2[2]; k.h2[2] = k.h2[3]; k.h2[3] = acc;
+            k.n2++;
+            // h2[1] .. h2[2] spans input samples n2-3 .. n2-2
+            while (k.tNext <= (double)(k.n2 - 2)) {
+                const double f = k.tNext - (double)(k.n2 - 3);
+                if (f >= 0) {
+                    const float u = (float)f;
+                    const cf32 a = k.h2[0], b0 = k.h2[1], c = k.h2[2], d = k.h2[3];
+                    const cf32 c1 = 0.5f * (c - a), c2 = a - 2.5f * b0 + 2.f * c - 0.5f * d, c3 = 0.5f * (d - a) + 1.5f * (b0 - c);
+                    k.y.push_back(((c3 * u + c2) * u + c1) * u + b0);
+                }
+                k.tNext += step;
             }
-            k.tNext += step;
         }
+        k.z.erase(k.z.begin(), k.z.end() - (std::ptrdiff_t)h1);
+        const size_t m = k.y.size() - h2;
+        for (size_t i = 0; i < m; i++) symSample(k, firDot(mf2.data(), &k.y[i], (int)mf.size()));
+        k.y.erase(k.y.begin(), k.y.begin() + (std::ptrdiff_t)m);
     }
-    void symSample(Chan& k, cf32 v) {
-        k.mh[k.mpos] = v;
-        k.mpos = (k.mpos + 1) % k.mh.size();
-        cf32 acc(0, 0);
-        const size_t T = k.mh.size(), p0 = k.mpos, n1 = T - p0;   // same order as (mpos + i) % T, no modulo per tap
-        for (size_t i = 0; i < n1; i++) acc += k.mh[p0 + i] * mf[i];
-        for (size_t i = n1; i < T; i++) acc += k.mh[i - n1] * mf[i];
+    void symSample(Chan& k, cf32 acc) {
+        const int odd = (int)(k.x.size() & 1);
         k.x.push_back(acc);
-        k.xa.push_back(std::sqrt(acc.real() * acc.real() + acc.imag() * acc.imag()));
+        k.hr[odd].push_back(acc.real()); k.hi[odd].push_back(acc.imag());
+        k.ha[odd].push_back(std::sqrt(acc.real() * acc.real() + acc.imag() * acc.imag()));
         k.blkPow += std::norm(acc); k.blkN++;
         if (k.blkN >= 1800) {     // a quarter second: the noise floor follows the quiet blocks
             const double p = k.blkPow / k.blkN;
@@ -367,59 +475,15 @@ struct HfdlReceiver::Impl {
     cf32 X(const Chan& k, int64_t i) const { const int64_t j = i - k.xBase; return j >= 0 && j < (int64_t)k.x.size() ? k.x[(size_t)j] : cf32(0, 0); }
 
     // A1 + A2 against the reference turned by a few trial frequency offsets: 8-symbol chunks only stay coherent within about
-    // +-60 Hz, and a receiver off by a few ppm (or a station reported with the wrong carrier) is 100-250 Hz away
-    static const std::vector<std::vector<cf32>>& coarseRefs() {
-        static const std::vector<std::vector<cf32>> r = [] {   // built once, thread-safe: the channels search in parallel
-            std::vector<std::vector<cf32>> t;
-            const auto& ref = hfdlPreambleRef(0);
-            for (int h = -kCoarseHyp; h <= kCoarseHyp; h++) {
-                std::vector<cf32> v((size_t)kSearchSyms);
-                for (int q = 0; q < kSearchSyms; q++) v[(size_t)q] = ref[(size_t)q] * std::polar(1.f, (float)(-2 * M_PI * h * kCoarseStep * q / kHfdlBaud));
-                t.push_back(std::move(v));
-            }
-            return t;
-        }();
-        return r;
-    }
-    // The same references as coarseRefs(), laid out as [symbol][hypothesis lane] (re and im apart, kLanes lanes, the unused ones zero), so that
-    // the inner loop of coarse() runs over the hypotheses and vectorises: one broadcast sample against all the trial offsets at once.
-    static constexpr int kLanes = 16;
-    struct CoarseSoa { std::vector<float> re, im; };
-    static const CoarseSoa& coarseSoa() {
-        static const CoarseSoa t = [] {
-            CoarseSoa r;
-            r.re.assign((size_t)kSearchSyms * kLanes, 0.f); r.im.assign((size_t)kSearchSyms * kLanes, 0.f);
-            const auto& refs = coarseRefs();
-            for (size_t h = 0; h < refs.size(); h++)
-                for (int q = 0; q < kSearchSyms; q++) { r.re[(size_t)q * kLanes + h] = refs[h][(size_t)q].real(); r.im[(size_t)q * kLanes + h] = refs[h][(size_t)q].imag(); }
-            return r;
-        }();
-        return t;
-    }
-    double coarse(const Chan& k, int64_t s) const {
-        const int64_t i0 = s - k.xBase;   // whole samples: cubicAt() would only return x[i] here, at several times the cost
-        if (i0 < 0 || i0 + (int64_t)(kSearchSyms - 1) * kSps >= (int64_t)k.x.size()) return 0;
-        const cf32* p = &k.x[(size_t)i0];
-        const float* pa = &k.xa[(size_t)i0];   // |x| of the same samples, stored by symSample()
-        double sumA = 0;
-        for (int q = 0; q < kSearchSyms; q++) sumA += pa[q * kSps];
-        if (sumA <= 1e-6 * kSearchSyms) return 0;
-        const CoarseSoa& R = coarseSoa();
-        float sumC[kLanes] = {};
-        for (int c = 0; c < kSearchSyms / kChunk + 1; c++) {
-            float ar[kLanes] = {}, ai[kLanes] = {};
-            const int k0 = c * kChunk, k1 = std::min(kSearchSyms, k0 + kChunk);
-            for (int q = k0; q < k1; q++) {
-                const float pr = p[q * kSps].real(), pi = p[q * kSps].imag();
-                const float* rr = &R.re[(size_t)q * kLanes];
-                const float* ri = &R.im[(size_t)q * kLanes];
-                for (int h = 0; h < kLanes; h++) { ar[h] += pr * rr[h] - pi * ri[h]; ai[h] += pr * ri[h] + pi * rr[h]; }
-            }
-            for (int h = 0; h < kLanes; h++) sumC[h] += std::sqrt(ar[h] * ar[h] + ai[h] * ai[h]);
-        }
-        float best = 0;
-        for (int h = 0; h < 2 * kCoarseHyp + 1; h++) best = std::max(best, sumC[h]);
-        return (double)best / sumA;
+    // +-60 Hz, and a receiver off by a few ppm (or a station reported with the wrong carrier) is 100-250 Hz away.
+    // out[l] is the correlation at s + 2 l; false when the samples do not reach that far
+    bool coarse(const Chan& k, int64_t s, float out[4]) const {
+        static const CoarseTab T;
+        const int64_t i0 = s - k.xBase;
+        const size_t odd = (size_t)(i0 & 1), at = (size_t)(i0 >> 1);
+        if (i0 < 0 || at + (size_t)kCoarseReach > k.hr[odd].size()) { out[0] = out[1] = out[2] = out[3] = 0; return false; }
+        coarseFour(T, &k.hr[odd][at], &k.hi[odd][at], &k.ha[odd][at], out);
+        return true;
     }
 
     // y_k = ref_k * x(t0 + 4k), interpolated
@@ -444,17 +508,23 @@ struct HfdlReceiver::Impl {
         const double thr = std::fabs(k.offHz) < kNearDcHz ? kCoarseThrNearDc : kCoarseThr;
         if (k.searchAt < k.xBase) k.searchAt = k.xBase;
         if (end < k.waitUntil) return;
+        float four[4] = {};
+        int64_t fourAt = -1000;                // four[] holds the places fourAt, + 2, + 4, + 6
         while (k.searchAt + span + (int64_t)(kHfdlPreLen + 8) * kSps < end) {
             const int64_t s = k.searchAt;
             // no look-ahead past the prekey: a false preamble there moves searchAt beyond the real one
-            const double m = coarse(k, s);
+            if (s < fourAt || s > fourAt + 6 || ((s - fourAt) & 1)) { coarse(k, s, four); fourAt = s; }
+            const double m = four[(s - fourAt) / 2];
             if (m < thr) { k.searchAt += 2; continue; }
             int64_t best = s;
             double bm = m;
-            for (int64_t q = s - 2; q <= s + 10; q++) {
+            float v[2][4] = {};
+            for (int64_t q = s - 2; q <= s + 10; q++) {      // every sample: the even places and the odd ones four at a time
+                const int64_t d = q - (s - 2);
+                if (d % 8 < 2) coarse(k, q, v[d & 1]);
                 if (q < k.xBase) continue;
-                const double v = coarse(k, q);
-                if (v > bm) { bm = v; best = q; }
+                const double c = v[d & 1][(d % 8) / 2];
+                if (c > bm) { bm = c; best = q; }
             }
             const int r = burst(k, best, end);
             if (r < 0) return;
@@ -464,8 +534,11 @@ struct HfdlReceiver::Impl {
     }
 
     void trim(Chan& k) {
-        const int64_t keep = k.searchAt - 64;
-        if (keep - k.xBase > 40000) { k.x.erase(k.x.begin(), k.x.begin() + (keep - k.xBase)); k.xa.erase(k.xa.begin(), k.xa.begin() + (keep - k.xBase)); k.xBase = keep; }
+        const int64_t keep = (k.searchAt - 64) & ~(int64_t)1, cut = keep - k.xBase;
+        if (cut <= 40000) return;
+        k.x.erase(k.x.begin(), k.x.begin() + (std::ptrdiff_t)cut);
+        for (auto* h : {&k.hr[0], &k.hr[1], &k.hi[0], &k.hi[1], &k.ha[0], &k.ha[1]}) h->erase(h->begin(), h->begin() + (std::ptrdiff_t)(cut / 2));
+        k.xBase = keep;
     }
 
     // returns -1 when more samples are needed, else 0 (searchAt moved on)
@@ -473,13 +546,28 @@ struct HfdlReceiver::Impl {
         std::vector<cf32> y;
         // coherent frequency search on A1 + A2
         refProducts(k, (double)s0, kSearchSyms, y);
-        double bf = 0, bv = -1;
-        std::vector<double> mags;
-        mags.reserve((size_t)(2 * kMaxCfo / 1.5) + 4);
-        for (double f = -kMaxCfo; f <= kMaxCfo + 1e-9; f += 1.5) { const double v = std::abs(corrAt(y, f, 0, kSearchSyms)); mags.push_back(v); if (v > bv) { bv = v; bf = f; } }
+        // the peak of a transform first, then the 1.5 Hz grid around it: most of what the coarse look lets through on a real HF band is not a preamble
+        double bf = 0;
         {
-            const int i = (int)std::lround((bf + kMaxCfo) / 1.5);
-            if (i > 0 && i + 1 < (int)mags.size()) { const double a = mags[(size_t)i - 1], b = mags[(size_t)i], c = mags[(size_t)i + 1]; const double den = a - 2 * b + c; if (den < 0) bf += 1.5 * 0.5 * (a - c) / den; }
+            double se = 0;
+            for (const auto& v : y) se += std::norm(v);
+            const int nf = k.fft.size();
+            k.fbuf.assign((size_t)nf, cf32(0, 0));
+            std::copy(y.begin(), y.end(), k.fbuf.begin());
+            k.fft.forward(k.fbuf.data());
+            const int reach = (int)std::ceil(kMaxCfo * nf / kHfdlBaud);
+            int pk = 0; float pv = -1;
+            for (int b = -reach; b <= reach; b++) { const float v = std::norm(k.fbuf[(size_t)(b & (nf - 1))]); if (v > pv) { pv = v; pk = b; } }
+            // half of what the coherent test below asks for: the timing is not refined yet
+            if (pv < kPeakGate * kSearchSyms * se) { k.searchAt = std::max(k.searchAt, s0) + 2; k.pend.push_back([this] { tel.whyPreambleRejected++; }); return 0; }
+            const int last = (int)std::floor(2 * kMaxCfo / kFineStep + 1e-6);
+            auto mag = [&](int g) { return (double)std::abs(corrAt(y, -kMaxCfo + g * kFineStep, 0, kSearchSyms)); };
+            int g = std::clamp((int)std::lround((pk * kHfdlBaud / nf + kMaxCfo) / kFineStep), 0, last);
+            double b = mag(g), a = g > 0 ? mag(g - 1) : -1, c = g < last ? mag(g + 1) : -1;
+            while (a > b) { c = b; b = a; g--; a = g > 0 ? mag(g - 1) : -1; }
+            while (c > b) { a = b; b = c; g++; c = g < last ? mag(g + 1) : -1; }
+            bf = -kMaxCfo + g * kFineStep;
+            if (g > 0 && g < last) { const double den = a - 2 * b + c; if (den < 0) bf += kFineStep * 0.5 * (a - c) / den; }
         }
         // timing
         double tv[5];
@@ -807,28 +895,35 @@ void HfdlReceiver::feed(const cf32* x, size_t n) {
     Impl& I = *p_;
     { std::lock_guard<std::mutex> lk(I.mu); if (I.rebuild) I.setup(); }
     if (I.rate < 1 || I.ch.empty()) { I.nIn += n; return; }
-    // Every channel in the band: its own filter chain, search and burst decoder, no state shared with the others. They run in parallel on the shared pool
+    // Every channel in the band: its own filter chain, search and burst decoder, no state shared with the others. In a wide capture they run in parallel on the shared pool
     // (the analysis thread helps and waits); what they find for the shared lists is held per channel and applied below in channel order, so the
     // messages, serial numbers and log lines are those of a sequential run.
     std::vector<Impl::Chan*> act;
     for (auto& k : I.ch) if (k.inBand) act.push_back(&k);
     // the shared first stage for a wide capture (F > 1): the channels take its output, at rate / F
-    const cf32* in = x;
-    size_t nin = n;
-    if (I.F > 1) { I.decimate(x, n, I.dout); in = I.dout.data(); nin = I.dout.size(); }
     // the shared channeliser (cz): each channel takes the frames of its bin, at the sub-band rate
+    const size_t hist = (size_t)I.preTaps - 1;
+    size_t nin = n;
     if (I.cz) nin = I.channelise(x, n);
+    else {
+        if (I.F > 1) { I.decimate(x, n, I.dout); x = I.dout.data(); nin = I.dout.size(); }
+        I.inb.insert(I.inb.end(), x, x + nin);
+        zeroNonFinite(I.inb.data() + hist, nin);
+    }
     auto job = [&](size_t j) {
         Impl::Chan& k = *act[j];
-        for (size_t i = 0; i < nin; i++) {
-            cf32 v = I.cz ? I.cband[(size_t)k.slot][i] : in[i];
-            if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0);
-            I.push(k, v);
-        }
+        I.push(k, I.cz ? I.cband[(size_t)k.slot].data() : I.inb.data(), nin);
         I.process(k);
     };
-    if (I.parallel && act.size() > 1 && (I.cz ? n : nin) >= 4096) ThreadPool::shared().parallelFor(act.size(), job);
+    if (I.pooled() && act.size() > 1 && (I.cz ? n : nin) >= 4096) ThreadPool::shared().parallelFor(act.size(), job);
     else for (size_t j = 0; j < act.size(); j++) job(j);
+    {   // the counters and the histories move on
+        const size_t d = (size_t)I.dcnt + nin;
+        I.mcnt = (int)(((size_t)I.mcnt + d / (size_t)I.D) % (size_t)I.M);
+        I.dcnt = (int)(d % (size_t)I.D);
+        if (I.cz) { for (auto& o : I.cband) o.erase(o.begin(), o.end() - (std::ptrdiff_t)hist); }
+        else I.inb.erase(I.inb.begin(), I.inb.end() - (std::ptrdiff_t)hist);
+    }
     {
         std::lock_guard<std::mutex> lk(I.mu);
         for (Impl::Chan* k : act) { for (auto& f : k->pend) f(); k->pend.clear(); }
@@ -850,7 +945,7 @@ void HfdlReceiver::feed(const cf32* x, size_t n) {
 }
 
 void HfdlReceiver::setChanneliser(int mode) { std::lock_guard<std::mutex> lk(p_->mu); if (p_->czForce != mode) { p_->czForce = mode; p_->rebuild = true; } }
-void HfdlReceiver::setParallel(bool on) { std::lock_guard<std::mutex> lk(p_->mu); p_->parallel = on; }
+void HfdlReceiver::setParallel(bool on) { std::lock_guard<std::mutex> lk(p_->mu); p_->poolForce = on ? 1 : 0; }
 
 void HfdlReceiver::clearResults() {
     std::lock_guard<std::mutex> lk(p_->mu);

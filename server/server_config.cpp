@@ -68,6 +68,7 @@ bool ConfigFile::save(const std::string& path, std::string& err) const {
 #endif
         const std::string t = text();
         f.write(t.data(), (std::streamsize)t.size());
+        f.close();
         if (!f) { err = "cannot write " + path + ".tmp"; return false; }
     }
     fs::rename(tmp, p, ec);

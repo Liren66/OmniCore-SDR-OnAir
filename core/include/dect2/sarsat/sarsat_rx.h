@@ -56,6 +56,7 @@ public:
 
     void configure(double inputRateHz);
     void setSignalOffset(double hz);
+    void setCenterHz(double hz);   // dial/channel RF frequency at setSignalOffset() (0: unknown -> legacy +22 kHz SGB offset)
     bool ready() const;
     void reset();
     void clearResults();
@@ -89,7 +90,6 @@ public:
     // carrier mixed to zero, 2 channels (I, Q) of 32 bit float, scaled to a peak of 0.9. The name carries the time, the carrier's offset from the dial
     // and the identification when it decoded. "" switches it off. In the whole-capture search a burst heard in two neighbouring channels can be saved twice.
     void setBurstExport(const std::string& dir);
-    bool wideSearch() const;
     double wideSpanHz() const;          // what the bank covers now (0: off)
 
 private:

@@ -6,6 +6,7 @@
 #include "dect2/channels/freq_db.h"
 #include "dect2/ale/ale_channels.h"
 #include "dect2/dmr/dmr_rx.h"
+#include "dect2/dmr/dmr_csv.h"
 #include "dect2/dpmr/dpmr_rx.h"
 #include "dect2/dstar/dstar_rx.h"
 #include "dect2/edacs/edacs_rx.h"
@@ -162,7 +163,7 @@ struct WideModes::Impl {
     std::vector<double> drmRel;         // the confirmed reference frequencies, relative to the span centre
     bool pagerNarrow = false, packetNarrow = false;   // the single receivers' channel width, copied to every carrier receiver (setNarrowChannels)
     int packetFix = 0, packetEmph = 0;                // setPacketOptions: the packet receiver's fix bits and emphasis, for every carrier receiver
-    int pagerProtos = 3, pagerBauds = 7; bool pagerSelcall = false;   // the single receiver's settings, copied to every carrier's receiver (setPagerOptions)
+    int pagerProtos = 3, pagerBauds = 7; bool pagerSelcall = false; uint32_t pagerSelStd = 0xFFFFFFFFu;   // the single receiver's settings, copied to every carrier's receiver (setPagerOptions)
     bool muted = false;
     float volume = 1.f;
     int hdrProgram = 0;                 // setHdrProgram: the HD Radio program (0 = HD1) every carrier receiver plays
@@ -188,6 +189,7 @@ struct WideModes::Impl {
         o.setup = [this](Rx& r) { commonSetup(r, log); r.setVolume(volume); if constexpr (std::is_same_v<Rx, HdrReceiver>) r.setProgram(hdrProgram); };
         o.audio = [](Rx& r, bool play) { audioSwitch(r, play); };
         o.clear = [](Rx& r) { clearIf(r, 0); };
+        if constexpr (requires(Rx& r) { r.setChannelHz(0.0); }) o.channel = [](Rx& r, double absHz) { r.setChannelHz(absHz); };
         return o;
     }
     void giveFusionCodec(FusionReceiver& r) {
@@ -274,11 +276,13 @@ struct WideModes::Impl {
             for (DmrCall c : s.callLog) { c.carrierId = 1; c.carrierHz = hz; t.callLog.push_back(c); }
             for (DmrMessage m : s.messages) { m.carrierId = 1; m.carrierHz = hz; t.messages.push_back(m); }
             dmrMergeLocations(t, s, hz);
-            if (t.callLog.size() > kLogCap) t.callLog.erase(t.callLog.begin(), t.callLog.end() - (long)kLogCap);
+            const size_t keep = std::max(kLogCap, (size_t)dmrCallLimit().load());
+            if (t.callLog.size() > keep) t.callLog.erase(t.callLog.begin(), t.callLog.end() - (long)keep);
             if (t.messages.size() > kLogCap) t.messages.erase(t.messages.begin(), t.messages.end() - (long)kLogCap);
         };
         d.info = [](const DmrTelemetry& t) { return t.cc >= 0 ? fmt("CC %d", t.cc) + (t.link.empty() ? "" : " " + t.link) : t.link; };
         d.voice = dmrTalking;
+        d.setup = [s = d.setup](DmrReceiver& r) { if (s) s(r); r.setCallQueue(&dmrcsv::queue()); };
         dmr = put(10, d, &RxTelemetry::dmr);
 
         auto m = baseOps<M17Receiver, M17Telemetry>(300000);
@@ -375,7 +379,7 @@ struct WideModes::Impl {
         // so a carrier found late gets the half second before it was found, and a carrier stays for half a minute after its last burst.
         WideOps<PagerReceiver, PagerTelemetry> g;
         g.outRate = 192000; g.occupiedHz = 24000; g.preRollSec = kPreRoll;
-        g.setup = [this](PagerReceiver& r) { r.setWideInput(true); r.setProtocols(pagerProtos); r.setPocsagBauds(pagerBauds); r.setNarrowChannel(pagerNarrow); r.setSelcall(pagerSelcall); };
+        g.setup = [this](PagerReceiver& r) { r.setWideInput(true); r.setProtocols(pagerProtos); r.setPocsagBauds(pagerBauds); r.setNarrowChannel(pagerNarrow); r.setSelcall(pagerSelcall); r.setSelcallStandards(pagerSelStd); };
         g.clear = [](PagerReceiver& r) { r.clearResults(); };
         g.clearLists = [](PagerTelemetry& t) {
             t.messages.reset(); t.messagesTotal = 0; t.blocksOk = t.blocksBad = 0; t.signal = t.sync = false;
@@ -560,6 +564,7 @@ void WideModes::configure(int m, double rate, double origin) {
     p_->priors();
 }
 
+void WideModes::finishCalls() { p_->dmr->forEach([](DmrReceiver& r) { r.finishCalls(); }); }
 void WideModes::reset() { p_->drmFind.reset(); p_->drmRel.clear(); p_->hdrFind.reset(); p_->hdrRel.clear(); for (auto& [m, b] : p_->banks) b->reset(); }
 void WideModes::clearResults() { for (auto& [m, b] : p_->banks) b->clearResults(); }
 void WideModes::feed(int m, const cf32* x, size_t n) {
@@ -683,10 +688,10 @@ void WideModes::setFollowOnly(bool on, const std::vector<double>& absHz) { p_->f
 std::string WideModes::startRecording(int m, int id, const std::string& dir) { BankBase* b = p_->bank(m); return b ? b->startRecording(id, dir) : std::string(); }
 void WideModes::stopRecording(int m, int id) { if (BankBase* b = p_->bank(m)) b->stopRecording(id); }
 
-void WideModes::setPagerOptions(int protocols, int bauds, bool selcall) {
-    if (protocols == p_->pagerProtos && bauds == p_->pagerBauds && selcall == p_->pagerSelcall) return;
-    p_->pagerProtos = protocols; p_->pagerBauds = bauds; p_->pagerSelcall = selcall;
-    p_->pager->forEach([&](PagerReceiver& r) { r.setProtocols(protocols); r.setPocsagBauds(bauds); r.setSelcall(selcall); });
+void WideModes::setPagerOptions(int protocols, int bauds, bool selcall, uint32_t selStd) {
+    if (protocols == p_->pagerProtos && bauds == p_->pagerBauds && selcall == p_->pagerSelcall && selStd == p_->pagerSelStd) return;
+    p_->pagerProtos = protocols; p_->pagerBauds = bauds; p_->pagerSelcall = selcall; p_->pagerSelStd = selStd;
+    p_->pager->forEach([&](PagerReceiver& r) { r.setProtocols(protocols); r.setPocsagBauds(bauds); r.setSelcall(selcall); r.setSelcallStandards(selStd); });
 }
 
 // The carriers stay 25 kHz apart in the bank (WideBank steps by stepHz); the width only narrows the filter inside each carrier's receiver

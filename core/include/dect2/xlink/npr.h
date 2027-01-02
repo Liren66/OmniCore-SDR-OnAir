@@ -15,7 +15,6 @@ namespace dect2::xlink::npr {
 // The 3-byte sync word of a radio network ID 0 .. 15 (SI4463.cpp hash_netID): 0x45 0xD2 then the hash
 uint32_t syncWord(int networkId);
 // netID hash table
-int networkOfHash(uint8_t hash);            // -1: not a known network
 extern const double kSymbolRates[5];        // symbols per second of configurations 20 .. 24
 
 struct Hit { int rateIndex = 0; int network = -1; double offsetHz = 0; float metric = 0; int64_t atSample = 0; };
@@ -27,11 +26,12 @@ public:
     explicit SyncFinder(int rateIndex) : rate_(rateIndex) {}
     void setCallback(Cb cb) { cb_ = std::move(cb); }
     void feed(const float* phaseDiff, size_t n);   // radians per sample, at 4 samples per symbol
+    int64_t looked() const { return looked_; }     // positions that passed the first look (tests: the work done on noise)
 private:
     int rate_;
     Cb cb_;
     std::vector<float> h_;                         // history
-    int64_t base_ = 0, n_ = 0, last_ = -100000;
+    int64_t base_ = 0, looked_ = 0, last_ = -100000;
     Hit pend_;                                     // best candidate of the current peak
 };
 

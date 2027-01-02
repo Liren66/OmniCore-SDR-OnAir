@@ -203,10 +203,17 @@ int main() {
         CHECK(w.role == Role::None, "limited listener without a login: nobody, even from loopback");
         w = ss.identify("other=1; onair_session=" + tok + "; x=2", "203.0.113.5", false, true, t + 1);
         CHECK(w.loggedIn, "cookie parsing among other cookies");
+        CHECK(ss.socketAuthorized(w, tok, false, t + 1), "live session authorizes a socket");
+        CHECK(!ss.socketAuthorized(w, tok, false, t + 169 * 3600), "socket expires without waiting for prune");
         CHECK(cookieValue("a=1; onair_session=abc; b=2", "onair_session") == "abc" && cookieValue("a=1", "onair_session").empty(), "cookieValue");
         w = ss.identify("onair_session=" + tok, "203.0.113.5", false, true, t + 169 * 3600);
         CHECK(w.role == Role::Viewer, "the session expires after app_session_hours");
         CHECK(ss.login("correct horse", "203.0.113.5", t, tok, why), "login again");
+        const Who admitted = ss.identify("onair_session=" + tok, "127.0.0.1", true, false, t);
+        CHECK(admitted.loggedIn, "a cookie takes precedence over loopback");
+        ss.setPasswordHash(a.passwordHash);
+        CHECK(!ss.socketAuthorized(admitted, tok, true, t), "password reset invalidates the socket even on loopback");
+        CHECK(ss.login("correct horse", "203.0.113.5", t, tok, why), "login for logout");
         ss.logout("onair_session=" + tok);
         w = ss.identify("onair_session=" + tok, "203.0.113.5", false, true, t);
         CHECK(!w.loggedIn, "logout");
@@ -264,10 +271,11 @@ int main() {
     hub.start();
     host.setWebHub(&hub);
     AppOptions ao;
+    ao.configPath = cfgPath;
     ao.root = (std::filesystem::path(ONAIR_SOURCE_DIR) / "web" / "onair-app").string();
     ao.name = "Test radio";
     ao.version = "test";
-    WebApp app(host, cfg, ao);
+    WebApp app(host, ao);
     onair_web::WebHub* h = &hub;
     app.setPublicModeAllowed([h](const std::string& id) { std::lock_guard<std::mutex> g(h->policyMutex()); return h->policy().decoderAllowed(id); });
     webCfg.server.app = &app;
@@ -366,7 +374,7 @@ int main() {
         for (int i = 0; i < n; i++) {
             const webschema::WebModeRow& m = rows[i];
             if (m.family == 999 || m.family >= 19999) continue;   // Plugins and Mode Builder are not receivers
-            std::this_thread::sleep_for(std::chrono::milliseconds(40));   // two requests per mode: stay under the API's per-address rate
+            std::this_thread::sleep_for(std::chrono::milliseconds(70));   // two requests per mode: under the API's 30 a second per address, however fast a mode answers
             lan.timeoutMs = 20000;   // a big receiver (X-band) takes seconds to set up while the host's lock is held
             const auto t0 = std::chrono::steady_clock::now();
             r = lan.post("mode", "{\"family\":" + std::to_string(m.family) + ",\"sub\":\"" + m.sub + "\"}");
@@ -544,13 +552,21 @@ int main() {
     CHECK(r.status == 200, "the first password: %d %s", r.status, r.body.c_str());
     r = lan.post("setup", "{\"password\":\"another one here\"}");
     CHECK(r.status == 409, "setup only once");
-    for (int i = 0; i < 150; i++) { ConfigFile saved; saved.load(cfgPath); if (!saved.get("app_password_hash").empty()) break; std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
     { ConfigFile saved; saved.load(cfgPath); CHECK(saved.get("app_password_hash").compare(0, 7, "pbkdf2$") == 0 && !has(saved.text(), "correct horse"), "the hash is in the file, the password is not (hash '%.12s', password in the file: %d, %zu bytes)",
                     saved.get("app_password_hash").c_str(), (int)has(saved.text(), "correct horse"), saved.text().size()); }
     r = net.post("login", "{\"password\":\"wrong one\"}");
     CHECK(r.status == 401 && has(r.body, "wrong password"), "wrong password: %d %s", r.status, r.body.c_str());
     r = net.post("login", "{\"password\":\"correct horse battery\"}");
-    CHECK(r.status == 200 && has(r.head, "Set-Cookie: onair_session=") && has(r.head, "HttpOnly") && has(r.head, "SameSite=Strict"), "login sets the cookie: %d %s", r.status, r.head.c_str());
+    CHECK(r.status == 200 && has(r.head, "Set-Cookie: onair_session=") && has(r.head, "HttpOnly") && has(r.head, "SameSite=Strict") && !has(r.head, "; Secure"), "login through a plain HTTP proxy sets a cookie that comes back: %d %s", r.status, r.head.c_str());
+    {   // the same page over HTTPS that ends at the proxy: the cookie is for HTTPS only
+        Client secure = net;
+        secure.origin = "https://127.0.0.1:" + std::to_string(net.port);
+        const Resp q = secure.post("login", "{\"password\":\"correct horse battery\"}");
+        CHECK(q.status == 200 && has(q.head, "Set-Cookie: onair_session=") && has(q.head, "; Secure"), "HTTPS proxy: %d %s", q.status, q.head.c_str());
+        secure.origin.clear();   // no page address: only a proxy that says it is plain HTTP gets an ordinary cookie
+        const Resp n = secure.post("login", "{\"password\":\"correct horse battery\"}");
+        CHECK(n.status == 200 && has(n.head, "; Secure"), "no origin: %d %s", n.status, n.head.c_str());
+    }
     {
         const std::string sc = r.header("Set-Cookie");
         if (sc.size() > 14) net.cookie = sc.substr(14, sc.find(';') - 14);
@@ -760,7 +776,15 @@ int main() {
         const std::string head = onair_web::relayRewriteHead("GET / HTTP/1.1\r\nX-Forwarded-For: \r\n\r\n", "203.0.113.5");
         CHECK(has(head, "X-Forwarded-For: 203.0.113.5\r\n") && !has(head, "X-Forwarded-For: \r\n"), "the relay replaces a visitor's own header");
     }
+    Ws loggedIn;
+    CHECK(loggedIn.open(port, net.csrf, net.cookie, "203.0.113.5"), "socket before logout");
+    std::vector<std::string> loginText, loginData;
+    loggedIn.collect(300, loginText, loginData);
+    CHECK(countOf(loginText, "\"type\":\"hello\"") == 1, "session admitted before logout");
     r = net.post("logout", "{}");
+    loggedIn.collect(1500, loginText, loginData);
+    CHECK(loggedIn.closeCode == 4001, "logout closes an idle socket (%d)", loggedIn.closeCode);
+    loggedIn.close();
     CHECK(r.status == 200 && has(r.head, "Max-Age=0"), "logout clears the cookie");
     r = net.get("status");
     CHECK(r.status == 401, "logged out");
@@ -808,12 +832,29 @@ int main() {
     CHECK(r.status == 403 && has(r.body, "private"), "a visitor cannot switch to DMR (voice, not on the allow-list): %d %s", r.status, r.body.c_str());
     r = vis.post("tx/start", "{}");
     CHECK(r.status == 403, "still no transmit");
-    // the owner switches to DMR: the visitor's panel goes private
+    // The viewer is already listening when the owner switches to a private mode.
+    Ws listener;
+    CHECK(listener.open(port, "public", "", vis.forwardedFor), "public audio socket");
+    listener.send("{\"type\":\"sub\",\"panel\":false,\"status\":false,\"audio\":true}");
+    std::vector<std::string> audioText, audioFrames;
+    listener.collect(1000, audioText, audioFrames);
+    CHECK(!audioFrames.empty(), "public audio arrives before the switch");
     r = lan.post("mode", "{\"family\":9,\"sub\":\"\"}");
     CHECK(r.status == 200, "owner -> DMR");
+    listener.collect(1000, audioText, audioFrames);
+    CHECK(countOf(audioText, "\"code\":\"private\"") == 1, "private mode ends an existing subscription");
+    audioFrames.clear();
+    listener.collect(300, audioText, audioFrames);
+    CHECK(audioFrames.empty(), "no audio after the private notification");
     r = vis.get("panel");
     CHECK(has(r.body, "\"private\":true"), "the visitor sees no DMR data: %s", r.body.c_str());
     lan.post("mode", "{\"id\":\"fm\"}");
+    listener.collect(300, audioText, audioFrames);
+    CHECK(audioFrames.empty(), "returning to FM does not replay a private queue");
+    listener.send("{\"type\":\"sub\",\"audio\":true}");
+    listener.collect(1000, audioText, audioFrames);
+    CHECK(!audioFrames.empty(), "the viewer can subscribe again in FM");
+    listener.close();
     // the visitor cap (3 after the settings change): the 4th WebSocket gets busy
     {
         Ws a, b, c, d;
@@ -828,11 +869,13 @@ int main() {
         CHECK(d.closeCode == 4029 || countOf(t, "\"code\":\"busy\"") == 1, "the 4th visitor is told busy (%d)", d.closeCode);
         r = lan.get("viewers");
         CHECK(has(r.body, "\"viewers\":3"), "3 viewers counted: %s", r.body.c_str());
+        CHECK(lan.post("settings", "{\"app_public\":false,\"app_public_tune\":false}").status == 200, "public access disabled");
+        a.collect(1500, t, bn);
+        CHECK(a.closeCode == 4001, "public access disabled closes viewer sockets (%d)", a.closeCode);
         a.close(); b.close(); c.close(); d.close();
         for (int i = 0; i < 30; i++) { r = lan.get("viewers"); if (has(r.body, "\"viewers\":0")) break; std::this_thread::sleep_for(std::chrono::milliseconds(100)); }
         CHECK(has(r.body, "\"viewers\":0"), "viewers counted away: %s", r.body.c_str());
     }
-    r = lan.post("settings", "{\"app_public\":false,\"app_public_tune\":false}");
     r = vis.get("status");
     CHECK(r.status == 401, "public off: the visitor is out again");
     // recording on the server (owner): starts and stops, the file appears

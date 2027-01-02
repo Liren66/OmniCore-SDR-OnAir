@@ -44,6 +44,7 @@ std::string prefKey(const std::string& id) { return "codec_notice_" + id; }
 
 } // namespace
 
+#include "dect2/common/u8file.h"
 namespace {
 const char* kExtraKey = "codec_extra_dir";
 // The extra folder lives in the prefs; the core search list reads it from codec_paths (loaded once, then kept in step by setExtraFolder).
@@ -53,16 +54,16 @@ void syncExtra() {
     done = true;
     dect2::codec::setExtraCodecDir(plat::basePrefs().getS(kExtraKey, ""));
 }
-bool fileExists(const std::string& p) { std::error_code ec; return std::filesystem::is_regular_file(std::filesystem::path(p), ec); }
+bool fileExists(const std::string& p) { std::error_code ec; return std::filesystem::is_regular_file(dect2::u8file(p), ec); }
 std::vector<std::string> listFolderFiles(const std::string& dir) {
     std::vector<std::string> v;
     std::error_code ec;
-    for (std::filesystem::directory_iterator it(std::filesystem::path(dir), ec), end; !ec && it != end && v.size() < 500; it.increment(ec)) v.push_back(it->path().filename().string());
+    for (std::filesystem::directory_iterator it(dect2::u8file(dir), ec), end; !ec && it != end && v.size() < 500; it.increment(ec)) v.push_back(dect2::u8str(it->path().filename()));
     return v;
 }
 void openFolder(const std::string& folder) {
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(folder), ec);
+    std::filesystem::create_directories(dect2::u8file(folder), ec);
     dect2::openUrl(folder);
 }
 } // namespace
@@ -354,7 +355,7 @@ static void codecSetupAssistant() {
     ImGui::PopTextWrapPos();
     if (ImGui::BeginTable("##csetup", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Codec")); ImGui::TableSetupColumn(tr("File OnAir SDR looks for")); ImGui::TableSetupColumn(tr("Status"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& it : items) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%s", it.name.c_str()); ImGui::TextDisabled("%s", it.modes.c_str());
@@ -490,7 +491,7 @@ void voiceCodecsWindow(App& a) {
     namespace cd = dect2::codec;
     if (ImGui::BeginTable("##vcodecs", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable)) {
         ImGui::TableSetupColumn(tr("Codec")); ImGui::TableSetupColumn(tr("Modes")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Status"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int row = 0;
         for (const auto& ci : cd::codecTable()) {
             ImGui::PushID(row++);

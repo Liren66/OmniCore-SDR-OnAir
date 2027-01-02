@@ -51,6 +51,7 @@ struct NicamStatus {
     float errorRate = 0;          // parity failures over samples, recent
     float levelDb = -120;         // level of the received carrier, dB re full scale
     double carrierErrHz = 0;      // measured offset of the carrier from the one asked for
+    uint64_t worked = 0;          // input samples demodulated since the reset: while there is no NICAM, short looks only
 };
 
 class NicamRx {

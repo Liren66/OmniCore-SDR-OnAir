@@ -13,6 +13,7 @@
 #include "../ui/kit/kit.h"
 #include "../app.h"
 #include "../ui/panel_layout.h"
+#include "../ui/steady_text.h"
 #include "../ui/touch.h"
 #include "../state/per_receiver.h"
 #include "../state/receivers.h"
@@ -27,9 +28,8 @@ namespace ag = dect2::ag;
 
 namespace {
 
-// One user preference set, remembered gains and unit calibrations for the whole app; everything below it is per receiver (#450).
+// Remembered gains and unit calibrations for the whole app; everything below it is per receiver (#450).
 struct AgShared {
-    ag::AgSettings set;
     ag::GainMemory mem;
     ag::GainCalStore cals;
     bool loaded = false;
@@ -38,7 +38,8 @@ AgShared& shared() { static AgShared s; return s; }
 
 struct AgUi {
     ag::AutoGainController c;
-    ag::AgSettings& set = shared().set;
+    ag::AgSettings set;              // this radio's own targets and limits (#1051)
+    std::string setFor = "?";        // the radio they were loaded for
     ag::GainMemory& mem = shared().mem;
     bool& loaded = shared().loaded;
     std::string ctx;                 // radio | mode | width | rate: a new one configures the controller afresh
@@ -87,37 +88,44 @@ bool radioOk(const App& a) {
 }
 
 std::string calKey(const DeviceInfo& d) { return d.serial.empty() ? d.name : d.serial; }
+// The targets and limits of Auto gain belong to a radio: "ag.<name>.<radio>", and what was set for every radio before 5.9 ("ag.<name>") until then
+template <class F> void eachSetting(ag::AgSettings& v, F f) {
+    f("ag.headroom", v.headroomDb, -1.0); f("ag.maxgain", v.maxGainDb, 1e9); f("ag.step", v.stepDb, 0.0); f("ag.speed", v.loopSpeed, 1.0);
+    f("ag.settle", v.settleSec, 0.8); f("ag.measure", v.measureSec, 1.2); f("ag.saferise", v.safeRiseDb, -1.0);
+}
+std::string radioOf(const App& a) { return a.devIdx >= 0 && a.devIdx < (int)a.devices.size() ? radioKeyOf(a.devices[(size_t)a.devIdx]) : std::string(); }
+void loadRadioSet(const App& a, AgUi& s) {
+    const std::string rk = radioOf(a);
+    if (rk == s.setFor) return;
+    s.setFor = rk;
+    auto& p = plat::prefs();
+    const std::string t = "." + rk;
+    eachSetting(s.set, [&](const char* k, double& v, double def) { v = p.getD((k + t).c_str(), p.getD(k, def)); });
+    s.set.metric = (ag::Metric)p.getI(("ag.metric" + t).c_str(), p.getI("ag.metric", 0));
+    s.set.imdProbeAuto = p.getB(("ag.imdprobe" + t).c_str(), p.getB("ag.imdprobe", false));
+    s.set.v2 = p.getB(("ag.v2" + t).c_str(), p.getB("ag.v2", true));
+}
+void saveRadioSet(AgUi& s) {
+    if (s.setFor.empty() || s.setFor == "?") return;
+    auto& p = plat::prefs();
+    const std::string t = "." + s.setFor;
+    eachSetting(s.set, [&](const char* k, double& v, double) { p.setD((k + t).c_str(), v); });
+    p.setI(("ag.metric" + t).c_str(), (long)s.set.metric);
+    p.setB(("ag.imdprobe" + t).c_str(), s.set.imdProbeAuto);
+    p.setB(("ag.v2" + t).c_str(), s.set.v2);
+    p.flush();
+}
 void loadSettings() {
     AgShared& s = shared();
     if (s.loaded) return;
     s.loaded = true;
     auto& p = plat::prefs();
-    s.set.headroomDb = p.getD("ag.headroom", -1);
-    s.set.maxGainDb = p.getD("ag.maxgain", 1e9);
-    s.set.stepDb = p.getD("ag.step", 0);
-    s.set.loopSpeed = p.getD("ag.speed", 1);
-    s.set.settleSec = p.getD("ag.settle", 0.8);
-    s.set.measureSec = p.getD("ag.measure", 1.2);
-    s.set.safeRiseDb = p.getD("ag.saferise", -1);
-    s.set.metric = (ag::Metric)p.getI("ag.metric", 0);
-    s.set.imdProbeAuto = p.getB("ag.imdprobe", false);
-    s.set.v2 = p.getB("ag.v2", true);
     s.mem.parse(p.getS("ag.mem", ""));
     s.cals.parse(p.getS("ag.cal", ""));
 }
 void saveSettings() {
     AgShared& s = shared();
     auto& p = plat::prefs();
-    p.setD("ag.headroom", s.set.headroomDb);
-    p.setD("ag.maxgain", s.set.maxGainDb);
-    p.setD("ag.step", s.set.stepDb);
-    p.setD("ag.speed", s.set.loopSpeed);
-    p.setD("ag.settle", s.set.settleSec);
-    p.setD("ag.measure", s.set.measureSec);
-    p.setD("ag.saferise", s.set.safeRiseDb);
-    p.setI("ag.metric", (long)s.set.metric);
-    p.setB("ag.imdprobe", s.set.imdProbeAuto);
-    p.setB("ag.v2", s.set.v2);
     p.setS("ag.mem", s.mem.serialise());
     p.setS("ag.cal", s.cals.serialise());
     p.flush();
@@ -164,6 +172,7 @@ ag::AgInput input(App& a) {
 void syncContext(App& a) {
     AgUi& s = S(a);
     loadSettings();
+    loadRadioSet(a, s);
     const DeviceInfo& d = a.devices[(size_t)a.devIdx];
     const double fs = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate;
     const std::string ctx = radioKeyOf(d) + "|" + std::to_string(engineStd(a)) + "|" + std::to_string((long)(a.tune.signalBwMhz() * 1e6)) + "|" + std::to_string((long)fs) + "|" + ag::bandIdFor(a.freqMhz * 1e6);
@@ -367,7 +376,6 @@ void advancedPopup(App& a, bool running) {
                     a.agcAmpAllow = allow;
                     plat::prefs().setI(("agcamp." + radioKeyOf(a.devices[(size_t)a.devIdx])).c_str(), allow ? 1 : 0);
                     plat::prefs().flush();
-                    a.agc.setAmpAllowed(allow);
                     changed = true;
                 }
                 if (allow) { ImGui::SameLine(); ImGui::TextColored(pal::warnAmber(), "(!) %s", tr("can be damaged by strong signals")); }
@@ -460,7 +468,7 @@ void advancedPopup(App& a, bool running) {
         }
         ImGui::TreePop();
     }
-    if (changed) { saveSettings(); ag::AgSettings x = s.set; x.mode = s.run; s.c.setSettings(x); }
+    if (changed) { saveRadioSet(s); ag::AgSettings x = s.set; x.mode = s.run; s.c.setSettings(x); }
     ImGui::EndPopup();
 }
 
@@ -489,6 +497,25 @@ const char* adcOverloadAdvice(const App& a, const char* byHand) {
     if (a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[(size_t)a.devIdx].noAutoGain()) return N_("reduce the gain");
     if (a.agcOn) return N_("AGC is lowering the gain");
     return byHand;
+}
+
+std::string adcMessage(const App& a, AdcStatus adc, const char* byHand, ImVec4& colour) {
+    colour = adc == AdcStatus::Overload ? pal::badRed() : pal::warnAmber();
+    if (adc == AdcStatus::Overload) {
+        char b[256];
+        snprintf(b, sizeof b, tr("ADC OVERLOAD - %s"), tr(adcOverloadAdvice(a, byHand)));
+        return b;
+    }
+    if (adc == AdcStatus::Low) return tr("ADC level low - raise the gain");
+    if (adc == AdcStatus::NoSignal) return tr("ADC sees almost nothing - antenna / gain?");
+    return std::string();
+}
+
+void adcNote(const App& a, AdcStatus adc, const char* byHand) {
+    ImVec4 colour;
+    const std::string text = adcMessage(a, adc, byHand, colour);
+    flowBreak();   // a place of its own under the meters
+    steadyText("##adcnote", 2, colour, text.c_str(), &noteFold());
 }
 
 // ------------------------------------------------------------------------------------------------------------------------------ the API
@@ -653,6 +680,7 @@ bool manualStageControls(App& a, bool vertical) {
 void autogainControl(App& a, bool vertical, bool running) {
     AgUi& s = S(a);
     loadSettings();
+    loadRadioSet(a, s);
     const int cur = !radioOk(a) ? 0 : s.oneShot == ag::AgMode::Once ? 2 : s.oneShot == ag::AgMode::Safe ? 3 : a.agcOn ? 1 : 0;
     ImGui::AlignTextToFramePadding();
     if (vertical) {   // the label column of the gain rows; the box fills the row up to the settings cog
@@ -669,10 +697,10 @@ void autogainControl(App& a, bool vertical, bool running) {
             if (ImGui::Selectable(tr(kModeNames[i]), i == cur)) {
                 if (i == 0) {
                     if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off);
-                    a.agcOn = false; agcReset(a);
+                    a.agcOn = false;
                     if (a.tune.radio.erase("gainsplit") && a.engine.running()) a.engine.retune(a.tune);   // #870: manual gain drops Auto's split choice
                 }
-                else { if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off); a.agcOn = true; agcReset(a); }
+                else { if (s.oneShot != ag::AgMode::Off) startMode(a, ag::AgMode::Off); a.agcOn = true; }
                 savePrefs(a);
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr(kModeTips[i]));
@@ -694,7 +722,7 @@ void autogainControl(App& a, bool vertical, bool running) {
         sameLineIf(ImGui::CalcTextSize(tr("Undo gain")).x + 2.f * ImGui::GetStyle().FramePadding.x, 6 * gUi);
         if (ImGui::Button(tr("Undo gain"))) {
             a.tune.lnaDb = s.undoTune.lnaDb; a.tune.vgaDb = s.undoTune.vgaDb; a.tune.gainDb = s.undoTune.gainDb; a.tune.radio = s.undoTune.radio;
-            a.agcOn = s.undoAgc; agcReset(a);
+            a.agcOn = s.undoAgc;
             if (a.engine.running()) { a.tune.centerHz = settingsRetuneCentreHz(a); a.engine.retune(a.tune); }
             s.undoable = false;
             savePrefs(a);
@@ -704,7 +732,7 @@ void autogainControl(App& a, bool vertical, bool running) {
     }
 }
 
-void autogainMeters(App& a) {
+void autogainMeters(App& a, bool sidePanel) {
     AgUi& s = S(a);
     if (!radioOk(a) || !a.engine.running()) return;
     const ag::AgMeters& m = s.c.meters();
@@ -737,14 +765,26 @@ void autogainMeters(App& a) {
         if (ImGui::SmallButton(tr("Re-optimise"))) s.c.reoptimise();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Searches 4-6 gains again (about 3 s) and keeps the best one for this mode and band. Auto does this by itself at start, after a retune and in a new band."));
     }
-    if (s.run == ag::AgMode::Auto && s.set.v2 && !s.c.status().empty()) {   // "why this gain": what it is, what limits it, what the loop is doing
+    if (s.run == ag::AgMode::Auto && s.set.v2 && (sidePanel || !s.c.status().empty())) {   // "why this gain": what it is, what limits it, what the loop is doing
         ImGui::TextDisabled("%s", s.c.status().c_str());
     }
     const auto adv = s.c.advice();
-    if (!adv.empty()) {
+    if (sidePanel) {   // the controls are below: they stay where they are when a message comes, changes or goes (#1119)
+        const bool bad = !adv.empty() && (adv.front().kind == ag::Advice::Overload || adv.front().kind == ag::Advice::Intermod || adv.front().kind == ag::Advice::Compressed);
+        const std::string text = adv.empty() ? std::string() : std::string("(!) ") + tr(adv.front().text.c_str());
+        if (steadyText("##agadvice", 2, bad ? pal::badRed() : pal::warnAmber(), text.c_str(), &noteFold()) && adv.size() > 1) {
+            ImGui::BeginTooltip();   // the others, under the one shown
+            for (size_t i = 1; i < adv.size(); i++) ImGui::BulletText("%s", tr(adv[i].text.c_str()));
+            ImGui::EndTooltip();
+        }
+    } else if (!adv.empty()) {
+        const std::string text = std::string("(!) ") + tr(adv.front().text.c_str());
         ImGui::SameLine(0, 8 * gUi);
+        if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(text.c_str()).x) ImGui::NewLine();   // no room beside the figures: a line of its own, wrapped (#1028)
         const bool bad = adv.front().kind == ag::Advice::Overload || adv.front().kind == ag::Advice::Intermod || adv.front().kind == ag::Advice::Compressed;
-        ImGui::TextColored(bad ? pal::badRed() : pal::warnAmber(), "(!) %s", tr(adv.front().text.c_str()));
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(bad ? pal::badRed() : pal::warnAmber(), "%s", text.c_str());
+        ImGui::PopTextWrapPos();
         if (ImGui::IsItemHovered() && adv.size() > 1) {
             ImGui::BeginTooltip();
             for (const auto& x : adv) ImGui::BulletText("%s", tr(x.text.c_str()));
@@ -753,16 +793,18 @@ void autogainMeters(App& a) {
     }
 }
 
-bool autogainStatus(App& a) {
+std::string autogainStatus(App& a, ImVec4& colour) {
     AgUi& s = S(a);
+    char b[256];
     if (s.oneShot != ag::AgMode::Off && s.c.active()) {
-        ImGui::TextColored(pal::heading(), tr("Auto gain: %s %.0f %% (%.1f dB) ..."), tr(s.oneShot == ag::AgMode::Once ? "optimising" : "safe start"), s.c.progress() * 100, s.c.current().totalDb);
-        return true;
+        colour = pal::heading();
+        snprintf(b, sizeof b, tr("Auto gain: %s %.0f %% (%.1f dB) ..."), tr(s.oneShot == ag::AgMode::Once ? "optimising" : "safe start"), s.c.progress() * 100, s.c.current().totalDb);
+        return b;
     }
-    if (s.result.empty() || ImGui::GetTime() - s.resultAt > 25) return false;
-    ImGui::TextColored(pal::okGreen(), tr("Auto gain: %s"), s.result.c_str());
-    (void)a;
-    return true;
+    if (s.result.empty() || ImGui::GetTime() - s.resultAt > 25) return std::string();
+    colour = pal::okGreen();
+    snprintf(b, sizeof b, tr("Auto gain: %s"), s.result.c_str());
+    return b;
 }
 
 bool autogainRun(App& a, int how) {
@@ -771,8 +813,6 @@ bool autogainRun(App& a, int how) {
     if (how == 1) a.agcOn = true;
     return true;
 }
-bool autogainBusy(const App& a) { return S(a).oneShot != ag::AgMode::Off && S(a).c.active(); }
-std::string autogainResult(const App& a) { return S(a).result; }
 std::string autogainStatusJson(App& a) {
     (void)a;
     return ag::autogainJson(S(a).c, ImGui::GetTime());

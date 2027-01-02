@@ -81,6 +81,7 @@ Link::Link() {
 }
 
 void Link::reset() {
+    finishCalls();   // they go into the log that is kept, on the frequency they were heard on
     uint64_t seq = tel_.seq;
     const double t0 = nowSec();          // the clock starts again: the kept calls and messages move back by the time it had reached
     std::vector<DmrCall> calls = std::move(tel_.callLog);
@@ -367,7 +368,11 @@ void payloadReliability(const float* z, float rel[196]) {
 } // namespace
 
 void Link::noteFec(Track& t, double errors, double bits, bool toCall) {
-    if (toCall && t.inCall) t.call.fecErrors += (int)std::lround(errors);
+    if (toCall && t.inCall) {
+        t.call.fecErrors += (int)std::lround(errors);
+        t.call.bitErrors += (int)std::lround(errors);
+        t.call.bitsChecked += (int)bits;
+    }
     t.berNum = t.berNum * 0.995 + errors;
     t.berDen = t.berDen * 0.995 + bits;
     berNum_ = berNum_ * 0.995 + errors;
@@ -422,6 +427,53 @@ static int bptcAssisted(const Bits& burst, const float* z, const Validator& val,
     return -1;
 }
 
+// how good a burst with this sync word is, judged by the codes in it (less is better): the bits they have to change in a voice burst (the Golay
+// words of its three vocoder frames); of a data burst the slot type, and above all whether the payload passes its own check. 200 and more: not usable
+// the bits the Golay words of the three vocoder frames of a voice burst needed changed: 47 protected bits each (C0 24, C1 23)
+static void countVoiceBits(DmrCall& call, const Bits& burst) {
+    Bits vs;
+    burstVoicePayload(burst, vs);
+    for (int k = 0; k < 3; k++) {
+        char fr[4][24] = {};
+        uint8_t b[72];
+        for (int i = 0; i < 72; i++) b[i] = (uint8_t)vs[(size_t)(72 * k + i)];
+        nxdn::ambeFrame(b, fr);
+        call.bitErrors += voicefec::hardErrors(fr);
+        call.bitsChecked += 47;
+    }
+}
+
+static int codeErrors(const Bits& burst, const float* z, int sync, int colourCode) {
+    if (syncIsVoice(sync)) {
+        Bits vs;
+        burstVoicePayload(burst, vs);
+        voicefec::AmbeProtector p;
+        int e = 0;
+        for (int k = 0; k < 3; k++) {
+            char fr[4][24] = {}, out[4][24];
+            uint8_t b[72];
+            for (int i = 0; i < 72; i++) b[i] = (uint8_t)vs[(size_t)(72 * k + i)];
+            nxdn::ambeFrame(b, fr);
+            const voicefec::FrameInfo fi = p.processHard(fr, out);
+            e += fi.c0Flips + fi.c1Flips;
+        }
+        return e;
+    }
+    const SlotTypeInfo st = burstSlotTypeSoft(burst, z);
+    if (!st.ok || (colourCode >= 0 && st.cc != colourCode)) return 300;   // a fit gone wrong makes all symbols alike: colour code 0
+    Validator val{0};
+    if (st.dt == kDtVoiceLcHeader) val = Validator{2};
+    else if (st.dt == kDtTerminatorLc) val = Validator{3};
+    else if (st.dt == kDtCsbk) val = Validator{1, kMaskCsbk};
+    else if (st.dt == kDtDataHeader) val = Validator{1, kMaskDataHeader};
+    else if (st.dt == kDtIdle) val = Validator{4};
+    else if (st.dt == kDtRate34 || st.dt == kDtRate1) return 50 + st.errors;   // no block code to judge by
+    Bits info;
+    bool assisted = false;
+    const int c = bptcAssisted(burst, z, val, info, assisted);
+    return st.errors + (c < 0 ? 200 : assisted ? 100 : val.kind == 0 ? 50 + c : c);
+}
+
 void Link::decodeBurst(Track& t) {
     const double t0 = t.nextT0;
     const double now = nowSec();
@@ -437,7 +489,6 @@ void Link::decodeBurst(Track& t) {
     burst.reserve(264);
     for (int j = 0; j < 132; j++) putBits(burst, symbolToDibit(h[j]), 2);
 
-    Outcome out;
     int sync = matchSync(burstCentre(burst), t.confirmed ? 5 : 3, nullptr);
     if (sync >= 0 && t.confirmed && t.family >= 0 && familyOf(sync) != t.family && sync != kSyncRc) sync = -1;
     // echo / simulcast: with a closed eye the symbol equaliser (trained on the sync word, kept per transmission) tries to open it; used only when
@@ -445,7 +496,9 @@ void Link::decodeBurst(Track& t) {
     if (symeq::enabled()) {
         float ref[24];
         bool haveRef = false;
-        const int rs = sync >= 0 ? sync : (t.lastAnchor >= 0 && std::fabs(t0 - t.lastAnchor) < 1.0 ? t.lastSync : -1);
+        // the sync word of this burst itself (five of six voice bursts have none: trained on it they were bent out of shape), found a little more tolerantly
+        int rs = sync;
+        if (rs < 0) { rs = matchSync(burstCentre(burst), 7, nullptr); if (rs >= 0 && t.family >= 0 && familyOf(rs) != t.family) rs = -1; }
         if (rs >= 0) {
             int8_t s8[24];
             syncSymbols(rs, s8);
@@ -453,14 +506,16 @@ void Link::decodeBurst(Track& t) {
             haveRef = true;
         }
         float y[132];
+        Bits eqBurst;
         if (t.eq.run(z, 132, 54, haveRef ? ref : nullptr, 24, y)) {
-            eqBursts_++;
+            for (int j = 0; j < 132; j++) putBits(eqBurst, symbolToDibit(y[j] >= 2.f ? 3 : y[j] >= 0.f ? 1 : y[j] >= -2.f ? -1 : -3), 2);
+            const int ccWant = t.confirmed ? t.cc : -1, eEq = codeErrors(eqBurst, y, rs, ccWant);
+            if (eEq >= 200 || eEq >= codeErrors(burst, z, rs, ccWant)) eqBurst.clear();   // a more open eye is not yet a better burst: the codes in it decide
+        }
+        if (!eqBurst.empty()) {
             memcpy(z, y, sizeof(z));
-            burst.clear();
-            for (int j = 0; j < 132; j++) {
-                h[j] = (int8_t)(z[j] >= 2.f ? 3 : z[j] >= 0.f ? 1 : z[j] >= -2.f ? -1 : -3);
-                putBits(burst, symbolToDibit(h[j]), 2);
-            }
+            burst = eqBurst;
+            for (int j = 0; j < 132; j++) h[j] = (int8_t)(z[j] >= 2.f ? 3 : z[j] >= 0.f ? 1 : z[j] >= -2.f ? -1 : -3);
             sync = matchSync(burstCentre(burst), t.confirmed ? 5 : 3, nullptr);
             if (sync >= 0 && t.confirmed && t.family >= 0 && familyOf(sync) != t.family && sync != kSyncRc) sync = -1;
         }
@@ -671,7 +726,7 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
 
     auto countBptc = [&](int corrected) {
         if (corrected < 0) { tel_.bptcFail++; tel_.blocksBad++; if (t.inCall) t.call.fecErrors++; }
-        else if (corrected == 0) { tel_.bptcOk++; tel_.blocksOk++; }
+        else if (corrected == 0) { tel_.bptcOk++; tel_.blocksOk++; if (t.inCall) t.call.bitsChecked += 196; }
         else { tel_.bptcFixed++; tel_.blocksOk++; noteFec(t, corrected, 196); }
     };
     auto endVoiceByData = [&]() {
@@ -708,6 +763,7 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
             if (t.inCall && t.call.idsKnown && t.call.src == f.src && t.call.dst == f.dst) { /* repeated header */ }
             else startCall(t, kind, f.src, f.dst, f.svc, false, true);
             if (idsFixed && t.inCall) t.call.idsRepaired = true;
+            t.lcFid = f.fid; t.lcAt = n_;
             t.vpos = -1;
             t.sinceVoice = 0;
         } else {
@@ -724,7 +780,10 @@ Link::Outcome Link::decodeData(Track& t, const Bits& burst, const float* z, int 
                 break;
             }
             if (!t.inCall) startCall(t, kind, f.src, f.dst, f.svc, true, true);
-            else if (!t.call.idsKnown) { t.call.src = f.src; t.call.dst = f.dst; t.call.idsKnown = true; t.call.kind = kind; }
+            else if (!t.call.idsKnown) {
+                t.call.src = f.src; t.call.dst = f.dst; t.call.idsKnown = true; t.call.kind = kind;
+                t.call.emergency = f.svc & 0x80; t.call.privacy = t.call.privacy || (f.svc & 0x40);
+            }
             endCall(t, true);
             t.lastTermKey = key;
             t.lastTermSec = now;
@@ -1051,13 +1110,16 @@ void Link::miCollect(Track& t, int pos, const Bits& vs, const Bits& emb32) {
     t.miHave |= 1u << pos;
     if (pos != 5) return;
     int alg = 0, key = 0;
-    if (encIdDecode(emb32, alg, key)) {
+    const bool named = encIdDecode(emb32, alg, key);
+    if (named) {
         const int id = key << 3 | alg;
         if (id == t.encPend && t.piAlg < 0) { t.piAlg = alg; t.piKey = key; }
         t.encPend = id;
     }
     uint32_t mi = 0;
     const int fixed = t.miHave == 0x3F ? miDecode(t.miNib, mi) : -1;
+    if (named || fixed >= 0) t.plainSupers = 0;
+    else if (t.miHave == 0x3F) t.plainSupers++;
     t.miHave = 0;
     if (fixed < 0) return;
     // Voice of a clear call passes the check now and then: only an indicator that follows from the one before counts as proof, else the call must
@@ -1081,8 +1143,12 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
     if (t.confirmed || t.hits >= 2) {
         // a call starts at a voice sync, or after two voice bursts in a row (joining in the middle)
         if (!t.inCall && (hadSync || t.voiceRun >= 2)) startCall(t, 0, 0, 0, 0, true, false);
-        if (t.inCall) t.call.voiceFrames += 3;
+        if (t.inCall) {
+            t.call.voiceFrames += 3;
+            countVoiceBits(t.call, burst);
+        }
     }
+    if (pos == 0 && hadSync && t.lcAt && std::lround((double)(n_ - t.lcAt) / 2880.0) == 1) t.noPi = true;
     miStep(t, pos);
     Bits vs;
     burstVoicePayload(burst, vs);
@@ -1112,13 +1178,14 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
         } else {
             tel_.embLcOk++; tel_.blocksOk++;
             if (e > 0) noteFec(t, e, 128);
+            else if (t.inCall) t.call.bitsChecked += 128;
             FullLc f;
             parseFullLc(lc, f);
             if (f.flco == kFlcoGroupVoice || f.flco == kFlcoUnitVoice) {
                 const int kind = f.flco == kFlcoUnitVoice ? 1 : (f.dst >= 0xFFFFF0 ? 2 : 0);
                 // The embedded LC is protected by a 5-bit checksum only: one that passes by chance must not mark a clear call "encrypted" (its voice is
                 // then skipped) or swap its IDs. Privacy and an ID change are believed when two embedded LCs in a row agree; clear and unchanged are taken at once.
-                const uint64_t key = (uint64_t)f.src << 32 | (uint64_t)f.dst << 8 | f.svc;
+                const uint64_t key = (uint64_t)f.fid << 56 | (uint64_t)f.src << 32 | (uint64_t)f.dst << 8 | f.svc;
                 const bool agreed = t.embPendKey == key && t.embPendSet;
                 t.embPendKey = key; t.embPendSet = true;
                 const bool idChange = t.inCall && t.call.idsKnown && (t.call.src != f.src || t.call.dst != f.dst);
@@ -1135,6 +1202,7 @@ void Link::voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits
                 } else if ((f.svc & 0x40) && !t.call.privacy) {
                     t.call.privacy = true;     // confirmed twice
                 }
+                if (agreed) t.lcFid = f.fid;
             } else if (f.flco >= kFlcoTalkerAliasHeader && f.flco <= kFlcoTalkerAliasBlock3) {
                 t.ta.add(f);
                 if (t.ta.complete()) {
@@ -1157,6 +1225,8 @@ void Link::startCall(Track& t, int kind, uint32_t src, uint32_t dst, uint8_t svc
     DmrCall c;
     c.slot = slotOf(t);
     c.startSec = nowSec() - (late ? 0.06 : 0.0);
+    c.unixSec = (double)std::time(nullptr) - (late ? 0.06 : 0.0);
+    c.freqHz = freqHz_;
     c.endSec = c.startSec;
     c.active = true;
     c.cc = t.cc;
@@ -1165,6 +1235,7 @@ void Link::startCall(Track& t, int kind, uint32_t src, uint32_t dst, uint8_t svc
     c.idsKnown = idsKnown;
     c.emergency = svc & 0x80; c.privacy = svc & 0x40;
     c.lateEntry = late;
+    t.lcFid = -1;
     t.alias.clear();
     t.ta.clear();
     t.call = c;
@@ -1191,9 +1262,13 @@ void Link::endCall(Track& t, bool terminated) {
     t.forgetPi();
 }
 
-void Link::addLog(const DmrCall& c) {
+void Link::addLog(DmrCall c) {
+    if (c.unixSec <= 0) c.unixSec = (double)std::time(nullptr) - (c.endSec - c.startSec);
+    if (c.freqHz <= 0) c.freqHz = freqHz_;
+    c.system = tel_.trunk.type;
     tel_.callLog.push_back(c);
-    if (tel_.callLog.size() > 100) tel_.callLog.erase(tel_.callLog.begin());
+    if (onCall) onCall(c);
+    while ((int)tel_.callLog.size() > dmrCallLimit().load()) tel_.callLog.erase(tel_.callLog.begin());
 }
 
 void Link::addMessage(const DmrMessage& m) {
@@ -1279,7 +1354,8 @@ void Link::snapshot(DmrTelemetry& out) const {
         d.bursts = t.bursts;
         if (t.inCall) out.callLog.push_back(t.call);
     }
-    if (out.callLog.size() > 100) out.callLog.erase(out.callLog.begin(), out.callLog.end() - 100);
+    const size_t keep = (size_t)dmrCallLimit().load();
+    if (out.callLog.size() > keep) out.callLog.erase(out.callLog.begin(), out.callLog.end() - (long)keep);
     out.slotsLocked = locked;
     out.state = decoding ? 2 : (locked || partial) ? 1 : 0;
     out.dataValid = decoding;

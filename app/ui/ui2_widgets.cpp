@@ -18,6 +18,8 @@
 
 using namespace ui2;
 
+bool freqStepArrow(const char* id, ImGuiDir dir);   // widgets.cpp
+
 namespace ui2 {
 
 // set the waterfall range from the spectrum: the noise floor is the 20th percentile, the top is the strongest signal (at most 45 dB above the floor)
@@ -130,22 +132,23 @@ float freqDigitsImpl(App& a, double& mhzRef, double lo, double hi, const std::fu
     static int arrowCol = -1;            // the digit they step
     static ImRect arrowRect[2];          // where they were drawn last frame: up, down
     const bool mineArrows = arrowOwner == myId && arrowCol >= 0;
-    const bool overArrow = mineArrows && (ImGui::IsMouseHoveringRect(arrowRect[0].Min, arrowRect[0].Max, false)
+    const bool overArrow = mineArrows && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)
+                                      && (ImGui::IsMouseHoveringRect(arrowRect[0].Min, arrowRect[0].Max, false)
                                           || ImGui::IsMouseHoveringRect(arrowRect[1].Min, arrowRect[1].Max, false));
     float x = o.x;
     long long delta = 0;
     bool leading = true, edit = false;
     int hovIdx = -1;
     // a digit that changes rolls over: up when the frequency rises, down when it falls (anim_logic.h: Roll). Each readout keeps its own.
-    struct Rolls { animlogic::Roll d[kD]; long long hz = 0; float dir = 1; int frame = -1000; };
+    struct Rolls { fdigits::DigitWheel wheel; animlogic::Roll d[kD]; long long hz = 0; float dir = 1; int frame = -1000; };
     static std::map<ImGuiID, Rolls> rolls;
     Rolls& rl = rolls[myId];
     const bool freshRoll = rl.frame < anim::tick() - 2;
+    if (freshRoll) rl.wheel = {};
     if (hz != rl.hz) { rl.dir = hz > rl.hz ? 1.f : -1.f; rl.hz = hz; }
     float digitX[kD], digitTop[kD], digitBottom[kD];
     for (int i = 0; i < kD; i++) {
         digitX[i] = x;
-        const long long place = fdigits::placeOf(i);
         // the glyph's own top and bottom, so the arrows sit at the digit and not at the font's line padding
         const ImFontGlyph* glyph = digitFont->FindGlyph(buf[i]);
         digitTop[i] = o.y + std::clamp(glyph->Y0 - 1.5f * gUi, 0.f, ch * 0.25f);
@@ -158,13 +161,7 @@ float freqDigitsImpl(App& a, double& mhzRef, double lo, double hi, const std::fu
         const bool hov = onDigit || (overArrow && i == arrowCol);
         if (onDigit && ImGui::IsItemClicked(0)) edit = true;
         if (hov) hovIdx = i;
-        if (hov && ImGui::GetIO().MouseWheel != 0) {
-            // a mouse wheel notch is 1.0 (one step of this digit); a trackpad sends many small values, which add up to a step each time they reach 1
-            static float wheelAcc = 0;
-            const int steps = fdigits::wheelSteps(wheelAcc, ImGui::GetIO().MouseWheel);
-            if (steps != 0) delta = (long long)steps * place;
-            ImGui::GetIO().MouseWheel = 0;
-        }
+        if (onDigit) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
         if (hov) dl->AddRectFilled(ImVec2(x, o.y), ImVec2(x + cw, o.y + ch), IM_COL32(255, 255, 255, 18));
         if (buf[i] != '0') leading = false;
         // leading zeros stay as faint place holders (a click on one still tunes in GHz): "0.000.522.000.000" read as a number
@@ -196,6 +193,11 @@ float freqDigitsImpl(App& a, double& mhzRef, double lo, double hi, const std::fu
     ImGui::TextDisabled("%s", tr("Hz"));
     const float endX = ImGui::GetItemRectMax().x;
     ImGuiIO& io = ImGui::GetIO();
+    const int steps = rl.wheel.steps(hovIdx, io.MouseWheel);
+    if (hovIdx >= 0) {
+        io.MouseWheel = 0;
+        if (steps != 0) delta = (long long)steps * fdigits::placeOf(hovIdx);
+    }
     if (kbOwner != myId && kbIdx >= 0 && hovIdx >= 0) kbIdx = -1;   // the mouse moved to another readout
     const bool mineKb = kbIdx >= 0 && kbOwner == myId;
     gFreqHovered = hovIdx >= 0 || (mineKb && io.MousePos.x == kbMouse.x && io.MousePos.y == kbMouse.y);
@@ -238,6 +240,7 @@ float freqDigitsImpl(App& a, double& mhzRef, double lo, double hi, const std::fu
                 ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
                 ImGui::InvisibleButton("##step", r[row].GetSize());
                 const bool on = ImGui::IsItemHovered();
+                if (on) ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
                 if (ImGui::IsItemClicked(0)) delta = row == 0 ? fdigits::placeOf(arrowCol) : -fdigits::placeOf(arrowCol);
                 ImDrawList* adl = ImGui::GetWindowDrawList();
                 adl->AddRectFilled(r[row].Min, r[row].Max, u32(ImVec4(kRail.x, kRail.y, kRail.z, 0.92f)), 3.f * gUi);
@@ -322,7 +325,20 @@ float freqDigits(App& a, float fontSize) {
         const ImVec2 p = hzPos;
         const float fs = ImGui::GetFontSize() * 0.85f;
         ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), fs, ImVec2(end + 10 * gUi, p.y + 1 * gUi), u32(T.dim), line.c_str());
-        end += 10 * gUi + ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, line.c_str()).x;
+        const float w = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0, line.c_str()).x;
+        // one step down and up, in every mode: under the text beside the tall digits, after it in the lower row
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, std::floor(1 * gUi)));
+        const float bs = ImGui::GetFrameHeight(), gp = std::floor(3 * gUi);
+        const bool under = fontSize >= 34.f;
+        ImVec2 at(std::floor(end + 10 * gUi + (under ? 0.f : w + 6 * gUi)), std::floor(under ? p.y + fs + 3 * gUi : p.y + (ImGui::GetFontSize() - bs) * 0.5f));
+        const char* name[2] = {tr("Down one step. Hold for a continuous change."), tr("Up one step. Hold for a continuous change.")};
+        for (int i = 0; i < 2; i++) {
+            ImGui::SetCursorScreenPos(ImVec2(at.x + (float)i * (bs + gp), at.y));
+            if (freqStepArrow((std::string(name[i]) + (i ? "##stepup" : "##stepdn")).c_str(), i ? ImGuiDir_Right : ImGuiDir_Left)) tuneOneStep(a, i ? 1 : -1);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name[i]);
+        }
+        ImGui::PopStyleVar();
+        end = under ? std::max(end + 10 * gUi + w, at.x + 2 * bs + gp) : at.x + 2 * bs + gp;
     }
     return end;
 }
@@ -370,7 +386,7 @@ bool section(const char* title, bool openByDefault) {
 void signalMeters(App& a, float x, float y, float w, float h) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* mono = typo::fonts().mono ? typo::fonts().mono : a.mono;
-    const float fs = ImGui::GetFontSize(), row = std::floor(h * 0.5f), labW = std::floor(34 * gUi), barH = std::floor(8 * gUi);
+    const float fs = ImGui::GetFontSize(), row = std::floor(h * 0.5f), labW = std::floor(32 * gUi), barH = std::floor(4 * gUi);
     const float valW = std::ceil(mono->CalcTextSizeA(fs, FLT_MAX, 0.f, "-100.0 dBFS").x + 6 * gUi), barW = std::max(w - labW - valW, barH);   // the longest number, and a gap between it and the bar
     float snr = 0;
     const bool run = a.engine.running(), haveSnr = run && signalSnr(a, snr);
@@ -380,10 +396,10 @@ void signalMeters(App& a, float x, float y, float w, float h) {
     if (haveSnr) snprintf(v[0], sizeof v[0], "%.1f dB", snr); else snprintf(v[0], sizeof v[0], "-");
     if (run) snprintf(v[1], sizeof v[1], "%.1f dBFS", st.rmsDbfs); else snprintf(v[1], sizeof v[1], "-");
     const char* const lab[2] = {"SNR", "ADC"};
-    kit::LevelSpec sp[2];   // SNR 0 .. 60 dB, ADC -80 .. 0 dBFS, a step of the scale every 10 dB
+    kit::LevelSpec sp[2];   // SNR 0 .. 60 dB, ADC -80 .. 0 dBFS
     auto adcAt = [](float db) { return std::clamp((db + 80.f) / 80.f, 0.f, 1.f); };
-    sp[0].dim = !haveSnr; sp[0].ticks = 6;
-    sp[1].dim = !run; sp[1].ticks = 8;
+    sp[0].dim = !haveSnr; sp[0].colour = T.accent;   // blue: a quality; the converter below it has the traffic light
+    sp[1].dim = !run;
     sp[1].warnAt = adcAt(-11); sp[1].errorAt = adcAt(-3);
     sp[1].lowAt = adc == AdcStatus::Low || adc == AdcStatus::NoSignal ? 1.f : 0.f;
     sp[1].peak = st.peak > 0 ? adcAt(20.f * std::log10(st.peak)) : 0.f;
@@ -391,7 +407,7 @@ void signalMeters(App& a, float x, float y, float w, float h) {
     const float part[2] = {snr / 60.f, adcAt(st.rmsDbfs)};
     const ImGuiID id[2] = {ImGui::GetID("##snrbar"), ImGui::GetID("##adcbar")};
     for (int i = 0; i < 2; i++) {
-        const float ry = y + i * row, ty = ry + std::floor((row - fs) * 0.5f), by = ry + std::floor((row - barH - 3 * gUi) * 0.5f);   // 3: the scale under the bar
+        const float ry = y + i * row, ty = ry + std::floor((row - fs) * 0.5f), by = ry + std::floor((row - barH) * 0.5f);
         dl->AddText(ImVec2(x, ty), u32(T.dim), lab[i]);
         kit::levelBar(dl, id[i], ImVec2(x + labW, by), ImVec2(barW, barH), part[i], sp[i]);
         dl->AddText(mono, fs, ImVec2(x + w - mono->CalcTextSizeA(fs, FLT_MAX, 0.f, v[i]).x, ty), u32(sp[i].clip ? pal::badRed() : sp[i].dim ? T.dim : T.text), v[i]);

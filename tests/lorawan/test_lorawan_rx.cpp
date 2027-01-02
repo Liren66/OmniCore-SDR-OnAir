@@ -142,6 +142,20 @@ int main() {
             CHECK(byAddr(t, 0x26011A2B, false) != nullptr, "%s: the first uplink", lorawan::planName(plan));
         }
     }
+    {   // slow frames of more than a second on four channels at once: every one is heard
+        LorawanGenConfig c;
+        c.rate = 4e6; c.dialOffsetHz = -1e5; c.snrDb = 10; c.loop = false; c.frames.clear();
+        const double mhz[4] = {867.1, 867.5, 868.1, 868.5};
+        for (int k = 0; k < 4; k++) {
+            LorawanGenFrame f;
+            f.mhz = mhz[k]; f.p.sf = 12; f.p.bwHz = 125e3; f.p.preamble = 8; f.p.syncWord = 0x34; f.p.ldro = lora::autoLdro(12, 125e3);
+            f.payload.assign(12, 0); f.payload[0] = 0x40; f.payload[1] = (uint8_t)k; f.startSec = 0.3 + 0.05 * k;
+            c.frames.push_back(f);
+        }
+        LorawanSettings s;
+        const LorawanTelemetry t = run(c, s, 2.5);
+        CHECK(t.blocksOk == 4, "four slow frames at once: %llu heard", (unsigned long long)t.blocksOk);
+    }
     {   // noise alone: no frames
         LorawanGenConfig c;
         c.rate = 4e6; c.frames.clear(); c.snrDb = 10;

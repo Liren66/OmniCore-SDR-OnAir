@@ -16,6 +16,8 @@ bool active(const App& a);    // chosen and usable: the new interface, not the t
 // the canvas and its blocks, instead of the body of the interface: from y = top to the bottom of disp (ui2.cpp, after the menu bar)
 void frame(App& a, ImVec2 disp, float top);
 void layoutMenuItem(App& a);  // the "Workspace" entry of View > Layout
+std::string layoutText();     // the shown pane layout as text; empty while the Workspace layout is off (File > Save workspace)
+void applyLayout(const std::string& text);   // shows that layout (the one of the same name is replaced); empty: the Workspace layout off
 void devStart(const std::string& arg);   // --workspace <0..3 | file>: start in the Workspace layout on a template or a workspace file
 
 }  // namespace canvas

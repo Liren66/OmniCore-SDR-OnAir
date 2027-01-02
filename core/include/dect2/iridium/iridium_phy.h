@@ -6,6 +6,7 @@
 // lib/iridium_qpsk_demod_impl.cc, lib/fft_burst_tagger_impl.cc) and iridium-toolkit (bitsparser.py, util.py).
 #pragma once
 #include "dect2/common/ring.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -62,6 +63,9 @@ struct DetectedBurst {
 
 // FFT burst detector over the whole band, as gr-iridium fft_burst_tagger: power per bin over a per-bin noise floor, a burst starts
 // where a bin rises above the threshold and ends when its channel falls back to the noise for a few FFT frames.
+// While nothing is on the air only every fourth frame or so is transformed: a row of the watch. The shortest burst lasts ten rows, so the watch
+// can add rows and neighbouring bins up and sees bursts weaker than the search itself does. When it sees something, the search goes back
+// over the frames of the last 10 ms, which are kept, and then takes every frame until the band is quiet again.
 class BurstDetector {
 public:
     void configure(double rate, double thresholdDb = 13.0);
@@ -70,27 +74,36 @@ public:
     // Appends the bursts that ended within these samples.
     void feed(const cf32* x, size_t n, std::vector<DetectedBurst>& out);
     double binHz() const { return rate_ / fft_; }
-    double noisePerHz() const;               // mean noise floor (power per Hz of the input, for SNR figures)
     uint64_t samples() const { return pos_; }
     int fftSize() const { return fft_; }
 private:
     struct Active { double freqHz; int bin; uint64_t startFrame, lastFrame; float peakDb; int quiet; };
-    void frame();
+    void frame();                       // the frame just filled
+    void search(uint64_t f);            // one frame of the search; the frames of one stretch come in order
+    int watch();                        // one row of the watch, from pow_: not 0 when something may be on the air
+    bool transform(uint64_t f);         // frame f into re_ and im_; false: lost samples (all zero)
     void finish(const Active& a, std::vector<DetectedBurst>& out);
     double rate_ = 0;
-    int fft_ = 0, log2n_ = 0, wBins_ = 0, cBins_ = 0;
+    int fft_ = 0, log2n_ = 0, cBins_ = 0;
     float thr_ = 20, thr2_ = 24, thrCont_ = 2;
     std::vector<float> win_, re_, im_, pow_, prev_, sum_, noise_;
-    std::vector<cf32> buf_;
+    std::vector<cf32> hist_;            // the last keep_ frames, frame f at (f % keep_) * fft_
     size_t fill_ = 0;
     uint64_t pos_ = 0, frames_ = 0;
     std::vector<Active> act_;
     std::vector<DetectedBurst>* out_ = nullptr;
     int maxFrames_ = 0;
-    // duty cycle: two FFT frames are analysed, the next two skipped (a burst lasts at least 8 ms, 80 frames at 10 Msps; the start is backdated by the skipped frames)
-    size_t skip_ = 0;            // samples still to skip
-    bool gap_ = false;           // the previous analysed frame is not the one just before this frame
-    int pair_ = 0;
+    // the watch
+    bool started_ = false;              // the noise floor has its first values
+    bool lazy_ = true;                  // false: every frame is searched (a low threshold)
+    int hop_ = 4;                       // frames from row to row
+    uint64_t keep_ = 1;
+    uint64_t searched_ = 0;             // the frames before this one are done with
+    uint64_t busyUntil_ = 0;            // every frame is searched up to here
+    bool idle_ = false;
+    std::vector<float> seen_;           // running mean of the rows, for each bin
+    std::vector<float> floorNew_, floorOld_;   // the noise floor of earlier rows: a burst has not touched floorOld_ when the search goes back over it
+    uint64_t floorAt_ = 0;
 };
 
 // Result of demodulating one burst.
@@ -108,24 +121,48 @@ struct DemodResult {
     float levelDb = 0;               // mean symbol power, dB full scale
 };
 
-// Per-burst demodulator: mix to 0 Hz, decimate (CIC + half-band) to 10..20 samples a symbol, matched filter, unique word search by
-// differential correlation (insensitive to the carrier error), carrier and phase from the known preamble and unique word, a decision
-// directed PLL through the data, DQPSK to bits.
+// Per-burst demodulator: turned to 0 Hz and decimated to 10 samples a symbol or a little more in two steps (the first to 1 Msps, the second again
+// for every centre tried), unique word search by differential correlation (insensitive to the carrier error), carrier and phase from the known
+// preamble and unique word, a fourth-power phase estimate through the data, DQPSK to bits. The matched filter runs only at the instants used.
 class BurstDemod {
 public:
     void configure(double inputRate);
     // x: input samples of one detected burst (margins included), freqHz: its centre relative to 0 Hz of the input,
     // maxSymbols: data symbols after the unique word at most.
     void demod(const cf32* x, size_t n, double freqHz, int maxSymbols, DemodResult& out);
-    double innerRate() const { return fs2_; }
+    // The same in two parts: load() reads the samples (false: too few), here also from a ring of mask + 1 pairs of 16 bit, full scale 8192;
+    // run() does the rest and no longer needs them.
+    bool load(const cf32* x, size_t n, double freqHz);
+    bool load(const int16_t* ring, size_t mask, uint64_t start, size_t n, double freqHz);
+    // lookAgain: a burst the quick demodulator cannot read goes through the full one as well (worth it when a burst is really there).
+    void run(int maxSymbols, DemodResult& out, bool lookAgain = true);
 private:
-    void prepare(const cf32* x, size_t n, double freqHz);
-    void demodAt(const cf32* x, size_t n, double freqHz, int maxSymbols, DemodResult& out);
-    double rate_ = 0, fs1_ = 0, fs2_ = 0, sps_ = 0;
-    int m1_ = 1;
-    std::vector<float> hb_, rrc_, cic_, cic2_, hb2_, rrc2_;
-    std::vector<cf32> s1_, s2_, mf_, d_, mix_, s1Base_, tab_;
-    double freqBase_ = 0, tabW_ = 1e30;
+    struct Second;
+    void quick(int maxSymbols, DemodResult& out);
+    std::shared_ptr<Second> second_;
+    struct Lock {                       // where the unique word is, and the carrier at its preamble
+        bool found = false, downlink = true;
+        double t = 0;                   // the first of the last 16 preamble symbols, samples of s2_
+        double omega = 0, theta = 0;    // carrier left: radians a symbol, and the phase at t
+        int distance = 99;              // uwDistance of its symbols
+        const uint8_t* ref = nullptr;
+    };
+    template <class Read> bool firstStep(size_t n, double freqHz, Read read);
+    void turnTaps(const std::vector<double>& h, double hz, double rate);
+    void centre(double freqHz);
+    void filterAt(double t0, double dt, int n, cf32* out) const;
+    double powerAt(double hz);
+    void locate(Lock& k);
+    void decode(const Lock& k, int maxSymbols, DemodResult& out);
+    double rate_ = 0, fs1_ = 0, fs2_ = 0, sps_ = 0, delay_ = 0;
+    int m1_ = 1, m2_ = 1, reach_ = 0, mfLen_ = 0;
+    double freq1_ = 0, freq2_ = 0;      // the centres of s1_ and s2_
+    size_t n1_ = 0, n2_ = 0;
+    std::vector<double> h1_, h2_;
+    std::vector<float> ta_, tb_, mf_, dRe_, dIm_, dMag_;
+    std::vector<cf32> in_, s1_, s2_, grid_, y_;   // s2_ starts reach_ samples early
+    std::vector<std::array<double, 2>> pow4_;
+    std::vector<uint8_t> sym_;
 };
 
 } // namespace iridium

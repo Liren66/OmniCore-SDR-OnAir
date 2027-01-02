@@ -16,7 +16,7 @@ const std::vector<Protocol>& protocolChoices() {
     return v;
 }
 const std::vector<Algorithm>& algorithmChoices() {
-    static const std::vector<Algorithm> v = {Algorithm::Aes256Ofb, Algorithm::Aes128Ofb, Algorithm::DesOfb, Algorithm::Rc4, Algorithm::Scrambler, Algorithm::HyteraBp, Algorithm::HyteraEnhanced};
+    static const std::vector<Algorithm> v = {Algorithm::Aes256Ofb, Algorithm::Aes128Ofb, Algorithm::DesOfb, Algorithm::Rc4, Algorithm::Scrambler, Algorithm::HyteraBp, Algorithm::HyteraEnhanced, Algorithm::MotorolaBp};
     return v;
 }
 
@@ -36,11 +36,13 @@ std::string lengthRule(Algorithm a) {
     if (a == Algorithm::Scrambler) return s + ": a 15-bit seed = 4 hex digits, the first digit 0-7";
     if (a == Algorithm::HyteraBp) return s + " (Hytera Basic Privacy, DMR): 5, 16 or 32 bytes = 10, 32 or 64 hex digits";
     if (a == Algorithm::HyteraEnhanced) return s + " (Hytera Enhanced Privacy, DMR): 5 bytes = 10 hex digits";
+    if (a == Algorithm::MotorolaBp) return s + " (Motorola Basic Privacy, DMR): the key number, 1 to 255, or its 16 bit value as 4 hex digits";
     if (n == 0) return s + ": any length, whole bytes (P25 ADP uses 5 bytes = 10 hex digits)";
     return s + ": " + std::to_string(n) + " bytes = " + std::to_string(n * 2) + " hex digits";
 }
 
 std::string hexProblem(Algorithm a, const std::string& hex) {
+    if (a == Algorithm::MotorolaBp) { std::vector<uint8_t> raw; return parseKeyHex(a, hex, raw); }   // a number, not hex
     if (trim(hex).empty()) return "enter the key as hex. " + lengthRule(a);
     for (char c : hex) {
         if (isSep(c) || std::isxdigit((unsigned char)c)) continue;
@@ -51,6 +53,7 @@ std::string hexProblem(Algorithm a, const std::string& hex) {
 }
 
 std::string hexCounter(Algorithm a, const std::string& hex) {
+    if (a == Algorithm::MotorolaBp) return std::string();
     size_t digits = 0;
     for (char c : hex) { if (isSep(c)) continue; if (!std::isxdigit((unsigned char)c)) return std::string(); digits++; }
     const size_t need = algorithmKeyBytes(a);

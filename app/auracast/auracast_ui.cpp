@@ -4,6 +4,7 @@
 // Auracast (Bluetooth LE Audio broadcast) screens, receive only: the broadcasts heard (name, language, program info, public or encrypted, codec, signal)
 // and Listen, which plays the LC3 sound of one broadcast. Encrypted broadcasts play only with the Broadcast Code the user types in.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "../ui/typography.h"
 #include "dect2/common/diag.h"
 #include "gfx/gfx.h"
@@ -96,7 +97,7 @@ void tab(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Language")); ImGui::TableSetupColumn(tr("Program"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Access")); ImGui::TableSetupColumn(tr("Codec")); ImGui::TableSetupColumn(tr("Streams")); ImGui::TableSetupColumn("RSSI");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < bc.size(); i++) {
             const auto& b = bc[i];
             ImGui::TableNextRow();
@@ -132,9 +133,7 @@ void receiver(App& a) {
 
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp(tr("Broadcasts"), !on ? 0 : a.rx.auracast.dataValid ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();

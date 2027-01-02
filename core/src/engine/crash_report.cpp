@@ -80,12 +80,16 @@ volatile LONG gBusy = 0;
 void putAddr(Out& o, uintptr_t a) {   // module+offset, or the bare address when no module holds it
     HMODULE m = nullptr;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)a, &m) && m) {
-        char path[260];
-        DWORD n = GetModuleFileNameA(m, path, sizeof path);
-        if (n == 0 || n >= sizeof path) n = 0;
+        wchar_t wpath[260];
+        DWORD wn = GetModuleFileNameW(m, wpath, 260);
+        if (wn == 0 || wn >= 260) wn = 0;
+        wpath[wn] = 0;
+        char path[780];
+        int n = wn ? WideCharToMultiByte(CP_UTF8, 0, wpath, (int)wn, path, (int)sizeof path - 1, nullptr, nullptr) : 0;
+        if (n < 0 || n >= (int)sizeof path) n = 0;
         path[n] = 0;
         const char* base = path;
-        for (DWORD i = 0; i < n; i++) if (path[i] == '\\' || path[i] == '/') base = path + i + 1;
+        for (int i = 0; i < n; i++) if (path[i] == '\\' || path[i] == '/') base = path + i + 1;
         o.put(base); o.put("+"); o.hex(a - (uintptr_t)m);
     } else o.hex(a);
 }
@@ -327,14 +331,6 @@ bool lastRunCrashed(std::string& reportPath) {
 std::string lastCrashDump() { return gPrevDump; }
 
 int failedStarts() { return gFailedStarts; }
-
-std::string lastReportHead() {
-    if (gReportTxt.empty()) return {};
-    std::ifstream f(toPath(gReportTxt));
-    std::string line;
-    if (f) std::getline(f, line);
-    return line;
-}
 
 void startupDone() {
     if (gBootMark.empty()) return;

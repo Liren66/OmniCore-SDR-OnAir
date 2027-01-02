@@ -2480,24 +2480,7 @@ Nothing is recorded while the silence gate holds the sound off.	Es wird nichts a
 Reset to the preset	Auf die Voreinstellung zurücksetzen
 # auto gain (AGC): the gear button, the amp switch, what the AGC is doing
 Auto gain	Automatische Verstärkung
-AGC settings	AGC-Einstellungen
-Let AGC turn the amp on/off by itself	AGC darf den Verstärker selbst ein- und ausschalten
-Off by default. With this off the AGC only moves the LNA and VGA and never touches the amp: it stays as you set it. The amp is the first stage and can be damaged by strong signals.	Standardmäßig aus. Ist das aus, verstellt die AGC nur LNA und VGA und fasst den Verstärker nie an: er bleibt so, wie du ihn eingestellt hast. Der Verstärker ist die erste Stufe und kann durch starke Signale beschädigt werden.
-This radio has no amp for the AGC to switch.	Dieses Radio hat keinen Verstärker, den die AGC schalten könnte.
-The amp can fry itself on strong signals while on	Der Verstärker kann sich bei starken Signalen selbst zerstören, solange er an ist
-Aims for: %s	Ziel: %s
-wide channel: ADC headroom	breiter Kanal: ADC-Aussteuerungsreserve
-narrow channel: lowest noise, neighbours kept out	schmaler Kanal: wenig Rauschen, Nachbarn fernhalten
-pulsed signals: peaks decide	gepulste Signale: die Spitzen entscheiden
-strong stations: front end protected	starke Sender: Eingangsstufe geschützt
 Now: %s	Jetzt: %s
-cut after an overload	nach Übersteuerung gesenkt
-lowering the gain	Verstärkung wird gesenkt
-raising the gain	Verstärkung wird erhöht
-strong neighbour: front gain limited	starker Nachbar: Eingangsverstärkung begrenzt
-decoder locked: gain frozen	Decoder eingerastet: Verstärkung eingefroren
-at the end of the gain range	am Ende des Verstärkungsbereichs
-holding the level	Pegel wird gehalten
 # transmit panel: top bar, Basic / Advanced, per-signal parameters
 CTCSS tone	CTCSS-Ton
 Choose a signal in the list.	Wähle in der Liste ein Signal.
@@ -2910,8 +2893,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Gewählte MF/HF-Kanäle in derselben Aufnahme decodieren
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Decodiert jeden gewählten Kanal innerhalb der Bandbreite des Funkgeräts gleichzeitig (Kanäle einer Gruppe liegen 0,5 kHz auseinander, die Notrufkanäle MHz). Braucht eine Abtastrate ab 250 kHz.
 scanning:	Suche:
-extra channels:	zusätzliche Kanäle:
-none inside the capture	keine innerhalb der Aufnahme
 Ship and coast station names	Namen von Schiffen und Küstenfunkstellen
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	Einträge; Schiffsnamen, Rufzeichen und Typen werden aus AIS (statische Daten) gelernt, eine eigene Liste lässt sich importieren.
 Export list	Liste exportieren
@@ -7041,7 +7022,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	beobachtet
 best S/N	bestes S/N
 detected	erkannt
-not detected: needs 7	nicht erkannt: braucht 7
+not detected	nicht erkannt
 period, DM	Periode, DM
 Folded profile (one pulse period)	Gefaltetes Profil (eine Pulsperiode)
 S/N against dispersion measure	S/N gegen Dispersionsmaß
@@ -7799,7 +7780,6 @@ Scanning the span: %.0f s of signal. Pages come in bursts, so give it a minute.	
 Frequency MHz	Frequenz MHz
 Pages	Seiten
 no pages yet	noch keine Seiten
-least attenuation: this radio sets its own level	geringste Dämpfung: dieser Empfänger setzt seinen Pegel selbst
 can be damaged by strong signals	kann durch starke Signale beschädigt werden
 The amp can fry itself on strong signals while it is on. Leave it off unless the antenna is weak and nothing strong is near.	Der Verstärker kann sich bei starken Signalen selbst zerstören, solange er eingeschaltet ist. Lassen Sie ihn aus, außer die Antenne ist schwach und es gibt keine starken Signale in der Nähe.
 IP datagrams	IP-Datagramme
@@ -8247,3 +8227,29 @@ Record TV	TV aufnehmen
 Separate files	Getrennte Dateien
 One file with both	Eine Datei mit beidem
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Speichert Bild und Ton, die Sie empfangen. Das Bild ist MPEG-2 in einer .mkv-Datei; der Ton ist WAV oder FLAC, wie neben Audio aufnehmen gewählt.
+Driver transmit settings	Sendeeinstellungen des Treibers
+Loading driver settings...	Einstellungen des Treibers werden geladen...
+This driver lists no transmit settings of its own.	Dieser Treiber listet keine eigenen Sendeeinstellungen auf.
+The driver's own transmit settings show up here once this radio has been opened once.	Die eigenen Sendeeinstellungen des Treibers erscheinen hier, sobald dieses Radio einmal geöffnet wurde.
+A transmit setting of the radio's SoapySDR driver (%s).	Eine Sendeeinstellung des SoapySDR-Treibers des Radios (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (SoapySDR-Treibereinstellung %s, geräteweit)
+%s (SoapySDR driver setting %s, transmit)	%s (SoapySDR-Treibereinstellung %s, Senden)
+Low-noise amplifier	Rauscharmer Verstärker
+Variable-gain amplifier	Verstärker mit variabler Verstärkung
+Transimpedance amplifier	Transimpedanzverstärker
+Programmable-gain amplifier	Verstärker mit programmierbarer Verstärkung
+RF amplifier	HF-Verstärker
+RF gain	HF-Verstärkung
+IF gain	ZF-Verstärkung
+Baseband gain	Basisbandverstärkung
+Mixer gain	Mischerverstärkung
+Attenuator	Dämpfungsglied
+IF gain reduction	ZF-Verstärkungsreduzierung
+RF gain reduction (LNA state)	HF-Verstärkungsreduzierung (LNA-Zustand)
+LNA gain	LNA-Verstärkung
+Tuner gain	Tunerverstärkung
+Output pad	Ausgangsdämpfungsglied
+Intermediate amplifier	Zwischenverstärker
+Gain stage	Verstärkungsstufe
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Ein Sendeverstärkungselement des Treibers des Radios (%s), in dB. Von Hand gesetzt wird es nach der Gesamtverstärkung geschrieben und überschreibt, was die Gesamtverstärkung dieser Stufe gibt; die anderen Stufen folgen weiterhin der Gesamtverstärkung. Wird beim Start und beim Umstimmen an den Treiber gesendet.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	Der Sendeantennenausgang des Funkgeräts, wie ihn der SoapySDR-Treiber auflistet. Wird beim Start und bei einer Neuabstimmung an den Treiber gesendet.

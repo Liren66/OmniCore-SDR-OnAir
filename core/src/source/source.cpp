@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include <condition_variable>
 #include <functional>
+#include <mutex>
 #include "dect2/dsp/quant8.h"
 #include "dect2/net/netgate.h"
 #include "dect2/common/diag.h"
@@ -307,16 +309,18 @@ public:
         ring_ = &ring;
         rate_ = effectiveRate(s);
         if (!prepare(s, err)) return false;
+        ended_ = false;
         run_ = true;
         th_ = dect2::namedThread("onair-src", [this] { loop(); });
         return true;
     }
     void stop() override {
-        run_ = false;
+        endRun();
         if (th_.joinable()) th_.join();
     }
     bool retune(const TuneSettings&, std::string&) override { return true; }
     double sampleRate() const override { return rate_; }
+    bool ended() const override { return ended_; }
 
 protected:
     virtual double effectiveRate(const TuneSettings& s) { return s.sampleRate; }
@@ -325,12 +329,16 @@ protected:
     virtual double pace() { return 1.0; }               // speed relative to the nominal sample rate
 
     void loop() {
-        std::vector<cf32> buf(1 << 15);
+        // Keep paced file/synthetic deliveries near <= 40 ms so narrowband modes (e.g. 48 kHz DRM) do not get 683 ms bursts.
+        const size_t maxBuf = (std::isfinite(rate_) && rate_ > 0)
+            ? std::clamp<size_t>((size_t)(rate_ * 0.04), 256, 1u << 15)
+            : (1u << 15);
+        std::vector<cf32> buf(maxBuf);
         auto t0 = Clock::now();
         uint64_t sent = 0;
         while (run_) {
             size_t n = produce(buf.data(), buf.size());
-            if (n == 0) break;
+            if (n == 0) { ended_ = true; break; }
             // Recordings and the synthetic signal are not live: when the receiver cannot keep up (a slow computer) the source waits for it
             // instead of throwing samples away, so playback just runs slower than real time. (Live radios have to drop.)
             while (run_ && ring_->capacity() - ring_->available() < n) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -342,14 +350,22 @@ protected:
                 continue;
             }
             auto due = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(sent / (rate_ * pace())));
-            std::this_thread::sleep_until(due);
+            std::unique_lock<std::mutex> lk(paceMu_);
+            paceCv_.wait_until(lk, due, [&] { return !run_; });   // stop() does not wait for the next block's time
         }
+    }
+    // run_ = false, and the pacing sleep ends
+    void endRun() {
+        { std::lock_guard<std::mutex> lk(paceMu_); run_ = false; }
+        paceCv_.notify_all();
     }
 
     IqRing* ring_ = nullptr;
     double rate_ = 0;
-    std::atomic<bool> run_{false};
+    std::atomic<bool> run_{false}, ended_{false};
     std::thread th_;
+    std::mutex paceMu_;
+    std::condition_variable paceCv_;
 };
 
 // ---------------------------------------------------------------- file
@@ -456,7 +472,18 @@ private:
 
 class SyntheticSource : public PacedSource {
 public:
-    ~SyntheticSource() override { stop(); }
+    ~SyntheticSource() override { stop(); if (left_) leftBuilds_--; }
+
+    // A test signal with pictures and sound takes seconds to build, on a slow computer much longer, and nothing can interrupt that: a change of the
+    // mode waited for the signal of the mode before (ATSC 3.0: 40 s on a busy machine). run_ goes first: a build that ends after this line sees it
+    // and leaves the ring alone
+    bool stopLater() override {
+        endRun();
+        if (left_ || !building_) return left_;
+        left_ = true;
+        leftBuilds_++;
+        return true;
+    }
 
     bool retune(const TuneSettings& s, std::string&) override {
         std::lock_guard<std::mutex> lk(mu_);
@@ -476,8 +503,22 @@ protected:
         return true;
     }
 
+    // Around everything that builds a generator. A signal nobody waits for any more is finished first, so that quick changes do not pile up builds;
+    // go() is false when this source was stopped meanwhile
+    struct Building {
+        explicit Building(SyntheticSource& s) : s_(s) {
+            while (s_.run_ && leftBuilds_ > 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            s_.building_ = true;
+        }
+        ~Building() { s_.building_ = false; }
+        bool go() const { return s_.run_; }
+        SyntheticSource& s_;
+    };
+
     size_t produceMode(cf32* dst, size_t maxN) {   // the test signal of a mode added after FM
         if (regen_ || !ms_ || msMode_ != cfg_.mode) {
+            Building b(*this);
+            if (!b.go()) return 0;
             SynthMediaScope media(cfg_);   // Synthetic content: the picture and sound of the user's files (synth_media.h), built-in when none
             ms_ = makeModeSynth(cfg_.mode, cfg_, rate_);
             msMode_ = cfg_.mode;
@@ -497,6 +538,8 @@ protected:
         if (cfg_.mode >= 4) return produceMode(dst, maxN);
         if (cfg_.atsc) {
             if (regen_ || !agen_) {
+                Building b(*this);
+                if (!b.go()) return 0;
                 atsc::ChannelConfig cc;
                 cc.snrDb = cfg_.snrDb; cc.cfoHz = cfg_.cfoHz; cc.sroPpm = cfg_.sroPpm;
                 if (cfg_.echoDb > 0) cc.echoes.push_back({cfg_.echoDelay / rate_ * 1e6, -cfg_.echoDb, 0});
@@ -512,6 +555,8 @@ protected:
             return maxN;
         }
         if (regen_) {
+            Building b(*this);
+            if (!b.go()) return 0;
             SynthMediaScope media(cfg_);
             const bool withMedia = SynthMediaScope::current() != nullptr;
             if (cfg_.dvbt) {
@@ -583,6 +628,8 @@ protected:
     }
 
 private:
+    static inline std::atomic<int> leftBuilds_{0};   // sources that stopLater() let go and that are not gone yet
+    std::atomic<bool> building_{false}, left_{false};
     std::unique_ptr<atsc::Generator> agen_;
     std::unique_ptr<ModeSynth> ms_;
     int msMode_ = 0;

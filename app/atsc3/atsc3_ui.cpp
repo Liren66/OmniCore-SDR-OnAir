@@ -3,6 +3,7 @@
 
 // ATSC 3.0: the status bar and the Receiver tab (lock, frame structure, service list, statistics)
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/audio/ac4_dec.h"
 
 static const char* modName(int bits) {
@@ -36,7 +37,7 @@ void atsc3Status(App& a) {
     const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
     const double okFrac = live && t.bbPackets > 0 ? 1.0 - (double)t.bbBad / (double)(t.bbPackets + t.bbBad) : 0.0;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Bootstrap", !live ? 0 : t.bootstraps > 0 ? 1 : 0); flowNext(12 * gUi);
     lamp("L1", !live ? 0 : t.locked ? 1 : t.bootstraps > 0 ? 2 : 0); flowNext(12 * gUi);
     lamp("PLP", !live ? 0 : t.bbPackets == 0 ? 0 : okFrac > 0.99 ? 1 : okFrac > 0.5 ? 2 : 3); flowNext(12 * gUi);
@@ -86,13 +87,8 @@ void atsc3Status(App& a) {
     }
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), lossColour(l)); lossTooltip(l); }
     if (run && live && t.droppedBlocks) ro("blocks lost", std::to_string(t.droppedBlocks), ImVec4(0.95f, 0.45f, 0.3f, 1));
-    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
-        ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
-        else flowBreak();
-    } else flowBreak();
+    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) adcNote(a, adc, N_("reduce the gain (or enable AGC)"));
+    else flowBreak();
 }
 
 void atsc3ReceiverTab(App& a) {
@@ -143,7 +139,7 @@ void atsc3ReceiverTab(App& a) {
     if (t.services.empty()) { { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("waiting for the service list (sent about once a second)")); ImGui::PopTextWrapPos(); } return; }
     if (ImGui::BeginTable("atsc3svc", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn("Id"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Delivery")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         static const char* cats[] = {"?", "TV", "Radio", "App", "Guide", "Alerts", "DRM"};
         for (auto& s : t.services) {
             ImGui::TableNextRow();

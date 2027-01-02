@@ -3,6 +3,7 @@
 
 // Radios on the network that the user adds by address: see netradio.h
 #include "tcp_client.h"
+#include "dect2/common/str.h"
 #include "../source/native_common.h"
 #include "dect2/net/netradio.h"
 #include "dect2/net/net_proto.h"
@@ -47,8 +48,13 @@ std::string hostPort(const std::string& host, int port) {
 
 // the type tables and the settings text of the list are in net_proto.h (C++ or the Rust crate onair_net)
 const char* netRadioTypeName(NetRadio::Type t) {
-    static const std::string names[15] = {netp::radioTypeName(0), netp::radioTypeName(1), netp::radioTypeName(2), netp::radioTypeName(3), netp::radioTypeName(4), netp::radioTypeName(5), netp::radioTypeName(6), netp::radioTypeName(7), netp::radioTypeName(8), netp::radioTypeName(9), netp::radioTypeName(10), netp::radioTypeName(11), netp::radioTypeName(12), netp::radioTypeName(13), netp::radioTypeName(14)};
-    return names[(unsigned)t < 15 ? (unsigned)t : 1].c_str();
+    constexpr unsigned kTypes = NetRadio::NetSdr + 1;
+    static const std::vector<std::string> names = [] {
+        std::vector<std::string> v;
+        for (unsigned i = 0; i < kTypes; i++) v.push_back(netp::radioTypeName(i));
+        return v;
+    }();
+    return names[(unsigned)t < kTypes ? (unsigned)t : 1].c_str();
 }
 int netRadioDefaultPort(NetRadio::Type t) { return netp::radioDefaultPort((uint32_t)t); }
 const char* netRadioDefaultHost(NetRadio::Type t) {
@@ -84,8 +90,6 @@ std::string plutoUri(const NetRadio& r) {
     const std::string h = cleanHost(r.host);
     return "ip:" + (r.port > 0 ? hostPort(h, r.port) : h);
 }
-std::string trimWs(const std::string& v) { return dect2::str::trimChars(v, " \t"); }
-std::string lower(std::string v) { return dect2::str::lower(std::move(v)); }
 // SoapyRemote's own network timeout is 100 ms (connect, and the wait for the server to answer the log connection). A server that is slow
 // to answer (a small computer, a busy one, a server that is still probing its radios) makes the client give up and drop the connection:
 // the server logs "handlerLoop() FAIL: SoapyRPCUnpacker::recv(header)" and the client sees no radios (issue #84). A few seconds
@@ -158,7 +162,7 @@ std::string soapyRemoteArgs(const NetRadio& r) {
     while (pos <= r.remote.size()) {
         size_t e = r.remote.find(',', pos);
         if (e == std::string::npos) e = r.remote.size();
-        const std::string kv = trimWs(r.remote.substr(pos, e - pos));
+        const std::string kv = str::trimChars(r.remote.substr(pos, e - pos), " \t");
         pos = e + 1;
         if (kv.empty()) continue;
         a += kv.find('=') == std::string::npos ? ",remote:driver=" + kv : ",remote:" + kv;
@@ -179,7 +183,7 @@ std::vector<RemoteSoapyDevice> soapyRemoteOffers(const std::vector<std::map<std:
         RemoteSoapyDevice d;
         d.driver = get(m, "driver"); d.serial = get(m, "serial"); d.label = get(m, "label");
         if (d.driver.empty() || d.driver == "remote") continue;
-        if (!includeAudio && lower(d.driver) == "audio") continue;
+        if (!includeAudio && str::lower(d.driver) == "audio") continue;
         out.push_back(d);
     }
     return out;
@@ -196,7 +200,7 @@ std::vector<RemoteSoapyDevice> soapyRemoteList(const NetRadio& r, bool includeAu
         const auto it = gOffered.find(key);
         if (it != gOffered.end() && std::chrono::steady_clock::now() - it->second.at < std::chrono::seconds(60)) {
             std::vector<RemoteSoapyDevice> v;
-            for (const auto& d : it->second.all) if (includeAudio || lower(d.driver) != "audio") v.push_back(d);
+            for (const auto& d : it->second.all) if (includeAudio || str::lower(d.driver) != "audio") v.push_back(d);
             return v;
         }
     }
@@ -226,7 +230,7 @@ std::string soapyRemoteFailureHelp(const std::string& args) {
     std::string s = "The SoapyRemote server " + key + " did not give OnAir SDR a radio. ";
     if (all.empty()) return s + "It lists no radios: check that SoapySDRServer runs there and that the radio's SoapySDR module (for example mirisdr or sdrplay) is installed on that computer, then pick the radio, or type its driver in the Remote driver box.";
     std::string pick;
-    for (const auto& d : all) if (lower(d.driver) != "audio") { pick = d.driver; break; }
+    for (const auto& d : all) if (str::lower(d.driver) != "audio") { pick = d.driver; break; }
     s += "It offers:";
     for (const auto& d : all) s += " " + d.driver + (d.label.empty() && d.serial.empty() ? "" : " (" + (d.label.empty() ? d.serial : d.label) + ")") + ";";
     s += " pick the radio in the list, or type its driver ";
@@ -261,6 +265,8 @@ std::string netRadioDeviceName(const NetRadio& r) {
     case NetRadio::RedPitaya: return native::redPitayaDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::SdrppServer: return native::sdrppDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::Hpsdr2: return native::hpsdr2Device(cleanHost(r.host), netRadioPort(r)).name;
+    case NetRadio::RsEb200: return eb200Device(cleanHost(r.host), netRadioPort(r)).name;
+    case NetRadio::NetSdr: return native::netSdrDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::NrspSt: return native::nrspStDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::KiwiSdr: return native::kiwiSdrDevice(cleanHost(r.host), netRadioPort(r)).name;
     case NetRadio::OpenWebRx: return native::openWebRxDevice(cleanHost(r.host), netRadioPort(r)).name;
@@ -285,7 +291,7 @@ static std::vector<RemoteSoapyDevice> soapyRemoteListNoBlock(const NetRadio& r) 
         const auto it = gOffered.find(key);
         if (it != gOffered.end() && std::chrono::steady_clock::now() - it->second.at < std::chrono::seconds(60)) {
             cached = true;
-            for (const auto& d : it->second.all) if (lower(d.driver) != "audio") v.push_back(d);
+            for (const auto& d : it->second.all) if (str::lower(d.driver) != "audio") v.push_back(d);
         }
     }
     if (injected) return soapyRemoteList(r);
@@ -313,7 +319,7 @@ bool isOnAirTxDevice(const DeviceInfo& d) {
 
 bool parseShareLink(const std::string& text, NetRadio& r) {
     static const std::string pre = "rtltcp://";
-    const std::string t = trimWs(text);
+    const std::string t = str::trimChars(text, " \t");
     if (t.compare(0, pre.size(), pre) != 0) return false;
     const size_t hash = t.find('#');
     const std::string hp = t.substr(pre.size(), hash == std::string::npos ? std::string::npos : hash - pre.size());
@@ -347,6 +353,8 @@ std::vector<DeviceInfo> netRadioDevices(const std::vector<NetRadio>& v) {
         case NetRadio::RedPitaya: for (auto& d : native::redPitayaDevices(cleanHost(r.host), netRadioPort(r))) out.push_back(d); break;
         case NetRadio::Hpsdr2: out.push_back(native::hpsdr2Device(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::SdrppServer: out.push_back(native::sdrppDevice(cleanHost(r.host), netRadioPort(r))); break;
+        case NetRadio::RsEb200: out.push_back(eb200Device(cleanHost(r.host), netRadioPort(r))); break;
+        case NetRadio::NetSdr: out.push_back(native::netSdrDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::NrspSt: out.push_back(native::nrspStDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::Tci: out.push_back(native::tciDevice(cleanHost(r.host), netRadioPort(r))); break;
         case NetRadio::OnAirServer: {
@@ -438,6 +446,7 @@ bool probeNetRadio(const NetRadio& r, int timeoutMs, std::string& err) {
     if (r.type == NetRadio::OpenWebRx) { openWebRxSetPath(hostPort(host, netRadioPort(r)), r.remote); return native::openWebRxProbe(host, netRadioPort(r), timeoutMs, err); }
     if (r.type == NetRadio::OnAirServer) return onairServerProbe(host, netRadioPort(r), r.remote, timeoutMs, err);   // its status, with the token
     if (r.type == NetRadio::Tci) return native::tciProbe(host, netRadioPort(r), timeoutMs, err);   // WebSocket upgrade, then the server's "ready;"
+    if (r.type == NetRadio::NetSdr) return native::netSdrProbe(host, netRadioPort(r), timeoutMs, err);   // asks its name
     if (r.type == NetRadio::NrspSt) return native::nrspStProbe(host, netRadioPort(r), timeoutMs, err);   // WebSocket upgrade, then api_version
     if (r.type == NetRadio::SdrppServer) return native::sdrppProbe(host, netRadioPort(r), timeoutMs, err);   // GET_UI, then its menu
     if (r.type == NetRadio::IqStream) return native::iqStreamProbe(host, netRadioPort(r), timeoutMs, err, false, r.remote);   // a TCP connection; what arrives is looked at when the receiver starts

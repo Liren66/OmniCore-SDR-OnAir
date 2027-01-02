@@ -9,6 +9,7 @@
 #include "dect2/dtmb/dtmb_map.h"
 #include "../dvbs/dvbs_compute.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <ctime>
 #include <cmath>
@@ -25,7 +26,6 @@ double nowSec() { timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts); retu
 #else
 double nowSec() { return dect2::steadyNowSec(); }
 #endif
-double wallSec() { return dect2::steadyNowSec(); }
 constexpr size_t kGpuBatch = 32;      // codewords the GPU takes at once
 }
 
@@ -76,7 +76,10 @@ void FecChain::reset() {
         nextOut_ = nextSeq_;
         pendingSecs_ = 0;
     }
-    SymVar z{cf32(0, 0), 1e30f};
+    const cf32 nothing(0, 0);
+    const float unknown = 1e30f;
+    SoftCell z;
+    packCells(&nothing, &unknown, 1, &z);
     symDe_.reset(z);
     bitDe_.reset(0.f);
     frames_ = 0;
@@ -110,37 +113,35 @@ void FecChain::llrFrame(const cf32* sym, const float* var, std::vector<float>& o
     }
     scrIn_.resize((size_t)kDataSymbols);
     scrDe_.resize((size_t)kDataSymbols);
-    scrXs_.resize((size_t)kDataSymbols);
-    scrVs_.resize((size_t)kDataSymbols);
-    for (int i = 0; i < kDataSymbols; i++) scrIn_[(size_t)i] = SymVar{sym[i], var[i]};
+    packCells(sym, var, (size_t)kDataSymbols, scrIn_.data());
     symDe_.process(scrIn_.data(), scrDe_.data(), scrIn_.size());
-    for (int i = 0; i < kDataSymbols; i++) { scrXs_[(size_t)i] = scrDe_[(size_t)i].s; scrVs_[(size_t)i] = scrDe_[(size_t)i].v; }
     const int bps = bitsPerSymbol(m);
     const size_t at = out.size();
     out.resize(at + (size_t)kDataSymbols * (size_t)bps);
-    demapBlock(m, scrXs_.data(), scrVs_.data(), (size_t)kDataSymbols, &out[at]);
+    demapCells(m, scrDe_.data(), (size_t)kDataSymbols, &out[at]);
 }
 
 void FecChain::pushFrame(const cf32* sym, const float* var) {
-    std::vector<float> l;
-    llrFrame(sym, var, l);
-    frames_++;
-    if (frames_ <= primed_) return;   // the de-interleaver still holds its start-up zeros
-    if (llr0_ > 0 && llr0_ > llr_.size() / 2) { llr_.erase(llr_.begin(), llr_.begin() + (long)llr0_); llr0_ = 0; }
-    llr_.insert(llr_.end(), l.begin(), l.end());
-    if (!aligned_) trySearch();
-    if (aligned_) dispatch();
+    appendFrame(sym, var, false);
 }
 
 void FecChain::skipFrame() {
-    std::vector<cf32> s((size_t)kDataSymbols, cf32(0, 0));
-    std::vector<float> v((size_t)kDataSymbols, 1e30f);
-    // erased symbols keep the interleaver in step; the codewords that depend on them will fail
-    std::vector<float> l;
-    llrFrame(s.data(), v.data(), l);
-    frames_++;
-    if (frames_ <= primed_) return;
-    llr_.insert(llr_.end(), l.begin(), l.end());
+    // Erasures still advance the interleaver. Reuse the same input throughout a gap.
+    static const std::array<cf32, kDataSymbols> silence{};
+    static const std::vector<float> uncertain((size_t)kDataSymbols, 1e30f);
+    appendFrame(silence.data(), uncertain.data(), true);
+}
+
+void FecChain::appendFrame(const cf32* sym, const float* var, bool erased) {
+    // Compact only after consuming more than half the buffer, including during a gap.
+    if (llr0_ > llr_.size() / 2) {
+        llr_.erase(llr_.begin(), llr_.begin() + (std::ptrdiff_t)llr0_);
+        llr0_ = 0;
+    }
+    const size_t had = llr_.size();
+    llrFrame(sym, var, llr_);
+    if (++frames_ <= primed_) { llr_.resize(had); return; }
+    if (!aligned_ && !erased) trySearch();
     if (aligned_) dispatch();
 }
 
@@ -245,8 +246,9 @@ FecChain::Result FecChain::afterLdpc(const Job& j, uint8_t* info, Result r) cons
         const size_t base = (size_t)(gi % perFrame_) * kTsBits;
         uint8_t* p = &r.packets[(size_t)k * 188];
         for (int i = 0; i < 188; i++) {
-            int v = 0;
-            for (int b = 0; b < 8; b++) v = (v << 1) | (bits[(size_t)(k * kTsBits + i * 8 + b)] ^ descr_[base + (size_t)(i * 8 + b)]);
+            uint64_t v, w;   // eight bits, one a byte, the first on top: gathered by the product (little-endian, as every machine this runs on)
+            std::memcpy(&v, &bits[(size_t)(k * kTsBits + i * 8)], 8); std::memcpy(&w, &descr_[base + (size_t)(i * 8)], 8);
+            v = ((v ^ w) * 0x8040201008040201ull) >> 56;
             p[i] = (uint8_t)v;
         }
         if (p[0] != 0x47) return r;
@@ -275,9 +277,9 @@ void FecChain::decodeBatch(std::vector<Job>& jobs, std::vector<Result>& out, Ldp
         for (size_t i = 0; i < m; i++) std::memcpy(&llr[i * kLdpcSent], jobs[onGpu[i]].llr.data(), (size_t)kLdpcSent * sizeof(float));
         std::vector<uint8_t> info(m * infoN), ok(m);
         std::vector<int> iters(m);
-        const double t0 = wallSec();
+        const double t0 = steadyNowSec();
         if (GpuLdpc::instance().decodeQc(code_.qcTable(), llr.data(), (int)m, kMaxIter, info.data(), ok.data(), iters.data(), 0.6f)) {
-            const double dt = wallSec() - t0;
+            const double dt = steadyNowSec() - t0;
             for (size_t i = 0; i < m; i++) {
                 Result r;
                 r.iterations = iters[i];
@@ -293,14 +295,14 @@ void FecChain::decodeBatch(std::vector<Job>& jobs, std::vector<Result>& out, Ldp
             gpuBad_ = true;   // no usable GPU kernel (or it failed): from now on the CPU
         }
     }
-    const double t1 = wallSec();
+    const double t1 = steadyNowSec();
     size_t cpu = 0;
     for (size_t i = 0; i < n; i++) {
         if (done[i]) continue;
         out[i] = decode(jobs[i], dec, kMaxIter);
         cpu++;
     }
-    if (cpu && !gpu) compute_->report(false, 1e3 * (wallSec() - t1) / (double)cpu / (double)std::max(1, nWorkers_));   // throughput of the worker pool, comparable with the GPU's
+    if (cpu && !gpu) compute_->report(false, 1e3 * (steadyNowSec() - t1) / (double)cpu / (double)std::max(1, nWorkers_));   // throughput of the worker pool, comparable with the GPU's
     else if (cpu) compute_->lastOnGpu = false;
 }
 
@@ -322,6 +324,9 @@ void FecChain::workerLoop() {
             for (size_t i = 0; i < take; i++) { batch.push_back(std::move(queue_.front())); queue_.pop_front(); }
             gen = generation_;
             running_ += (int)take;
+            // the second decode of a failed word (LdpcCode::Decoder) only while there is time: with half the queue full it would cost words that
+            // do decode their place
+            dec.setSecondTry(lossless_.load() || queue_.size() < kQueueLimit / 2);
         }
         spaceCv_.notify_all();
         const double t0 = nowSec();

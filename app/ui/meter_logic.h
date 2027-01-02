@@ -81,6 +81,13 @@ inline Quality classify(const Signal& s) {
     return seen ? Quality::Weak : Quality::None;   // a level alone never claims a lock
 }
 
+// A mode without meters of its own: what its receiver publishes for every mode, good data and with it the SNR (0: it measures none)
+inline void fromReceiver(Signal& s, bool dataValid, double snrDb) {
+    if (!dataValid) return;
+    s.haveLock = s.locked = true;
+    if (snrDb > -50 && snrDb < 90 && snrDb != 0) { s.haveSnr = true; s.snrDb = (float)snrDb; }
+}
+
 // ---- the one-click fix
 inline float nextWaterfallRate(float cur) {   // rows a second; 0 = every frame (about 30 a second). -1: nothing left to turn down
     if (cur <= 0.05f || cur > 5.f) return 5.f;

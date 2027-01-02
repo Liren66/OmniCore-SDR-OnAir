@@ -33,7 +33,7 @@ static void licencesTab() {
         ImGui::TableSetupColumn(tr("Author"), ImGuiTableColumnFlags_WidthStretch, 2.5f);
         ImGui::TableSetupColumn(tr("Licence"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
         ImGui::TableSetupColumn(tr("Used for"), ImGuiTableColumnFlags_WidthStretch, 3.f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < kCreditCount; i++) {
             const CreditEntry& c = kCredits[i];
             if (filter[0]) {

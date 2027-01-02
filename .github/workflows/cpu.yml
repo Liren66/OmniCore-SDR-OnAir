@@ -2,8 +2,10 @@
 # Each mode's test signal at its default sample rate, then noise alone, through the Engine; CPU s per s of signal for all threads and for
 # the busiest thread. With `compare`, the same measuring program is also built over that ref's sources and run after it on the same runner.
 #   gh workflow run cpu.yml -R adswill/OnAir-SDR --ref <branch> [-f modes=atsc3,t2] [-f compare=integ-41] [-f os=linux] [-f shards=6]
+# kind=wake runs test_qa_sweep --wake instead (5.9): does each receiver find its signal after noise, under strong impulses and again after a gap;
+# with `compare` the table flags the modes that decode under 90 % of the other ref's blocks.
 # Until this file is on the default branch (workflow_dispatch needs it there), a branch asks for a run by pushing a change to
-# tools/perf/cpu-request.env (the same names in capitals: MODES=, COMPARE=, OS=, SHARDS=, SECONDS=, PERF=).
+# tools/perf/cpu-request.env (the same names in capitals: MODES=, COMPARE=, OS=, SHARDS=, SECONDS=, PERF=, KIND=).
 name: CPU
 on:
   push:
@@ -11,6 +13,11 @@ on:
     paths: [tools/perf/cpu-request.env]
   workflow_dispatch:
     inputs:
+      kind:
+        description: "cpu: processor time per second of a clean signal; noisy: of one with noise, as on the air (12 dB, 30 dB where a mode needs more); wake: blocks after noise, under impulses and after a gap"
+        type: choice
+        options: [cpu, noisy, wake]
+        default: cpu
       modes:
         description: "comma-separated mode ids (test_qa_sweep --list); empty = every mode"
         default: ""
@@ -43,17 +50,18 @@ jobs:
       compare: ${{ steps.m.outputs.compare }}
       seconds: ${{ steps.m.outputs.seconds }}
       perf: ${{ steps.m.outputs.perf }}
+      kind: ${{ steps.m.outputs.kind }}
     steps:
       - uses: actions/checkout@v7
         with: { sparse-checkout: tools/perf }
       - id: m
-        env: { OSSEL: "${{ inputs.os }}", N: "${{ inputs.shards }}", MODES: "${{ inputs.modes }}", COMPARE: "${{ inputs.compare }}", SECSIN: "${{ inputs.seconds }}", PERF: "${{ inputs.perf }}", EV: "${{ github.event_name }}" }
+        env: { OSSEL: "${{ inputs.os }}", N: "${{ inputs.shards }}", MODES: "${{ inputs.modes }}", COMPARE: "${{ inputs.compare }}", SECSIN: "${{ inputs.seconds }}", PERF: "${{ inputs.perf }}", KIND: "${{ inputs.kind }}", EV: "${{ github.event_name }}" }
         run: |
           if [ "$EV" = push ]; then
-            OSSEL=both; N=6; MODES=""; COMPARE=""; SECSIN=6; PERF=""
-            while IFS='=' read -r k v; do case "$k" in MODES) MODES="$v";; COMPARE) COMPARE="$v";; OS) OSSEL="$v";; SHARDS) N="$v";; SECONDS) SECSIN="$v";; PERF) PERF="$v";; esac; done < tools/perf/cpu-request.env
+            OSSEL=both; N=6; MODES=""; COMPARE=""; SECSIN=6; PERF=""; KIND=cpu
+            while IFS='=' read -r k v; do case "$k" in MODES) MODES="$v";; COMPARE) COMPARE="$v";; OS) OSSEL="$v";; SHARDS) N="$v";; SECONDS) SECSIN="$v";; PERF) PERF="$v";; KIND) KIND="$v";; esac; done < tools/perf/cpu-request.env
           fi
-          { echo "modes=$MODES"; echo "compare=$COMPARE"; echo "seconds=${SECSIN:-6}"; echo "perf=$PERF"; } >> "$GITHUB_OUTPUT"
+          { echo "modes=$MODES"; echo "compare=$COMPARE"; echo "seconds=${SECSIN:-6}"; echo "perf=$PERF"; echo "kind=${KIND:-cpu}"; } >> "$GITHUB_OUTPUT"
           [ -n "$MODES" ] && N=1
           OSL='"linux","macos"'; [ "$OSSEL" = linux ] && OSL='"linux"'; [ "$OSSEL" = macos ] && OSL='"macos"'
           S=$(seq -s, 1 "$N")
@@ -74,6 +82,7 @@ jobs:
       CCACHE_PCH_EXTSUM: "1"   # precompiled headers whose objects the cache can share (Linux; tools/ci_pch_sum.py)
       CCACHE_COMPRESS: "true"
       CCACHE_SLOPPINESS: "time_macros,pch_defines,include_file_mtime,include_file_ctime"
+      CCACHE_COMMENTS: "true"   # a precompiled header from before a change of comments does not match the header any more
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies (Linux)
@@ -105,6 +114,7 @@ jobs:
           git fetch --depth=1 origin "$CMP"
           git worktree add "$RUNNER_TEMP/cmp" FETCH_HEAD
           cp tests/qa/test_qa_sweep.cpp "$RUNNER_TEMP/cmp/tests/qa/test_qa_sweep.cpp"
+          cp tests/qa/qa_known.inc "$RUNNER_TEMP/cmp/tests/qa/qa_known.inc"   # --wake takes a mode's SNR from it: the same for both
           LD=""; [ "$RUNNER_OS" = Linux ] && LD="-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld"
           cmake -S "$RUNNER_TEMP/cmp" -B build-cmp -G Ninja -DCMAKE_BUILD_TYPE=Release -DDECT2_BUILD_APP=ON -DDECT2_BUILD_TESTS=ON -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $LD
           cmake --build build-cmp -j 4 --target test_qa_sweep
@@ -113,16 +123,28 @@ jobs:
         if: always() && steps.cc.outputs.cache-hit != 'true' && matrix.shard == 1 && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         with: { path: .ccache, key: "ccache-${{ matrix.os }}-quick-${{ github.ref_name }}" }
       - name: Measure
-        env: { MODES: "${{ needs.plan.outputs.modes }}", SECS: "${{ needs.plan.outputs.seconds }}", K: "${{ matrix.shard }}", N: "${{ matrix.n }}", OSN: "${{ matrix.os }}" }
+        env: { MODES: "${{ needs.plan.outputs.modes }}", SECS: "${{ needs.plan.outputs.seconds }}", K: "${{ matrix.shard }}", N: "${{ matrix.n }}", OSN: "${{ matrix.os }}", KIND: "${{ needs.plan.outputs.kind }}" }
         run: |
           lscpu 2>/dev/null | grep -E 'Model name|^CPU\(s\)|Thread' || sysctl -n machdep.cpu.brand_string hw.ncpu
           SEL="--shard $K/$N"; [ -n "$MODES" ] && SEL="--mode $MODES"
           B=$(find build -type f -name test_qa_sweep | head -1)
-          "$B" --cpu $SEL --seconds "$SECS" --out "cpu-$OSN-$K" | tee "cpu-$OSN-$K.md"
-          if [ -d build-cmp ]; then
-            echo "===== the comparison ref ====="
-            C=$(find build-cmp -type f -name test_qa_sweep | head -1)
-            "$C" --cpu $SEL --seconds "$SECS" --out "cpu-$OSN-$K-cmp" | tee "cpu-$OSN-$K-cmp.md"
+          C=""; [ -d build-cmp ] && C=$(find build-cmp -type f -name test_qa_sweep | head -1)
+          R=1; [ -n "$C" ] && [ -n "$MODES" ] && [ "$KIND" != wake ] && R=3   # chosen modes: the two versions take turns, the smallest figure counts (tools/perf/cpu_min.py)
+          RUN="--$KIND"; [ "$KIND" = noisy ] && RUN="--cpu --noisy"
+          mkdir -p rounds; NEW=(); OLD=()
+          for i in $(seq 1 $R); do
+            echo "===== round $i ====="
+            "$B" $RUN $SEL --seconds "$SECS" --out "rounds/$i-new" | tee "rounds/$i-new.md"; NEW+=("rounds/$i-new.tsv")
+            if [ -n "$C" ]; then
+              echo "===== the comparison ref ====="
+              "$C" $RUN $SEL --seconds "$SECS" --out "rounds/$i-cmp" | tee "rounds/$i-cmp.md"; OLD+=("rounds/$i-cmp.tsv")
+            fi
+          done
+          if [ "$KIND" = wake ]; then
+            cp "${NEW[0]}" "cpu-$OSN-$K.tsv"; if [ -n "$C" ]; then cp "${OLD[0]}" "cpu-$OSN-$K-cmp.tsv"; fi
+          else
+            python3 tools/perf/cpu_min.py "cpu-$OSN-$K.tsv" "${NEW[@]}"
+            if [ -n "$C" ]; then python3 tools/perf/cpu_min.py "cpu-$OSN-$K-cmp.tsv" "${OLD[@]}"; fi
           fi
       - name: Profile
         if: needs.plan.outputs.perf != '' && runner.os == 'Linux' && matrix.shard == 1

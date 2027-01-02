@@ -39,7 +39,7 @@ char* textBuf(TxUi& s, TxPField f, size_t& cap) {
     case TxPField::Text: cap = sizeof s.text; return s.text;
     case TxPField::Dest: cap = sizeof s.dest; return s.dest;
     case TxPField::Path: cap = sizeof s.path; return s.path;
-    case TxPField::File: cap = sizeof s.file; return s.file;
+    case TxPField::File: if (s.modeId == "paint") { cap = sizeof s.paintFile; return s.paintFile; } cap = sizeof s.file; return s.file;
     case TxPField::Name: cap = sizeof s.name; return s.name;
     case TxPField::Logo: cap = sizeof s.logo; return s.logo;
     case TxPField::Network: cap = sizeof s.network; return s.network;
@@ -139,6 +139,11 @@ void paramsEnter(TxUi& s, const TxModeSpec& m) {
     unpack(s, plat::basePrefs().getS(lastKey(s).c_str(), ""));
     txParamsFix(s.params, s.pv);   // saved values a standard does not allow together
     s.pvMode = s.modeId;
+}
+
+void paramsSet(TxUi& s, const std::vector<std::pair<const char*, double>>& values) {
+    for (const auto& kv : values) s.pv[kv.first] = kv.second;
+    plat::basePrefs().setS(lastKey(s).c_str(), pack(s));
 }
 
 // the values into the request: every number row of the table (by its field, its setter or opt[key]); then every request field no row of this mode

@@ -33,6 +33,9 @@ enum { GnssMsgLnav = 0, GnssMsgSbas = 1, GnssMsgInav = 2, GnssMsgBdsD1 = 3, Gnss
 // The code replica for the sample windows of one epoch: out[n] is the mean of the periodic chip sequence over the window of one sample (rc chips
 // wide, rc < 1) centred at phi + n * rc + shiftChips. Unlike a point sample, a fractional shift changes it at any sample rate.
 void gnssFractionalReplica(const float* chips, int L, double phi, double rc, int N, double shiftChips, float* out);
+// Correlate N samples against the replicas: out = {E, P, L} as (re, im). rpB, reB, rlB are the prompt, early and late replicas, N values each
+// (sample n uses rpB[n], reB[n], rlB[n]). The carrier is removed with phase theta0 + n * dtheta (cycles).
+void gnssCorrelateEpl(const cf32* x, int N, double theta0, double dtheta, const float* rpB, const float* reB, const float* rlB, float out[6]);
 
 struct GnssSubframeEvent {
     int kind = GnssMsgLnav;       // what this is: an LNAV subframe, an SBAS message or an I/NAV word
@@ -89,21 +92,15 @@ public:
     // the loop used, never wrapped). Its CHANGE between two instants is the change of range in wavelengths, far quieter than the code's; the value
     // itself means nothing. False when tRx is outside the recent epochs.
     bool carrierCycles(double tRx, double* cycles) const;
-    // the latest epoch: its receive time; so the receiver can tell when a measurement instant is covered
-    double latestEpochTime() const { return lastEpochT_; }
     // the last prompt values, the carrier phase error and the early-late discriminator for the interface
     const std::deque<std::pair<float, float>>& scatter() const { return scatter_; }
     const std::vector<float>& cn0History() const { return cn0Hist_; }
-    // Doppler change per second (from the carrier loop's integrator), for the velocity solution
-    double carrierRate() const { return 0; }
     bool wasPullInTimeout() const { return pullInTimeout_; }
     const char* lostReason() const { return lostWhy_; }   // why lost() turned true, for the log
     bool takePhaseDrop() { const bool d = phaseDrop_; phaseDrop_ = false; return d; }   // the phase lock dropped (pulling in again) since the last call
     // frame sync went from on to off since the last call: the reason is for the log (issue #189); empty when there was none
     const char* takeSyncDrop() { if (!syncDrop_) return ""; syncDrop_ = false; return syncDropWhy_; }
-    int framesSinceSync() const { return framesSinceSync_; }
     int falseLocks() const { return falseLocks_; }
-    double codeFrequencyHz() const { return codeHz_; }
     GnssSignalSpec spec;
 private:
     void epoch(const GnssBand& band, int N, double tStart);
@@ -187,6 +184,8 @@ private:
     uint64_t ecount_ = 0;
     uint64_t locked_epochs_ = 0;
     uint64_t pullEpochs_ = 0;
+    std::vector<cf32> pull_;           // the prompts of the pull-in with the replica's own turning put back: the signal's carrier, one value per epoch
+    double lineHz(double T) const;     // the carrier offset from fcar_ they show; 0 when no line stands out
     double lockIdx_ = 0;          // EMA of the phase lock indicator
     double m2_ = 0, m4_ = 0;
     int cnInit_ = 0;

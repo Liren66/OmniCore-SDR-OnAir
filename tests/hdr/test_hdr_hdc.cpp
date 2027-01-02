@@ -60,7 +60,17 @@ static void pushRun(HdcAudio& a, int prog, unsigned seq0, int count, int fill0, 
     }
 }
 
-int main() {
+int main(int argc, char** argv) {
+    // The library is looked for once in a program, so the one from before 2026-12-18 has a run of its own: it gives the right channel first, OnAir turns it round
+    if (argc > 1 && std::string(argv[1]) == "rightfirst") {
+        setEnv("DECT2_FAAD_HDC_PATH", FAKE_HDC_RIGHTFIRST);
+        CHECK(hdcRescan(), "older library refused");
+        HdcDecoder d;
+        std::vector<int16_t> pcm;
+        const std::vector<uint8_t> p = packet(5, 160);
+        CHECK(d.decode(p.data(), p.size(), pcm) == 2048 && pcm[0] == 0 && pcm[1] == 507 && pcm[4095] == 507, "older library: L %d R %d", pcm.empty() ? -1 : pcm[0], pcm.empty() ? -1 : pcm[1]);
+        return testSummary("hdr_hdc_rightfirst");
+    }
     // ---------------------------------------------------------------- 1 the loader
     std::string path, prob;
     setEnv("DECT2_FAAD_HDC_PATH", "/nonexistent-folder/libfaad_hdc.so");
@@ -230,6 +240,24 @@ int main() {
         const HdcAudio::Stats st = a.stats();
         CHECK(st.errors == 0 && st.lost == 0 && st.decoded >= 186, "latency %d: decoded %llu errors %llu lost %llu", latency, (unsigned long long)st.decoded, (unsigned long long)st.errors, (unsigned long long)st.lost);
         CHECK(dec.pciOk() == (uint64_t)frames, "latency %d: %llu transfer frames", latency, (unsigned long long)dec.pciOk());
+    }
+
+    {   // AM (MA1): a frame of 32 packets comes as a burst of 8 PDUs, all before the clock moves (#1063): every packet once, in order
+        HdcAudio a; Sink s; s.attach(a); a.setSilent(true); a.setProgram(0);
+        a.advanceTo(0);
+        const int frames = 5;
+        for (int k = 0; k < frames; k++) {
+            for (int p = 0; p < 8; p++) {
+                a.align(0, 0, (unsigned)(k * 32 + p * 4) % 64);
+                pushRun(a, 0, (unsigned)(k * 32 + p * 4) % 64, 4, 10 + k * 32 + p * 4);
+            }
+            a.advanceTo((k + 1) * 32 * kStep + 0.001);
+        }
+        int wrong = 0;
+        for (int n = 1; n < frames * 32 - 1; n++) if (!nearBy(s.mid(0, n, 0), (10 + n) * 100)) wrong++;
+        const HdcAudio::Stats st = a.stats();
+        CHECK(wrong == 0, "AM bursts: %d of %d packets out of order", wrong, frames * 32 - 2);
+        CHECK(st.lost == 0 && st.decoded == (uint64_t)(frames * 32), "AM bursts: decoded %llu lost %llu", (unsigned long long)st.decoded, (unsigned long long)st.lost);
     }
 
     // ---------------------------------------------------------------- 5 threads

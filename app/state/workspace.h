@@ -22,6 +22,8 @@ struct Workspace {
     bool ampOn = false;
     std::string panels;       // comma-separated names of the open windows
     std::string modes;        // the Modes shown rules (modevis text, or "default"); empty in a workspace saved before 3.5: left as they are
+    bool haveCanvas = false;  // canvas says which layout it was (false in a workspace saved before 5.9: the layout is left as it is)
+    std::string canvas;       // the pane layout (View > Layout > Workspace) as canvas_model writes it; empty: that layout was off
     wsrec::WindowState win;   // the main window: size, position, maximized; win.have false in an older record: the window is left as it is
 };
 

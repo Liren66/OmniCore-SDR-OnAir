@@ -148,7 +148,7 @@ void acarsView(App& a) {
         ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Dir")); ImGui::TableSetupColumn(tr("Registration")); ImGui::TableSetupColumn(tr("Flight"));
         ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Ack")); ImGui::TableSetupColumn(tr("Label")); ImGui::TableSetupColumn(tr("Blk"));
         ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto m : v) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -178,7 +178,7 @@ void acarsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Registration")); ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn(tr("Msgs"));
         ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Alt ft"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.aircraft.rbegin(); it != t.aircraft.rend(); ++it) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(it->reg.c_str());
@@ -311,7 +311,7 @@ void packetsView(App& a) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Dir")); ImGui::TableSetupColumn(tr("Frames"));
             ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Status")); ImGui::TableSetupColumn(tr("Data"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (auto p : pks) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -334,7 +334,7 @@ void packetsView(App& a) {
             ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Dir")); ImGui::TableSetupColumn(tr("Type"));
             ImGui::TableSetupColumn(tr("Decode")); ImGui::TableSetupColumn(tr("Ctr")); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Packet"));
             ImGui::TableSetupColumn(tr("Data"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (auto f : frs) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
@@ -426,7 +426,7 @@ void safetycastView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Priority")); ImGui::TableSetupColumn(tr("Service")); ImGui::TableSetupColumn(tr("Area"));
         ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.safetycast.rbegin(); it != t.safetycast.rend(); ++it) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -469,7 +469,7 @@ void burstView(App& a) {
     if (ImGui::BeginTable("##irbu_t", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("RIC"); ImGui::TableSetupColumn(tr("Bytes")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Data"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.burstMsgs.rbegin(); it != t.burstMsgs.rend(); ++it) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -544,7 +544,7 @@ void sbdView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Dir")); ImGui::TableSetupColumn(tr("Bytes"));
         ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Payload"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto& r : rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -632,7 +632,7 @@ void pagerView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn("RIC"); ImGui::TableSetupColumn(tr("Seq")); ImGui::TableSetupColumn(tr("Kind"));
         ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto m : ms) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -663,7 +663,7 @@ void pagerView(App& a) {
     if (ImGui::BeginTable("##irpg_t", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Sat")); ImGui::TableSetupColumn(tr("Beam")); ImGui::TableSetupColumn(tr("Pages/min")); ImGui::TableSetupColumn(tr("Distinct"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : rows) {
             if (t.timeSec - r.last > 60) continue;
             ImGui::TableNextRow();

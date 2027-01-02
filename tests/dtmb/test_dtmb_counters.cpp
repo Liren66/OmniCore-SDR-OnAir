@@ -93,7 +93,7 @@ static void run(Header header, int carriers) {
         CHECK(packets > before + 2000 && bad == 0, "boundary: %llu -> %llu packets, %llu bad",
               (unsigned long long)before, (unsigned long long)packets, (unsigned long long)bad);
         const auto& tracker = s.body[carriers == 1 ? 1 : 0].tracker;
-        CHECK(tracker.count >= 0 && tracker.count <= 30 && tracker.run >= 0 && tracker.run <= 3,
+        CHECK(tracker.count >= 0 && tracker.count <= 30 && tracker.run >= 0 && tracker.run <= SiTracker::kChangeRun,
               "SI counters grew past their decision thresholds");
         printf("    %llu packets after, %llu bad\n", (unsigned long long)packets, (unsigned long long)bad);
     }

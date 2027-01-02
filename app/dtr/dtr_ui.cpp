@@ -4,10 +4,10 @@
 // Motorola DTR hop follower screens: a table of the 10 hopsets (active, dwell, hop rate, channels seen, last heard) and a hop map (time against channel,
 // coloured by hopset). Receive only; nothing is decoded and voice is never decoded. Only the channel grid is public: simulated signals only.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/dtr/dtr_rx.h"
 #include "dect2/dtr/dtr_tel.h"
 #include <algorithm>
-#include <cstdarg>
 #include <cstdio>
 #include <string>
 
@@ -17,20 +17,13 @@ int S_view = 0;   // 0 hopsets, 1 hop map
 
 bool live(const App& a) { return a.rx.standard == 913; }   // the engine reports its standard code minus one (engine standard 914)
 
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
-}
-
 ImU32 hopCol(int h) { return ImGui::ColorConvertFloat4ToU32(ImColor::HSV(((h - 1) % 10) / 10.0f, 0.65f, 0.95f)); }
 
 void tableView(const App& a, const dect2::DtrTelemetry& t) {
     if (ImGui::BeginTable("##dtrt", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX)) {
         ImGui::TableSetupColumn(tr("Hopset")); ImGui::TableSetupColumn(tr("Active")); ImGui::TableSetupColumn(tr("Dwell")); ImGui::TableSetupColumn(tr("Hop rate"));
         ImGui::TableSetupColumn(tr("Channels seen")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Radio"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::DtrHopsetInfo& h : t.hop) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(hopCol(h.hopset))); ImGui::Text("%d", h.hopset); ImGui::PopStyleColor();

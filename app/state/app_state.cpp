@@ -3,6 +3,7 @@
 
 // application state: preferences, device list, bandwidth, ingesting spectrum and receiver telemetry, channel list
 #include "mode_slot.h"
+#include "harvest_rule.h"
 #include "freq_remember.h"
 #include "rx_width.h"
 #include "dect2/atv/atv_rx.h"
@@ -256,6 +257,7 @@ void refreshDevices(App& a) {
     a.usbHints = std::vector<std::string>();
     if (std::none_of(a.devices.begin(), a.devices.end(), [](const DeviceInfo& d) { return d.isRadio() && d.canReceive; }))
         a.usbHints = usbRadioHints();   // sound cards do not mean a USB radio was found
+    for (auto& h : portapackHints()) a.usbHints.push_back(h);
     for (auto& h : sdrplayApiHints()) a.usbHints.push_back(h);
     for (auto& h : limeLibraryHints()) a.usbHints.push_back(h);
     for (auto& h : spectranApiHints()) a.usbHints.push_back(h);
@@ -339,7 +341,22 @@ std::map<std::string, std::string> savedRadioSettings(const std::string& key) {
     r.erase("gainsplit");   // Auto gain's split choice is never kept between runs (#870; older versions saved it)
     return r;
 }
+void followRadioGain(App& a) {
+    const bool have = a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && !serverRadio(a);   // a server keeps the gain of its own radio
+    const std::string key = have ? radioKeyOf(a.devices[(size_t)a.devIdx]) : std::string();
+    const auto load = [](const std::string& k) { return plat::prefs().getS(("radioGain." + k).c_str(), ""); };
+    if (!a.gainTrack.started) {   // the radio and gains of the last run
+        a.gainTrack.started = true;
+        const std::string last = plat::prefs().getS("gainRadio", "");
+        if (radiogain::decode(load(last), a.gainTrack.seen)) a.gainTrack.key = last;
+    }
+    radiogain::Gains g{a.tune.lnaDb, a.tune.vgaDb, a.tune.gainDb, a.tune.ampOn, a.agcOn};
+    const bool mine = radiogain::follow(a.gainTrack, key, g, load, [](const std::string& k, const std::string& v) { plat::prefs().setS(("radioGain." + k).c_str(), v); });
+    a.tune.lnaDb = g.lna; a.tune.vgaDb = g.vga; a.tune.gainDb = g.gain; a.tune.ampOn = g.amp; a.agcOn = g.agc;
+    if (mine) { const DeviceInfo& d = a.devices[(size_t)a.devIdx]; a.gainDev = d.board + ":" + (d.serial.empty() ? d.name : d.serial); }   // not the first gain of an unknown radio
+}
 void syncRadioSettings(App& a) {
+    followRadioGain(a);
     const bool have = a.devIdx >= 0 && a.devIdx < (int)a.devices.size();
     const std::string key = have ? radioKeyOf(a.devices[a.devIdx]) : std::string();
     // the rate limits as the settings make them (an rtl_tcp server set to another radio than an RTL-SDR): after a rescan and a change too
@@ -485,6 +502,8 @@ void applyBandwidth(App& a) {
             a.tune.sampleRate = halowWantedRateHz(); a.tune.bandwidthMhz = halowWantedWidthMhz(); a.tune.basebandFilterHz = 0;
         } else if (mt->stdMode == 16 && a.freqMhz > 156.9 && a.freqMhz < 161.9) {   // AIS between the pairs: one capture for AIS 1 + 2 and 75 + 76 (message 27)
             a.tune.bandwidthMhz = 5.4; a.tune.sampleRate = 8e6; a.tune.basebandFilterHz = 7e6;
+        } else if (mt->stdMode == 917) {   // Unknown signal reader: the width the user chose on its screen
+            a.tune.bandwidthMhz = sigReaderWidthHz() / 1e6;
         } else if (mt->stdMode == 12) {   // DRM: DRM+ (100 kHz) in the VHF bands, DRM30 below 30 MHz; the offset tuning keeps the DC spike outside it
             a.tune.bandwidthMhz = drmChannelMhz(a.freqMhz);
         } else if (mt->stdMode == 15 && dect2::sondeIsLbandMhz(a.freqMhz)) {   // LMS6-1680: wide FSK (~170 kHz)
@@ -594,13 +613,14 @@ static void fastRowsIngest(App& a) {
     const double now = glfwGetTime();
     a.wf.fastBins = bins;
     a.wf.setCols(specaxis::historyCols(a.wf.detail, bins, Waterfall::kMaxCols));
+    a.wf.setHistory(a.wfHistoryMb);
     a.wf.follow(radioCenterMhz(a), fsHz / 1e6);
     const float off = a.specPerHz ? spipe::perHzOffset(fsHz, bins) : 0.f;
     bool any = false;
     for (size_t r = 0; r < n; r++) {
         float* row = rows.data() + r * bins;
         if (off != 0.f) for (size_t i = 0; i < bins; i++) row[i] -= off;
-        any = a.wf.offerFast(row, bins) || any;
+        any = a.wf.offerFast(row, bins, (double)(n - 1 - r) / want) || any;
     }
     if (any) { a.wf.pushT = now; wfExportRow(a, now); }
     static const bool perf = getenv("DECT2_FPS") != nullptr;   // DECT2_FPS=1: rows a second taken, the biggest batch, rows the engine dropped
@@ -618,6 +638,7 @@ static void fastRowsIngest(App& a) {
 static void zoomIngest(App& a, double now, float dt) {
     // not while the window is minimised or covered (no one sees it: the transform's CPU is saved)
     const bool unseen = gWindow && (glfwGetWindowAttrib(gWindow, GLFW_ICONIFIED) || ::power::windowOccluded(gWindow));
+    a.engine.setSpectrumSharp(a.wfSharp && !a.wf.fast() && !unseen);
     const bool want = a.specZoomFft && a.zd.wanted(now) && a.engine.running() && !unseen;
     if (want) a.engine.setSpectrumZoom(a.zd.reqOffHz, a.zd.reqSpanHz, a.zd.reqPx, (size_t)std::max(512, a.specZoomMaxBins));
     else a.engine.setSpectrumZoom(0, 0, 0);
@@ -630,6 +651,24 @@ static void zoomIngest(App& a, double now, float dt) {
     a.zd.take(f, rc, off, now, spipe::alphaFor(dt, spipe::traceTau(a.specAvgSec, bpp)), spipe::alphaFor(dt, a.wf.rowTau), a.holdDecay * dt, Waterfall::H);
     const double lo = rc + (a.zd.reqOffHz - a.zd.reqSpanHz * 0.5) / 1e6, hi = lo + a.zd.reqSpanHz / 1e6;
     a.zd.fitRange(a.wf.autoTrack, a.wf.minDb, a.wf.maxDb, a.wf.autoBelow, a.wf.autoSpan, lo, hi, now);
+}
+
+// The signal density behind the trace (gfx/density.h): every frame, from the bins the trace is drawn from (the zoom spectrum's where they cover
+// the view, as in spectrumPlot), as they came: the trace's average would smear a burst.
+static void densityIngest(App& a, double now) {
+    if (!a.specDensity) { a.dens.off(); return; }
+    const double fsHz = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate, rc = radioCenterMhz(a);
+    static uint64_t zoomSeq = 0;
+    if (a.specZoomFft && a.zd.fresh(now) && a.zd.covers(a.dens.reqLo, a.dens.reqHi)) {
+        if (a.zd.lastSeq == zoomSeq) return;
+        zoomSeq = a.zd.lastSeq;
+        const float off = a.specPerHz ? spipe::perHzOffset(a.zd.plan.rateHz, a.zd.plan.bins) : 0.f;
+        a.dens.feed(a.zd.view.data(), a.zd.view.size(), a.zd.x0Mhz(), a.zd.dxMhz(), off, rc, a.specDensitySec, a.wf.paused, now);
+    } else {
+        const size_t n = a.specView.size();
+        const float off = a.specPerHz ? spipe::perHzOffset(fsHz, n) : 0.f;
+        a.dens.feed(a.specView.data(), n, rc - fsHz / 2e6, fsHz / 1e6 / (double)std::max<size_t>(1, n), off, rc, a.specDensitySec, a.wf.paused, now);
+    }
 }
 
 // An OnAir server as the radio (Engine::remoteActive): the app is the one that decides. Its mode and frequency go over the moment they change,
@@ -733,12 +772,16 @@ void ingestSpectrum(App& a) {
     {   // the history has the width the detail setting and the FFT give (#243), and follows the radio: a retune moves the rows along (#270)
         const double fsMhz = (a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate) / 1e6;
         a.wf.setCols(specaxis::historyCols(a.wf.detail, a.wf.fast() && a.wf.fastBins ? a.wf.fastBins : n, Waterfall::kMaxCols));
+        a.wf.setHistory(a.wfHistoryMb);
         a.wf.follow(radioCenterMhz(a), fsMhz);   // also while paused: the frozen picture must stay under its frequencies
     }
     // frames the screen did not take (it drew slower than they came): the row is repeated for them, so the picture keeps its true speed (#246)
     const int missed = a.wf.rowsPerSec <= 0 ? specaxis::missedRows(prevSeq, f.seq) : 0;
+    static std::vector<float> sharpRow;   // the merged row (dsp/sharp_row.h); after a missed frame nothing is lowered: it may have held the burst
+    const bool merged = a.wfSharp && !f.sharp.empty();
+    if (merged) { const double hz = a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate; sharpRow.resize(n); dect2::sharp::apply(f.sharp, a.specView.data(), n, sharpRow.data(), a.specPerHz ? spipe::perHzOffset(hz, n) : 0.f, specaxis::missedRows(prevSeq, f.seq) == 0); }
     if (a.wf.fast()) fastRowsIngest(a);   // the rows come from the engine's own short transforms, in batches
-    else if (a.wf.offer(a.specView, now, missed)) {
+    else if (a.wf.offer(merged ? sharpRow : a.specView, now, missed)) {
         const int k = a.wf.slow() ? 1 : 1 + missed;   // one time stamp per row, spread over the gap
         const double t0 = a.wf.pushT > 0 && a.wf.pushT < now ? a.wf.pushT : now;
         for (int i = 1; i <= k; i++) a.wf.stamp(t0 + (now - t0) * i / k);
@@ -746,6 +789,7 @@ void ingestSpectrum(App& a) {
     }
     zoomIngest(a, now, dt);
     a.zd.sync(a.wf.rows, a.wf.writeRow, a.wf.histC, !a.wf.fast(), now);   // the zoom rows beside the rows just written
+    densityIngest(a, now);
     roomsFeedRow(a.specView, a.wf.minDb, a.wf.maxDb);   // Live rooms (a flag check when not live)
     clipsui::feed(f.dbfs);   // radio clips: the retroactive history
     if (a.wf.autoTrack && !a.wf.paused && now - a.wf.trackT > 0.25) {
@@ -792,10 +836,14 @@ void ingestRx(App& a) {
         if (a.liveMuxValid && isDifferentMux(a.liveMux, cur)) { a.engine.clearServices(); a.ts = TsSnapshot(); a.mtvSvc.clear(); }
         a.liveMux = cur; a.liveMuxValid = true;
     }
-    if (a.engine.running() && now - a.tsT > 0.25) {
-        a.ts = a.engine.tsSnapshot(); tvRecOverrideTs(a); a.bb = a.engine.bbStats(); a.tsT = now;
-        tvHdIngest(a);
-        if (a.engine.multiChannelActive()) a.mtvSvc = a.engine.multiServices(); else a.mtvSvc.clear();
+    if (now - a.tsT > 0.25) {
+        if (a.engine.running()) {
+            a.ts = a.engine.tsSnapshot(); tvRecOverrideTs(a); a.bb = a.engine.bbStats(); a.tsT = now;
+            tvHdIngest(a);
+            if (a.engine.multiChannelActive()) a.mtvSvc = a.engine.multiServices(); else a.mtvSvc.clear();
+        } else {
+            tvRecOverrideTs(a); a.tsT = now;
+        }
     }
     RxTelemetry t;
     if (const auto rc = a.engine.remote()) {   // an OnAir server: its results, read back into this app's own report, so the mode's screens work
@@ -931,7 +979,7 @@ double radioCenterMhz(const App& a) {
     const bool file = !a.devices.empty() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() &&
                       (a.devices[a.devIdx].kind == DeviceInfo::File || a.devices[a.devIdx].tunesAtDial());   // as engine_start.cpp: no offset there
     const double shift = a.engine.running() ? a.engine.decodeShiftHz() / 1e6 : 0.0;   // sticky tuning: the tuned frequency sits this far from the radio centre
-    return a.freqMhz - shift + (mt && !file ? mt->tuneOffsetHz / 1e6 : 0.0) + audioViewOffsetHz(a) / 1e6;
+    return a.freqMhz - shift + (mt && !file ? tuneOffsetAt(*mt, a.tune.sampleRate, a.tune.signalBwMhz() * 1e6) / 1e6 : 0.0) + audioViewOffsetHz(a) / 1e6;
 }
 
 std::vector<double> xs(const App& a) {
@@ -994,8 +1042,7 @@ void harvestScan(App& a) {
         bool found = false;
         for (auto& c : a.channels)
             if (std::fabs(c.freqMhz - sc.freqMhz) < 0.01) {
-                if (c.favourite) { sc.name = c.name; sc.favourite = true; }
-                if (c.name != sc.name || c.nServices != sc.nServices || c.mode != sc.mode) { c = sc; changed = true; }
+                if (harvestInto(c, sc)) changed = true;
                 found = true; break;
             }
         if (!found) { a.channels.push_back(sc); changed = true; }

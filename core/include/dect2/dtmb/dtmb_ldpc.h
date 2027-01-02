@@ -40,8 +40,8 @@ public:
     const QcLdpc& qcTable() const { return qc_; }
 
     struct Result { bool ok = false; int iterations = 0; };
-    // Layered normalised min-sum decoder; one per thread. On ARM with NEON it works in 16 bit fixed point (twice the lanes of float, issue #758);
-    // elsewhere, and with the two-minimum correction, in float.
+    // Layered normalised min-sum decoder; one per thread. On ARM with NEON and on x86-64 with AVX2 it works in 16 bit fixed point (twice the
+    // lanes of float, issue #758), with a second try in float for a word whose bits differ too much in strength for 16 bits; elsewhere, and with the two-minimum correction, in float.
     class Decoder {
     public:
         explicit Decoder(const LdpcCode& code);
@@ -52,14 +52,20 @@ public:
         Result decode(const float* llr, uint8_t* info, int maxIter, float alpha = 0.6f, bool boxCorr = false);
         // false: the float arithmetic (the reference of the tests and of the GPU kernel). No effect where there is no fixed point path.
         void setFixedPoint(bool on) { fixed_ = on; }
+        // false: a word that fails in fixed point is given up at once, for a machine that falls behind
+        void setSecondTry(bool on) { secondTry_ = on; }
         static bool hasFixedPoint();
     private:
-        template <class T> Result decodeBody(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr);
-        Result decodeAvx2(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr);
+        bool cleanWord(const float* llr, uint8_t* info);
+        Result decodeFixed(const float* llr, uint8_t* info, int maxIter, float alpha);
+        bool fixedUnfit(const float* llr) const;
+        Result decodeBody(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr, float clip);
+        Result decodeAvx2(const float* llr, uint8_t* info, int maxIter, float alpha, bool boxCorr, float clip);
         const LdpcCode& code_;
         std::vector<float> lv_, r_, q_;
         std::vector<int16_t> lv16_, r16_, q16_;
-        bool fixed_ = true;
+        bool fixed_ = true, secondTry_ = true;
+        float scaleQ_ = 1.f;   // fixed point steps per LLR unit in the last decodeFixed
         std::vector<uint64_t> hard_;
     };
 
@@ -73,6 +79,7 @@ private:
     std::vector<std::vector<Edge>> rows_;       // per block row, all edges
     std::vector<int> edgeBase_;                 // first edge number of every block row
     QcLdpc qc_;
+    int puncRow_ = -1, puncShift_ = 0;          // a block row with one edge to block column 0 (the punctured bits), and its shift
     // encoder plan
     std::vector<int> gap_;
     std::vector<std::pair<int, int>> order_;    // (row used as pivot, unknown block solved)
@@ -133,7 +140,21 @@ public:
     // Number of elements an element is delayed by after interleaving and deinterleaving: 51 * 52 * M
     long totalDelay() const { return (long)(kBranches - 1) * kBranches * m_; }
     void process(const T* in, T* out, size_t n) {
-        for (size_t i = 0; i < n; i++) {
+        // whole rounds of the branches: a branch at a time, so that its memory is walked in order
+        const size_t rounds = branch_ == 0 ? n / (size_t)kBranches : 0;
+        for (size_t b = 0; b < (size_t)kBranches && rounds > 0; b++) {
+            const T* x = in + b;
+            T* y = out + b;
+            if (len_[b] == 0) { for (size_t t = 0; t < rounds; t++) y[t * kBranches] = x[t * kBranches]; continue; }
+            for (size_t t = 0; t < rounds;) {
+                const size_t k = std::min(rounds - t, len_[b] - pos_[b]);
+                T* cell = &buf_[base_[b] + pos_[b]];
+                for (size_t j = 0; j < k; j++, t++) { const T v = x[t * kBranches]; y[t * kBranches] = cell[j]; cell[j] = v; }
+                pos_[b] += k;
+                if (pos_[b] == len_[b]) pos_[b] = 0;
+            }
+        }
+        for (size_t i = rounds * (size_t)kBranches; i < n; i++) {
             const size_t b = branch_;
             const size_t len = len_[b];
             if (len == 0) out[i] = in[i];

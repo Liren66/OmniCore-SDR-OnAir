@@ -10,9 +10,7 @@
 // Simulated signals only: no recording is involved.
 #include "../common/test_long.h"
 #include "sens_modes.h"
-#include <random>
-#include <algorithm>
-#include <atomic>
+#include "sens_trials.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -22,74 +20,6 @@
 using namespace sens;
 
 namespace {
-
-struct Prep { Sig base; double power = 0; size_t trialN = 0, maxOff = 0; double need = 1; };
-struct Res { bool ok = false; double lockS = -1, good = 0; };
-
-// early: the caller reads only ok and lockS, so a session whose good count only grows stops once it has both (the rest of the signal is shifted and
-// given its noise chunk by chunk, the same values as all at once)
-Res trial(const Mode& m, const Prep& P, double snrDb, double cfoHz, double sroPpm, bool noiseOnly, uint64_t seed, bool early = false) {
-    std::mt19937 rng((uint32_t)(seed ^ (seed >> 32)));
-    const size_t off = P.maxOff ? (size_t)(mix64(seed ^ 0x51ed) % P.maxOff) : 0;
-    Sig x(P.base.begin() + (long)off, P.base.begin() + (long)std::min(P.base.size(), off + P.trialN + 64));
-    if (sroPpm != 0) x = clockError(x, sroPpm);
-    if (x.size() > P.trialN) x.resize(P.trialN);
-    if (noiseOnly) std::fill(x.begin(), x.end(), cf32(0, 0));
-    std::uniform_real_distribution<double> U(0, 2 * M_PI);
-    const double phase0 = U(rng), sigma2 = P.power * (m.rate / m.bwHz) / std::pow(10.0, snrDb / 10);
-    auto s = m.make(m.rate);
-    early = early && s->goodOnlyGrows();
-    Res r;
-    const size_t chunk = 65536;   // a multiple of shiftAt's 4096
-    for (size_t o = 0; o < x.size(); o += chunk) {
-        const size_t k = std::min(chunk, x.size() - o);
-        shiftAt(x.data() + o, k, o, cfoHz, m.rate, phase0);
-        addNoise(x.data() + o, k, sigma2, rng);
-        s->feed(x.data() + o, k);
-        if (r.lockS < 0) { s->settle(); if (s->poll().good >= 1) r.lockS = (double)std::min(x.size(), o + chunk) / m.rate; }
-        if (early && r.lockS >= 0 && s->poll().good >= P.need) break;
-    }
-    s->finish();
-    r.good = s->poll().good;
-    if (r.lockS < 0 && r.good >= 1) r.lockS = (double)x.size() / m.rate;
-    r.ok = r.good >= P.need;
-    return r;
-}
-
-// fraction of n trials that passed (threads in parallel), median lock time of those that did.
-// stopAt >= 0: the caller only compares the result with stopAt. No trial starts once that comparison is settled (enough passes, or too many
-// misses for it to come out true); each trial's seed depends on its index only, so the comparison is the one all n trials give: the passes so far
-// over n when it holds, the most the point could still reach over n when it does not.
-double rate(const Mode& m, const Prep& P, double snr, double cfo, double sro, int n, int threads, double* lock = nullptr, uint64_t salt = 0, double stopAt = -1) {
-    std::vector<Res> res((size_t)n);
-    std::vector<char> ran((size_t)n, 0);
-    int minOk = 0;
-    while (stopAt >= 0 && minOk < n && (double)minOk / n < stopAt) minOk++;
-    std::atomic<int> next{0}, oks{0}, misses{0};
-    auto settled = [&] { return stopAt >= 0 && (oks.load() >= minOk || misses.load() > n - minOk); };
-    auto work = [&] { for (;;) { if (settled()) return; const int i = next++; if (i >= n) return; res[(size_t)i] = trial(m, P, snr, cfo, sro, false, mix64(hashStr(m.id) ^ salt ^ (uint64_t)(snr * 16 + 4096) * 131 ^ (uint64_t)i), true); ran[(size_t)i] = 1; (res[(size_t)i].ok ? oks : misses)++; } };
-    std::vector<std::thread> th;
-    for (int k = 0; k < std::max(1, std::min(threads, n)); k++) th.emplace_back(work);
-    for (auto& t : th) t.join();
-    int ok = 0, miss = 0; std::vector<double> l;
-    for (size_t i = 0; i < res.size(); i++) if (ran[i]) { if (res[i].ok) { ok++; l.push_back(res[i].lockS); } else miss++; }
-    if (lock) { std::sort(l.begin(), l.end()); *lock = l.empty() ? -1 : l[l.size() / 2]; }
-    if (stopAt >= 0 && ok < minOk) return (double)(n - miss) / n;   // stopped on misses: the best the point could still have reached
-    return (double)ok / n;
-}
-
-bool prepare(const Mode& m, Prep& P) {
-    P.trialN = (size_t)(m.secs * m.rate);
-    P.maxOff = (size_t)(0.5 * m.secs * m.rate);
-    P.base = m.gen(P.trialN + P.maxOff + 64);
-    scaleTo(P.base, 0.2);
-    P.power = activePower(P.base);
-    double g = 0;
-    for (int i = 0; i < 2; i++) g += trial(m, P, 60, 0, 0, false, 77 + i).good;
-    g /= 2;
-    P.need = std::max(1.0, std::floor(0.5 * g));
-    return g >= 1;
-}
 
 // the guard of the short run: the SNR (dB in the mode's noise bandwidth, see sens_modes.h) where 3.9 decodes reliably, threshold + 2 dB
 struct Guard { const char* id; double snrDb; };
@@ -145,7 +75,7 @@ int main() {
             if (!prepare(mm, P)) { printf("%-8s FAIL: no valid output on the clean test signal\n", g.id); fails++; continue; }
             const double ok = rate(mm, P, g.snrDb, 0, 0, 2, 1);
             const Res fl = trial(mm, P, 10, 0, 0, true, 999);
-            printf("%-8s %4.1f dB: %3.0f %% of 2 trials, noise only: %.0f units\n", g.id, g.snrDb, 100 * ok, fl.good);
+            printf("%-8s %4.1f dB: %3.0f %% of 2 trials, noise only: %.0f units, %d trials in all\n", g.id, g.snrDb, 100 * ok, fl.good, P.used + 1);
             if (ok < 1 || fl.good > 0) { printf("FAIL: %s\n", g.id); fails++; }
         }
         printf(fails ? "%d FAILED\n" : "all passed\n", fails);
@@ -191,7 +121,7 @@ int main() {
         const double cpu = (double)(std::clock() - c0) / CLOCKS_PER_SEC, wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         int falses = 0;
         for (int i = 0; i < 4; i++) falses += trial(m, P, 10, 0, 0, true, 1000 + i).good > 0;
-        printf("%-8s %7.0f %8.2f %10.0f %9.0f %9.3f %8d   (wall %.2f s for %.1f s)\n", m.id.c_str(), thr, lock, cfoOk, sroOk, cpu / m.secs, falses, wall, m.secs);
+        printf("%-8s %7.0f %8.2f %10.0f %9.0f %9.3f %8d   (wall %.2f s for %.1f s, %d trials)\n", m.id.c_str(), thr, lock, cfoOk, sroOk, cpu / m.secs, falses, wall, m.secs, P.used + 5);
         fflush(stdout);
     }
     return fails ? 1 : 0;

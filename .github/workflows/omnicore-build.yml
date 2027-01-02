@@ -24,7 +24,7 @@ jobs:
       run:
         shell: ${{ matrix.platform == 'windows-x64' && 'msys2 {0}' || 'bash' }}
     env:
-      ONAIR_UPSTREAM_COMMIT: d411bcfdc2e2cef0ca376d21c677d8a267a1b671
+      ONAIR_UPSTREAM_COMMIT: 16badd2ef73329b2919ebc077fada1eddaa306b5
       MACOSX_DEPLOYMENT_TARGET: '15.0'
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:

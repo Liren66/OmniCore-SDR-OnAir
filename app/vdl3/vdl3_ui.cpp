@@ -28,7 +28,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("SNR"));
         ImGui::TableSetupColumn(tr("CFO"));
         ImGui::TableSetupColumn(tr("Content"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& m : t.bursts) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();

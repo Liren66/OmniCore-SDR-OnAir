@@ -246,14 +246,29 @@ void CarrierFinder::update() {
     std::sort(cars_.begin(), cars_.end(), [](const Carrier& a, const Carrier& b) { return a.hz < b.hz; });
 }
 
-bool Channelizer::configure(double inRate, double outRate, double shiftHz, double occupiedHz) {
-    inRate_ = inRate; outRate_ = outRate; shift_ = shiftHz;
-    const double w = inRate > 0 ? -2 * M_PI * shiftHz / inRate : 0;
+void Channelizer::fillTable() {
+    const double w = inRate_ > 0 ? -2 * M_PI * shift_ / inRate_ : 0;
     tre_.resize(kTab); tim_.resize(kTab);
     for (size_t k = 0; k < kTab; k++) { tre_[k] = (float)std::cos(w * (double)k); tim_[k] = (float)std::sin(w * (double)k); }
     stepRe_ = std::cos(w * (double)kTab); stepIm_ = std::sin(w * (double)kTab);
+}
+
+bool Channelizer::configure(double inRate, double outRate, double shiftHz, double occupiedHz) {
+    inRate_ = inRate; outRate_ = outRate; shift_ = shiftHz;
+    fillTable();
     phRe_ = 1; phIm_ = 0; pos_ = 0;
     return rs_.configure(inRate, outRate, nullptr, occupiedHz);
+}
+
+void Channelizer::setShift(double hz) {
+    if (hz == shift_) return;
+    if (tre_.empty()) { shift_ = hz; return; }   // before configure
+    // the new steps go on from the phase the mixer has reached
+    const double a = shift_ == 0 ? 0.0 : -2 * M_PI * shift_ / inRate_ * (double)pos_, c = std::cos(a), s = std::sin(a);
+    const double re = phRe_ * c - phIm_ * s, im = phRe_ * s + phIm_ * c;
+    phRe_ = re; phIm_ = im; pos_ = 0;
+    shift_ = hz;
+    fillTable();
 }
 
 void Channelizer::reset() { rs_.reset(); phRe_ = 1; phIm_ = 0; pos_ = 0; }
@@ -261,7 +276,7 @@ void Channelizer::reset() { rs_.reset(); phRe_ = 1; phIm_ = 0; pos_ = 0; }
 void Channelizer::process(const cf32* x, size_t n, std::vector<cf32>& out) {
     if (!n) return;
     if (mix_.size() < n) mix_.resize(n);
-    if (shift_ == 0 || tre_.empty()) std::copy(x, x + n, mix_.begin());
+    if (tre_.empty() || (shift_ == 0 && phRe_ == 1 && phIm_ == 0)) std::copy(x, x + n, mix_.begin());   // moved to zero later: the phase stays turned
     else {
         size_t i = 0;
         while (i < n) {

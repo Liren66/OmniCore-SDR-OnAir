@@ -75,7 +75,7 @@ struct VoicePlayout {
     std::vector<float> out;
 } gPlayout;
 std::string gVoiceAccess;   // "MCC 234 MNC 10 CC 5" of the cell whose voice is played (under gPlayout.mu)
-struct Listen { int mode = 0, tn = 0; double carrierHz = 0; bool pushed = false; } gListen;   // issue #267: whole span / one channel, timeslot, carrier
+struct Listen { int tn = 0; double carrierHz = 0; bool pushed = false; } gListen;   // issue #267: timeslot, carrier (whole span / one channel is App::tetraSingle)
 
 // the capture is decoded (or, from the UI, its end never came): the held audio goes to the speaker with its lead of silence. gPlayout.mu held.
 void voiceRelease() {
@@ -183,8 +183,8 @@ void voiceStrip(App& a) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(190 * gUi);
         const char* lm[2] = {"the whole span", "this channel only (25 kHz)"};
-        if (ImGui::BeginCombo("##tetralisten", lm[gListen.mode])) {
-            for (int i = 0; i < 2; i++) if (ImGui::Selectable(lm[i], gListen.mode == i)) { gListen.mode = i; ch = true; }
+        if (ImGui::BeginCombo("##tetralisten", lm[a.tetraSingle ? 1 : 0])) {   // the saved choice, the same as Carriers under Listen: tick() gives it to the receiver
+            for (int i = 0; i < 2; i++) if (ImGui::Selectable(lm[i], (a.tetraSingle ? 1 : 0) == i)) a.tetraSingle = i;
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("This channel only: only the carrier at the dial frequency is decoded. The same call sent by other sites in the span\n"
@@ -213,7 +213,6 @@ void voiceStrip(App& a) {
         if (playHz > 0) { flowNext(8 * gUi); ImGui::TextDisabled(tr("playing %.4f MHz, timeslot %d"), playHz / 1e6, a.engine.tetra().voiceTimeslot()); }
         flowEnd();
         if (ch) {
-            a.engine.tetra().setSingleCarrier(gListen.mode == 1);
             a.engine.tetra().setVoiceTimeslot(gListen.tn);
             a.engine.tetra().setVoiceCarrier(gListen.carrierHz);
             gListen.pushed = true;
@@ -445,7 +444,7 @@ void cellTable(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wide) for (const char* h : {"MHz", "Name", "Network", "LA", "Colour", "Air encryption", "Carrier", "Level", "SNR", "Last heard"}) ImGui::TableSetupColumn(h);   // Name: #837
     else for (const char* h : {"MHz", "Name", "Network", "LA", "Colour", "Air encryption", "Heard"}) ImGui::TableSetupColumn(h);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < t.cells.size(); i++) {
         const auto& c = t.cells[i];
         ImGui::TableNextRow();
@@ -564,7 +563,7 @@ void messageView(App& a) {
         ImGui::TableSetupColumn(tr("To"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
         ImGui::TableSetupColumn(tr("Kind"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn(tr("Content"), 0, 1.f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : t.sds) {
             ImGui::TableNextRow();
             char tb[16]; const time_t tt = (time_t)r.wallTime; struct tm tmv; 
@@ -683,7 +682,7 @@ void talkgroupView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("GSSI")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("First heard"));
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Frequency"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& kv : gTg) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::Text("%u", kv.first); ImGui::PopFont();
@@ -770,7 +769,7 @@ void receiver(App& a) {
     ImGui::Text("%s", dect2::tetraSummary(t).c_str());
     ImGui::Text(tr("%llu blocks searched, %llu signalling blocks decoded, %llu failed"), (unsigned long long)t.blocks, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     ImGui::Text(tr("input %.2f Msps, %.1f dBFS"), t.inputRate / 1e6, t.levelDb);
-    ImGui::TextDisabled(tr("pi/4-DQPSK 18 ksym/s, 25 kHz channels; %.1f MHz of the band at a time: raise the sample rate and bandwidth (Advanced > Custom) or use Scan for a wider span"), t.inputRate / 1e6 * a.tetraSearchPct / 100.0);
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("pi/4-DQPSK 18 ksym/s, 25 kHz channels; %.1f MHz of the band at a time: raise the sample rate and bandwidth (Advanced > Custom) or use Scan for a wider span"), t.inputRate / 1e6 * a.tetraSearchPct / 100.0); ImGui::PopTextWrapPos(); }
 }
 
 void status(App& a) {
@@ -816,6 +815,7 @@ void meters(const App& a, std::vector<ModeMeter>& out) {
     const dect2::TetraTelemetry& t = a.rx.tetra;
     float snr = t.snrDb;
     for (const auto& c : t.cells) if (t.timeSec - c.lastSec < 30 && std::fabs(c.freqHz - a.freqMhz * 1e6) < 12.5e3) snr = c.snrDb;
+    if (snr > -50) snr = std::max(snr, 0.f);   // a carrier too weak to measure reads 0, not a negative figure
     out.push_back({"SNR  dB", "%.1f", snr, 0, 40, !t.dataValid || snr < -50 ? 0 : snr >= 15 ? 1 : snr >= 8 ? 2 : 3});
     out.push_back({"LEVEL  dBFS", "%.1f", t.levelDb, -100, 0, 0});
 }

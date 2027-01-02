@@ -31,6 +31,7 @@
 #include <functional>
 #include "dect2/common/diag.h"
 #include "dect2/common/version.h"
+#include "dect2/source/autogain.h"
 
 using namespace dect2;
 
@@ -449,6 +450,7 @@ struct Host : RemoteApiHost {
             if (d.isGeneric()) {
                 if (d.gainMaxDb > d.gainMinDb && (db < d.gainMinDb - 0.01 || db > d.gainMaxDb + 0.01)) { e = "outside the gain range of this radio"; return false; }
                 a.tune.gainDb = std::round(db);
+                dect2::ag::overallTakesOver(dect2::ag::radioProfileFor(d), a.tune);
             } else {
                 if (db < 0 || db > 116) { e = "the HackRF's total gain is 0 to 116 dB"; return false; }
                 if (!a.tune.ampOn && db > 102) { e = "above 102 dB the amp is needed: switch it on yourself first (it can be damaged by strong signals)"; return false; }

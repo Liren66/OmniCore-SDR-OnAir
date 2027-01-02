@@ -91,7 +91,7 @@ void recent(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Over floor (dB)")); ImGui::TableSetupColumn(tr("Width (us)")); ImGui::TableSetupColumn(tr("Flash"));
     ImGui::TableSetupColumn(tr("Signal time (s)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const dect2::SfericsStrike& s : t.recent) {
         ImGui::TableNextRow();
@@ -160,7 +160,7 @@ void decoder(App& a, bool&) {
 void synth(App& a, bool& changed) {
     SynthConfig& sc = a.tune.synth;
     static const char* scenes[] = {"Thunderstorm", "Mains interference only", "Storm and mains", "Quiet"};
-    ImGui::SetNextItemWidth(150 * gUi);
+    ImGui::SetNextItemWidth(std::min(150 * gUi, ImGui::GetContentRegionAvail().x));
     int o = std::clamp(sc.modeOpt[0], 0, 3);
     if (ImGui::BeginCombo("##sfersc", tr(scenes[o]))) {
         for (int i = 0; i < 4; i++) if (ImGui::Selectable(tr(scenes[i]), o == i)) { sc.modeOpt[0] = i; changed = true; }

@@ -76,6 +76,10 @@ struct RadioSetting {
     enum Type { Bool, Choice, Number, Text } type = Bool;   // Text: free text (a host, a port typed as text, a password)
     std::string key;                       // the key in TuneSettings::radio
     std::string label, help;               // what the app shows, and its tooltip
+    // OnAir's own texts when label/help is generated rather than taken verbatim from a driver: the app translates labelKey and appends
+    // labelSuffix, and translates helpFmt ("%s" filled from helpArgs). Empty: label/help is plain text.
+    std::string labelKey, labelSuffix, helpFmt;
+    std::vector<std::string> helpArgs;
     std::vector<std::string> values;       // Choice: the values the driver understands ...
     std::vector<std::string> names;        // ... and what the app shows for each
     double minV = 0, maxV = 0, step = 0;   // Number
@@ -108,6 +112,12 @@ inline double radioNumber(const TuneSettings& s, const std::string& key, double 
 inline int radioDecimation(const TuneSettings& s) {
     const int d = (int)radioNumber(s, "decim", 1);
     return d == 2 || d == 4 || d == 8 || d == 16 ? d : 1;
+}
+// The largest part of it a radio with this highest rate can run (0 = not known): 2 Msps times 8 is more than an RSPdx has, times 4 is not (#1133)
+inline int fittingDecimation(const TuneSettings& s, double rateHz, double maxRateHz) {
+    int d = radioDecimation(s);
+    while (d > 1 && maxRateHz > 0 && rateHz * d > maxRateHz * 1.0001) d /= 2;
+    return d;
 }
 inline double radioPpm(const TuneSettings& s) { const double p = radioNumber(s, "ppm", 0); return p > -1000 && p < 1000 ? p : 0; }
 // The frequency to ask a radio for so that it really receives hz, for radios whose library has no correction of its own: a clock that runs
@@ -187,6 +197,9 @@ struct DeviceInfo {
     std::string txName;                    // the name the TX window lists the radio under when one device has several receive entries (a USRP's inputs); "" = name
     std::string txGainNote;               // what the TX gain number means on this radio ("HackRF: 0-47 dB TX VGA, +14 dB with the amplifier")
     std::vector<RadioSetting> settings;    // the radio's own settings the app offers (TuneSettings::radio); empty for files and the test signal
+    // The radio's own transmit settings, gain stages and antenna output (SoapySDR drivers that list them), applied by the TX sink
+    // as TxTune::radio keys "txset.<driver key>", "txgain.<element>" and "txant"; empty for radios without them or before the radio has been opened once.
+    std::vector<RadioSetting> txSettings;
     bool isRadio() const { return kind == HackRF || kind == Soapy || kind == Native || kind == Hamlib || kind == Group; }
     bool isGeneric() const { return kind == Soapy || kind == Native || kind == Group; }   // one overall gain, a sample-rate range reported by the radio
     // A generic radio whose one gain runs from negative (attenuation) up to 0 only, or from negative through positive (attenuation, then its LNA)
@@ -207,6 +220,9 @@ struct DeviceInfo {
     // up to its end (seen: 111 dB on the server's radio, and its decoder stopped). The slider's value is what goes to the server.
     bool noAutoGain() const { return gainIsDigital() || (kind == Native && (board == "signalhound" || board == "onair-server")); }
     bool network = false;                  // reached over a network link, not USB (set where the name does not say "(network)": a Pluto found by mDNS)
+    // A free radio the program may move to by itself when the selected one cannot do a mode. Never a network address: it may be switched off or
+    // somebody else's, and waiting for it stood still for a minute (#1036). Never an IQ stream either: its range is no promise (#798).
+    bool autoPickable() const { return !tunesAtDial() && !isNetwork(); }
     bool isNetwork() const { return network || name.find(" (network") != std::string::npos; }   // rtl_tcp, SpyServer, KiwiSDR, a Pluto by IP, ...
 };
 
@@ -216,14 +232,29 @@ struct WideLine {
     uint64_t seq = 0;        // changes with each new line from the radio
 };
 
+// What a radio that decodes DVB-T itself reports about the channel (IqSource::tvChip). The numbers are the TPS codes of EN 300 744.
+struct TvChipStatus {
+    bool unsupported = false;  // this stick can never do it (another tuner)
+    bool present = false;      // the stick answers
+    bool locked = false;       // packets are coming
+    int stage = 0;             // the chip's receiver state, 0..15
+    int constellation = 0, hierarchy = 0, codeRate = 0, guard = 0, fft = 0;   // valid once it was locked
+    double bitRate = 0;        // net bits a second of the channel
+    uint64_t packets = 0, badPackets = 0;   // transport packets, and those marked as not repairable
+};
+
 class IqSource {
 public:
     virtual ~IqSource() = default;
     virtual bool start(const TuneSettings& s, IqRing& ring, std::string& err) = 0;
     virtual void stop() = 0;
+    // Told to end, without waiting for it. True: it is still in the middle of something long (a test signal being built), touches nothing of its
+    // owner any more, and stop() and the destructor may run later, on any thread. False: nothing long, call stop() as always
+    virtual bool stopLater() { return false; }
     virtual bool retune(const TuneSettings& s, std::string& err) = 0; // live changes
     virtual double sampleRate() const = 0;
     virtual bool realtimeHardware() const { return false; }
+    virtual bool ended() const { return false; }              // a recording that does not repeat is over: its last samples are in the ring
     // How long the radio still delivers samples from the old frequency after a live retune() has returned. A receiver that retunes the
     // radio itself (the spectrum analyser's stepped sweep) skips that much after each step. Negative: not known (the receiver keeps its
     // own, wider margin)
@@ -240,6 +271,12 @@ public:
     virtual bool scanBegin(const TuneSettings&, double /*lowHz*/, double /*highHz*/, double /*stepHz*/) { return false; }   // true: the fast path is taken
     virtual bool retuneFast(const TuneSettings& s, std::string& err) { return retune(s, err); }
     virtual void scanEnd() {}
+    // A radio that decodes the channel itself (source_rtltv.cpp): it sends transport packets and no samples. The sink is set before start() and
+    // called on the source's own thread with whole 188-byte packets and the signal time they stand for.
+    virtual bool sendsPackets() const { return false; }
+    virtual void setPacketSink(std::function<void(const uint8_t*, size_t, double)>) {}
+    virtual bool tvChip(TvChipStatus&) const { return false; }
+    virtual uint64_t driverOverflows() const { return 0; }   // times the driver said it lost samples: a gap in the stream that the ring does not see
 };
 
 // ---- transmit ---------------------------------------------------------------------------------------------------------------------------
@@ -252,6 +289,7 @@ struct TxTune {
     double gainDb = 0;           // the radio's TX gain scale (DeviceInfo::txGainMinDb .. txGainMaxDb)
     double bandwidthHz = 0;      // analogue filter, 0 = automatic
     bool ampOn = false;          // HackRF: the +14 dB amplifier
+    bool rigAudio = false;       // a Hamlib rig: also play the signal into the rig's sound card (RF painting). false: the rig is only keyed
     int channel = 0;             // which transmit output (0 = TX1). A radio with one output refuses any other
     std::map<std::string, std::string> radio;   // the radio's own settings (TuneSettings::radio), e.g. "ppm"
 };
@@ -272,6 +310,13 @@ public:
     virtual double sampleRate() const = 0;     // the rate the radio runs at after open()
     virtual bool realtime() const { return true; }   // true: write() is paced by the hardware, so an empty queue is an underrun (zeros are sent); false: recording sinks (the queue waits)
     virtual bool fullDuplex() const { return false; }
+    // DPD feedback through the transmitting radio's own receive channel (tx_dpd.h, docs/TX-DPD.md): opens the receive side of the SAME open radio at
+    // rateHz (0: the transmit rate), centred on the transmit LO plus offsetHz, and streams it into `ring` until closeObservation(). The receive side is then
+    // used for nothing else. False with err: this sink has no such path (a half-duplex radio, a file, a network sink).
+    virtual bool openObservation(const TxTune& /*tx*/, double /*rateHz*/, double /*gainDb*/, double /*offsetHz*/, IqRing& /*ring*/, double& /*actualRate*/, std::string& err)
+        { err = "this radio cannot receive through the transmitter's own open"; return false; }
+    virtual void closeObservation() {}
+    virtual uint64_t observationOverflows() const { return 0; }
     virtual std::string name() const { return "radio"; }
     virtual bool basebandOnly() const { return false; }   // true: a sound card, an IQ file or the network takes the signal as made, so the mode needs only its own bandwidth as a sample rate, not a radio's minimum
     virtual bool anyRate() const { return false; }   // true: the other end runs at whatever rate its user set (SimTX), so no mode minimum applies: below its working rate the signal is made there and resampled down
@@ -311,10 +356,13 @@ bool probeSoapyRanges(const DeviceInfo& d);
 // Radios driven by their own libraries when those are installed: RTL-SDR, Airspy, BladeRF, LimeSDR, PlutoSDR, USRP, SDRplay (experimental).
 std::vector<DeviceInfo> listNativeDevices(std::string& err);
 std::unique_ptr<IqSource> makeNativeSource(const DeviceInfo& d);
+// DVB-T decoded by the RTL-SDR's own chip (source_rtltv.cpp); null for another radio or where it cannot be used
+std::unique_ptr<IqSource> makeTvChipSource(const DeviceInfo& d);
 // Every radio found: HackRF first, then the native ones, then the SoapySDR ones (a radio found natively is not listed again through SoapySDR).
 std::vector<DeviceInfo> listRadios(std::string& err);
 std::unique_ptr<IqSource> makeSource(const DeviceInfo& d);
 // Tests only: makeSource() asks this first and uses its source when it returns one (an empty function turns it off)
+void setTestTvChipFactory(std::function<std::unique_ptr<IqSource>(const DeviceInfo&)> f);   // the same for makeTvChipSource
 void setTestSourceFactory(std::function<std::unique_ptr<IqSource>(const DeviceInfo&)> f);
 
 // File format helpers (sidecar-free for now): .cs8 interleaved signed 8-bit IQ, .cu8 unsigned, .cf32 float.

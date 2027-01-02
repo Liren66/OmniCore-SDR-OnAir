@@ -27,7 +27,6 @@ enum S2Mod { kQpsk = 0, k8psk = 1, k16apsk = 2, k32apsk = 3, k64apsk = 4, k128ap
 constexpr int kS2Mods = 7;
 const char* s2ModName(int mod);
 const char* s2ModNameFor(int mod, int rate);       // the canonical name: "8APSK" for the S2X 8-point MODCODs that are not 8PSK, else s2ModName
-inline int s2BitsPerSymbol(int mod) { return mod + 2; }
 // S2X MODCODs of one modulation and frame size, in the order of table 17a: how many, and the rate index of the nth (0-based; -1 when there is none)
 int s2xRateCount(int mod, bool shortFrame);
 int s2xRate(int mod, bool shortFrame, int nth);
@@ -86,8 +85,11 @@ const cf32* s2Constellation(int mod, int rate);
 int s2ConstellationSize(int mod);
 // Maps a FECFRAME (after the bit interleaver) to symbols, nbits / bits per symbol of them
 void s2MapBits(const uint8_t* bits, int nbits, int mod, int rate, cf32* out);
-// Max-log demapper. sigma2 is the noise variance per real dimension. llr[i * m + b] > 0 means bit 0.
+// Max-log demapper (16APSK: with a correction from the second nearest point). sigma2 is the noise variance per real dimension. llr[i * m + b] > 0
+// means bit 0. A symbol of exactly 0 was taken out by the receiver: its bits are unknown, all 0.
 void s2Demap(const cf32* sym, int n, int mod, int rate, float sigma2, float* llr);
+// The same values for the symbols of an XFECFRAME, in the order of the nldpc code word bits (s2Demap and s2BitDeinterleaveLlr in one step)
+void s2DemapCodeword(const cf32* sym, int nldpc, int mod, int rate, float sigma2, float* llr);
 
 // ---- BBHEADER (clause 5.1.6)
 struct S2BbHeader {

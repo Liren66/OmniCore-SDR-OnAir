@@ -28,6 +28,17 @@ public:
         i1 = idx_[(size_t)iy * (size_t)grid_ + (size_t)ix];
         i2 = idx2_[(size_t)iy * (size_t)grid_ + (size_t)ix];
     }
+    // the same two points as 4 floats: their middle (re, im) and half the way from the second to the nearest one (re, im)
+    const float* pair(float re, float im) const {
+        int ix = (int)((re + lim_) * scale_), iy = (int)((im + lim_) * scale_);
+        ix = ix < 0 ? 0 : ix >= grid_ ? grid_ - 1 : ix;
+        iy = iy < 0 ? 0 : iy >= grid_ ? grid_ - 1 : iy;
+        return &pairs_[4 * (size_t)pairIdx_[(size_t)iy * (size_t)grid_ + (size_t)ix]];
+    }
+    // index() of `n` symbols times `gain`, as bytes
+    void indexN(const cf32* x, int n, float gain, uint8_t* out) const;
+    // how far from the true border between two points the grid may decide
+    float slack() const { return 0.70711f / scale_; }
     const cf32* points() const { return pts_; }
     int count() const { return n_; }
 private:
@@ -36,20 +47,15 @@ private:
     const cf32* pts_ = nullptr;
     int n_ = 0;
     std::vector<uint8_t> idx_, idx2_;
+    std::vector<uint16_t> pairIdx_;
+    std::vector<float> pairs_;
 };
 // The lookup grid for a constellation (built once, shared)
 const NearestPoint& nearestPoint(int mod, int rate);
 
-// Measurement of the carrier phase at a known place in the frame: a pilot block between data symbols `at - 1` and `at`
-struct PhaseMark {
-    uint32_t at = 0;
-    float psi = 0;           // phase error of the carrier loop at the block, radians
-    float weight = 0;        // 36 pilots at the signal to noise ratio: the larger the better
-};
-
 // Measures and removes the phase error left in `x` (the data symbols of one frame, after the carrier loop). `sigma2` is the noise variance per real
-// dimension; `blockSyms` the length of a block. Returns the rms of the correction in radians.
-float s2RefinePhase(cf32* x, int n, int mod, int rate, float sigma2, int blockSyms, const std::vector<PhaseMark>& marks, int iterations = 2);
+// dimension; `blockSyms` the length of a block.
+void s2RefinePhase(cf32* x, int n, int mod, int rate, float sigma2, int blockSyms, int iterations = 2);
 
 } // namespace dvbs
 } // namespace dect2

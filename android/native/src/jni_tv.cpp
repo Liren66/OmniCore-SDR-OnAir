@@ -2,19 +2,21 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // TV picture and sound on the phone (docs/ANDROID-4.0.md): the transport stream of the TV modes, cut down to the packets of the service
-// the user picked, for the app's own demultiplexer (tv/TsDemux.kt) and the phone's decoders (MediaCodec). Nothing is decoded here and
-// no codec is in this library: the elementary streams go to the decoders Android itself provides.
+// the user picked, for the app's own demultiplexer (tv/TsDemux.kt) and the phone's decoders (MediaCodec). DVB subtitles are decoded here
+// alongside the service list, including for files played without a running receiver.
 //
 // THREADING: unlike the other bridge calls these may run on the app's TV thread. They touch only the packet ring below (its own lock)
-// and the engine's packet tap and service snapshot, which the engine guards itself (tsMu_).
+// and the file demultiplexer (gFile.mu) or the engine's packet tap and service snapshot (tsMu_).
 #include <jni.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -26,48 +28,19 @@
 #include "dect2/tv/tv_dra.h"
 #include "dect2/tv/dvb_text.h"
 #include "dect2/tv/dvbsub.h"
+#include "dect2/tv/mheg_engine.h"
 #include "dect2/tv/playback.h"
 #include "dect2/tv/ts.h"
+#include "tv_file_demux.h"
 #include "jni_radio.h"
+#include "tv_ring.h"
 
 using namespace dect2;
 
 namespace {
 
-constexpr size_t kPkt = 188;
-constexpr size_t kRingPackets = 40000;   // ~7.5 MB: about 6 s of a 10 Mbit/s service, so a slow decoder start loses nothing
-
-struct TvRing {
-    std::mutex mu;
-    std::condition_variable cv;
-    std::vector<uint8_t> buf = std::vector<uint8_t>(kRingPackets * kPkt);
-    size_t head = 0, count = 0;           // packets: oldest at head
-    std::vector<uint8_t> want = std::vector<uint8_t>(8192, 0);
-    bool all = false;                     // every PID (no service picked yet: nothing is kept)
-    bool open = false;
-    uint64_t seen = 0, kept = 0, dropped = 0;
-    double streamSecs = 0;
-
-    void push(const uint8_t* pk, size_t n, double secs) {
-        std::lock_guard<std::mutex> lk(mu);
-        seen += n;
-        streamSecs += secs;
-        size_t added = 0;
-        for (size_t i = 0; i < n; i++) {
-            const uint8_t* p = pk + i * kPkt;
-            if (p[0] != 0x47) continue;
-            const int pid = ((p[1] & 0x1F) << 8) | p[2];
-            if (!all && !want[(size_t)pid]) continue;
-            if (count == kRingPackets) { head = (head + 1) % kRingPackets; count--; dropped++; }   // the reader is too slow: lose the oldest
-            memcpy(&buf[((head + count) % kRingPackets) * kPkt], p, kPkt);
-            count++; kept++; added++;
-        }
-        if (added) cv.notify_one();
-    }
-    void clear() { head = 0; count = 0; }
-};
-
-TvRing gRing;
+using onair::tv::kPkt;
+onair::tv::TvRing gRing;
 
 std::string esc(const std::string& s) {
     std::string o;
@@ -78,6 +51,29 @@ std::string esc(const std::string& s) {
         else o += (char)c;
     }
     return o;
+}
+size_t utf8PrefixLen(const char* s, size_t n, size_t maxBytes) {
+    size_t k = std::min(n, maxBytes);
+    if (k == 0) return 0;
+    size_t back = 0;
+    while (back < 3 && k > back && ((unsigned char)s[k - 1 - back] & 0xC0) == 0x80) back++;
+    if (k > back) {
+        const size_t leadPos = k - 1 - back;
+        const unsigned char lead = (unsigned char)s[leadPos];
+        const size_t need = (lead >= 0xF0 && lead < 0xF5) ? 4 : (lead >= 0xE0 && lead < 0xF0) ? 3 : (lead >= 0xC2 && lead < 0xE0) ? 2 : 1;
+        if (need > 1 && leadPos + need > k) k = leadPos;
+    }
+    return k;
+}
+size_t jsonEscapedLen(const char* s, size_t n) {
+    size_t total = 2; // quotes
+    for (size_t i = 0; i < n; i++) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') total += 2;
+        else if (c < 0x20) total += 6;
+        else total += 1;
+    }
+    return total;
 }
 std::string q(const std::string& s) { return "\"" + esc(s) + "\""; }
 std::string num(double v) { char b[32]; snprintf(b, sizeof b, "%.6g", v); return b; }
@@ -108,18 +104,235 @@ struct TvFile {
     std::mutex mu;                       // guards everything below except the feeder's own state
     std::unique_ptr<TsFileSource> src;
     PlaybackFeeder feeder;
-    TsDemux demux;
+    onair::TvFileDemux demux;
     TsSnapshot snap;
     std::chrono::steady_clock::time_point snapAt{};
     bool on = false;
 };
 TvFile gFile;
+std::atomic<uint64_t> gFileGen{0};
+
+// ---- MHEG-5 Red Button runtime (one active engine per Android process; guarded strictly by gMhegMu)
+// Lock ordering: gMhegMu may acquire gFile.mu, never the reverse.
+struct AndroidMheg {
+    std::unique_ptr<MhegEngine> eng;
+    std::map<std::string, DsmccFile> files;
+    std::map<std::string, std::vector<uint8_t>> renderedImages;
+    int serviceId = -1;
+    bool hasPidFilter = false;
+    std::vector<int> pids;
+    bool fromFile = false;
+    uint64_t fileGen = 0;
+    int onid = 0, tsid = 0;
+    uint64_t lastPackets = 0;
+    std::vector<int> serviceSids;
+    std::vector<MhegServiceInfo> services;
+    std::chrono::steady_clock::time_point lastRefresh{};
+};
+std::mutex gMhegMu;
+AndroidMheg gMheg;
+
+uint64_t mhegNowMs() {
+    return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+uint64_t mhegHash(const std::vector<uint8_t>& d) {
+    uint64_t h = 14695981039346656037ull;
+    for (uint8_t b : d) { h ^= b; h *= 1099511628211ull; }
+    return h;
+}
+
+std::string mhegNormalizeKey(std::string p) {
+    if (p.rfind("DSM:", 0) == 0) p.erase(0, 4);
+    size_t i = 0;
+    while (i < p.size() && p[i] == '/') i++;
+    return p.substr(i);
+}
+
+// Caller holds gMhegMu (invoked synchronously by MhegEngine). Exact normalized lookup only.
+bool mhegFetch(const std::string& path, std::vector<uint8_t>& out) {
+    auto it = gMheg.files.find(mhegNormalizeKey(path));
+    if (it == gMheg.files.end() || it->second.data.size() > MhegLimits().fileBytes) return false;   // the engine refuses a larger file: do not copy it first
+    out = it->second.data;
+    return true;
+}
+
+bool mhegAllowedPid(int pid) {
+    return !gMheg.hasPidFilter || std::find(gMheg.pids.begin(), gMheg.pids.end(), pid) != gMheg.pids.end();
+}
+
+bool mhegReadSnap(TsSnapshot& snap, bool& isFile, uint64_t& fGen) {
+    {
+        std::lock_guard<std::mutex> lk(gFile.mu);
+        if (gFile.on) {
+            if (gFile.feeder.atEnd()) gFile.snap = gFile.demux.snapshot();
+            snap = gFile.snap;
+            isFile = true;
+            fGen = gFileGen.load();
+            return true;
+        }
+    }
+    Engine* eng = onair::bridgeEngine();
+    if (!eng) return false;
+    snap = eng->tsSnapshot();
+    isFile = false;
+    fGen = gFileGen.load();
+    return true;
+}
+
+bool mhegReadFiles(bool isFile, std::map<int, std::vector<DsmccFile>>& outFiles) {
+    if (isFile) {
+        std::lock_guard<std::mutex> lk(gFile.mu);
+        if (!gFile.on) return false;
+        outFiles = gFile.demux.carouselFiles(32u << 20);
+        return true;
+    }
+    Engine* eng = onair::bridgeEngine();
+    if (!eng) return false;
+    outFiles = eng->carouselFiles(32u << 20);
+    return true;
+}
+
+void mhegSyncServices(const TsSnapshot& snap) {
+    if (gMheg.onid == 0 && snap.onid != 0) gMheg.onid = snap.onid;
+    if (gMheg.tsid == 0 && snap.tsid != 0) gMheg.tsid = snap.tsid;
+    gMheg.lastPackets = snap.totalPackets;
+    int nid = snap.onid;
+    if (snap.si) {
+        for (const auto& net : snap.si->networks) if (net.actual) { nid = net.id; break; }
+    }
+    for (const auto& sv : snap.services) {
+        auto it = std::find(gMheg.serviceSids.begin(), gMheg.serviceSids.end(), sv.id);
+        const MhegServiceInfo info{snap.onid, snap.tsid, sv.id, nid, sv.lcn};
+        if (it != gMheg.serviceSids.end()) gMheg.services[(size_t)(it - gMheg.serviceSids.begin())] = info;
+        else { gMheg.serviceSids.push_back(sv.id); gMheg.services.push_back(info); }
+    }
+    int curIdx = -1;
+    if (gMheg.serviceId >= 0) {
+        auto it = std::find(gMheg.serviceSids.begin(), gMheg.serviceSids.end(), gMheg.serviceId);
+        if (it != gMheg.serviceSids.end()) curIdx = (int)(it - gMheg.serviceSids.begin());
+    }
+    if (gMheg.eng) gMheg.eng->setServices(gMheg.services, curIdx);
+}
+
+void mhegResetLocked() {
+    gMheg.eng.reset();
+    gMheg.files.clear();
+    gMheg.renderedImages.clear();
+    gMheg.serviceSids.clear();
+    gMheg.services.clear();
+    gMheg.pids.clear();
+    gMheg.serviceId = -1;
+    gMheg.hasPidFilter = false;
+    gMheg.fromFile = false;
+    gMheg.fileGen = 0;
+    gMheg.onid = 0;
+    gMheg.tsid = 0;
+    gMheg.lastPackets = 0;
+    gMheg.lastRefresh = {};
+}
+
+void mhegStop() {
+    std::lock_guard<std::mutex> lk(gMhegMu);
+    mhegResetLocked();
+}
+
+// Caller holds gMhegMu.
+std::string mhegRenderJson() {
+    gMheg.renderedImages.clear();
+    if (!gMheg.eng) {
+        return "{\"running\":false,\"scene\":\"\",\"w\":720,\"h\":576,\"files\":0,\"events\":0,\"links\":0,\"unsupported\":0,\"focus\":-1,\"fx\":0,\"fy\":0,\"fw\":0,\"fh\":0,\"ops\":[]}";
+    }
+    const MhegRender r = gMheg.eng->render();
+    const MhegStats& st = gMheg.eng->stats();
+    std::string o = "{\"running\":";
+    o += gMheg.eng->running() ? "true" : "false";
+    o += ",\"scene\":" + q(gMheg.eng->scene());
+    o += ",\"w\":" + std::to_string(r.width > 0 ? r.width : 720);
+    o += ",\"h\":" + std::to_string(r.height > 0 ? r.height : 576);
+    o += ",\"files\":" + std::to_string(gMheg.files.size());
+    o += ",\"events\":" + std::to_string((unsigned long long)st.events);
+    o += ",\"links\":" + std::to_string((unsigned long long)st.linksFired);
+    o += ",\"unsupported\":" + std::to_string((unsigned long long)st.unsupported);
+    o += ",\"focus\":" + std::to_string(r.focus);
+    o += ",\"fx\":" + std::to_string(r.focusX);
+    o += ",\"fy\":" + std::to_string(r.focusY);
+    o += ",\"fw\":" + std::to_string(r.focusW);
+    o += ",\"fh\":" + std::to_string(r.focusH);
+    o += ",\"ops\":[";
+    constexpr size_t kMaxFrameBytes = 32u << 20;
+    // The app parses this text several times a second and measures it on its interface thread.
+    constexpr size_t kMaxTextBytes = 4u << 10;           // one object
+    constexpr size_t kMaxFrameTextBytes = 256u << 10;    // all objects, as escaped for JSON
+    constexpr size_t kMaxOps = 1000;
+    size_t frameUsed = 0, textUsed = 0, opsSent = 0;
+    bool first = true;
+    for (const auto& op : r.ops) {
+        if (op.w <= 0 || op.h <= 0) continue;   // skip 0x0 hidden data-buffer objects
+        if (++opsSent > kMaxOps) break;
+        if (!first) o += ',';
+        first = false;
+        const int kCode = op.kind == MhegDrawOp::Rectangle ? 0 : op.kind == MhegDrawOp::Text ? 1 : 2;
+        o += "{\"k\":" + std::to_string(kCode);
+        o += ",\"obj\":" + std::to_string(op.object);
+        o += ",\"x\":" + std::to_string(op.x);
+        o += ",\"y\":" + std::to_string(op.y);
+        o += ",\"w\":" + std::to_string(op.w);
+        o += ",\"h\":" + std::to_string(op.h);
+        if (op.kind == MhegDrawOp::Rectangle) {
+            o += ",\"fill\":" + std::to_string((unsigned long long)op.fill);
+            o += ",\"line\":" + std::to_string((unsigned long long)op.line);
+            o += ",\"lw\":" + std::to_string(op.lineWidth);
+        } else if (op.kind == MhegDrawOp::Bitmap) {
+            std::string key;
+            bool missing = op.missing;
+            if (!op.image.empty()) {
+                std::string candKey = std::to_string(op.image.size()) + ":" + std::to_string(mhegHash(op.image));   // the content only: the page chooses the name and could change it on every step
+                const size_t keyLen = jsonEscapedLen(candKey.data(), candKey.size());
+                if (op.image.size() <= kMaxFrameBytes - frameUsed &&
+                    keyLen <= kMaxFrameBytes - frameUsed - op.image.size()) {
+                    frameUsed += op.image.size() + keyLen;
+                    key = std::move(candKey);
+                    gMheg.renderedImages[key] = op.image;
+                } else {
+                    missing = true;
+                }
+            }
+            o += ",\"key\":" + q(key);
+            o += ",\"missing\":" + std::string(missing ? "true" : "false");
+        } else {
+            bool missing = op.missing;
+            std::string text;
+            if (!missing && !op.text.empty()) {
+                const size_t take = utf8PrefixLen(op.text.data(), op.text.size(), kMaxTextBytes);
+                const size_t escLen = jsonEscapedLen(op.text.data(), take);
+                if (escLen <= kMaxFrameTextBytes - textUsed) {
+                    text.assign(op.text.data(), take);
+                    textUsed += escLen;
+                } else {
+                    missing = true;
+                }
+            }
+            o += ",\"bg\":" + std::to_string((unsigned long long)op.background);
+            o += ",\"fg\":" + std::to_string((unsigned long long)op.textColour);
+            o += ",\"fs\":" + std::to_string(op.fontSize);
+            o += ",\"hj\":" + std::to_string(op.hJust);
+            o += ",\"vj\":" + std::to_string(op.vJust);
+            o += ",\"wrap\":" + std::string(op.wrap ? "true" : "false");
+            o += ",\"missing\":" + std::string(missing ? "true" : "false");
+            o += ",\"text\":" + q(text);
+        }
+        o += '}';
+    }
+    o += "]}";
+    return o;
+}
 
 void fileSink(const uint8_t* p, size_t n) {
     {
         std::lock_guard<std::mutex> lk(gFile.mu);
         if (!gFile.on) return;
-        for (size_t i = 0; i < n; i++) gFile.demux.feed(p + i * kPkt);
+        for (size_t i = 0; i < n; i++) gFile.demux.feedTs(p + i * kPkt);
         bool have = false;
         for (const TsService& sv : gFile.snap.services) if (sv.havePmt) have = true;
         const auto now = std::chrono::steady_clock::now();
@@ -221,17 +434,36 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
 // {"packets":N,"services":[{"id","name","provider","type","pmt","pcr","ca","scrambled","caState","lcn","now","next","streams":[...]}]}
 TFN(jstring, nativeTvServices)(JNIEnv* e, jobject) {
     TsSnapshot s;
+    bool fromFile = false;
     {
         std::lock_guard<std::mutex> lk(gFile.mu);
-        if (gFile.on) s = gFile.snap;
+        if (gFile.on) {
+            const auto now = std::chrono::steady_clock::now();
+            if (gFile.feeder.atEnd() || now - gFile.snapAt > std::chrono::seconds(1)) {
+                gFile.snap = gFile.demux.snapshot();
+                gFile.snapAt = now;
+            }
+            s = gFile.snap;
+            fromFile = true;
+        }
     }
-    if (!fileOn()) {
+    if (!fromFile) {
         Engine* eng = onair::bridgeEngine();
-        if (!eng) return mkAscii(e, "{\"packets\":0,\"services\":[]}");
+        if (!eng) return mkAscii(e, "{\"packets\":0,\"services\":[],\"carousels\":[]}");
         s = eng->tsSnapshot();
     }
     std::string o = "{\"packets\":" + std::to_string(s.totalPackets) + ",\"network\":" + q(s.networkName) + ",\"tsid\":" + std::to_string(s.tsid) +
-                    ",\"onid\":" + std::to_string(s.onid) + ",\"services\":[";
+                    ",\"onid\":" + std::to_string(s.onid) + ",\"carousels\":[";
+    if (s.carousels) {
+        for (size_t i = 0; i < s.carousels->size(); i++) {
+            const DsmccCarouselInfo& c = (*s.carousels)[i];
+            size_t done = 0;
+            for (const auto& f : c.files) if (f.complete) done++;
+            o += std::string(i ? "," : "") + "{\"pid\":" + std::to_string(c.pid) + ",\"files\":" + std::to_string(c.files.size()) +
+                 ",\"done\":" + std::to_string(done) + ",\"object\":" + (c.objectCarousel ? "true" : "false") + "}";
+        }
+    }
+    o += "],\"services\":[";
     bool first = true;
     for (const TsService& sv : s.services) {
         if (!first) o += ','; first = false;
@@ -306,7 +538,7 @@ TFN(jboolean, nativeTvSelect)(JNIEnv* e, jobject, jstring pids) {
             i = j + 1;
         }
         gRing.clear();
-        gRing.open = any;
+        gRing.active = any;
         gRing.cv.notify_all();
     }
     installTap(any);
@@ -320,21 +552,12 @@ TFN(jint, nativeTvRead)(JNIEnv* e, jobject, jbyteArray out, jint timeoutMs) {
     const jsize cap = e->GetArrayLength(out);
     const size_t want = (size_t)std::max<jsize>(0, cap) / kPkt;
     if (want == 0) return 0;
-    std::vector<uint8_t> tmp;
-    {
-        std::unique_lock<std::mutex> lk(gRing.mu);
-        if (!gRing.open) return -1;
-        if (gRing.count == 0 && timeoutMs > 0)
-            gRing.cv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [] { return gRing.count > 0 || !gRing.open; });
-        if (!gRing.open) return -1;
-        const size_t n = std::min(want, gRing.count);
-        tmp.resize(n * kPkt);
-        for (size_t k = 0; k < n; k++) memcpy(&tmp[k * kPkt], &gRing.buf[((gRing.head + k) % kRingPackets) * kPkt], kPkt);
-        gRing.head = (gRing.head + n) % kRingPackets;
-        gRing.count -= n;
-    }
-    if (!tmp.empty()) e->SetByteArrayRegion(out, 0, (jsize)tmp.size(), reinterpret_cast<const jbyte*>(tmp.data()));
-    return (jint)tmp.size();
+    // The player reuses its Java buffer. Keep the native copy too, and call JNI outside the ring lock.
+    thread_local std::vector<uint8_t> tmp;
+    tmp.reserve(std::min(want, onair::tv::kRingPackets) * kPkt);
+    const int bytes = gRing.readPackets(tmp, want, timeoutMs);
+    if (bytes > 0) e->SetByteArrayRegion(out, 0, bytes, reinterpret_cast<const jbyte*>(tmp.data()));
+    return bytes;
 }
 
 // "seen\tkept\tdropped\tqueued\tstreamSeconds": packets of the whole stream, packets kept for the service, packets lost because the app
@@ -374,6 +597,13 @@ TFN(jint, nativeAnalogFrame)(JNIEnv* e, jobject, jint which, jdoubleArray meta, 
 
 // Select a DVB subtitling stream on the core decoder (pid -1 disables decoding).
 TFN(void, nativeTvSubSelect)(JNIEnv*, jobject, jint pid, jint compPage, jint ancPage) {
+    {
+        std::lock_guard<std::mutex> lk(gFile.mu);
+        if (gFile.on) {
+            gFile.demux.subtitles.setStream(pid, compPage, ancPage);
+            return;
+        }
+    }
     if (Engine* eng = onair::bridgeEngine()) eng->dvbSubtitles().setStream((int)pid, (int)compPage, (int)ancPage);
 }
 
@@ -381,8 +611,7 @@ TFN(void, nativeTvSubSelect)(JNIEnv*, jobject, jint pid, jint compPage, jint anc
 // Returns 0 when nothing should be shown (meta reset), 1 when the currently displayed seq is unchanged, -(bytes needed) when out is too small,
 // or bytes copied (premultiplied RGBA matching Android ARGB_8888) when a new display set was rendered.
 TFN(jint, nativeTvSubFrame)(JNIEnv* e, jobject, jdouble clockSec, jdoubleArray meta, jbyteArray out) {
-    Engine* eng = onair::bridgeEngine();
-    if (!eng || !meta || !out || e->GetArrayLength(meta) < 3) return 0;
+    if (!meta || !out || e->GetArrayLength(meta) < 3) return 0;
     if (clockSec < 0.0) {
         jdouble clr[3] = {0, 0, 0};
         e->SetDoubleArrayRegion(meta, 0, 3, clr);
@@ -391,7 +620,9 @@ TFN(jint, nativeTvSubFrame)(JNIEnv* e, jobject, jdouble clockSec, jdoubleArray m
     jdouble m[3] = {0, 0, 0};
     e->GetDoubleArrayRegion(meta, 0, 1, m);
     const uint64_t lastSeq = m[0] > 0 ? (uint64_t)m[0] : 0;
-    std::shared_ptr<const DvbSubDisplay> d = eng->dvbSubtitles().displayAt((double)clockSec);
+    std::shared_ptr<const DvbSubDisplay> d;
+    if (fileOn()) d = gFile.demux.subtitles.displayAt(clockSec);
+    else if (Engine* eng = onair::bridgeEngine()) d = eng->dvbSubtitles().displayAt(clockSec);
     if (!d || d->regions.empty() || d->dispW <= 0 || d->dispH <= 0) {
         jdouble clr[3] = {0, 0, 0};
         e->SetDoubleArrayRegion(meta, 0, 3, clr);
@@ -612,7 +843,9 @@ TFN(jint, nativeAudRead)(JNIEnv* e, jobject, jshortArray out, jlongArray meta) {
 // /proc/self/fd/N path of the picked document is fine), and a folder for the rebuilt stream of a T2-MI file. Returns
 // {"t2mi":bool,"pid":N,"plp":N,"plps":[..],"duration":secs} or "" when the file could not be opened. Slow on a big file (one pass): call it off the UI thread.
 TFN(jstring, nativeTvFileOpen)(JNIEnv* e, jobject, jstring path, jstring scratch) {
+    mhegStop();
     fileStop();
+    gFileGen++;
     installTap(false);
     std::string p, sc;
     if (path) { const char* c = e->GetStringUTFChars(path, nullptr); if (c) { p = c; e->ReleaseStringUTFChars(path, c); } }
@@ -641,13 +874,16 @@ TFN(jstring, nativeTvFileOpen)(JNIEnv* e, jobject, jstring path, jstring scratch
 
 // Stop the file and go back to the live multiplex.
 TFN(void, nativeTvFileClose)(JNIEnv*, jobject) {
+    mhegStop();
     fileStop();
+    gFileGen++;
     std::lock_guard<std::mutex> lk(gRing.mu);
     gRing.clear();
 }
 
 // A T2-MI file: play another PLP (the stream is rebuilt, one pass over the file). True when it worked.
 TFN(jboolean, nativeTvFilePlp)(JNIEnv*, jobject, jint plp) {
+    mhegStop();
     TsFileSource* src;
     {
         std::lock_guard<std::mutex> lk(gFile.mu);
@@ -656,6 +892,7 @@ TFN(jboolean, nativeTvFilePlp)(JNIEnv*, jobject, jint plp) {
     }
     gFile.feeder.stop();
     const bool ok = src->selectT2miPlp(plp);
+    gFileGen++;
     {
         std::lock_guard<std::mutex> lk(gFile.mu);
         gFile.demux.reset(); gFile.snap = TsSnapshot(); gFile.snapAt = {};
@@ -663,4 +900,127 @@ TFN(jboolean, nativeTvFilePlp)(JNIEnv*, jobject, jint plp) {
     { std::lock_guard<std::mutex> lk(gRing.mu); gRing.clear(); }
     gFile.feeder.start(src, 0, fileSink);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+// ---- MHEG-5 Red Button interactive TV bridge (called from TvController's background scope).
+TFN(jboolean, nativeMhegStart)(JNIEnv* e, jobject, jint serviceId, jstring pids) {
+    const std::string pstr = jstr(e, pids);
+    std::lock_guard<std::mutex> lk(gMhegMu);
+    mhegResetLocked();
+    TsSnapshot snap;
+    bool isFile = false;
+    uint64_t fGen = 0;
+    if (!mhegReadSnap(snap, isFile, fGen)) return JNI_FALSE;
+    std::map<int, std::vector<DsmccFile>> rawFiles;
+    if (!mhegReadFiles(isFile, rawFiles)) return JNI_FALSE;
+    gMheg.serviceId = (int)serviceId;
+    gMheg.fromFile = isFile;
+    gMheg.fileGen = fGen;
+    gMheg.onid = snap.onid;
+    gMheg.tsid = snap.tsid;
+    gMheg.lastPackets = snap.totalPackets;
+    gMheg.lastRefresh = std::chrono::steady_clock::now();
+    size_t i = 0;
+    while (i < pstr.size()) {
+        size_t j = pstr.find(',', i);
+        if (j == std::string::npos) j = pstr.size();
+        if (j > i) {
+            const int pid = atoi(pstr.substr(i, j - i).c_str());
+            if (pid >= 0 && pid < 8192) gMheg.pids.push_back(pid);
+        }
+        i = j + 1;
+    }
+    gMheg.hasPidFilter = !gMheg.pids.empty();
+    for (const auto& kv : rawFiles) {
+        if (!mhegAllowedPid(kv.first)) continue;
+        for (const auto& f : kv.second) gMheg.files[mhegNormalizeKey(f.path)] = f;
+    }
+    if (gMheg.files.empty()) { mhegResetLocked(); return JNI_FALSE; }
+    gMheg.eng.reset(new MhegEngine(mhegFetch));
+    mhegSyncServices(snap);
+    const uint64_t nowMs = mhegNowMs();
+    bool ok = false;
+    for (const char* entry : {"a", "startup", "//startup", "~//a"}) {
+        if (gMheg.eng->start(entry, nowMs)) { ok = true; break; }
+    }
+    if (!ok) { mhegResetLocked(); return JNI_FALSE; }
+    return JNI_TRUE;
+}
+
+TFN(void, nativeMhegStop)(JNIEnv*, jobject) {
+    mhegStop();
+}
+
+TFN(void, nativeMhegKey)(JNIEnv*, jobject, jint code) {
+    std::lock_guard<std::mutex> lk(gMhegMu);
+    if (gMheg.eng && gMheg.eng->running()) gMheg.eng->key((int)code);
+}
+
+TFN(void, nativeMhegClick)(JNIEnv*, jobject, jint x, jint y) {
+    std::lock_guard<std::mutex> lk(gMhegMu);
+    if (gMheg.eng && gMheg.eng->running()) gMheg.eng->click((int)x, (int)y);
+}
+
+TFN(jstring, nativeMhegStep)(JNIEnv* e, jobject) {
+    std::lock_guard<std::mutex> lk(gMhegMu);
+    if (!gMheg.eng || !gMheg.eng->running()) {
+        mhegResetLocked();
+        return mkAscii(e, mhegRenderJson());
+    }
+    TsSnapshot snap;
+    bool isFile = false;
+    uint64_t fGen = 0;
+    if (!mhegReadSnap(snap, isFile, fGen)) {
+        mhegResetLocked();
+        return mkAscii(e, mhegRenderJson());
+    }
+    const bool diffMux = (gMheg.fromFile != isFile) || (gMheg.fileGen != fGen) ||
+                         (gMheg.onid != 0 && snap.onid != 0 && gMheg.onid != snap.onid) ||
+                         (gMheg.tsid != 0 && snap.tsid != 0 && gMheg.tsid != snap.tsid) ||
+                         (snap.totalPackets < gMheg.lastPackets);
+    if (diffMux) {
+        mhegResetLocked();
+        return mkAscii(e, mhegRenderJson());
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - gMheg.lastRefresh > std::chrono::seconds(1)) {
+        gMheg.lastRefresh = now;
+        mhegSyncServices(snap);
+        std::map<int, std::vector<DsmccFile>> rawFiles;
+        if (mhegReadFiles(isFile, rawFiles)) {
+            std::map<std::string, DsmccFile> next;
+            for (const auto& kv : rawFiles) {
+                if (!mhegAllowedPid(kv.first)) continue;
+                for (const auto& f : kv.second) next[mhegNormalizeKey(f.path)] = f;
+            }
+            bool changed = next.size() != gMheg.files.size();
+            if (!changed) {
+                auto aIt = next.begin(), bIt = gMheg.files.begin();
+                for (; aIt != next.end(); ++aIt, ++bIt) {
+                    if (aIt->first != bIt->first || aIt->second.data != bIt->second.data) { changed = true; break; }
+                }
+            }
+            if (changed) {
+                gMheg.files = std::move(next);
+                gMheg.eng->invalidateFiles();
+            }
+        }
+    }
+    gMheg.eng->step(mhegNowMs());
+    const std::string json = mhegRenderJson();
+    if (!gMheg.eng->running()) mhegResetLocked();
+    return mkAscii(e, json);
+}
+
+TFN(jbyteArray, nativeMhegBitmap)(JNIEnv* e, jobject, jstring key) {
+    const std::string k = jstr(e, key);
+    std::vector<uint8_t> bytes;
+    {
+        std::lock_guard<std::mutex> lk(gMhegMu);
+        auto it = gMheg.renderedImages.find(k);
+        if (it != gMheg.renderedImages.end()) bytes = it->second;
+    }
+    jbyteArray out = e->NewByteArray((jsize)bytes.size());
+    if (out && !bytes.empty()) e->SetByteArrayRegion(out, 0, (jsize)bytes.size(), reinterpret_cast<const jbyte*>(bytes.data()));
+    return out;
 }

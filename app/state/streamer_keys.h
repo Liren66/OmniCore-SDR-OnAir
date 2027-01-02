@@ -4,6 +4,7 @@
 // Which saved settings Streamer mode keeps from the screen (see ui/streamer.h). No ImGui, no platform: the settings store (rx_prefs.cpp) asks it for
 // every key it is given, so a panel that reads the saved position or callsign directly gets "not set" with nothing to change in the panel.
 #pragma once
+#include "radio_place.h"
 #include <cstring>
 
 namespace streamer {
@@ -17,6 +18,7 @@ inline KeyClass keyClass(const char* k) {
     static const char* const call[] = {"packetMyCall", "winlinkCall", "wsprNetCall", "sondeHubCall", "pskrCall", "feedAprsCall",
                                        "echolinkCall", "cubesatSidsCall", "pwsCwCall", "rotSerial"};
     for (const char* x : loc) if (!std::strcmp(k, x)) return KeyClass::Location;
+    if (radioplace::isPlaceKey(k)) return KeyClass::Location;
     for (const char* x : call) if (!std::strcmp(k, x)) return KeyClass::Callsign;
     return KeyClass::None;
 }

@@ -115,7 +115,7 @@ void callsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wideActive(a)) ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MY"); ImGui::TableSetupColumn("UR"); ImGui::TableSetupColumn("RPT1");
     ImGui::TableSetupColumn("RPT2"); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn("BER");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     auto row = [&](const dect2::DstarCall& e, bool on) {
         ImGui::TableNextRow();
         if (wideActive(a)) { ImGui::TableNextColumn(); wideCarrierCell(a, e.carrierId, e.carrierHz); }
@@ -146,7 +146,7 @@ void messageView(App& a) {
     if (!ImGui::BeginTable("##dstarmsg", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("MY"); ImGui::TableSetupColumn("UR"); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : m) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clockText(e.wallTime).c_str());

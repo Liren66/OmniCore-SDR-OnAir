@@ -315,7 +315,7 @@ void listLime(std::vector<DeviceInfo>& out) {
         for (const auto& c : LimeApi::names()) {
             const bool full = c.find('\\') != std::string::npos || c.find('/') != std::string::npos;
             if (!full || c == lime().lib.path || std::find(tried.begin(), tried.end(), c) != tried.end()) continue;
-            if (GetFileAttributesA(c.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+            if (GetFileAttributesW(dect2::u8file(c).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
             tried.push_back(c);
             LimeApi* other = new LimeApi(std::vector<std::string>{c});   // never freed: a loaded library stays
             if (!other->ok) continue;

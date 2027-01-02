@@ -65,6 +65,13 @@ inline int startupCheckAction(bool enabled, double sinceStart, int attempts, boo
     if (attempts == 1 && firstFailed && sinceFail >= 30) return 2;
     return 0;
 }
+// Does the update window open by itself now? Once for each new version: not again for the one it was shown for, nor for an older one, nor for one the user skipped;
+// and not over another window that is open.
+inline bool updateWindowDue(const std::string& version, const std::string& shownFor, const std::string& skipped, bool otherOpen) {
+    if (version.empty() || otherOpen) return false;
+    if (!shownFor.empty() && compareVersions(version, shownFor) <= 0) return false;
+    return skipped.empty() || compareVersions(version, skipped) > 0;
+}
 std::string sha256File(const std::string& path, std::string* err = nullptr);
 std::string sha256Bytes(const void* data, size_t n);
 // An https download to a file through curl (no shell, no console window on Windows); the exit code of curl (0 = ok, -1 = cancelled by `cancel`). tick() runs about every 100 ms.
@@ -89,9 +96,11 @@ struct UpdateResult {
     bool found = false;        // a readable result file existed
     bool ok = false;           // the setup program ended with exit code 0
     std::string version;       // the version it was asked to install
-    int setupExit = 0;
+    int setupExit = 0;         // of the setup program; 3: it found OnAir in use and changed nothing; or one of these
     std::string time;
 };
+constexpr int kUpdateStillRunning = -3;   // OnAir did not end within two minutes: the setup program was not started
+constexpr int kUpdateNotReplaced = -4;    // the setup program reported success, but this is still the old version
 UpdateResult parseUpdateResult(const std::string& text);
 // Where the helper writes it. A fixed place: the program that reads it is a new process (another PID than the one that started the update).
 std::string updateResultPath();
@@ -118,10 +127,16 @@ public:
         std::string manualCommand;         // phase Ready and manualInstall: e.g. sudo apt install "/home/me/.cache/onair/update/onair_3.6.0_amd64.deb"
         double checkedAt = 0;              // seconds since 1970 of the last successful check
         std::string applyError;            // why the last apply() did not start the installation (the update stays Ready)
+        bool applying = false;             // the helper is started: it installs as soon as this program ends
         UpdateResult lastResult;           // what the helper of an earlier start recorded (see loadResult)
         bool viaMirror = false;            // the last check was answered by the mirror
         bool mirrorUnverified = false;     // from the mirror and github.com could not confirm the checksum: needs the user's explicit yes
     };
+    // Closing the program puts a downloaded update in place, as the update window says, whether the download was automatic or by the button (#1054:
+    // with the automatic download off it said so and nothing happened). Not a package that only the mirror vouches for: that one by the button only.
+    static bool installsOnExit(const Status& s) {
+        return s.phase == Phase::Ready && !s.applying && !s.manualInstall && !(s.release.fromMirror && !s.release.officialVerified);
+    }
     explicit Updater(const std::string& currentVersion);
     ~Updater();
     const std::string& currentVersion() const { return current_; }
@@ -133,7 +148,6 @@ public:
     void download(bool confirmMirrorOnly = false);   // in the background: fetch, verify, prepare (needs phase Available). A package whose checksum
                                                      // only the mirror gave is fetched only with confirmMirrorOnly (the user's explicit yes).
     void setMirror(const MirrorConfig& c) { mirror_ = c; }
-    void setAllowInsecure(bool v) { insecure_ = v; }  // for tests: http:// and file:// addresses
     void setReleaseBase(const std::string& dl) { dlBase_ = dl; }   // for tests: where github.com/.../releases/download/ is
     Status status() const;
     // Starts the helper that replaces the installed program once this process has ended (needs phase Ready). The caller then exits.
@@ -141,7 +155,6 @@ public:
     bool apply(bool restart, std::string* err = nullptr);
     void openReleasePage() const;
     void loadResult();                               // reads and removes the result file of an update that ran before this start
-    void dismissResult();
     void cancel();
 
 private:
@@ -149,7 +162,6 @@ private:
     void runCheck(bool pre);
     void runDownload();
     bool prepare(const std::string& file, std::string& err);
-    std::string workDir() const;
     std::string current_, api_, exe_;
     MirrorConfig mirror_;
     bool insecure_ = false, confirmed_ = false;

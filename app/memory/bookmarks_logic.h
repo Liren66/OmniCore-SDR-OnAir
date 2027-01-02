@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "dect2/channels/group_path.h"
 #include "dect2/channels/memory_bank.h"
 
 namespace bookmarks {
@@ -53,18 +54,18 @@ inline std::vector<size_t> list(const dect2::MemoryBank& b, const std::string& g
     return b.view(q, dect2::MemorySort::Manual, false, true);
 }
 
-// the chips: "" (All) first, then every group in order of first use
+// the chips: "" (All) first, then every group and parent group in the order of the tree (a parent shows the groups below it too)
 inline std::vector<std::string> chips(const dect2::MemoryBank& b) {
     std::vector<std::string> c{std::string()};
-    for (const std::string& g : b.groups()) c.push_back(g);
+    for (const auto& n : dect2::grouppath::tree(b.groups())) c.push_back(n.path);
     return c;
 }
 
 // a chosen group that no longer exists falls back to All
 inline std::string validGroup(const dect2::MemoryBank& b, const std::string& group) {
     if (group.empty()) return group;
-    const std::vector<std::string> g = b.groups();
-    return std::find(g.begin(), g.end(), group) != g.end() ? group : std::string();
+    for (const std::string& g : b.groups()) if (dect2::grouppath::isUnder(g, group)) return group;
+    return std::string();
 }
 
 // "lock out of scan" is the memory's scan flag turned off (a bookmark stored by the star starts outside the scan)

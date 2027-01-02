@@ -4,6 +4,7 @@
 #include "dect2/session/mode_adapters.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/iridium/iridium_rx.h"
+#include "dect2/common/stage_prof.h"
 #include "dect2/dsp/simd.h"
 #include "dect2/results/results_io.h"
 #include "dect2/iridium/iridium_bits.h"
@@ -15,6 +16,7 @@
 #include "dect2/iridium/iridium_acars.h"
 #include "dect2/automation/engine.h"
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
@@ -68,13 +70,13 @@ struct IridiumReceiver::Impl {
     std::condition_variable qcv, idleCv;
     std::deque<Job> q;
     bool stop = false, busy = false;
+    uint64_t busyFrom = 0;                    // where the burst in work starts
     std::atomic<uint64_t> gen{0};
     std::thread worker;
 
     // worker (wmu while a burst is processed)
     std::mutex wmu;
     BurstDemod demod;
-    std::vector<cf32> seg;
     IridiumMsgAssembler assembler;
     IridiumIdaAssembler idaAsm;
     std::atomic<uint64_t> frameSerial{0};
@@ -86,13 +88,12 @@ struct IridiumReceiver::Impl {
     // iridium-toolkit .bits file: unix time of a burst = bitsWall0 + (timeSec - bitsT0)
     IridiumBitsWriter bitsOut;
     std::atomic<double> bitsWall0{0}, bitsT0{0};
-    static double wallNow() { return dect2::systemNowSec(); }
     // unknown-burst log (iridium_unknown.h): same clock mapping, own anchors
     IridiumUnknownLog unkOut;
     std::atomic<double> unkWall0{0}, unkT0{0};
     std::vector<cf32> clipSeg;
     std::vector<int8_t> clipOut;
-    void bitsReanchor() { bitsT0 = 0; bitsWall0 = wallNow(); unkT0 = 0; unkWall0 = wallNow(); }   // the sample clock restarted (configure / reset)
+    void bitsReanchor() { bitsT0 = 0; bitsWall0 = systemNowSec(); unkT0 = 0; unkWall0 = systemNowSec(); }   // the sample clock restarted (configure / reset)
     // worker (wmu): one line for a burst the decoder could not read, with its clip when asked. Without a unique word the detector's frequency
     // is up to 15 kHz off: the line and the clip take the burst's spectral centre; a detection under 1 ms, or one that overlaps a logged one
     // within 60 kHz in the last 100 ms (the detector's second find of the same burst), writes nothing.
@@ -158,7 +159,7 @@ struct IridiumReceiver::Impl {
                 qcv.wait(lk, [&] { return stop || !q.empty(); });
                 if (stop) return;
                 j = q.front(); q.pop_front();
-                busy = true;
+                busy = true; busyFrom = j.b.start;
             }
             {
                 std::lock_guard<std::mutex> wl(wmu);
@@ -181,17 +182,13 @@ struct IridiumReceiver::Impl {
     }
 
     void process(const Job& j) {
+        DECT2_STAGE("irid.job");
         const DetectedBurst& b = j.b;
         const uint64_t len = b.end - b.start;
         bool lost = written.load() - b.start > ringSize || len > ringSize / 2;
         if (!lost) {
-            seg.resize(len);
-            const size_t s0 = (size_t)(b.start & ringMask);
-            const size_t first = std::min((size_t)len, ringSize - s0);
-            constexpr float k = 1.f / 8192;
-            for (size_t i = 0; i < first; i++) seg[i] = cf32(ring[2 * (s0 + i)] * k, ring[2 * (s0 + i) + 1] * k);
-            for (size_t i = first; i < len; i++) seg[i] = cf32(ring[2 * (i - first)] * k, ring[2 * (i - first) + 1] * k);
-            lost = written.load() - b.start > ringSize;   // overwritten while copying
+            demod.load(ring.data(), (size_t)ringMask, b.start, (size_t)len, b.freqHz);
+            lost = written.load() - b.start > ringSize;   // overwritten while it was read
         }
         double r, cHz;
         { std::lock_guard<std::mutex> lk(mu); r = rate; cHz = centerHz; }
@@ -205,7 +202,7 @@ struct IridiumReceiver::Impl {
         const int maxSym = absHz >= kSimplexMinHz - 40e3 ? kMaxSymbolsSimplex : kMaxSymbolsNormal;
         DemodResult d;
         bool dup = false;
-        demod.demod(seg.data(), seg.size(), b.freqHz, maxSym, d);
+        demod.run(maxSym, d);
         IridiumFrame f;
         bool haveFrame = false;
         IridiumBurstBits bb;
@@ -286,7 +283,7 @@ struct IridiumReceiver::Impl {
                 if (f.type == IridiumType::IBC || f.type == IridiumType::IAQ || !f.lcwName.empty()) { netStats.feed(f, bb.timeSec); t.net = netStats.snapshot(bb.timeSec); }
                 if (f.type == IridiumType::IDA || (f.type >= IridiumType::IIP && f.type <= IridiumType::IMS) || f.type == IridiumType::I38 || f.type == IridiumType::I36 || f.type == IridiumType::ITL || f.type == IridiumType::MSG || f.pagerData) {
                     IridiumFrameRec fr;
-                    fr.serial = frameTag; fr.time = bb.timeSec; fr.freqHz = bb.freqHz; fr.wall = (int64_t)wallNow(); fr.downlink = bb.downlink;
+                    fr.serial = frameTag; fr.time = bb.timeSec; fr.freqHz = bb.freqHz; fr.wall = (int64_t)systemNowSec(); fr.downlink = bb.downlink;
                     fr.type = (uint8_t)f.type; fr.ok = f.ok; fr.crcOk = f.crcOk; fr.corrected = f.corrected; fr.ctr = f.idaCtr; fr.cont = f.idaCont;
                     const std::string hx = f.hex.substr(0, 128);
                     fr.hex = hx;
@@ -356,7 +353,7 @@ struct IridiumReceiver::Impl {
             for (const auto& m : done) {
                 if (m.burst) {
                     IridiumBurstRec br;
-                    br.serial = ++t.burstSerial; br.time = m.timeSec; br.wall = (int64_t)wallNow(); br.ric = m.ric; br.seq = m.seq;
+                    br.serial = ++t.burstSerial; br.time = m.timeSec; br.wall = (int64_t)systemNowSec(); br.ric = m.ric; br.seq = m.seq;
                     br.length = (uint32_t)m.burstBytes.size();
                     br.hex = iridiumHexDump(m.burstBytes, 256); br.ascii = iridiumAsciiDump(m.burstBytes, 256);
                     // SafetyCast may travel in a Burst: try the payload (CRC cut off) as an SBD packet, else as a bare payload
@@ -381,7 +378,7 @@ struct IridiumReceiver::Impl {
             }
             for (const auto& pk : packets) {
                 IridiumPacketRec pr;
-                pr.serial = ++packetSerial; pr.time = pk.timeSec; pr.freqHz = pk.freqHz; pr.wall = (int64_t)wallNow(); pr.downlink = pk.downlink;
+                pr.serial = ++packetSerial; pr.time = pk.timeSec; pr.freqHz = pk.freqHz; pr.wall = (int64_t)systemNowSec(); pr.downlink = pk.downlink;
                 pr.fragments = pk.fragments; pr.complete = pk.complete; pr.length = (uint32_t)pk.data.size();
                 pr.hex = iridiumHexDump(pk.data, 256);
                 if (!pk.complete) {
@@ -463,6 +460,14 @@ struct IridiumReceiver::Impl {
     void waitIdle() {
         std::unique_lock<std::mutex> lk(qmu);
         idleCv.wait(lk, [&] { return stop || (q.empty() && !busy); });
+    }
+    // DECT2_NOPACE (tests, benchmarks) plays the signal as fast as it is taken: there it waits for the decoder. A radio does not wait, and a
+    // burst the decoder is too late for is counted as dropped.
+    void keepUp() {
+        std::unique_lock<std::mutex> lk(qmu);
+        const uint64_t w = written.load();
+        const auto late = [&](uint64_t from) { return w - from > ringSize / 2; };
+        idleCv.wait(lk, [&] { return stop || (q.size() < kQueueCap / 2 && !(busy && late(busyFrom)) && (q.empty() || !late(q.front().b.start))); });
     }
     void report() {
         std::lock_guard<std::mutex> lk(mu);
@@ -647,6 +652,7 @@ inline void ringStore(int16_t* dst, const cf32* src, size_t n) { ringStoreFlat(d
 } // namespace
 
 void IridiumReceiver::feed(const cf32* x, size_t n) {
+    DECT2_STAGE("irid.feed");
     Impl& P = *p_;
     std::lock_guard<std::mutex> fl(P.fmu);
     double rate, off;
@@ -680,7 +686,9 @@ void IridiumReceiver::feed(const cf32* x, size_t n) {
         for (const auto& b : P.found) P.waiting.push_back(b);
         std::sort(P.waiting.begin(), P.waiting.end(), [](const DetectedBurst& a, const DetectedBurst& b) { return a.end < b.end; });
         P.pushReady(false);
+        static const bool bench = getenv("DECT2_NOPACE") != nullptr;
         if (P.offline) P.waitIdle();
+        else if (bench) P.keepUp();
         x += m; n -= m;
         P.sinceReport += (double)m;
         const double per = 0.25 * rate;
@@ -737,7 +745,7 @@ bool IridiumReceiver::startBitsFile(const std::string& path, std::string* err) {
     double r;
     { std::lock_guard<std::mutex> lk(p_->mu); r = p_->rate; }
     p_->bitsT0 = p_->written.load() / std::max(1.0, r);
-    p_->bitsWall0 = Impl::wallNow();
+    p_->bitsWall0 = systemNowSec();
     return p_->bitsOut.open(path, err);
 }
 bool IridiumReceiver::startUnknownLog(const std::string& path, bool clips, uint64_t capBytes, std::string* err) {
@@ -745,7 +753,7 @@ bool IridiumReceiver::startUnknownLog(const std::string& path, bool clips, uint6
     double r;
     { std::lock_guard<std::mutex> lk(p_->mu); r = p_->rate; }
     p_->unkT0 = p_->written.load() / std::max(1.0, r);
-    p_->unkWall0 = Impl::wallNow();
+    p_->unkWall0 = systemNowSec();
     p_->unkSeen.clear();
     return p_->unkOut.open(path, clips, capBytes, err);
 }
@@ -764,7 +772,7 @@ bool IridiumReceiver::startBitsStream(bool tcp, const std::string& host, int por
         double r;
         { std::lock_guard<std::mutex> lk(p_->mu); r = p_->rate; }
         p_->bitsT0 = p_->written.load() / std::max(1.0, r);
-        p_->bitsWall0 = Impl::wallNow();
+        p_->bitsWall0 = systemNowSec();
     }
     return p_->bitsOut.openStream(tcp, host, port, err);
 }

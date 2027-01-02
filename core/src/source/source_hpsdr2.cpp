@@ -11,14 +11,16 @@
 // socket and tells the packets apart by the radio port they come from (#939: with separate receive sockets nothing ever arrived):
 //   discovery  PC->radio, 60 bytes, byte 4 = 2.  Reply: byte 4 = 2 idle / 3 busy, MAC at 5..10, board at 11, protocol version 12, firmware 13, ADCs 20.
 //   general    PC->radio, 60 bytes: the port fields left 0 (the radio's defaults), byte 37 = 8 (frequencies are phase words), byte 38 = 1 (the
-//              hardware timer).
+//              hardware timer), byte 59 = 1 (the filter board follows the relay word of the high priority packet).
 //   DDC spec.  PC->radio, 1444 bytes: ADC count, DDC enable bits (byte 7), per DDC (6 bytes from 17): ADC, rate in kHz (16 bit), 0, bits per sample (24).
 //   high prio. PC->radio, 1444 bytes: byte 4 bit 0 = run; the DDC phase words from byte 9 (4 bytes each, f * 2^32 / 122.88 MHz); ADC0 step attenuator byte 1443.
+//              Bytes 1432..1435 are the relays of the filter board: with none set the receiver is connected to nothing and hears only its own noise (#939).
 //              Sent every 100 ms: the radio stops its stream when they stop.
 //   DDC IQ     radio->PC, 1444 bytes: sequence 0..3, timestamp 4..11, bits per sample 12..13, samples 14..15, then I and Q as 24 bit big endian.
 //   status     radio->PC, 60 bytes: byte 4 bit 0 = PTT, byte 5 = ADC overload bits.
 #include "native_common.h"
 #include "dect2/common/diag.h"
+#include "dect2/common/endian.h"
 #include "../net/netcompat.h"
 #include "dect2/net/netradio.h"
 #include <algorithm>
@@ -37,6 +39,8 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/select.h>
 #include <sys/time.h>
 #endif
@@ -47,8 +51,6 @@ namespace native {
 static const double kRates2[6] = {48e3, 96e3, 192e3, 384e3, 768e3, 1536e3};
 
 // ---------- the packets (pure functions, tested without a radio) ----------
-static void put32(unsigned char* p, uint32_t v) { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
-static void put16(unsigned char* p, unsigned v) { p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; }
 
 std::vector<unsigned char> hpsdr2DiscoveryPacket() {
     std::vector<unsigned char> b(60, 0);
@@ -93,16 +95,17 @@ std::string hpsdr2Detail(const Hpsdr2Info& i) {
 
 std::vector<unsigned char> hpsdr2GeneralPacket(uint32_t seq) {
     std::vector<unsigned char> b(60, 0);   // the port fields (5..22) stay 0: the radio's own default ports
-    put32(b.data(), seq);
+    endian::storeBe32(b.data(), seq);
     b[4] = 0;
     b[37] = 0x08;   // frequencies are phase words
     b[38] = 0x01;   // the hardware timer on
+    b[59] = 0x01;   // the filter board "Alex 0" is used: without this bit its relays never move
     return b;
 }
 
 std::vector<unsigned char> hpsdr2DdcSpecificPacket(uint32_t seq, int adcs, unsigned ddcMask, int rateKhz) {
     std::vector<unsigned char> b(1444, 0);
-    put32(b.data(), seq);
+    endian::storeBe32(b.data(), seq);
     b[4] = (unsigned char)adcs;
     b[7] = (unsigned char)(ddcMask & 0xFF);
     b[8] = (unsigned char)((ddcMask >> 8) & 0xFF);
@@ -110,7 +113,7 @@ std::vector<unsigned char> hpsdr2DdcSpecificPacket(uint32_t seq, int adcs, unsig
         if (!(ddcMask & (1u << n))) continue;
         unsigned char* d = &b[17 + 6 * n];
         d[0] = 0;   // ADC0
-        put16(d + 1, (unsigned)rateKhz);
+        endian::storeBe16(d + 1, (unsigned)rateKhz);
         d[5] = 24;  // bits per sample, at byte 22 + 6n (bytes 20 and 21 are reserved)
     }
     return b;
@@ -118,11 +121,33 @@ std::vector<unsigned char> hpsdr2DdcSpecificPacket(uint32_t seq, int adcs, unsig
 
 uint32_t hpsdr2PhaseWord(double hz) { return (uint32_t)std::llround(std::min(std::max(hz, 0.0), 61.44e6) * 4294967296.0 / 122.88e6); }
 
-std::vector<unsigned char> hpsdr2HighPriorityPacket(uint32_t seq, bool run, double ddc0Hz, int attenuationDb) {
+uint32_t hpsdr2AlexWord(int board, double loHz, double hiHz, int antenna, bool autoFilter) {
+    struct Band { double lo, hi; uint32_t bit; };
+    constexpr uint32_t kBypass = 1u << 12;
+    // Appendix D of the protocol document. Orion MkII and Saturn (ANAN-7000DLE, 8000DLE, G2): band-pass filters, the receive path has no low-pass filter
+    static const Band kBandPass[] = {{1.5e6, 2.1e6, 1u << 6}, {2.1e6, 5.5e6, 1u << 5}, {5.5e6, 11e6, 1u << 4}, {11e6, 21e6, 1u << 1}, {21e6, 27e6, 1u << 2}, {27e6, 61.44e6, 1u << 3}};
+    // the older boards (ANAN-10 to 200D): a high-pass filter by its corner, and the antenna comes through the transmitter's low-pass filters
+    static const Band kHighPass[] = {{50e6, 0, 1u << 3}, {20e6, 0, 1u << 2}, {13e6, 0, 1u << 1}, {9.5e6, 0, 1u << 4}, {6.5e6, 0, 1u << 5}, {1.5e6, 0, 1u << 6}};
+    static const Band kLowPass[] = {{0, 2e6, 1u << 23}, {0, 4e6, 1u << 22}, {0, 7.3e6, 1u << 21}, {0, 14.35e6, 1u << 20}, {0, 21.45e6, 1u << 31}, {0, 29.7e6, 1u << 30}};
+    uint32_t w = 1u << (24 + std::min(std::max(antenna, 1), 3) - 1), rx = kBypass;
+    if (board == 5 || board == 10) {
+        if (autoFilter)
+            for (const Band& f : kBandPass) if (loHz >= f.lo && hiHz <= f.hi) { rx = f.bit; break; }
+        return w | rx;
+    }
+    if (autoFilter)
+        for (const Band& f : kHighPass) if (loHz >= f.lo) { rx = f.bit; break; }
+    uint32_t low = 1u << 29;   // 6 m / bypass
+    for (const Band& f : kLowPass) if (hiHz <= f.hi) { low = f.bit; break; }
+    return w | rx | low;
+}
+
+std::vector<unsigned char> hpsdr2HighPriorityPacket(uint32_t seq, bool run, double ddc0Hz, int attenuationDb, uint32_t alex0) {
     std::vector<unsigned char> b(1444, 0);
-    put32(b.data(), seq);
+    endian::storeBe32(b.data(), seq);
     b[4] = run ? 1 : 0;
-    put32(&b[9], hpsdr2PhaseWord(ddc0Hz));
+    endian::storeBe32(&b[9], hpsdr2PhaseWord(ddc0Hz));
+    endian::storeBe32(&b[1432], alex0);
     b[1443] = (unsigned char)std::min(std::max(attenuationDb, 0), 31);
     return b;
 }
@@ -317,6 +342,7 @@ protected:
         requested_ = s.sampleRate;
         hz_.store(ppmCorrectedHz(s.centerHz, radioPpm(s)));
         att_.store((int)std::lround(std::min(std::max(-s.gainDb, 0.0), 31.0)));
+        alex_.store(hpsdr2AlexWord(info_.board, s.centerHz - rate_ / 2, s.centerHz + rate_ / 2, (int)radioNumber(s, "antenna", 1), radioOption(s, "rxfilter", "auto") != "bypass"));
         return true;
     }
     void closeDevice() override { closeSockets(); }
@@ -335,7 +361,7 @@ protected:
             sockSendTo(tx, g.data(), g.size(), gen);
             const auto d = hpsdr2DdcSpecificPacket(dseq++, info_.adcs, 1u, (int)std::lround(rate_ / 1000.0));
             sockSendTo(tx, d.data(), d.size(), dd);
-            const auto h = hpsdr2HighPriorityPacket(hseq++, run, hz_.load(), att_.load());
+            const auto h = hpsdr2HighPriorityPacket(hseq++, run, hz_.load(), att_.load(), alex_.load());
             sockSendTo(tx, h.data(), h.size(), hp);
         };
         sendAll(true);
@@ -347,7 +373,7 @@ protected:
         while (run_) {
             const auto now = std::chrono::steady_clock::now();
             if (now - lastCtl > std::chrono::milliseconds(100)) {
-                const auto h = hpsdr2HighPriorityPacket(hseq++, true, hz_.load(), att_.load());
+                const auto h = hpsdr2HighPriorityPacket(hseq++, true, hz_.load(), att_.load(), alex_.load());
                 sockSendTo(tx, h.data(), h.size(), hp);
                 lastCtl = now;
             }
@@ -387,7 +413,7 @@ protected:
                 }
             }
         }
-        const auto h = hpsdr2HighPriorityPacket(hseq++, false, hz_.load(), att_.load());
+        const auto h = hpsdr2HighPriorityPacket(hseq++, false, hz_.load(), att_.load(), alex_.load());
         sockSendTo(tx, h.data(), h.size(), hp);
     }
 
@@ -407,6 +433,7 @@ private:
     sock_t sock_ = kBadSock;
     std::atomic<double> hz_{0};
     std::atomic<int> att_{0};
+    std::atomic<uint32_t> alex_{0};   // the relays of the filter board (hpsdr2AlexWord)
     std::atomic<int> overload_{0};
     std::atomic<uint64_t> dropped_{0};
 };
@@ -427,7 +454,10 @@ DeviceInfo hpsdr2Device(const std::string& host, int port) {
     d.gainMinDb = -31;
     d.gainMaxDb = 0;
     d.gainNote = "The gain control is the radio's step attenuator on ADC0: 0 dB is full sensitivity, -31 dB the most attenuation. Use it when the ADC overloads.";
-    d.settings = {ppmSetting(0.1)};
+    d.settings = {ppmSetting(0.1),
+        choiceSetting("antenna", "Antenna socket", "The antenna socket on the back of the radio that is received.", {"1", "2", "3"}, {"ANT 1", "ANT 2", "ANT 3"}, "1"),
+        choiceSetting("rxfilter", "Receive filter", "Auto switches in the radio's own band filter for the frequency, and none when the view covers two bands. Off always receives without one.",
+                      {"auto", "bypass"}, {"Auto (by frequency)", "Off (everything passes)"}, "auto")};
     return d;
 }
 

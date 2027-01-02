@@ -61,7 +61,7 @@ public:
 
 private:
     MixedFft fft_;
-    std::vector<cf32> z_, y_, hh_;
+    std::vector<cf32> start_, end_, y_, hh_;
 };
 
 // Body of a single carrier frame (C=1): the 3780 symbols in transmit order, after the leakage of the headers is removed and the channel is undone by a
@@ -75,7 +75,7 @@ public:
 
 private:
     MixedFft fft_;
-    std::vector<cf32> z_, y_, hh_;
+    std::vector<cf32> start_, end_, y_, hh_;
 };
 
 // System information: correlation of the 36 equalised system information symbols with the 22 defined words (index 3 .. 24).

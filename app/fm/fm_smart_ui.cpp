@@ -121,7 +121,7 @@ void fmCensusPanel(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn("PI"); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Programme"));
         ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Signal")); ImGui::TableSetupColumn(tr("Text")); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& r : rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.1f", r.mhz);

@@ -108,6 +108,21 @@ void testMux(int mode) {
     else CHECK(tp.userApp == 0x004 && tp.tpegBytes > 0 && tp.tpegBytes % tpegFrames().size() == 0 && tp.mot.groupsBad == 0, "mode %d: %llu TPEG bytes", mode, (unsigned long long)tp.tpegBytes);
 }
 
+// the FAC cells of the transmission frame that starts at sample `at`
+template <class Lay> drm::CellGrid facGrid(const std::vector<cf32>& x, size_t at, const Lay& L, const drm::ModeParams& mp, int N, int G) {
+    drm::CellGrid g;
+    g.resize(mp.ns, L.kmin, L.kmax);
+    for (const auto& cell : L.facCells) {   // one DFT bin for each FAC cell; the size of the cells is that of the whole signal
+        const cf32* u = x.data() + at + (size_t)cell.first * (size_t)(N + G) + (size_t)G;
+        std::complex<double> s = 0;
+        for (int i = 0; i < N; i++) s += std::complex<double>(u[i]) * std::polar(1.0, -2 * M_PI * cell.second * i / N);
+        const size_t j = (size_t)cell.first * (size_t)g.width() + (size_t)(cell.second - g.kmin);
+        g.z[j] = cf32((float)(s.real() / std::abs(s)), (float)(s.imag() / std::abs(s)));
+        g.w[j] = 100.f;
+    }
+    return g;
+}
+
 // The FAC blocks of a clean signal, read back from the samples: which service each set of parameters describes ("A1A2 A1D1", one word per block)
 void testFacOrder(int mode, int nData, const std::string& want) {
     DrmTxConfig c;
@@ -138,20 +153,33 @@ void testFacOrder(int mode, int nData, const std::string& want) {
     std::vector<cf32> x;
     for (int k = 0; k < 4; k++) tx.superFrame(x);
     for (size_t at = 0; got.size() < want.size() && at + (size_t)(mp.ns * (N + G)) <= x.size(); at += (size_t)(mp.ns * (N + G))) {
-        drm::CellGrid g;
-        g.resize(mp.ns, L->kmin, L->kmax);
-        for (const auto& cell : L->facCells) {   // one DFT bin for each FAC cell; the size of the cells is that of the whole signal
-            const cf32* u = x.data() + at + (size_t)cell.first * (size_t)(N + G) + (size_t)G;
-            std::complex<double> s = 0;
-            for (int i = 0; i < N; i++) s += std::complex<double>(u[i]) * std::polar(1.0, -2 * M_PI * cell.second * i / N);
-            const size_t j = (size_t)cell.first * (size_t)g.width() + (size_t)(cell.second - g.kmin);
-            g.z[j] = cf32((float)(s.real() / std::abs(s)), (float)(s.imag() / std::abs(s)));
-            g.w[j] = 100.f;
-        }
-        dec.frame(g);
+        dec.frame(facGrid(x, at, *L, mp, N, G));
     }
     printf("mode %d, 2 + %d: %s\n", mode, nData, got.c_str());
     CHECK(got == want, "mode %d, 2 + %d: the FAC says '%s', Table 20 '%s'", mode, nData, got.c_str(), want.c_str());
+}
+
+// The FAC's CRC has 8 bits: one wrong block in 256 passes. A single block that names another service must not touch the known one (its sound,
+// label and messages would go with it); a service that really changed is taken from its second block on.
+void testOneWrongFac() {
+    DrmTxConfig c, other;
+    c.mode = other.mode = drm::kModeB;
+    c.occupancy = other.occupancy = 5;
+    other.serviceId = c.serviceId + 0x111;
+    DrmTransmitter ta(c, nullptr), tb(other, nullptr);
+    const auto L = drm::layout(c.mode, c.occupancy);
+    const drm::ModeParams& mp = drm::modeParams(c.mode);
+    const int perT = ta.sampleRate() / 12000, N = mp.tu12 * perT, G = mp.tg12 * perT;
+    const size_t frame = (size_t)(mp.ns * (N + G));
+    std::vector<cf32> a, b;
+    for (int k = 0; k < 4; k++) { ta.superFrame(a); tb.superFrame(b); }
+    std::string got;
+    drm::DrmBackend dec;
+    dec.setMode(c.mode);
+    dec.onFac = [&](const drm::FacInfo& f) { got += f.svc[0].id == c.serviceId ? 'a' : f.svc[0].id == other.serviceId ? 'b' : '?'; };
+    const std::string sent = "aabaaabbb";
+    for (size_t k = 0; k < sent.size(); k++) dec.frame(facGrid(sent[k] == 'a' ? a : b, k * frame, *L, mp, N, G));
+    CHECK(got == "aaaaaaabb", "blocks %s are read as %s", sent.c_str(), got.c_str());
 }
 
 void testRefused() {
@@ -175,6 +203,7 @@ int main() {
     testFacOrder(drm::kModeE, 0, "A1A2 A1A2");
     testFacOrder(drm::kModeE, 1, "A1A2 D1A1 A2D1 A1A2");
     testFacOrder(drm::kModeE, 2, "A1A2 A1D1 A2D2 A1A2");
+    testOneWrongFac();
     testRefused();
     return testSummary("drm_services");
 }

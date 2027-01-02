@@ -134,10 +134,21 @@ private:
     uint64_t rev_ = 1, moves_ = 1;
 };
 
+// Effective RF dial frequency for a decoder slot given the radio dial, user channel offset, and routed plan (0 if dialHz <= 0).
+double slotDialHz(double dialHz, double userChanHz, const Plan& p);
+constexpr double kResetHz = 120.0;   // larger changes select another signal
+bool resetOnMove(Dec d, double dialHz, double deltaHz);
+
 // ---- text log helpers (pure)
 // The new characters of a decoder's text since the last time: the decoders keep only the last few thousand characters, so the window slides.
 // prev is what was returned the last time (the whole window then); cur the window now. Returns what to append to the log.
 std::string textDelta(const std::string& prev, const std::string& cur);
+
+// Where the signal the user hears sits, when a decoder is started while listening in USB or LSB (#1055). The decoders take the channel marker as the
+// signal itself, but someone who tuned a sideband receiver by ear has the marker on the dial and the signal as a tone beside it, so every decoder
+// listened next to it. power: an averaged spectrum (linear), n bins of binHz, 0 Hz in the middle; chHz: the marker in it. Returns how far to move the
+// marker: 0 when the signal is at the marker already, when nothing stands out, or when the bins are too coarse to tell.
+double signalFromMarkerHz(Dec d, bool lower, const float* power, size_t n, double binHz, double chHz);
 
 }  // namespace swr
 }  // namespace dect2

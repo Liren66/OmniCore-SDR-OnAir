@@ -138,6 +138,7 @@ struct CwReceiver::Impl {
         for (int k = -half; k <= half; k++) {
             auto r = std::make_unique<CwReceiver>();
             r->setSilent(true);
+            r->setSidetoneTap([this](const float* x, size_t n) { listen.play(x, n); });   // the picked signal's tone, on this receiver's sound output
             r->setSpotShiftHz(k * kSlice);
             r->setThresholdDb(thrDb.load());
             r->setTimingDecoder(timingSel.load());
@@ -522,8 +523,14 @@ void CwReceiver::feed(const cf32* x, size_t n) {
         m.wide->dec.process(x, n, m.wide->buf);
         for (cf32& v : m.wide->buf) if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0);
         const int sel = m.timingSel.load();
-        for (auto& r : m.wide->subs) {
+        const bool tone = m.listen.on.load(), one = m.singleOn.load();
+        for (size_t i = 0; i < m.wide->subs.size(); i++) {   // the controls reach every slice; the tone comes from the one with the picked signal (#1113)
+            auto& r = m.wide->subs[i];
             if (r->timingDecoder() != sel) r->setTimingDecoder(sel);
+            r->setSidetone(tone && (int)i == m.wide->focusSlice);
+            r->setSidetoneHz(m.toneHz.load());
+            r->setThresholdDb(m.thrDb.load());
+            r->setSingle(one);
             r->feed(m.wide->buf.data(), m.wide->buf.size());
         }
     } else if (m.running) {
@@ -682,6 +689,5 @@ void CwReceiver::setTimingDecoder(int which) {
     p_->timingSel = which;   // the slice skimmers of the whole span follow in feed()
 }
 int CwReceiver::timingDecoder() const { return p_->timingSel.load(); }
-void CwReceiver::setKeyTap(std::function<void(int, double, bool)> cb) { p_->keyTap = std::move(cb); }
 
 } // namespace dect2

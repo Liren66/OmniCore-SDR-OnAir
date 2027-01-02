@@ -113,9 +113,51 @@ const dect2::SwDecoderStatus* statusOf(const App& a, Dec d) {
 }
 
 // Pressing a decoder: it starts on the channel; the listening is put in a sideband that suits it when it is not one yet
+// A decoder started while listening by ear in USB or LSB: the marker is on the dial then and the signal is a tone beside it. It is moved onto the
+// signal (swr::signalFromMarkerHz) from about a second of spectra; the listening follows the decoder, so what is heard stays the same (#1055).
+struct Follow {
+    Dec dec = Dec::Count;                  // looking for the signal of this one
+    double until = 0, next = 0;
+    std::vector<float> power;              // the spectra added up
+    double markerHz = 0;                   // the marker they belong to
+    double movedToHz = 0, movedByHz = 0;   // the last move: undone when the decoders stop
+};
+Follow F;
+
+void followStart(App& a, Dec d) {
+    const int demod = generalApiDemod();
+    if ((demod != dect2::GenUsb && demod != dect2::GenLsb) || !rx(a).running().empty()) return;   // with a decoder running the marker is on a signal already
+    const double khz = generalListenHz(a) / 1e3;
+    F = Follow{};
+    for (const auto& b : kDig) if (std::fabs(khz - b.tuneKhz) < 0.05) return;   // the band buttons put the marker in the middle of the signals
+    F.dec = d; F.until = ImGui::GetTime() + 6; F.next = ImGui::GetTime() + 1; F.markerHz = generalListenHz(a);
+}
+void followStop(App& a) {                  // the last decoder stopped: the marker goes back to the dial, so the sound stays
+    if (F.movedByHz != 0 && std::fabs(generalListenHz(a) - F.movedToHz) < 1 && rx(a).running().empty()) generalSetListenHz(a, F.movedToHz - F.movedByHz);
+    F = Follow{};
+}
+void followTick(App& a) {
+    if (F.dec == Dec::Count) return;
+    const double now = ImGui::GetTime();
+    if (!rx(a).decoderActive(F.dec) || now > F.until || std::fabs(generalListenHz(a) - F.markerHz) > 1 || a.spec.dbfs.empty()) { F.dec = Dec::Count; return; }
+    const size_t n = a.spec.dbfs.size();
+    if (F.power.size() != n) F.power.assign(n, 0.f);
+    for (size_t i = 0; i < n; i++) F.power[i] += std::pow(10.f, 0.1f * a.spec.dbfs[i]);
+    if (now < F.next) return;
+    F.next = now + 1;
+    const double khz = F.markerHz / 1e3;
+    double by = dect2::swr::signalFromMarkerHz(F.dec, generalApiDemod() == dect2::GenLsb, F.power.data(), n, a.engine.sampleRate() / (double)n,
+                                               F.markerHz - a.engine.captureCentreHz());
+    for (const auto& b : kDig) if (F.dec != Dec::Cw && F.dec != Dec::Psk && F.dec != Dec::Rtty && std::fabs(khz - b.loKhz) < 0.05) by = (b.tuneKhz - b.loKhz) * 1e3;   // a known dial
+    if (by == 0) return;                   // looks again for a few seconds (Morse has pauses)
+    F.movedToHz = F.markerHz + by; F.movedByHz = by; F.dec = Dec::Count;
+    generalSetListenHz(a, F.movedToHz);
+}
+
 void pressDecoder(App& a, Dec d) {
     auto& r = rx(a);
-    if (r.decoderActive(d)) { r.stopDecoder(d); return; }
+    if (r.decoderActive(d)) { r.stopDecoder(d); followStop(a); return; }
+    followStart(a, d);
     r.startDecoder(d);
     const dect2::swr::DecoderInfo& info = dect2::swr::decoderInfo(d);
     const int cur = generalApiDemod();
@@ -191,13 +233,13 @@ void decoderStrip(App& a) {
     ImGui::SameLine(0, 8 * gUi);
     const bool anyOn = !r.running().empty();
     ImGui::BeginDisabled(!anyOn);
-    if (ImGui::SmallButton(tr("None"))) r.stopAllDecoders();
+    if (ImGui::SmallButton(tr("None"))) { r.stopAllDecoders(); followStop(a); }
     ImGui::EndDisabled();
     tip(N_("Stop every decoder (the listening goes on)"));
     ImGui::SameLine(0, 6 * gUi);
     const bool autoOn = r.autoOn();
     if (autoOn) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-    if (ImGui::SmallButton(autoOn ? "Auto: trying..." : "Auto")) r.setAuto(!autoOn);
+    if (ImGui::SmallButton(autoOn ? "Auto: trying..." : "Auto")) { if (!autoOn) followStart(a, Dec::Rtty); r.setAuto(!autoOn); }
     if (autoOn) ImGui::PopStyleColor();
     tip(N_("Tries the likely text decoders (RTTY, CW, PSK31, Olivia, MFSK, ALE) on this channel at once and keeps the one that produces valid text. The others stop."));
     if (live(a) && T(a).autoPhase == 2 && T(a).autoPick >= 0) { ImGui::SameLine(0, 6 * gUi); ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.55f, 1), "-> %s", dect2::swr::decoderInfo((Dec)T(a).autoPick).name); }
@@ -327,7 +369,7 @@ void pane(App& a, Dec d, const dect2::SwDecoderStatus* st, float height) {
     if (ImGui::Checkbox(tr("Log"), &lg)) { U.logOn[(int)d] = lg; r.setDecoderLog(d, lg, logDir()); }
     tip(N_("Append everything this decoder produces to a text file (shortwave-logs folder) as it arrives"));
     ImGui::SameLine(0, 3 * gUi);
-    if (ImGui::SmallButton(tr("Stop"))) r.stopDecoder(d);
+    if (ImGui::SmallButton(tr("Stop"))) { r.stopDecoder(d); followStop(a); }
     tip(N_("Stop this decoder"));
     ImGui::SameLine(0, 10 * gUi);
     const bool named = st && st->status.rfind(info.name, 0) == 0;   // the status line already starts with the decoder's name
@@ -499,6 +541,7 @@ void tick(App& a) {
     }
     generalTick(a);
     devPress(a);   // the same push to the receiver as the General mode (demodulator, filter, squelch, channel marker, volume, recording)
+    followTick(a);
     auto& r = rx(a);
     for (int i = 0; i < dect2::swr::kDecCount; i++)   // a log switch that survived a mode change: the receiver starts with none
         if (U.logOn[i] && !r.decoderLogging((Dec)i)) r.setDecoderLog((Dec)i, true, logDir());

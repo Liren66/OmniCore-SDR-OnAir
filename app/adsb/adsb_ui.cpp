@@ -5,7 +5,9 @@
 // list, receiver, panels, status, summary, tuner, decoder, synth, meters). The table views are in adsb_table_ui.cpp, the
 // radar and map in adsb_map_ui.cpp.
 #include "../d40/d40_ui.h"
+#include "../station/station_loc.h"
 #include "adsb_internal.h"
+#include "ui/ui_common.h"
 #include "ui/kit/session_list.h"
 #include "ui/streamer.h"
 #include "ui/kit/kit.h"
@@ -56,7 +58,18 @@ void unitsFromPrefs() {
 }
 
 void loadState() {
-    if (S.loaded) return;
+    if (S.loaded) {
+        const std::string place = plat::radioPlace();
+        if (place == S.place) return;   // else another radio with a location of its own was chosen (#1056), or another receiver has its turn
+        S.place = place;
+        S.refLat = plat::prefs().getD("adsbLat", 0); S.refLon = plat::prefs().getD("adsbLon", 0);
+        S.refAltM = plat::prefs().getD("rxAltM", 0);
+        S.pushedLat = S.pushedLon = 1e9;
+        std::string& shown = S.placeSeen[plat::gPrefRx];
+        if (shown != place && receiverLocationSet()) { S.map.lat = S.refLat; S.map.lon = S.refLon; }
+        shown = place;
+        return;
+    }
     S.loaded = true;
     plat::Prefs& d = plat::prefs();
     if (d.has("adsbLat")) S.refLat = d.getD("adsbLat", S.refLat);
@@ -110,7 +123,8 @@ void positionFields(App& a) {
         plat::prefs().setD("rxAltM", S.refAltM); savePrefs(a);
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Height of the antenna above sea level, metres (the pass planner's look angles and Doppler)"));
-    ImGui::SameLine(0, 4 * gUi);
+    if (stationloc::radioIsElsewhere()) return;   // this computer's position is not that radio's
+    sameLineIf(ImGui::CalcTextSize(S.locBusy ? "Locating..." : "Locate (Wi-Fi)").x + 2 * ImGui::GetStyle().FramePadding.x, 4 * gUi);
     if (ImGui::Button(S.locBusy ? "Locating..." : "Locate (Wi-Fi)") && !S.locBusy) { plat::locateStart(); S.locBusy = 1; S.locMsg = "asking the location service..."; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Ask the system for this computer's position (Wi-Fi positioning). macOS asks for permission the first time."));
     if (!S.locMsg.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", S.locMsg.c_str()); ImGui::PopTextWrapPos(); }
@@ -120,7 +134,8 @@ void pollLocate(App& a) {
     if (S.locBusy) {   // the location request of the Locate button
         double la = 0, lo = 0, acc = 0; std::string msg;
         const int st = plat::locateState(la, lo, acc, msg);
-        if (st == 2) { setReference(a, la, lo); char b[96]; snprintf(b, sizeof b, "position found (about %.0f m)", acc); S.locMsg = b; S.locBusy = 0; }
+        if (st == 2 && stationloc::radioIsElsewhere()) S.locBusy = 0;   // a remote radio was chosen meanwhile
+        else if (st == 2) { setReference(a, la, lo); char b[96]; snprintf(b, sizeof b, "position found (about %.0f m)", acc); S.locMsg = b; S.locBusy = 0; }
         else if (st == 3) { S.locMsg = msg; S.locBusy = 0; }
     }
 }
@@ -245,7 +260,7 @@ void receiver(App& a) {
     if (ImGui::BeginTable("##mon", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("DF"); ImGui::TableSetupColumn("ICAO"); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn(tr("fix")); ImGui::TableSetupColumn(tr("message")); ImGui::TableSetupColumn(tr("what"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = t.frames.size(); i-- > 0;) {
             const AdsbFrameInfo& f = t.frames[i];
             ImGui::TableNextRow();
@@ -305,10 +320,8 @@ void panels(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const AdsbTelemetry& t = a.rx.adsb;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Messages", !on ? 0 : t.state == 2 ? 1 : t.state == 1 ? 2 : 0); flowNext(12 * gUi);
     lamp("Positions", !on ? 0 : t.withPosition > 0 ? 1 : t.aircraftCount > 0 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
@@ -344,13 +357,14 @@ void tuner(App& a, bool& retune) {
     const bool std1090 = std::fabs(a.freqMhz - 1090.0) < 0.001;
     if (ImGui::BeginCombo("##band", std1090 ? "1090 MHz  ADS-B / Mode S" : "custom frequency")) {
         if (ImGui::Selectable("1090 MHz  ADS-B / Mode S", std1090)) { a.freqMhz = 1090.0; retune = true; }
-        ImGui::BeginDisabled();
-        ImGui::Selectable(tr("978 MHz  UAT (US only)"), false);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(tr("UAT is a separate system used by small aircraft in the US below 18,000 ft (FSK, not Mode S). OnAir SDR does not decode it yet."));
+        if (ImGui::Selectable(tr("978 MHz  UAT (US only)"), false)) {   // a mode of its own (#1134)
+            selectMode(a, 83);
+            if (a.family == 83 && std::fabs(a.freqMhz - 978.0) > 0.001) tuneFreq(a, 978.0);   // "Keep the frequency" is on: this row names one
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Opens the UAT mode: a separate system on 978 MHz, used by small aircraft in the US below 18,000 ft, with weather and traffic."));
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which is not decoded yet."));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which has a mode of its own."));
     { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Antenna position (for ranges and the map)")); ImGui::PopTextWrapPos(); }
     positionFields(a);
     double areaLat, areaLon, nearest;

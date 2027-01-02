@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
+#include "dect2/common/win_library.h"
+#include "dect2/common/u8file.h"
 #include "loader.h"
 #include <cstring>
 #include <map>
@@ -26,8 +28,9 @@ std::mutex gMu;
 std::map<std::string, Lib> gLibs;
 std::string stampOf(const std::string& path) {
     std::error_code ec;
-    const auto t = std::filesystem::last_write_time(path, ec);
-    const auto n = std::filesystem::file_size(path, ec);
+    const std::filesystem::path fp = dect2::u8file(path);
+    const auto t = std::filesystem::last_write_time(fp, ec);
+    const auto n = std::filesystem::file_size(fp, ec);
     return std::to_string((long long)t.time_since_epoch().count()) + "/" + std::to_string((unsigned long long)n);
 }
 void closeLib(const Lib& l) {
@@ -57,7 +60,7 @@ bool loadLibrary(const std::string& path, const Manifest& m, Lib& out, std::stri
     if (it != gLibs.end()) lib = it->second;
     else {
 #if defined(_WIN32)
-        void* h = (void*)LoadLibraryA(path.c_str());
+        void* h = (void*)loadLibraryU8(path);
         if (!h) { err = "cannot load the library (error " + std::to_string(GetLastError()) + ")"; return false; }
         auto fn = (onair_plugin_entry_fn)GetProcAddress((HMODULE)h, "onair_plugin_entry");
 #elif defined(__EMSCRIPTEN__)

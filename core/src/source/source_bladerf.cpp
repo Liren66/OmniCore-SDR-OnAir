@@ -3,6 +3,7 @@
 
 // Native driver for the BladeRF: the radio's own library is loaded at run time when it is installed. See native_common.h.
 #include "native_common.h"
+#include "dect2/common/exe_path.h"
 #include "dect2/common/diag.h"
 #include "dect2/fastscan/quicktune.h"
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -102,16 +103,18 @@ std::string mhz(double hz) {
 }
 
 std::string programDir() {
-    char p[4096] = {0};
 #if defined(_WIN32)
-    if (!GetModuleFileNameA(nullptr, p, (DWORD)sizeof p - 1)) return {};
+    std::string d = exePathWin();
+    if (d.empty()) return {};
 #elif defined(__APPLE__)
+    char p[4096] = {0};
     uint32_t size = sizeof p;
     if (_NSGetExecutablePath(p, &size) != 0) return {};
-#else
-    if (readlink("/proc/self/exe", p, sizeof p - 1) <= 0) return {};
-#endif
     std::string d = p;
+#else
+    std::string d = exePathPosix();
+    if (d.empty()) return {};
+#endif
     const size_t cut = d.find_last_of("\\/");
     return cut == std::string::npos ? std::string() : d.substr(0, cut + 1);
 }

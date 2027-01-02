@@ -7,11 +7,11 @@
 #include "state/results_export.h"
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/datawell/datawell_rx.h"
 #include "dect2/datawell/datawell_tel.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -38,13 +38,6 @@ bool live(const App& a) { return a.rx.standard == 75; }   // the engine reports 
 std::string clock(int64_t t) {
     if (t <= 0) return "-";
     return dect2::timefmt::clock(t);
-}
-
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 void receiveNote() {
@@ -145,7 +138,7 @@ void framesView(App& a) {
     if (!ImGui::BeginTable("##dwfr", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("CRC attempt")); ImGui::TableSetupColumn(tr("Frame (hex)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& f : t.frames) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(f.wall).c_str());
@@ -254,7 +247,7 @@ void seaView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Hz"); ImGui::TableSetupColumn("PSD m2/Hz"); ImGui::TableSetupColumn(tr("Direction")); ImGui::TableSetupColumn(tr("Spread")); ImGui::TableSetupColumn("m2");
     ImGui::TableSetupColumn("n2"); ImGui::TableSetupColumn("K"); ImGui::TableSetupColumn(tr("Relative"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (int i = 0; i < 64; i++) {
         const dect2::DwSpec& p = t.spec[i];
         if (!p.valid) continue;
@@ -332,17 +325,12 @@ void receiver(App& a) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
+    const bool on = live(a);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("FSK", !on ? 0 : a.rx.datawell.state >= 1 ? 1 : 0); flowNext(6 * gUi);
     lamp("Symbols", !on ? 0 : a.rx.datawell.state >= 2 ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::datawellSummary(a.rx.datawell).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::datawellSummary(a.rx.datawell); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

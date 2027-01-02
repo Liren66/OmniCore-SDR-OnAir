@@ -35,6 +35,7 @@ void loadNow() {
     plat::Prefs& p = plat::basePrefs();
     gS.reset();
     loadBindings(gS, p.getS("ctlKeys", ""));
+    loadModeKeys(gS, p.getS("ctlModeKeys", ""));
     loadWheel(gS, Area::Spectrum, p.getS("ctlWhSpec", ""));
     loadWheel(gS, Area::Waterfall, p.getS("ctlWhWf", ""));
     const long st = p.getI("ctlStep", 0);
@@ -97,6 +98,7 @@ void save() {
     plat::Prefs& p = plat::basePrefs();
     const Settings& s = settings();
     p.setS("ctlKeys", saveBindings(s));
+    p.setS("ctlModeKeys", saveModeKeys(s));
     const Settings d;
     p.setS("ctlWhSpec", saveWheel(s, Area::Spectrum) == saveWheel(d, Area::Spectrum) ? "" : saveWheel(s, Area::Spectrum));
     p.setS("ctlWhWf", saveWheel(s, Area::Waterfall) == saveWheel(d, Area::Waterfall) ? "" : saveWheel(s, Area::Waterfall));
@@ -216,6 +218,36 @@ bool keyCell(Settings& s, int i, int w, const std::vector<int>& cf) {
 }
 }  // namespace
 
+namespace {
+// the mode a mode key picks: its place in the mode list, or one of this build's modes. true: changed
+bool modeKeyCombo(Settings& s, int i) {
+    std::string& name = s.modeName[modeKeyOf(i)];
+    const ModeDef* cur = nullptr;
+    for (const auto& m : allModes()) if (!name.empty() && name == m.name) { cur = &m; break; }
+    bool changed = false;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##modekey", tr(cur ? cur->name : defs()[i].label), ImGuiComboFlags_HeightLarge)) {
+        const char* q = modeSearchBox();
+        if (!*q && ImGui::Selectable(tr(defs()[i].label), !cur)) { name.clear(); changed = true; }
+        for (int g = 0; g < kNumGroups; g++) {
+            bool head = false;
+            for (const auto& m : allModes()) {
+                if (m.group != g || !modeMatches(m, q)) continue;
+                if (!head) { ImGui::TextDisabled("%s", groupLabel(g)); head = true; }
+                ImGui::PushID(&m);
+                if (ImGui::Selectable(tr(m.name), &m == cur)) { name = m.name; changed = true; }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndCombo();
+    } else if (ImGui::IsItemHovered()) {
+        if (!cur && !name.empty()) ImGui::SetTooltip(tr("This version has no mode called %s, so the key follows the mode list."), name.c_str());
+        else ImGui::SetTooltip("%s", tr("The mode this key picks: its place in the mode list, or a mode you choose."));
+    }
+    return changed;
+}
+}  // namespace
+
 void setFind(const std::string& q) { snprintf(gFind, sizeof gFind, "%s", q.c_str()); }
 
 void editor() {
@@ -251,10 +283,11 @@ void editor() {
             ImGui::TableSetupColumn(tr("Key"), ImGuiTableColumnFlags_WidthStretch, 1.f);
             ImGui::TableSetupColumn(tr("Second key"), ImGuiTableColumnFlags_WidthStretch, 1.f);
             ImGui::TableSetupColumn("##b", ImGuiTableColumnFlags_WidthFixed, 230 * gUi);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             const char* lastGroup = "";
             const std::string q = gFind;
-            for (int i = 0; i < kActions; i++) {
+            for (const Action act : editorOrder()) {
+                const int i = (int)act;
                 const Def& d = defs()[i];
                 if (!q.empty() && !actionMatches(s, i, q)) {   // the search looks at the translated label too
                     std::string hay = std::string(tr(d.label)) + " " + tr(d.group);
@@ -275,7 +308,8 @@ void editor() {
                 if (!s.actionIsDefault(i)) { ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.25f, 1), "*"); ImGui::SameLine(0, 4 * gUi); }
                 // the action and its "(over the spectrum)" note wrap in the column instead of being cut by the Key column
                 ImGui::PushTextWrapPos(0);
-                ImGui::TextUnformatted(tr(d.label));
+                if (modeKeyOf(i) >= 0) changed |= modeKeyCombo(s, i);
+                else ImGui::TextUnformatted(tr(d.label));
                 if (d.scope != Scope::Global) {
                     const std::string note = std::string("(") + tr(scopeName(d.scope)) + ")";
                     sameLineIf(ImGui::CalcTextSize(note.c_str()).x);
@@ -319,7 +353,7 @@ void editor() {
             ImGui::TableSetupColumn(tr("Keys held"), ImGuiTableColumnFlags_WidthFixed, 150 * gUi);
             ImGui::TableSetupColumn(tr("Over the spectrum"));
             ImGui::TableSetupColumn(tr("Over the waterfall"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (int c = 0; c < kCombos; c++) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);

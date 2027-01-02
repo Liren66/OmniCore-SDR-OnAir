@@ -2428,24 +2428,7 @@ Skip silence in the recording	Kayıtta sessizliği atla
 Nothing is recorded while the silence gate holds the sound off.	Sessizlik kapısı sesi kapalı tutarken hiçbir şey kaydedilmez.
 Reset to the preset	Ön ayara sıfırla
 Auto gain	Otomatik kazanç
-AGC settings	AGC ayarları
-Let AGC turn the amp on/off by itself	AGC yükselteci kendisi açıp kapatsın
-Off by default. With this off the AGC only moves the LNA and VGA and never touches the amp: it stays as you set it. The amp is the first stage and can be damaged by strong signals.	Varsayılan olarak kapalı. Kapalıyken AGC yalnızca LNA ve VGA'yı oynatır, yükseltece dokunmaz: ayarladığınız gibi kalır. Yükselteç ilk kattır ve güçlü sinyallerden zarar görebilir.
-This radio has no amp for the AGC to switch.	Bu radyoda AGC'nin anahtarlayacağı bir yükselteç yok.
-The amp can fry itself on strong signals while on	Yükselteç açıkken güçlü sinyallerde yanabilir
-Aims for: %s	Hedef: %s
-wide channel: ADC headroom	geniş kanal: ADC pay boşluğu
-narrow channel: lowest noise, neighbours kept out	dar kanal: en düşük gürültü, komşular dışarıda
-pulsed signals: peaks decide	darbeli sinyaller: tepeler belirler
-strong stations: front end protected	güçlü istasyonlar: giriş katı korunur
 Now: %s	Şimdi: %s
-cut after an overload	aşırı yüklemeden sonra kesildi
-lowering the gain	kazanç düşürülüyor
-raising the gain	kazanç yükseltiliyor
-strong neighbour: front gain limited	güçlü komşu: ön kazanç sınırlı
-decoder locked: gain frozen	çözücü kilitli: kazanç donduruldu
-at the end of the gain range	kazanç aralığının sonunda
-holding the level	seviye korunuyor
 CTCSS tone	CTCSS tonu
 Choose a signal in the list.	Listeden bir sinyal seçin.
 Default: %s	Varsayılan: %s
@@ -2846,8 +2829,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Seçilen MF/HF kanallarını aynı yakalamada çöz
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Radyonun bant genişliği içindeki seçili tüm kanalları aynı anda çözer (bir gruptaki kanallar 0.5 kHz, tehlike kanalları MHz'lerce aralıklıdır). 250 kHz veya üstü örnekleme hızı gerekir.
 scanning:	taranıyor:
-extra channels:	ek kanallar:
-none inside the capture	yakalama içinde yok
 Ship and coast station names	Gemi ve kıyı istasyonu adları
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	girdi; gemi adları, çağrı işaretleri ve türleri AIS'ten (statik veri) öğrenilir ve kendi listeniz içe aktarılabilir.
 Export list	Listeyi dışa aktar
@@ -6374,7 +6355,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	gözlenen
 best S/N	en iyi S/N
 detected	algılandı
-not detected: needs 7	algılanmadı: 7 gerekir
+not detected	algılanmadı
 period, DM	periyot, DM
 Folded profile (one pulse period)	Katlanmış profil (bir darbe periyodu)
 S/N against dispersion measure	Dağılma ölçüsüne karşı S/N
@@ -7164,7 +7145,6 @@ Scanning the span: %.0f s of signal. Pages come in bursts, so give it a minute.	
 Frequency MHz	Frekans MHz
 Pages	Sayfalar
 no pages yet	henüz sayfa yok
-least attenuation: this radio sets its own level	en az zayıflatma: bu telsiz kendi seviyesini ayarlar
 can be damaged by strong signals	güçlü sinyallerle zarar görebilir
 The amp can fry itself on strong signals while it is on. Leave it off unless the antenna is weak and nothing strong is near.	Açıkken yükselteç güçlü sinyallerde kendini yakabilir. Anten zayıf değilse ve yakında güçlü bir sinyal yoksa kapalı bırakın.
 IP datagrams	IP datagramları
@@ -7785,3 +7765,29 @@ Record TV	TV kaydet
 Separate files	Ayrı dosyalar
 One file with both	İkisi tek dosyada
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Aldığınız görüntüyü ve sesi kaydeder. Görüntü .mkv dosyasında MPEG-2'dir; ses, Ses kaydet yanında seçildiği gibi WAV veya FLAC'tır.
+Driver transmit settings	Sürücünün gönderim ayarları
+Loading driver settings...	Sürücü ayarları yükleniyor...
+This driver lists no transmit settings of its own.	Bu sürücü kendi gönderim ayarlarını listelemez.
+The driver's own transmit settings show up here once this radio has been opened once.	Sürücünün kendi gönderim ayarları, bu radyo bir kez açıldıktan sonra burada görünür.
+A transmit setting of the radio's SoapySDR driver (%s).	Radyonun SoapySDR sürücüsünün bir gönderim ayarı (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (SoapySDR sürücüsü ayarı %s, cihaz genelinde)
+%s (SoapySDR driver setting %s, transmit)	%s (SoapySDR sürücüsü ayarı %s, gönderim)
+Low-noise amplifier	Düşük gürültülü yükselteç
+Variable-gain amplifier	Değişken kazançlı yükselteç
+Transimpedance amplifier	Transimpedans yükselteci
+Programmable-gain amplifier	Programlanabilir kazançlı yükselteç
+RF amplifier	RF yükselteci
+RF gain	RF kazancı
+IF gain	IF kazancı
+Baseband gain	Temel bant kazancı
+Mixer gain	Karıştırıcı kazancı
+Attenuator	Zayıflatıcı
+IF gain reduction	IF kazanç azaltması
+RF gain reduction (LNA state)	RF kazanç azaltması (LNA durumu)
+LNA gain	LNA kazancı
+Tuner gain	Tuner kazancı
+Output pad	Çıkış zayıflatıcısı
+Intermediate amplifier	Ara yükselteç
+Gain stage	Kazanç aşaması
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Radyo sürücüsünün bir gönderim kazanç öğesi (%s), dB cinsinden. Elle ayarlandığında genel kazançtan sonra yazılır ve genel kazancın bu aşamaya verdiğini geçersiz kılar; diğer aşamalar genel kazancı izlemeye devam eder. Başlatma ve yeniden ayarlamada sürücüye gönderilir.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	Radyonun SoapySDR sürücüsünün listelediği verici anten çıkışı. Başlatmada ve yeniden ayarlamada sürücüye gönderilir.

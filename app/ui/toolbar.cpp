@@ -21,6 +21,7 @@
 #include "dect2/dsp/baseband_filter.h"
 #include "dect2/source/hamlib_link.h"
 #include "dect2/source/iq_file.h"
+#include "dect2/source/autogain.h"
 #include <algorithm>
 #include <cctype>
 #include <memory>
@@ -201,7 +202,7 @@ static void toolbarTuner(App& a, bool vertical, bool& retune, const ModeUi* mu) 
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Automatic: the width of the signal is measured in the spectrum and the channel bandwidth (5, 6, 7 or 8 MHz) is set for you."));
         }
-        if (a.family != 7) { ImGui::SameLine(0, 6 * gUi); if (tvChannelCombo(a)) retune = true; }   // the TV channels of the band plan (a channel sets the frequency)
+        if (a.family != 7) { sameLineIf(2 * ImGui::GetFrameHeight() + 90 * gUi, 6 * gUi); if (tvChannelCombo(a)) retune = true; }   // the TV channels of the band plan (a channel sets the frequency)
         // a radio too slow for the channel: next to the width as well (rateWarning: the 6 MHz of ATSC, ATSC 3.0 and ISDB-T, not the DVB width left in kBw)
         if (const std::string rw = rateWarning(a); !rw.empty()) {
             ImGui::SameLine(0, 6 * gUi);
@@ -255,26 +256,30 @@ static void toolbarGain(App& a, bool vertical, bool running, bool& retune) {
         // in the side panel the slider gets its own row (on the header's row it pushed AGC and Auto-tune past the panel edge)
         if (vertical) { const float w = panel::rowLabel(tr("Gain"), tr("The radio's overall gain")); ImGui::SetNextItemWidth(touch::on() ? -FLT_MIN : w); }
         else { ImGui::SameLine(); ImGui::SetNextItemWidth(touch::on() ? -FLT_MIN : 150 * gUi); }   // touch: the sheet's full width
-        float gdb = (float)a.tune.gainDb;
+        const double gWas = a.tune.gainDb;
+        float gdb = (float)gWas;
         // a range not known yet (max not above min) leaves the slider open rather than capping it at 1 dB
         ImGui::SliderFloat("##gain", &gdb, (float)curDev.gainMinDb, (float)(curDev.gainMaxDb > curDev.gainMinDb ? curDev.gainMaxDb : 200.0), "%.0f dB");
         a.tune.gainDb = std::round(gdb);
         if (!curDev.gainNote.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", curDev.gainNote.c_str());
-        if (ImGui::IsItemDeactivatedAfterEdit()) retune = true, a.agcOn = false;
+        if (a.tune.gainDb != gWas && ImGui::IsItemEdited()) {   // live, while the slider moves: the tuning thread takes the newest value
+            retune = true; a.agcOn = false;
+            if (dect2::ag::overallTakesOver(dect2::ag::radioProfileFor(curDev), a.tune)) saveRadioSettings(a);   // #614
+        }
         if (!vertical) flowNext();
         if (manualStageControls(a, vertical)) retune = true, a.agcOn = false;   // the stages of the chain (Airspy, USRP, E4000), where the driver has them
     } else {
     gainLabel(tr("LNA"), tr("The RF amplifier's gain (the radio sets it in 8 dB steps)"), 78);
     int lna = a.tune.lnaDb;
     ImGui::SliderInt("##lna", &lna, 0, 40, "%d dB");
-    a.tune.lnaDb = (lna + 4) / 8 * 8; // hardware steps are 8 dB
-    if (ImGui::IsItemDeactivatedAfterEdit()) retune = true, a.agcOn = false;
+    lna = (lna + 4) / 8 * 8; // hardware steps are 8 dB
+    if (lna != a.tune.lnaDb) { if (ImGui::IsItemEdited()) retune = true, a.agcOn = false; a.tune.lnaDb = lna; }   // live, at every step the slider passes
     if (!vertical) flowNext();
     gainLabel(tr("VGA"), tr("The baseband gain after the mixer (2 dB steps)"), 78);
     int vga = a.tune.vgaDb;
     ImGui::SliderInt("##vga", &vga, 0, 62, "%d dB");
-    a.tune.vgaDb = (vga + 1) / 2 * 2; // 2 dB steps
-    if (ImGui::IsItemDeactivatedAfterEdit()) retune = true, a.agcOn = false;
+    vga = (vga + 1) / 2 * 2; // 2 dB steps
+    if (vga != a.tune.vgaDb) { if (ImGui::IsItemEdited()) retune = true, a.agcOn = false; a.tune.vgaDb = vga; }
     if (!vertical) flowNext();
     if (ImGui::Checkbox(tr("Amp"), &a.tune.ampOn)) retune = true, a.agcOn = false;
     if (a.tune.ampOn) { if (!vertical) flowNext(6 * gUi); agcAmpWarning(a); }   // the side panel: on its own row, wrapped   // beside a manual Amp switch that is on: the amp can be damaged by strong signals
@@ -283,7 +288,7 @@ static void toolbarGain(App& a, bool vertical, bool running, bool& retune) {
     ImGui::EndDisabled();
     if (isHw && running) {
         if (!vertical) flowNext(10 * gUi);
-        autogainMeters(a);
+        autogainMeters(a, vertical);
     }
     if (!isHw && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr("Gain controls apply to radios only (not to a recording, a sound card, or the synthetic signal)"));
     if (!curDev.hasBiasTee) a.tune.biasTee = false;   // a radio without antenna power never inherits the setting of another one
@@ -376,7 +381,7 @@ static void toolbarStandard(App& a, bool vertical) {
         (void)act;
         panel::gridRow(tr("Standard"));
         if (ImGui::BeginCombo("##std", lbl)) {
-            for (int i = 0; i < 3; i++) if (a.family == 0 && ImGui::Selectable(names[i], a.stdMode == i)) { a.stdMode = i; a.engine.setStandard(i); savePrefs(a); }
+            for (int i = 0; i < 3; i++) if (a.family == 0 && ImGui::Selectable(names[i], a.stdMode == i)) { a.stdMode = i; a.engine.setStandard(i); if (a.engine.running()) a.engine.retune(a.tune); savePrefs(a); }
             ImGui::EndCombo();
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Which broadcast standard to decode.\nAuto alternates between DVB-T2 and DVB-T until one locks."));
@@ -446,7 +451,7 @@ static double radioDialHz(const App& a) {
     const ModeTuning* mt = a.family >= 6 ? modeTuning(a.family + 2) : nullptr;
     const bool noOff = !a.devices.empty() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() &&
                        (a.devices[a.devIdx].kind == DeviceInfo::File || a.devices[a.devIdx].isAudio() || a.devices[a.devIdx].kind == DeviceInfo::Hamlib);
-    return a.engine.captureCentreHz() - (mt && !noOff ? mt->tuneOffsetHz : 0.0);
+    return a.engine.captureCentreHz() - (mt && !noOff ? tuneOffsetAt(*mt, a.tune.sampleRate, a.tune.signalBwMhz() * 1e6) : 0.0);
 }
 
 void toolbarParts(App& a, int mask, bool vertical) {
@@ -516,7 +521,7 @@ static double dialMhzFromAbs(const App& a, double absMhz) {
     const ModeTuning* mt = a.family >= 6 ? modeTuning(a.family + 2) : nullptr;
     const bool file = !a.devices.empty() && a.devIdx >= 0 && a.devIdx < (int)a.devices.size() &&
                       (a.devices[a.devIdx].kind == DeviceInfo::File || a.devices[a.devIdx].tunesAtDial());
-    return dect2::dialMhzFromClick(absMhz, mt && !file ? mt->tuneOffsetHz : 0.0);   // the axis is the real RF: the clicked signal is the dial (#219)
+    return dect2::dialMhzFromClick(absMhz, mt && !file ? tuneOffsetAt(*mt, a.tune.sampleRate, a.tune.signalBwMhz() * 1e6) : 0.0);   // the axis is the real RF: the clicked signal is the dial (#219)
 }
 
 void tuneDecode(App& a, double absMhz) {
@@ -624,7 +629,7 @@ void secondModeControl(App& a, bool vertical) {
     if (pick >= 0) {   // the same check the engine makes, with what the radio runs at (or will)
         const bool run = a.engine.running();
         const ModeTuning* pt = modeTuning(engineStd(a));
-        const double centre = run ? a.engine.captureCentreHz() : a.tune.centerHz + (pt && a.devices[a.devIdx].kind != DeviceInfo::File && !a.devices[a.devIdx].tunesAtDial() ? pt->tuneOffsetHz : 0);
+        const double centre = run ? a.engine.captureCentreHz() : a.tune.centerHz + (pt && a.devices[a.devIdx].kind != DeviceInfo::File && !a.devices[a.devIdx].tunesAtDial() ? tuneOffsetAt(*pt, a.tune.sampleRate, a.tune.signalBwMhz() * 1e6) : 0);
         const double rate = run ? a.engine.sampleRate() : a.tune.sampleRate;
         const std::string why = Engine::secondaryCheck(engineStd(a), kModes[pick].family + 2, centre, rate, mhz * 1e6);
         if (!why.empty()) ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.3f, 1), "%s", why.c_str());

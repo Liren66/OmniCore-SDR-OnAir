@@ -11,6 +11,7 @@
 #include "dect2/drm/drm_msg.h"
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 using namespace dect2;
@@ -210,6 +211,35 @@ static void testPiScope() {
     CHECK(data.fillEpg(0xd0d002, v) && v.receivedObjects == 1, "reintroduced body accepted");
 }
 
+// #1123: a plain XML service list whose ids are the broadcaster's own, not service numbers: its station names are still shown
+static void testUnkeyedServiceList() {
+    auto serviceList = [](const std::string& xml) {
+        drm::SdcApp app;
+        app.shortId = 1; app.domain = drm::kAppDomainDab; app.appData = {0, 7};
+        app.present = app.packet = app.dataUnit = true;
+        auto data = std::make_unique<DrmDataService>();
+        data->configure(app);
+        const std::string name = "si.xml";
+        const size_t n = xml.size(), hs = 7 + 3 + name.size();
+        Bytes h = {(uint8_t)(n >> 20), (uint8_t)(n >> 12), (uint8_t)(n >> 4), (uint8_t)(((n & 15) << 4) | (hs >> 9)), (uint8_t)(hs >> 1),
+                   (uint8_t)(((hs & 1) << 7) | (7 << 1)), 0, 0xCC, (uint8_t)(name.size() + 1), 0};
+        h.insert(h.end(), name.begin(), name.end());
+        for (const Bytes& g : {group(3, 5, 0, true, h), group(4, 5, 0, true, Bytes(xml.begin(), xml.end()))}) data->unit(g.data(), g.size());
+        return data;
+    };
+    const std::string entries =
+        "<service type='primary' id='CNR-A'><shortName>A</shortName><mediumName>\xE4\xB8\xAD\xE5\x9B\xBD</mediumName></service>"
+        "<service type='primary' id='CNR-B'><shortName>Second</shortName></service>"
+        "<service type='primary' id='CNR-C'/>";
+    DrmEpgView v;
+    auto plain = serviceList("<serviceInformation><services>" + entries + "</services></serviceInformation>");
+    CHECK(plain->fillEpg(0x3001, v) && v.serviceName == "\xE4\xB8\xAD\xE5\x9B\xBD\nSecond", "station names '%s'", v.serviceName.c_str());
+    // a list that does identify services names only those: the others are not taken for the one that plays
+    auto keyed = serviceList("<serviceInformation><services><service><bearer id='drm:003002'/><shortName>Keyed</shortName></service>" + entries + "</services></serviceInformation>");
+    CHECK(keyed->fillEpg(0x3002, v) && v.serviceName == "Keyed", "keyed service '%s'", v.serviceName.c_str());
+    CHECK(keyed->fillEpg(0x3001, v) && v.serviceName.empty(), "another service '%s'", v.serviceName.c_str());
+}
+
 // the DRM packet layer
 static Bytes packet(int len, bool first, bool last, int id, int ci, const Bytes& data, bool padded = false) {
     Bytes p((size_t)len + 3, 0);
@@ -313,6 +343,7 @@ int main() {
     testReassembly();
     testDirectory();
     testPiScope();
+    testUnkeyedServiceList();
     testPackets();
     testNames();
     if (fails) { printf("%d failures\n", fails); return 1; }

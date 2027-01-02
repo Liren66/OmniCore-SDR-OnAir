@@ -29,6 +29,7 @@ struct State {
     uint32_t tags = 0;
     bool showHidden = false;
     int focus = 0;                 // flat index over the tiles drawn
+    bool menu = false;             // "Put on key" is open over a row: the arrows, Enter and letters are not for the list
     bool kbd = false;              // the keyboard moved the focus (show it, show the card)
     bool scrollTo = false, focusActive = false, focusSearch = false;
     float scroll = 0;
@@ -139,7 +140,6 @@ void modeRecordRecent(App& a, int family, const char* subId) {
 }
 
 void modePickerOpen(App&) { S.want = true; }
-bool modePickerWantsKeys() { return S.open; }
 
 // the two "what a mode change keeps" options: the Mode Browser, and the small arrow beside every Modes button (#894, #868)
 static void modeKeepChecks(bool row) {
@@ -153,10 +153,13 @@ static void modeKeepChecks(bool row) {
 }
 
 // The mode button: the name of the current mode and a down arrow; a click opens the list under it.
-void modePickerButton(App& a, const char* id) {
+void modePickerButtonSized(App& a, const char* id, float w);   // also in ui2_internal.h
+void modePickerButton(App& a, const char* id) { modePickerButtonSized(a, id, std::floor(170 * gUi)); }
+
+void modePickerButtonSized(App& a, const char* id, float w) {
     const ModeDef* cur = &kModes[0];
     for (int i = 0; i < kNumModes; i++) if (modeSelected(a, kModes[i])) cur = &kModes[i];
-    const float h = ImGui::GetFrameHeight(), w = std::floor(170 * gUi), pad = std::floor(9 * gUi), tri = std::floor(4 * gUi);
+    const float h = ImGui::GetFrameHeight(), pad = std::floor(9 * gUi), tri = std::floor(4 * gUi);
     const ImVec2 p = ImGui::GetCursorScreenPos(), p1(p.x + w, p.y + h);
     if (ImGui::InvisibleButton((std::string(cur->name) + "###modebtn" + id).c_str(), ImVec2(w, h))) modePickerOpen(a);
     const bool hov = ImGui::IsItemHovered();
@@ -474,7 +477,9 @@ void modePicker(App& a) {
         S.focusActive = false;
     }
     S.focus = flat.empty() ? 0 : std::clamp(S.focus, 0, (int)flat.size() - 1);
-    {
+    const bool keyMenu = S.menu;   // as of the last frame
+    S.menu = false;
+    if (!keyMenu) {
         auto go = [&](Move m) { S.focus = moveFocus(sizes, S.lastCols, S.focus, m); S.kbd = true; S.scrollTo = true; };
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) go(Down);
         if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) go(Up);
@@ -556,6 +561,7 @@ void modePicker(App& a) {
                     if (showCard && !onStar) card(a, m, fit, conf[mi], detected[mi]);
                 }
                 if (clicked) { if (onStar) toggleFav(a, m); else pick(a, m, io.KeyShift || io.KeyCtrl); }
+                if (modeKeyMenu(a, m, hov)) S.menu = true;
                 ImGui::PopID();
             }
         }
@@ -664,6 +670,7 @@ void modePicker(App& a) {
             }
             const bool showCard = hov ? (hoveredFlat == flatI && S.hoverFlat == flatI && ImGui::GetTime() - S.hoverT > 0.35) : (kfocus && ImGui::GetTime() - S.hoverT > 0.35);
             if (showCard && S.open) card(a, m, fit, conf[mi], detected[mi]);
+            if (modeKeyMenu(a, m, hov)) S.menu = true;
             ImGui::PopID();
             if (!S.open) break;
         }

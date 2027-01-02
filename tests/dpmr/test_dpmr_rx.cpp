@@ -26,6 +26,7 @@ static DpmrTelemetry run(const Case& k, std::vector<DpmrGenTx> txs, int* voiceOk
     DpmrGenConfig c;
     c.rate = 500000; c.dialOffsetHz = k.dial; c.snrDb = k.snr; c.cfoHz = k.cfo; c.clockPpm = k.ppm; c.symErrRate = k.symErr; c.loop = k.scan; c.seed = 3;
     for (auto& t : txs) {
+        t.form = dpmr::kFormOld;   // what this receiver decoded first must go on decoding; test_dpmr_etsi has the standard's form
         if (t.kind == DpmrGenTx::Voice) { t.noHeader = k.late; t.noEnd = k.noEnd; }
         if (k.scan) t.chOffsetHz = 8 * 6250.0;   // PMR446 channel 9 while the receiver starts on channel 1
         c.txs.push_back(t);

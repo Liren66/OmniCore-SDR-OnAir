@@ -274,6 +274,28 @@ int rdasVcid(const uint8_t c[kCadu]) {
     return a;
 }
 
+// What it takes to read `from` as `to` in the three bits from bit `at` on: a wrong symbol k flips the bits k and k + 1
+static float rdasFlip(int from, int to, const float* size, int at) {
+    const int d = from ^ to;
+    float best = 1e9f;
+    for (int first = 0; first < 2; first++) {
+        int wrong = first;
+        float sum = wrong ? size[at - 1] : 0.f;
+        for (int k = 0; k < 3; k++) { wrong ^= d >> (2 - k) & 1; if (wrong) sum += size[at + k]; }
+        best = std::min(best, sum);
+    }
+    return best;
+}
+
+int rdasVcid(const uint8_t c[kCadu], const float size[kRdasSoft]) {
+    const int a = c[5] >> 1 & 7, b = c[11] >> 1 & 7;
+    const auto known = [](int v) { return v >= 2 && v <= 5; };
+    if (a == b || !known(a) || !known(b)) return rdasVcid(c);
+    const float fa = rdasFlip(a, b, size, 44), fb = rdasFlip(b, a, size, 92);
+    if (std::min(fa, fb) > 0.5f) return rdasVcid(c);   // two sure copies that differ: not an error of the link
+    return fa < fb ? b : a;
+}
+
 void rdasBuildCadu(int vcid, uint32_t counter, const uint8_t pl[kRdasPayload], uint8_t c[kCadu]) {
     std::memset(c, 0, kCadu);
     c[0] = 0x1A; c[1] = 0xCF; c[2] = 0xFC; c[3] = 0x1D;

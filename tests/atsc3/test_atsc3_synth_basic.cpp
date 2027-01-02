@@ -14,6 +14,7 @@
 #include <cstring>
 #include <vector>
 #include "../common/cpu_report.h"
+#include "../common/cpu_time.h"
 
 using namespace dect2;
 
@@ -103,14 +104,13 @@ int main() {
         std::vector<cf32> b(65536);
         double e = 0, pk = 0;
         size_t tot = 0;
-        double busy = 0;
+        const double c0 = processCpuSecs();   // processor time: other tests run beside this one
         while (tot < 20 * 10000000u) {
-            const double t0 = wall();
             s->generate(b.data(), b.size());
-            busy += wall() - t0;
             for (auto& v : b) { const double m = std::norm(v); e += m; pk = std::max(pk, std::sqrt(m)); }
             tot += b.size();
         }
+        const double busy = processCpuSecs() - c0;
         const double rms = std::sqrt(e / tot);
         printf("  20 s at 10 Msps: rms %.3f, peak %.3f, %.1f times real time on one core\n", rms, pk, 20.0 / busy);
         CHECK(rms > 0.19 && rms < 0.25, "rms between 0.19 and 0.25");

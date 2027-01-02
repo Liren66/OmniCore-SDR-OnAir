@@ -15,6 +15,8 @@
 namespace dect2 {
 namespace atsc3 {
 
+class BootstrapGate;   // core/src/atsc3/atsc3_bootgate.h
+
 struct BootstrapFind {
     bool found = false;
     double start = 0;          // index of the first sample of the bootstrap (6.144 Msamples/s domain)
@@ -32,8 +34,8 @@ BootstrapFind findBootstrap(const cf32* x, size_t n, double maxCfoHz = 20000.0, 
 // approximation would give a sample rate error of tens of ppm.
 void resampleExact(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double startOffset = 0.0);
 // The same with the carrier offset removed first, as derotate(x, n, rotHz, inRate, rotStart) on a copy would, in the one pass that splits the
-// input for the filter (no copy of the block, no second pass over it).
-void resampleExactRot(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double rotHz, double rotStart, double startOffset = 0.0);
+// input for the filter (no copy of the block, no second pass over it). The first `keep` outputs are already in `out` and stay as they are.
+void resampleExactRot(const cf32* in, size_t n, double inRate, double outRate, std::vector<cf32>& out, double rotHz, double rotStart, double startOffset = 0.0, size_t keep = 0);
 
 // Removes a carrier offset: y[i] = x[i] * exp(-j 2 pi f (i + startIndex) / rate).
 void derotate(cf32* x, size_t n, double f, double rate, double startIndex = 0);
@@ -71,6 +73,8 @@ private:
     bool search();
     bool cutFrame();
 
+    std::vector<cf32> look_, head_, frame_;   // resampled: what the search looks at, the head of the frame being cut, the frame (kept for their memory)
+    PreambleResult pre_;                 // the Preamble of the frame being cut
     L1ApInput prevAp_, curAp_;           // the additional parity of the next frame's L1-Detail from the last frame read / of the frame being cut
     double rate_;
     Atsc3Receiver* rx_;
@@ -99,9 +103,9 @@ private:
     double predNext_ = -1, predFrom_ = -1;  // where the next bootstrap should start (stream index), and the bootstrap that predicted it
     double bsExact_ = 0, frameExact_ = 0;   // the bootstrap's start and the frame's length (after the bootstrap), not rounded
     int sroCount_ = 0;
-    double coarse_ = 0;                  // the channel's centre from the spectrum, before the first bootstrap
     double rateEff() const { return rate_ * (1.0 + sroPpm_ * 1e-6); }
-    double centreOfChannel(const cf32* x, size_t n) const;
+    double centreOfChannel(const cf32* x, size_t n, int lg, size_t maxBlocks, double leastDb) const;
+    std::unique_ptr<BootstrapGate> gate_;   // made by the first search without a hint
 };
 
 } // namespace atsc3

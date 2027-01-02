@@ -9,6 +9,7 @@
 #include "dect2/atv/atv_palplus.h"
 #include "dect2/atv/atv_vbi.h"
 #include "atv_video.h"
+#include "dect2/common/stage_prof.h"
 #include "atv_dsp.h"
 #include "atv_chroma_avg.h"
 #include "atv_secam.h"
@@ -51,6 +52,7 @@ struct AtvVideo::Impl {
     std::vector<float> rv, ri, rq, vsr, m1r;
     std::vector<float> fr;                       // the sample history of a colour frame (3-D comb): 45 ms, enough for PAL's 4 fields
     uint64_t fMask = 0;
+    uint64_t frFrom = 0;                          // the history has every sample from this one on (it is only kept while the 3-D comb is on)
     std::vector<float> comb2v, comb3v, backv;    // 3-D comb scratch
     std::vector<float> backLumv, combBackv, bpBackv, combPrevBackv;    // 3-D comb luma motion: the frame-back line's luminance and its comb
     std::vector<double> wcs, wsc, wtp;               // weak-signal sync matching: prefix sums of the video, matched-filter scores
@@ -90,6 +92,12 @@ struct AtvVideo::Impl {
     int vsyncField = 0;
     int vsyncMiss = 0;
     double lastVsyncT = 0;
+    // The field syncs as they come, whether they fit the standard or not: the lines between them tell 625 from 525 when the line rate is off
+    double fsT = 0;        // the last one (0: none)
+    int fsWrong = 0;       // spacings in a row that belong to the other line count
+    // Consoles and home computers send whole lines in every field (240p, 288p): all fields begin alike and each one is a picture
+    bool wholeFields = false;
+    int sameRun = 0, altRun = 0, fieldH = 0;    // fields in a row that began like the one before, that did not; half lines in such a field
     uint64_t vsyncCount = 0;
     bool vbiPending = false;
     double vbiT = 0;
@@ -115,7 +123,7 @@ struct AtvVideo::Impl {
     }
     static const Raster& raster(int g) {
         static const Raster r[kRasters] = {
-            {64.0, 4.7, 3.9, 5.6, 62.5, 65.5, 63.2, 64.4, 62.8, 64.9, 3.3, 6.4, 15, 40},          // 625 and 525 lines
+            {64.0, 4.7, 3.9, 5.6, 61.0, 66.6, 61.5, 66.1, 61.3, 66.3, 3.3, 6.4, 15, 40},          // 625 and 525 lines (consoles, cameras: 2 to 3 % off)
             {98.765, 9.0, 7.4, 10.8, 96.0, 101.5, 97.5, 100.0, 97.0, 100.5, 6.5, 12.5, 25, 46},  // 405 lines (A)
             {48.840, 2.5, 1.9, 3.2, 47.3, 50.3, 48.2, 49.5, 48.0, 49.7, 1.6, 3.6, 12, 23},       // 819 lines (E)
             historicRaster(kAtvDe441), historicRaster(kAtvFr441), historicRaster(kAtvFr455), historicRaster(kAtvDe375),
@@ -160,7 +168,7 @@ struct AtvVideo::Impl {
     int W = 768, Hh = 576;
     std::vector<uint8_t> fbuf;
     std::vector<uint8_t> tfPrev;                // the previous published picture (temporal noise reduction)
-    std::vector<float> yRow, uRow, vRow, prevU, prevV;
+    std::vector<float> yRow, prevU, prevV;
     bool prevValid = false;
     uint64_t prevLineNo = 0;
     int fieldLines = 0;
@@ -245,7 +253,7 @@ struct AtvVideo::Impl {
         std::fill(rv.begin(), rv.end(), 0.f); std::fill(ri.begin(), ri.end(), 0.f); std::fill(rq.begin(), rq.end(), 0.f); std::fill(vsr.begin(), vsr.end(), 0.f); std::fill(m1r.begin(), m1r.end(), 0.f);
         nAbs = 0;
         pol = forcedPol() < 0 ? -1 : 1;
-        sum1 = sum2 = 0; smoothCount = 0;
+        sum1 = sum2 = 0; smoothCount = 0; frFrom = 0;
         resetSync();
         counters_reset();
     }
@@ -264,9 +272,10 @@ struct AtvVideo::Impl {
         P = Pslow = raster(rast).lineUs * 1e-6 * fv; tNext = 0; goodRun = missRun = oogRun = 0; syncQ = 0;
         lineQ.clear();
         bCount = 0; haveVsync = false; vsyncMiss = 0; vbiPending = false;
+        fsT = 0; fsWrong = 0; wholeFields = false; sameRun = altRun = 0;
         gainValid = false; Bline = 0; noiseVar = 0;
         fmtKnown = false;
-        colourKind = startColour(); sub443 = false;
+        preEmph = false; syncShoot = 1; colourKind = startColour(); sub443 = false; monoAuto = false; killLines = 0;
         chromaAvg.reset();
         mainLock = Lock(); cands.clear(); candLines = 0; burstEma = 0; killCount = 0; killer = false; colourLocked = false; compEma = compK = 1; shiftEma = 0;
         prevValid = false; curField = -1; fieldLines = 0;
@@ -308,7 +317,7 @@ struct AtvVideo::Impl {
         if (!(fmt.picW == f.picW && fmt.picH == f.picH) || fbuf.size() != (size_t)f.picW * f.picH * 4) { W = f.picW; Hh = f.picH; plusFlags = plusCand = 0; plusSecond = false; fbuf.assign((size_t)W * Hh * 4, 0); for (size_t i = 3; i < fbuf.size(); i += 4) fbuf[i] = 255; }
         fmt = f;
         fmtKnown = true;
-        yRow.assign((size_t)W, 0.f); uRow = yRow; vRow = yRow; prevU = yRow; prevV = yRow;
+        yRow.assign((size_t)W, 0.f); prevU = yRow; prevV = yRow;
         designChroma();
     }
 
@@ -338,6 +347,8 @@ struct AtvVideo::Impl {
         const Raster& R = raster(rast);
         if (w >= R.nMin && w <= R.nMax) normalPulse(t0, t1);
         else if (w > R.bMin && w < R.bMax) broadPulse(t0);
+        // a field sync without serrations (home computers, cheap cameras): one pulse, a few lines long
+        else if (rast == 0 && loopRunning && fmtKnown && w > 1.5 * R.lineUs && w < 6.5 * R.lineUs) vsync(t0);
         // In noise the width of the slicer's pulse scatters by +-2 us (the edges move on their own), and a locked loop would lose every sixth line:
         // a pulse that starts inside the gate of the line that is due is that line's sync whatever width it measured. (Equalising pulses of the
         // field sync start there as well, at the line start, which is where the line is; those in the middle of a line are far outside the gate.)
@@ -369,6 +380,7 @@ struct AtvVideo::Impl {
         loopRunning = false; levelsValid = false; weakMode = false; weakMidPending = false;
         acq.clear(); pState = 0;
         syncQ = 0; haveVsync = false;
+        if (prm.forceColour < 0 && colourCapable) restartColour();
         doLog("analog TV: line sync lost");
     }
 
@@ -380,12 +392,17 @@ struct AtvVideo::Impl {
         // counts, as two)
         if (bCount > 0 && std::fabs((t0 - bLast) - half) < 0.18 * P) { bCount++; bLast = t0; }
         else if (bCount > 0 && bCount + 2 <= fmt.broadPulses && std::fabs((t0 - bLast) - 2 * half) < 0.18 * P) { bCount += 2; bLast = t0; }
-        else { bCount = 1; bFirst = bLast = t0; }
+        else {
+            // 625 lines taken for 525: the field sync has five broad pulses, not the six waited for, and only its place is noted
+            if (bCount == 5 && fmt.broadPulses == 6) fieldSpacing(bFirst);
+            bCount = 1; bFirst = bLast = t0;
+        }
         const int need = fmt.broadPulses;
         if (fmtKnown && bCount == need) vsync(bFirst);
     }
 
     void vsync(double t_v);
+    void fieldSpacing(double t_v);
 
     // ------------------------------------------------------------------------------ acquisition: find the levels and the line timing in the slicer signal
     struct Cr { double t0, t1; };
@@ -398,6 +415,14 @@ struct AtvVideo::Impl {
         const float up = (float)(th + hy), dn = (float)(th - hy), t = (float)th;
         auto cross = [&](size_t k) { const float a = x[k - 1], b = x[k]; return (double)(k - 1) + ((b == a) ? 0.0 : (double)(t - a) / (double)(b - a)); };
         for (size_t k = 1; k < n; k++) {
+            // sixteen samples below the threshold outside a pulse, or none below it inside one: nothing happens in them
+            while ((st == 0 || st == 2) && k + 16 <= n) {
+                int c = 0;
+                for (size_t j = 0; j < 16; j++) c += x[k + j] < t ? 1 : 0;
+                if (c != (st == 0 ? 16 : 0)) break;
+                k += 16;
+            }
+            if (k >= n) break;
             const float a = x[k - 1], b = x[k];
             switch (st) {
             case 0: if (a < t && b >= t) { c0 = cross(k); st = 1; } break;
@@ -454,6 +479,15 @@ struct AtvVideo::Impl {
     double lineGain() const { return (Tr - Br) / std::max(1e-9, -fmt.syncLevel); }     // raw units for one unit of normalised video
 
     // mean of the raw video over [a, b] samples (absolute, fractional ends rounded)
+    // The Hann window of n samples and its sum, made once for each length (two or three of them, some 15 samples long)
+    struct HannWin { std::vector<double> w; double sum = 0; };
+    mutable std::vector<HannWin> hannTab;
+    const HannWin& hannWin(size_t n) const {
+        if (hannTab.size() <= n) hannTab.resize(n + 1);
+        HannWin& h = hannTab[n];
+        if (h.w.empty()) for (size_t k = 0; k < n; k++) { h.w.push_back(0.5 - 0.5 * std::cos(2 * kPi * ((double)k + 0.5) / (double)n)); h.sum += h.w.back(); }
+        return h;
+    }
     double meanRaw(double a, double b) const {
         const uint64_t ia = (uint64_t)std::max(0.0, std::ceil(a)), ib = (uint64_t)std::max(0.0, std::floor(b));
         if (ib < ia) return rvAt(ia);
@@ -536,6 +570,20 @@ struct AtvVideo::Impl {
     std::vector<int> candKind;                  // the colour system each candidate loop stands for
 
     void decideColour();
+    bool preEmph = false, emphUndone = false;   // FM video: pre-emphasis seen in the burst or the sync pulses; the receiver undoes it
+    double syncShoot = 1;                       // how far the front of the sync pulse goes, against its settled tip (1 without pre-emphasis)
+    void measureShoot(double tL) {
+        const double porch = meanRaw(tL - 0.8 * spu, tL - 0.3 * spu), depth = meanRaw(tL + 2.5 * spu, tL + 4 * spu) - porch;
+        if (std::fabs(depth) < 1e-6) return;
+        double most = 0;
+        for (uint64_t n = (uint64_t)(tL - 0.2 * spu), e = (uint64_t)(tL + spu); n <= e; n++) most = std::max(most, (rvAt(n) - porch) / depth);
+        syncShoot += (std::min(most, 6.0) - syncShoot) * 0.02;
+    }
+    bool monoAuto = false; int killLines = 0;   // automatic found no colour: the search goes on behind the grey picture
+    void restartColour() {
+        colourKind = -1; sub443 = false; monoAuto = false; killLines = 0; cands.clear(); candLines = 0; mainLock = Lock(); colourLocked = false; killer = false; killCount = 0;
+        sLead = sPairs = sAlt = sBottle = 0; lastLeadKind = -1; lastBottleKind = -1;
+    }
     int secamHow = 0;
 
     // ------------------------------------------------------------------------------ SECAM
@@ -594,10 +642,9 @@ struct AtvVideo::Impl {
     void extractPicture(double tL, int row, int field);
     static inline uint8_t to8(float v) { const int i = (int)(v * 255.f + 0.5f); return (uint8_t)(i < 0 ? 0 : i > 255 ? 255 : i); }
     bool lastColourNow = false;
-    std::vector<float> bpf, lumBuf, bp, ti, tq, yiL, yqL, yRowP, cuRow, cvRow, cvtY, cvtU, cvtV, cvtR, czP, czW;
+    std::vector<float> bpf, lumBuf, bp, ti, tq, yRowP, cuRow, cvRow, cvtY, cvtU, cvtV, cvtR, czU, czV;
     std::vector<float> combPrev, combC;         // NTSC line comb: the line one line period back, and the chrominance taken out
     std::vector<float> palPrev, palD, palBpD, palOut;      // PAL two-line comb scratch (atv_comb_pal.h)
-    std::vector<int> czIdx;
     int zdec = 2;
     AtvChromaAvg chromaAvg;
     double zoff = 0;
@@ -625,7 +672,7 @@ struct AtvVideo::Impl {
             plusSecond = made && prm.deinterlace == 1 && !(plusFlags & kPlusFilm);    // film: both fields are one picture, there is nothing to take apart
             publish(plusSecond ? 0 : 1, plusSecond);
         } else if (plusFlags) { if (plusSecond) publish(1, true); plusSecond = false; }
-        else if (curField == 1 || prm.deinterlace == 1) publish(curField, prm.deinterlace == 1);
+        else if (curField == 1 || wholeFields || prm.deinterlace == 1) publish(curField, wholeFields || prm.deinterlace == 1);
         whitePeakReport = whiteLast; whiteLast = 0;
     }
     float whitePeakReport = 0;

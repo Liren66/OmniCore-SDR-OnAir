@@ -4,6 +4,7 @@
 // TBS Crossfire screens (receive only, identification and measurements only): the links recognised, with the band, the hop channels heard, the packet rate
 // and the signal level. The Crossfire radio protocol is not published, so no packet is decoded.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "../ui/typography.h"
 #include "i18n/i18n.h"
 #include "../rclink/rc_chart.h"
@@ -60,7 +61,7 @@ void linksView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("Packet rate")); ImGui::TableSetupColumn(tr("Hop channels heard"));
     ImGui::TableSetupColumn(tr("Spread")); ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Level"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& d : dv) {
         if (d.proto != dect2::rclink::Crossfire) continue;
         const Facts f = factsOf(d.lastDetail);
@@ -83,7 +84,7 @@ void identificationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Level"));
     ImGui::TableSetupColumn(tr("What was measured"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (const auto& f : fr) {
         if (f.proto != dect2::rclink::Crossfire) continue;
@@ -138,9 +139,7 @@ void receiver(App& a) {
 
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp(tr("Burst"), !on ? 0 : a.rx.rclink.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     lamp(tr("Link"), !on ? 0 : a.rx.rclink.dataValid ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

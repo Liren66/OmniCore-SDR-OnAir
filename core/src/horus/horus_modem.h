@@ -61,6 +61,9 @@ private:
     std::vector<cf32> tmp_, mixed_;
 };
 
+// Choose four evenly spaced tones from frequency-sorted peaks and their levels in dB.
+bool selectFourTones(const double* pf, const float* pd, int np, double* bestF);
+
 // Averaged power spectrum of the channel (Hann, 50 % overlap, about 2 s memory) and the tone search on it
 class ToneEstimator {
 public:
@@ -189,7 +192,9 @@ private:
     Fsk4Demod fsk_;
     Deframer def_;
     RttyDemod rtty_;
-    std::vector<cf32> y_;
+    std::vector<cf32> y_, past_;     // the new channel samples, and the last kPastSec or more of them
+    double newTones_[4] = {0, 0, 0, 0};   // the tones of the last look
+    bool readAgain_ = false;
     double t_ = 0, nextEst_ = 0.5;
     bool dynamic_ = false;
     void updateTones();

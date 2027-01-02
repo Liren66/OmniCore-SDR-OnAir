@@ -5,6 +5,7 @@
 // render() is called directly, no sound card is opened.
 #include "../../core/src/audio/audioout_impl.h"
 #include "dect2/audio/bursty_input.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -43,6 +44,19 @@ int main() {
         CHECK(p->playing.load(), "starts at the mode's own level");
         CHECK(p->startThreshold.load() == 38400, "restart level %d, want 38400", p->startThreshold.load());
     }
+    {   // loud sound with a pause (#1048): the level found before the pause holds after it
+        auto p = card(true, 4800);
+        std::fill(p->ring.begin(), p->ring.end(), 0.9f);
+        p->w = 48000;
+        for (int i = 0; i < 100; i++) p->render(out.data(), 480);
+        const float settled = p->leveler.gain();   // not the sound itself: test runs are muted (DECT2_MUTE)
+        CHECK(settled < 0.5f, "loud sound is turned down, gain %.3f", settled);
+        p->render(out.data(), 480);   // runs dry
+        CHECK(!p->playing.load(), "a pause");
+        p->w = p->r.load() + 38400;
+        p->render(out.data(), 480);
+        CHECK(p->playing.load() && p->leveler.gain() < 1.2f * settled, "gain after a pause %.3f, before %.3f", p->leveler.gain(), settled);
+    }
     const int before = [] { auto p = card(true, 4800); return dropouts(*p, 300, 3); }();
     CHECK(before > 0, "the small buffer should run dry on a 300 ms gap (%d)", before);
     {
@@ -72,6 +86,30 @@ int main() {
         CHECK(BurstyInput::active(), "one of two closed");
     }
     CHECK(!BurstyInput::active(), "released");
+    {   // a radio on the network (#1074): the sound waits for what the link needs, and less again when it has been quiet
+        double t = 100;
+        auto even = [&t](NetPace& p, double sec) { for (double end = t + sec; t < end; t += 0.04) p.add(t, 1920, 48000); };
+        auto stall = [&t](NetPace& p, double sec) { t += sec - 0.04; p.add(t, (size_t)(sec * 48000), 48000); t += 0.04; };
+        auto pace = std::make_unique<NetPace>();
+        even(*pace, 20);
+        CHECK(BurstyInput::startMs() == 400, "an even link: %d ms, want 400", BurstyInput::startMs());
+        stall(*pace, 0.6);
+        CHECK(BurstyInput::startMs() >= 850 && BurstyInput::startMs() <= 950, "after a 600 ms stall: %d ms, want about 900", BurstyInput::startMs());
+        CHECK(BurstyInput::catchUpMs() >= BurstyInput::startMs() + 600, "room for the late sound: %d ms", BurstyInput::catchUpMs());
+        auto p = card(true, 4800);
+        CHECK(dropouts(*p, 600, 30) <= 1, "%d dropouts in 30 s of 600 ms stalls", p->underruns.load());
+        stall(*pace, 1.9);
+        CHECK(BurstyInput::startMs() == BurstyInput::kMaxStartMs, "never more than %d ms: %d", (int)BurstyInput::kMaxStartMs, BurstyInput::startMs());
+        even(*pace, 130);
+        CHECK(BurstyInput::startMs() == 400, "quiet for two minutes: %d ms, want 400", BurstyInput::startMs());
+        t += 10;   // reconnected
+        even(*pace, 5);
+        CHECK(BurstyInput::startMs() == 400, "a lost connection does not count: %d ms", BurstyInput::startMs());
+        for (double end = t + 3600; t < end; t += 0.04) pace->add(t, 1920, 48000 * 1.0002);   // the server's clock 200 ppm off for an hour
+        CHECK(BurstyInput::startMs() == 400, "drifting clocks are not unevenness: %d ms", BurstyInput::startMs());
+        pace.reset();
+        CHECK(!BurstyInput::active(), "released");
+    }
     {   // the meter: 40 ms blocks on time, then a 300 ms gap made up by one large block
         BurstMeter m;
         double t = 0;

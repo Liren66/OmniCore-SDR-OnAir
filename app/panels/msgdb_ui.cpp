@@ -234,7 +234,7 @@ void windowPanel(App& a) {
         ImGui::TableSetupColumn(tr("Identity"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
         ImGui::TableSetupColumn(tr("MHz"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         auto drawRow = [](size_t i) {
             const mdb::Record& r = S.rows[i];
             ImGui::TableNextRow();

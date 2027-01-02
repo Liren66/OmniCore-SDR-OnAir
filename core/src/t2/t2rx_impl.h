@@ -226,6 +226,8 @@ struct T2Receiver::Impl {
         std::unique_ptr<PilotMap> pm;
         std::vector<std::vector<uint8_t>> types;
         std::vector<std::vector<int>> dataIdx;   // per symbol: the carriers that carry data cells
+        struct Pilot { int k; float amp; uint8_t type; };
+        std::vector<std::vector<Pilot>> pilots;  // per symbol: its pilots (P2, scattered, continual) in carrier order
     } dsCache;
     // pilot maps of the P2 stage by configuration (building one generates a 28,000-value PRBS, and the stage runs every frame)
     std::map<int, std::unique_ptr<PilotMap>> pmCache;
@@ -258,6 +260,7 @@ struct T2Receiver::Impl {
     int layerLocked = 0;               // the layer in use, 0 = none yet
     bool otherLayerSeen = false;       // P1 symbols of the other layer turned up: P1 spacing is not regular, so no windowed search
     uint64_t otherLayerP1 = 0;
+    int otherLayerRun = 0;             // P1 symbols of the other layer in a row, without one of the layer in use
     bool l1preOk = false, l1postOk = false;
     bool haveGoodL1 = false;       // the last L1 that passed its CRC, kept to bridge frames whose own L1 fails
     L1Pre goodPre; L1Post goodPost;

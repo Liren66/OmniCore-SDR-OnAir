@@ -78,6 +78,26 @@ static Res receive(const std::vector<cf32>& x, double rate = kRate, bool verbose
     return r;
 }
 
+// The first ten fields after a lock, 0.5 dB above the threshold, over eight starts. The pilot loop is still wide then, and what makes it noisier (work
+// put off for a few blocks, a filter with more delay) costs packets here first while the reception 0.2 s later looks the same. Of about 21000
+// packets the receiver that filtered at two samples per symbol lost 375, one whose loop is late by 4 to 16 blocks 1593.
+static void afterLock() {
+    size_t good = 0, bad = 0;
+    for (unsigned seed = 1; seed <= 8; seed++) {
+        atsc::ChannelConfig cc;
+        cc.snrDb = 14.7;
+        atsc::Generator gen(dvbt::testTsSource(), cc, kRate, seed);
+        std::vector<cf32> x;
+        while ((double)x.size() < 0.27 * kRate) gen.generate(1 << 15, x);
+        x.resize((size_t)(0.27 * kRate));
+        const Res r = receive(x);
+        good += r.good; bad += r.flagged + r.wrong;
+    }
+    const bool ok = good >= 17000 && bad <= 800;
+    printf("%-44s packets %6zu good %6zu lost %5zu (at most 800)  %s\n", "just after the lock at 14.7 dB, 8 starts", good + bad, good, bad, ok ? "ok" : "FAIL");
+    if (!ok) fails++;
+}
+
 struct Case { const char* name; double seconds; std::function<void(std::vector<cf32>&)> fault; size_t minGood; };
 
 int main(int argc, char** argv) {
@@ -116,6 +136,7 @@ int main(int argc, char** argv) {
         printf("%-44s packets %6zu good %6zu flagged %5zu wrong %3zu  %s\n", c.name, r.packets, r.good, r.flagged, r.wrong, ok ? "ok" : "FAIL");
         if (!ok) fails++;
     }
+    if (only < 0) afterLock();
     printf(fails ? "ATSC real-world tests FAILED\n" : "ATSC real-world tests passed\n");
     return fails ? 1 : 0;
 }

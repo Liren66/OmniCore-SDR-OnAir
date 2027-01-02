@@ -56,6 +56,7 @@ public:
     ~OfdmRx();
     void setCallback(FrameCb cb);
     void setAllowQpsk(bool on);                                // also read QPSK rate 1/2 frames (802.11p); off by default
+    void setInputFilter(const std::vector<float>& taps);       // a channel filter ahead of the receiver (an odd number of taps, symmetrical; none: off). It runs only where a frame may be. Calls reset()
     void reset();                                              // forget the buffer; the counters stay
     void feed(const cf32* x, size_t n);                        // 20 Msps samples, any block size
     struct Stats { uint64_t triggers = 0, noSync = 0, signalOk = 0, signalBad = 0, otherRate = 0, framesOk = 0, framesBad = 0, narrow = 0; };   // narrow: triggers of a narrowband signal, dropped

@@ -154,12 +154,31 @@ Wgl gWgl;
 std::vector<std::pair<GLFWwindow*, HGLRC>> gOwn;   // the windows with a context of OnAir's own
 HGLRC ownContext(GLFWwindow* w) { for (auto& p : gOwn) if (p.first == w) return p.second; return nullptr; }
 // a context for w at the level the window was opened with, sharing textures with `share`
-HGLRC newContext(GLFWwindow* w, HGLRC share) {
+HGLRC newContext(HDC dc, HGLRC share) {
     if (!gWgl.create || !gWgl.current) return nullptr;
     const GlLevel& l = glLevel(gLevel);
     const int attr[] = {0x2091 /* MAJOR_VERSION */, l.major, 0x2092 /* MINOR_VERSION */, l.minor, 0x2094 /* CONTEXT_FLAGS */, l.core ? 2 /* forward compatible */ : 0,
                         l.core ? 0x9126 /* PROFILE_MASK */ : 0, l.core ? 1 /* core */ : 0, 0};
-    return gWgl.create(GetDC(glfwGetWin32Window(w)), share, attr);   // the window class has its own DC: GetDC() is the one GLFW draws on
+    return gWgl.create(dc, share, attr);
+}
+HGLRC newContext(GLFWwindow* w, HGLRC share) { return newContext(GetDC(glfwGetWin32Window(w)), share); }   // the window class has its own DC: GetDC() is the one GLFW draws on
+// The same through the drawing surface of a hidden window made for it: Intel's driver answers "busy" (0xc00700aa) for a window whose old context it
+// lost with the display (#783). A context works on every window of the same pixel format.
+HGLRC newContextElsewhere(GLFWwindow* w) {
+    HDC real = GetDC(glfwGetWin32Window(w));
+    const int fmt = GetPixelFormat(real);
+    PIXELFORMATDESCRIPTOR pfd{};
+    if (!fmt || !DescribePixelFormat(real, fmt, sizeof pfd, &pfd)) return nullptr;
+    static const wchar_t* const kName = L"OnAirContextHelper";
+    WNDCLASSW wc{};
+    wc.style = CS_OWNDC; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = kName;
+    RegisterClassW(&wc);   // fails when it is there already: fine
+    HWND h = CreateWindowExW(WS_EX_TOOLWINDOW, kName, L"", WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!h) return nullptr;
+    HDC dc = GetDC(h);
+    HGLRC rc = SetPixelFormat(dc, fmt, &pfd) ? newContext(dc, nullptr) : nullptr;
+    if (!rc) DestroyWindow(h);   // else it stays, hidden: the context was made on it
+    return rc;
 }
 #endif
 
@@ -441,23 +460,49 @@ struct GlBackend : Backend {
 #ifdef _WIN32
         static const char* test = getenv("DECT2_GL_REMAKE");   // dev: act as after a reconnect at this frame (tools/release/win_start_check.sh)
         static int frame = 0;
-        const bool forced = test && ++frame == std::max(2, atoi(test));
+        const bool forced = recoverForced || (test && ++frame == std::max(2, atoi(test)));
+        recoverForced = false;
+        static double nextTry = 0;
+        static int tries = 0;
         if (!::power::displayMoved() && !forced) return;
+        if (tries && glfwGetTime() < nextTry) { recoverForced = forced; return; }   // a forced renewal stays one until its next try
         ::power::displaySettled();   // first: a further change during this is seen on the next frame
         // Only Intel's driver is known to lose its context here; elsewhere the pictures are just sent again
         bool fresh = false;
         if (forced || intel) {
-            if (HGLRC rc = newContext(win, nullptr)) {
+            static const char* failTest = getenv("DECT2_GL_REMAKE_FAIL");   // dev: this many tries fail first
+            HGLRC rc = nullptr;
+            const char* how = "";
+            if (failTest && tries < atoi(failTest)) SetLastError(ERROR_BUSY);
+            else {
+                rc = newContext(win, nullptr);
+                glfwMakeContextCurrent(nullptr);   // the lost one: let go of (GLFW would otherwise also switch back to it after opening a window)
+                gWgl.current(nullptr, nullptr);
+                gCurrent = nullptr;
+                if (!rc) { rc = newContext(win, nullptr); how = " after the old one was let go"; }
+                if (!rc) { rc = newContextElsewhere(win); how = " through a helper window"; }
+                if (rc && !gWgl.current(GetDC(glfwGetWin32Window(win)), rc)) rc = nullptr;
+            }
+            if (rc) {
+                if (*how || tries) fprintf(stderr, "graphics: new drawing context%s, try %d\n", how, tries + 1);
                 gOwn.clear();
-                glfwMakeContextCurrent(nullptr);   // GLFW would otherwise switch back to its own after opening a window
                 gOwn.emplace_back(win, rc);
                 makeCurrent(win);
                 if (gWgl.interval) gWgl.interval(rcaps::noVsync() ? 0 : 1);
                 for (GlSurface* s : gSurfaces) s->remake(win);
                 makeCurrent(win);
                 fresh = true;
-            } else fprintf(stderr, "graphics: the driver gave no new context after the display changed (error %lu)\n", (unsigned long)GetLastError());
+            } else {
+                // Never back to the old context: its first draw ends the program inside the driver. Nothing is drawn (the receivers go on) until a try works.
+                const unsigned long e = GetLastError();
+                if (tries++ < 5 || tries % 30 == 0) fprintf(stderr, "graphics: the driver gave no new context after the display changed (error %lu), try %d; trying again\n", e, tries);
+                nextTry = glfwGetTime() + (tries < 5 ? 0.5 : 2.0);
+                if (forced) recoverForced = true;
+                ::power::displayUnsettled();
+                return;
+            }
         }
+        tries = 0;
         if (fresh) {
             gConv = Converter();
             for (ImTextureData* t : ImGui::GetPlatformIO().Textures)   // ImGui sends its fonts again
@@ -471,6 +516,7 @@ struct GlBackend : Backend {
 #endif
     }
     bool intel = false;
+    bool recoverForced = false;   // dev: the forced renewal is still to be done
     void shutdown() override { ImGui_ImplOpenGL3_Shutdown(); }
 };
 

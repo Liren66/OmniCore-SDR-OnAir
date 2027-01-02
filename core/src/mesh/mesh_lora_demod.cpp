@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <cstring>
 #include <complex>
 #include "dect2/common/mathconst.h"
 #include "dect2/common/window.h"
@@ -34,6 +35,43 @@ float lnI0(float x) {
     return x - 0.5f * std::log(6.2831853f * x) + 0.125f / x;
 }
 double kaiserBeta(double a) { return a > 50 ? 0.1102 * (a - 8.7) : a > 21 ? 0.5842 * std::pow(a - 21, 0.4) + 0.07886 * (a - 21) : 0; }
+} // namespace
+
+namespace {
+// The two loops every search window runs over all its bins (N a multiple of 8). Plain loops with a running sum or maximum are not vectorised
+// without -ffast-math. Four floats at a time: GCC is slow with eight where the processor has four.
+typedef float Vec4f __attribute__((vector_size(16)));
+inline Vec4f load4(const float* p) { Vec4f v; std::memcpy(&v, p, sizeof v); return v; }
+inline void store4(float* p, Vec4f v) { std::memcpy(p, &v, sizeof v); }
+// pw = re^2 + im^2; returns the sum
+float binPowers(const float* re, const float* im, float* pw, int N) {
+    Vec4f s0 = {}, s1 = {};
+    for (int k = 0; k < N; k += 8) {
+        const Vec4f a = load4(re + k), b = load4(im + k), c = load4(re + k + 4), d = load4(im + k + 4);
+        const Vec4f p = a * a + b * b, q = c * c + d * d;
+        store4(pw + k, p); store4(pw + k + 4, q);
+        s0 += p; s1 += q;
+    }
+    s0 += s1;
+    return (s0[0] + s0[1]) + (s0[2] + s0[3]);
+}
+// replaces the spectrum in hist by pw * inv, keeps sum up to date; returns the largest sum of two neighbouring bins (cyclic)
+float searchStep(const float* pw, float inv, float* hist, float* sum, int N) {
+    for (int k = 0; k < N; k += 4) {
+        const Vec4f v = load4(pw + k) * inv;
+        store4(sum + k, load4(sum + k) + (v - load4(hist + k)));
+        store4(hist + k, v);
+    }
+    Vec4f most = {};
+    int k = 0;
+    for (; k + 5 <= N; k += 4) {
+        const Vec4f q = load4(sum + k) + load4(sum + k + 1);
+        most = q > most ? q : most;
+    }
+    float mq = std::max(std::max(most[0], most[1]), std::max(most[2], most[3]));
+    for (; k < N; k++) mq = std::max(mq, sum[k] + sum[(k + 1) & (N - 1)]);
+    return mq;
+}
 } // namespace
 
 // ------------------------------------------------------------------ channel buffer and channelizer
@@ -189,6 +227,13 @@ void ChipStream::extend(const ChanBuf& b) {
     if (mEnd < m) return;
     const size_t n = (size_t)(mEnd - m + 1), r0 = re_.size();
     re_.resize(r0 + n); im_.resize(r0 + n);
+    const int64_t whole = (int64_t)rho_;
+    if ((double)whole == rho_) {   // every chip sits on a sample (the shared channeliser at 4 Msps: 2 per chip): the interpolator would return it unchanged
+        const cf32* x = b.at(m * whole);
+        float* pr = re_.data() + r0; float* pi = im_.data() + r0;
+        for (size_t i = 0; i < n; i++, x += whole) { pr[i] = x->real(); pi[i] = x->imag(); }
+        return;
+    }
     const float* tab = cubicTable();
     for (size_t i = 0; i < n; i++) {
         const double p = (double)(m + (int64_t)i) * rho_;
@@ -226,6 +271,7 @@ struct Demod::Impl {
     std::vector<cf32> mixed;
     std::shared_ptr<ChipStream> cs;   // the chip-rate stream the search reads
     bool ownCs = true;
+    const float imSign;          // -1: inverted IQ, the samples are read conjugated
     int stride = 1;              // search windows: every stride-th (a preamble of 8 symbols has enough for 3 of them at stride 2)
     int64_t ochip = 0;           // chip index of the search grid's origin (origin = ochip x rho)
     DemodStats st;
@@ -256,7 +302,8 @@ struct Demod::Impl {
     FrameDecoder fd;
     void startFd() { if (p.implicitHdr) fd.startImplicit(sf, p.ldro, p.implicitLen, p.cr, p.crc); else fd.start(sf, p.ldro); }
 
-    Impl(const Params& pp, double fsChan, std::shared_ptr<ChipStream> shared) : p(pp), sf(pp.sf), N(1 << pp.sf), fs(fsChan), rho(fsChan / pp.bwHz) {
+    Impl(const Params& pp, double fsChan, std::shared_ptr<ChipStream> shared, bool conjugate)
+        : p(pp), sf(pp.sf), N(1 << pp.sf), fs(fsChan), rho(fsChan / pp.bwHz), imSign(conjugate ? -1.f : 1.f) {
         stride = std::max(1, Demod::searchStride);
         ownCs = !shared || std::fabs(shared->rho() - rho) > 1e-9;
         cs = ownCs ? std::make_shared<ChipStream>(rho) : shared;
@@ -303,9 +350,9 @@ struct Demod::Impl {
         const float* sr = cs->re(c0); const float* si = cs->im(c0);
         if (fuse) {
             const float* dr = dnRe.data(); const float* di = dnIm.data();
-            const float sg = fuse < 0 ? -1.f : 1.f;
-            for (int i = 0; i < N; i++) { const float vr = sr[i], vi = si[i], cr = dr[i], ci = sg * di[i]; re[i] = vr * cr - vi * ci; im[i] = vr * ci + vi * cr; }
-        } else { std::copy(sr, sr + N, re.begin()); std::copy(si, si + N, im.begin()); }
+            const float sg = fuse < 0 ? -1.f : 1.f, sv = imSign;
+            for (int i = 0; i < N; i++) { const float vr = sr[i], vi = sv * si[i], cr = dr[i], ci = sg * di[i]; re[i] = vr * cr - vi * ci; im[i] = vr * ci + vi * cr; }
+        } else { std::copy(sr, sr + N, re.begin()); for (int i = 0; i < N; i++) im[(size_t)i] = imSign * si[i]; }
         fused = fuse;
         return true;
     }
@@ -336,7 +383,7 @@ struct Demod::Impl {
             const size_t cnt = std::min<size_t>(16, len - k0);
             for (size_t l = 0; l < cnt; l++) {
                 const float zr = gr * tr[l] - gi * ti[l], zi = gr * ti[l] + gi * tr[l];
-                const float xr = x[k0 + l].real(), xi = x[k0 + l].imag();
+                const float xr = x[k0 + l].real(), xi = imSign * x[k0 + l].imag();
                 mre[k0 + l] = xr * zr - xi * zi; mim[k0 + l] = xr * zi + xi * zr;
             }
         }
@@ -362,9 +409,7 @@ struct Demod::Impl {
         fused = 0;
         if (keep) { yRe = re; yIm = im; }
         fftSplit(re.data(), im.data(), sf, false);
-        double s = 0;
-        for (int k = 0; k < N; k++) { pw[k] = re[k] * re[k] + im[k] * im[k]; s += pw[k]; }
-        return (float)(s / N + 1e-30);
+        return (float)((double)binPowers(re.data(), im.data(), pw.data(), N) / N + 1e-30);
     }
     int argmax() const { return (int)(std::max_element(pw.begin(), pw.end()) - pw.begin()); }
     int wrap(int k) const { return ((k % N) + N) % N; }
@@ -414,22 +459,14 @@ void Demod::Impl::run(const ChanBuf& b, std::vector<RxFrame>& out) {
         fetch(winChip(win), 1);
         const float mean = spectrum(true);
         std::vector<float>& h = hist[(size_t)(win % 3)];
-        {
-            const float inv = 1.f / mean;
-            float* hp = h.data(); float* sp = s3.data(); const float* pp = pw.data();
-            for (int k = 0; k < N; k++) { const float v = pp[k] * inv; sp[k] += v - hp[k]; hp[k] = v; }
-        }
+        const float mq = searchStep(pw.data(), 1.f / mean, h.data(), s3.data(), N);
         histN++;
         if (state == Search) {
             if (histN >= 3) {
                 // three windows in a row with their energy in the same pair of bins
-                const auto& a = hist[0]; const auto& bb = hist[1]; const auto& c = hist[2];
                 int best = 0; float bestQ = 0;
                 {
                     const float* sp = s3.data();
-                    float mq = 0;
-                    for (int k = 0; k < N - 1; k++) { const float q = sp[k] + sp[k + 1]; mq = q > mq ? q : mq; }
-                    { const float q = sp[N - 1] + sp[0]; mq = q > mq ? q : mq; }
                     bestQ = mq / 3.f;
                     if (bestQ > 7.5f) {
                         for (int k = 0; k < N; k++) { const float q = (sp[k] + sp[(k + 1) & (N - 1)]) / 3.f; if (q >= mq / 3.f) { best = k; break; } }
@@ -816,7 +853,8 @@ void Demod::Impl::dataSymbol(const ChanBuf& b, std::vector<RxFrame>& out) {
     }
 }
 
-Demod::Demod(const Params& p, double fsChan, int, std::shared_ptr<ChipStream> shared) : p_(std::make_unique<Impl>(p, fsChan, shared)) {}
+Demod::Demod(const Params& p, double fsChan, int, std::shared_ptr<ChipStream> shared, bool conjugate)
+    : p_(std::make_unique<Impl>(p, fsChan, shared, conjugate)) {}
 Demod::~Demod() = default;
 const Params& Demod::params() const { return p_->p; }
 void Demod::reset(int64_t from) { p_->toSearch((double)from); p_->st = DemodStats(); }

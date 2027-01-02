@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "dect2/net/netgate.h"
+#include "dect2/common/exe_path.h"
 #include "dect2/common/incognito.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/common/diag.h"
@@ -278,6 +279,9 @@ bool endsWith(const std::string& s, const char* suf) { const size_t n = strlen(s
 bool has(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
 
 bool wantedAsset(const std::string& n, InstallKind kind, const std::string& arch) {
+    // Asset names are checksum keys, never paths (including Windows drives or streams).
+    if (n.find_first_of("/\\:") != std::string::npos) return false;
+    for (unsigned char c : n) if (c < 32 || c == 127) return false;
     const bool arm = arch == "arm64" || arch == "aarch64";
     switch (kind) {
     case InstallKind::MacApp: return has(n, "macos") && has(n, arm ? "arm64" : "x86_64") && endsWith(n, ".dmg");
@@ -339,13 +343,9 @@ std::string executablePath() {
     if (_NSGetExecutablePath(b, &n) == 0) { char r[4096]; if (realpath(b, r)) return r; return b; }
     return std::string();
 #elif defined(_WIN32)
-    char b[4096];
-    const DWORD n = GetModuleFileNameA(nullptr, b, sizeof b);
-    return n ? std::string(b, n) : std::string();
+    return exePathWin();
 #else
-    char b[4096];
-    const ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1);
-    return n > 0 ? std::string(b, (size_t)n) : std::string();
+    return exePathPosix();
 #endif
 }
 
@@ -656,7 +656,6 @@ std::string batchValue(const std::string& v, bool path) {
     }
     return o;
 }
-std::string trim(const std::string& s) { return dect2::str::trimSpace(s); }
 }
 
 std::string debInstallCommand(const std::string& debFile) {
@@ -682,9 +681,13 @@ std::string windowsApplyScript(int pid, const std::string& setupExe, const std::
       << "tasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\n"
       << "if errorlevel 1 goto run\r\n"
       << "set /a N+=1\r\n"
-      << "if %N% GEQ 120 goto run\r\n"
+      << "if %N% GEQ 120 goto busy\r\n"
       << "ping -n 2 127.0.0.1 >nul\r\n"
       << "goto wait\r\n"
+      << ":busy\r\n"                     // still open (closing it was called off, or it hangs): nothing is replaced and no second copy started
+      << "set \"CODE=" << kUpdateStillRunning << "\"\r\n"
+      << "set \"RESTART=0\"\r\n"
+      << "goto record\r\n"
       << ":run\r\n"
       << "set \"CODE=-2\"\r\n"
       << "if not exist \"%SETUP%\" goto record\r\n"
@@ -717,7 +720,7 @@ UpdateResult parseUpdateResult(const std::string& text) {
         if (!line.empty() && (unsigned char)line[0] == 0xEF && line.size() >= 3) line.erase(0, 3);   // a byte order mark
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
-        const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+        const std::string k = str::trimSpace(line.substr(0, eq)), v = str::trimSpace(line.substr(eq + 1));
         if (k == "version") r.version = v;
         else if (k == "setup_exit") { char* end = nullptr; const long x = strtol(v.c_str(), &end, 10); if (end != v.c_str()) { r.setupExit = (int)x; haveExit = true; } }
         else if (k == "time") r.time = v;
@@ -766,12 +769,11 @@ void Updater::loadResult() {
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     f.close();
     dect2::saveRemoveC(path.c_str());   // shown once
-    const UpdateResult r = parseUpdateResult(text);
+    UpdateResult r = parseUpdateResult(text);
+    if (r.ok && compareVersions(r.version, current_) > 0) { r.ok = false; r.setupExit = kUpdateNotReplaced; }   // #1124: a setup program run silently skips files in use and reports success
     std::lock_guard<std::mutex> lk(mu_);
     st_.lastResult = r;
 }
-
-void Updater::dismissResult() { std::lock_guard<std::mutex> lk(mu_); st_.lastResult = UpdateResult(); }
 
 void Updater::check(bool pre) {
     {
@@ -965,7 +967,29 @@ void Updater::runCheck(bool pre) {
     st_.error.clear();
 }
 
-std::string Updater::workDir() const { return tempRoot() + (tempRoot().back() == '/' || tempRoot().back() == '\\' ? "" : "/") + "onair-update-" + std::to_string(pidNow()); }
+// Reserve a new staging directory for each attempt. Never reuse an existing directory or link.
+static std::string newDownloadPath(InstallKind kind) {
+    const char* name = nullptr;
+    switch (kind) {
+    case InstallKind::MacApp: name = "OnAir.dmg"; break;
+    case InstallKind::WindowsInstall: name = "OnAir-setup.exe"; break;
+    case InstallKind::LinuxPortable: name = "onair.tar.gz"; break;
+    case InstallKind::LinuxAppImage: name = "OnAir.AppImage"; break;
+    case InstallKind::LinuxDeb: name = "onair.deb"; break;
+    default: return {};
+    }
+    std::string dir = tempRoot();
+    if (dir.empty()) return {};
+#if defined(_WIN32)
+    dir += "\\onair-update-" + std::to_string(pidNow()) + "-" + std::to_string(GetTickCount64());
+    if (!CreateDirectoryA(dir.c_str(), nullptr)) return {};
+    return dir + "\\" + name;
+#else
+    dir += "/onair-update-XXXXXX";
+    if (!mkdtemp(dir.data())) return {};   // mode 0700 even in a shared temporary directory
+    return dir + "/" + name;
+#endif
+}
 
 void Updater::download(bool confirmMirrorOnly) {
     {
@@ -985,15 +1009,10 @@ void Updater::runDownload() {
     { std::lock_guard<std::mutex> lk(mu_); r = st_.release; st_.done = 0; st_.total = r.size; }
     if (r.assetUrl.empty()) { DIAG(303459, "The update release %s has no package for this computer, so nothing is downloaded.", r.version.c_str()); setPhase(Phase::Failed, "this release has no package for this computer"); return; }
     if (r.sha256.size() != 64 && api_.compare(0, 7, "file://") != 0) { DIAG(844116, "The update release %s lists no checksum for its package, so the package is not downloaded.", r.version.c_str()); setPhase(Phase::Failed, "no checksum is listed for the package: not installing it"); return; }
-    const std::string dir = workDir();
-#if defined(_WIN32)
-    CreateDirectoryA(dir.c_str(), nullptr);   // not through cmd: that would open a console window
-#else
-    runCommand("mkdir -p " + shq(dir));
-#endif
-    file_ = dir + "/" + r.assetName;
     if (r.fromMirror && !r.officialVerified && !confirmed_) { DIAG(953471, "Only the mirror vouches for the update package %s and the user has not confirmed it, so it is not downloaded.", r.version.c_str()); setPhase(Phase::Failed, "only the mirror vouches for this package: it needs your confirmation"); return; }
     if (r.fromMirror && r.size == 0) { DIAG(729712, "The mirror list gives no size for the update package %s, so it is not downloaded.", r.version.c_str()); setPhase(Phase::Failed, "the mirror's list gives no size for the package: not installing it"); return; }
+    file_ = newDownloadPath(kind_);
+    if (file_.empty()) { setPhase(Phase::Failed, "cannot create the update directory"); return; }
     // the size of the file is watched while curl runs; a package is never larger than 1.5 GB
     bool dlMirror = false;
     const uint64_t cap = r.size ? r.size + 4096 : (1536ull << 20);
@@ -1021,7 +1040,7 @@ void Updater::runDownload() {
 }
 
 bool Updater::prepare(const std::string& file, std::string& err) {
-    const std::string dir = workDir();
+    const std::string dir = dirOf(file);
     switch (kind_) {
     case InstallKind::MacApp: {
         // the new app is copied from the disk image next to the installed one, on the same volume, so that swapping them is a rename
@@ -1086,8 +1105,9 @@ bool Updater::apply(bool restart, std::string* err) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (st_.phase != Phase::Ready) { if (err) *err = "no update is ready"; return false; }
+        if (st_.applying) return true;   // #1124: a second helper would replace the same files at the same time
     }
-    const std::string dir = workDir();
+    const std::string dir = dirOf(file_);
     const std::string pid = std::to_string(waitPid_ ? waitPid_ : pidNow());
 #if defined(_WIN32)
     if (kind_ == InstallKind::WindowsInstall) {
@@ -1142,6 +1162,8 @@ bool Updater::apply(bool restart, std::string* err) {
             return fail("Update not installed: Windows did not allow the installer to run (error " + std::to_string((unsigned long)e) + ")");
         }
         if (sei.hProcess) CloseHandle(sei.hProcess);
+        std::lock_guard<std::mutex> lk(mu_);
+        st_.applying = true;
         return true;
     }
 #else
@@ -1152,12 +1174,13 @@ bool Updater::apply(bool restart, std::string* err) {
         const std::string script = dir + "/apply.sh";
         dect2::SaveStream o(script);
         o << "#!/bin/sh\n"
-          << "PID=$1; TARGET=\"$2\"; NEW=\"$3\"; RESTART=$4; LAUNCH=\"$5\"\n"
+          << "PID=$1; TARGET=\"$2\"; NEW=\"$3\"; RESTART=$4; LAUNCH=\"$5\"; RESULT=\"$6\"; VER=\"$7\"; CODE=1\n"
           << "i=0; while kill -0 \"$PID\" 2>/dev/null && [ $i -lt 240 ]; do sleep 0.5; i=$((i+1)); done\n"
           << "OLD=\"$TARGET.old-$$\"\n"
           << "if mv \"$TARGET\" \"$OLD\"; then\n"
-          << "  if mv \"$NEW\" \"$TARGET\"; then rm -rf \"$OLD\"; else mv \"$OLD\" \"$TARGET\"; fi\n"
+          << "  if mv \"$NEW\" \"$TARGET\"; then CODE=0; rm -rf \"$OLD\"; else mv \"$OLD\" \"$TARGET\"; fi\n"
           << "fi\n"
+          << "printf 'version=%s\\nsetup_exit=%s\\ntime=%s\\n' \"$VER\" \"$CODE\" \"$(date)\" > \"$RESULT\"\n"
           << (ai ? "" : "rmdir \"$(dirname \"$NEW\")\" 2>/dev/null\n");
         if (mac) o << "if [ \"$RESTART\" = 1 ]; then open \"$TARGET\"; fi\n";
         else o << "if [ \"$RESTART\" = 1 ]; then \"$LAUNCH\" >/dev/null 2>&1 & fi\n";
@@ -1165,7 +1188,11 @@ bool Updater::apply(bool restart, std::string* err) {
         o.close();
         chmod(script.c_str(), 0755);
         const std::string launch = mac ? std::string() : ai ? target : target + "/bin/onair";
-        spawnDetached(script, {pid, target, staged_, restart ? "1" : "0", launch});
+        const std::string result = updateResultPath();
+        dect2::saveRemoveC(result.c_str());
+        std::lock_guard<std::mutex> lk(mu_);
+        spawnDetached(script, {pid, target, staged_, restart ? "1" : "0", launch, result, st_.release.version});
+        st_.applying = true;
         return true;
     }
     if (kind_ == InstallKind::LinuxDeb) {

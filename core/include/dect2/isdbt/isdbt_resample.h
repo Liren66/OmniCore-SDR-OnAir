@@ -7,6 +7,7 @@
 #pragma once
 #include "dect2/dsp/exact_resampler.h"
 #include "dect2/dsp/gen_util.h"
+#include "dect2/dsp/simd.h"
 #include "dect2/common/ring.h"
 #include <algorithm>
 #include <cmath>
@@ -32,7 +33,7 @@ public:
         L_ /= g; M_ /= g;
         if (ratio > 4 || ratio < 0.95) { L_ = 0; return false; }   // other ratios: the caller uses the general resampler
         // windowed sinc (Kaiser, about 80 dB), cut-off in the middle of the gap between the signal edge (2.9 MHz) and the first image (8.13 - 2.9 MHz)
-        const double beta = 7.86, i0b = besselI0(beta);
+        const double beta = 7.86, i0b = window::besselI0(beta);
         const double fc = 0.5 * std::min(1.0, ratio) * 0.97;
         bank_.assign((size_t)L_ * kTaps, 0.f);
         for (int p = 0; p < L_; p++) {
@@ -41,7 +42,7 @@ public:
             double t[kTaps];
             for (int k = 0; k < kTaps; k++) {
                 const double x = (k - (kHalf - 1)) - tau;
-                const double w = std::fabs(x) < kHalf ? besselI0(beta * std::sqrt(1.0 - (x / kHalf) * (x / kHalf))) / i0b : 0.0;
+                const double w = std::fabs(x) < kHalf ? window::besselI0(beta * std::sqrt(1.0 - (x / kHalf) * (x / kHalf))) / i0b : 0.0;
                 const double sc = x == 0 ? 1.0 : std::sin(2 * M_PI * fc * x) / (2 * M_PI * fc * x);
                 t[k] = 2 * fc * sc * w;
                 sum += t[k];
@@ -83,12 +84,48 @@ public:
     }
 private:
     static constexpr int kHalf = 12, kTaps = 2 * kHalf;
-    static double besselI0(double x) { return dect2::window::besselI0(x, 40, 0.0); }
     int L_ = 0, M_ = 1;
     long i0_ = 0;
     int phase_ = 0;
     std::vector<float> bank_, re_, im_;
 };
+
+// 32 outputs that share one row of taps: o[j] = sum over t of h[t] x[j + t]. V: a vector of floats; K sums of them run side by side.
+template <class V, int K>
+DECT2_SIMD_BODY void sameRow(const float* x, const float* h, int taps, float* o) {
+    constexpr int W = (int)(sizeof(V) / sizeof(float));
+    for (int j = 0; j < 32; j += K * W) {
+        V a[K];
+        for (int k = 0; k < K; k++) a[k] = V{};
+        for (int t = 0; t < taps; t++) {
+            const float* q = x + j + t;
+            for (int k = 0; k < K; k++) { V v; std::memcpy(&v, q + k * W, sizeof v); a[k] += v * h[t]; }
+        }
+        std::memcpy(o + j, a, sizeof a);
+    }
+}
+typedef float Vec4 __attribute__((vector_size(16)));
+DECT2_SIMD_BODY void sameRows(const float* re, const float* im, const float* h, int taps, float* a, float* b) {
+#if defined(__ARM_NEON)
+    sameRow<Vec4, 8>(re, h, taps, a); sameRow<Vec4, 8>(im, h, taps, b);
+#else
+    sameRow<Vec4, 4>(re, h, taps, a); sameRow<Vec4, 4>(im, h, taps, b);
+#endif
+}
+#ifdef DECT2_X86_DISPATCH
+DECT2_AVX2_TARGET inline void sameRowsAvx2(const float* re, const float* im, const float* h, int taps, float* a, float* b) {
+    sameRow<Vec8f, 4>(re, h, taps, a); sameRow<Vec8f, 4>(im, h, taps, b);
+}
+#endif
+inline void share32(const float* re, const float* im, const float* h, int taps, cf32* o) {
+    float a[32], b[32];
+#ifdef DECT2_X86_DISPATCH
+    if (cpuHasAvx2()) sameRowsAvx2(re, im, h, taps, a, b); else
+#endif
+    sameRows(re, im, h, taps, a, b);
+    float* f = reinterpret_cast<float*>(o);
+    for (int j = 0; j < 32; j++) { f[2 * j] = a[j]; f[2 * j + 1] = b[j]; }
+}
 
 // The general resampler of the ISDB-T receiver: the same filter bank and the same position tracking as ExactResampler (so the output is the
 // same to float rounding), with planar buffers, a vector dot product and no per-sample vector growth. The step can be scaled while running
@@ -96,27 +133,31 @@ private:
 class TrackingResampler {
 public:
     // allowPass: at equal rates the samples go straight through, and the step can then not be scaled; false keeps the filter, so that a
-    // clock error can be followed at the native rate as well
-    bool configure(double inRate, double outRate, bool allowPass = true) {
+    // clock error can be followed at the native rate as well.
+    // wideEdge: for a receiver of the channel in the middle. The signal ends at 0.343 of the output rate, so what folds back onto it lies
+    // beyond 0.657: the filter falls from there to there, with half the taps of one that also keeps the empty band beside the signal clean.
+    bool configure(double inRate, double outRate, bool allowPass = true, bool wideEdge = false) {
         if (inRate <= 0 || outRate <= 0 || outRate > 4 * inRate) return false;
         const double ratio = outRate / inRate;
         step_ = inRate / outRate;
+        share_ = wideEdge;
         pass_ = allowPass && std::fabs(ratio - 1.0) < 1e-12;
         if (pass_) { reset(); return true; }
         const double down = std::min(1.0, ratio);
-        const double fc = 0.5 * down * 0.97;
-        half_ = (int)std::ceil((down < 1.0 ? 16.0 : 8.0) / down);   // decimating needs the long kernel against aliasing from beside the channel; at or above the input rate the 69 % wide channel leaves a wide transition band
+        const bool shorter = wideEdge && down < 1.0;
+        const double fc = 0.5 * down * (shorter ? 1.0 : 0.97);
+        half_ = (int)std::ceil((down < 1.0 && !shorter ? 16.0 : 8.0) / down);   // decimating needs the long kernel against aliasing from beside the channel; at or above the input rate the 69 % wide channel leaves a wide transition band
         taps_ = 2 * half_;
         stride_ = (taps_ + 7) & ~7;   // a multiple of the vector width of the shared loop
         bank_.assign((size_t)(phases_ + 1) * (size_t)stride_, 0.f);
-        const double beta = 8.0, i0b = besselI0(beta);
+        const double beta = 8.0, i0b = window::besselI0(beta);
         std::vector<double> t((size_t)taps_);
         for (int p = 0; p <= phases_; p++) {
             const double tau = (double)p / phases_;
             double sum = 0;
             for (int k = 0; k < taps_; k++) {
                 const double x = (k - (half_ - 1)) - tau;
-                const double w = std::fabs(x) < half_ ? besselI0(beta * std::sqrt(1.0 - (x / half_) * (x / half_))) / i0b : 0.0;
+                const double w = std::fabs(x) < half_ ? window::besselI0(beta * std::sqrt(1.0 - (x / half_) * (x / half_))) / i0b : 0.0;
                 const double sc = x == 0 ? 1.0 : std::sin(2 * M_PI * fc * x) / (2 * M_PI * fc * x);
                 t[(size_t)k] = 2 * fc * sc * w;
                 sum += t[(size_t)k];
@@ -134,7 +175,8 @@ public:
     }
     void scaleStep(double factor) { step_ *= factor; }
     double step() const { return step_; }
-    void process(const cf32* in, size_t n, std::vector<cf32>& out) {
+    // thin: only every thin-th output, for a look at the signal
+    void process(const cf32* in, size_t n, std::vector<cf32>& out, int thin = 1) {
         if (!n) return;
         if (pass_) { out.insert(out.end(), in, in + n); return; }
         const size_t old = re_.size();
@@ -143,9 +185,24 @@ public:
         for (size_t i = 0; i < n; i++) { re_[old + i] = in[i].real(); im_[old + i] = in[i].imag(); }
         const long avail = (long)re_.size();
         const double endPos = (double)(avail - stride_ + half_);   // outputs are made while pos < endPos: the dot product still fits in the input
+        const double step = step_ * thin;
         const size_t first = out.size();
-        out.resize(first + (size_t)std::max(0.0, std::ceil((endPos - pos_) / step_)) + 2);
-        const size_t produced = resampleLoop(re_.data(), im_.data(), bank_.data(), stride_, phases_, half_ - 1, avail, pos_, step_, out.data() + first);
+        out.resize(first + (size_t)std::max(0.0, std::ceil((endPos - pos_) / step)) + 2);
+        size_t produced = 0;
+        // At the signal's own rate only a clock error moves the phase, so 32 outputs take the taps of their middle: at the edge of the channel
+        // the error is 58 dB down at 40 ppm and 51 dB at 100 ppm. A larger clock error takes taps for each output
+        if (share_ && std::fabs(step - 1.0) <= 1.05e-4) {
+            for (;;) {
+                const long i0 = (long)pos_, from = i0 - (half_ - 1);
+                if (from + 32 + stride_ > avail) break;
+                const double mid = std::max(0.0, pos_ - (double)i0 + 15.5 * (step - 1.0));
+                const int p = (int)(mid * phases_ + 0.5), over = p / phases_;   // over: the middle lies one input sample on
+                share32(&re_[(size_t)(from + over)], &im_[(size_t)(from + over)], &bank_[(size_t)(p - over * phases_) * (size_t)stride_], taps_, out.data() + first + produced);
+                produced += 32;
+                pos_ += 32 * step;
+            }
+        }
+        produced += resampleLoop(re_.data(), im_.data(), bank_.data(), stride_, phases_, half_ - 1, avail, pos_, step, out.data() + first + produced);
         out.resize(first + produced);
         const long keepFrom = (long)std::floor(pos_) - (half_ - 1);
         if (keepFrom > 4096) {
@@ -155,8 +212,7 @@ public:
         }
     }
 private:
-    static double besselI0(double x) { return dect2::window::besselI0(x, 40, 0.0); }
-    bool pass_ = true;
+    bool pass_ = true, share_ = false;
     double step_ = 1.0;
     int half_ = 16, taps_ = 32, stride_ = 32, phases_ = 2048;
     std::vector<float> bank_, re_, im_;

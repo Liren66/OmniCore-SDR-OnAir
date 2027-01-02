@@ -8,7 +8,9 @@
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/dmr/dmr_mi.h"
 #include "dect2/nxdn/nxdn_proto.h"
+#include "dect2/voicekeys/motorola_bp.h"
 #include "dect2/voicekeys/voice_decrypt.h"
+#include <random>
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -313,18 +315,19 @@ private:
         q_.back().truth = truthId;
     }
 
-    // three encrypted vocoder frames, with their piece of the next message indicator (dmr_mi.h)
-    void testVoice(Bits& vs, int burst, const uint8_t* ks, const uint8_t nib[3]) {
+    // three encrypted vocoder frames, with their piece of the next message indicator (dmr_mi.h); without ks and nib: basic privacy
+    void testVoice(Bits& vs, int burst, const uint8_t* ks, const uint8_t* nib) {
         int perm[96];
         voicefec::permutationOf([](const uint8_t b[72], char fr[4][24]) { nxdn::ambeFrame(b, fr); }, perm);
         for (int k = 0; k < 3; k++) {
             std::array<uint8_t, 49> d;
             for (auto& x : d) x = (uint8_t)(rng_.next() & 1);
             if (c_.testPlain) c_.testPlain->push_back(d);
-            voicekeys::dmrRc4ApplyFrame(ks, burst * 3 + k, d.data());
+            if (ks) voicekeys::dmrRc4ApplyFrame(ks, burst * 3 + k, d.data());
+            else voicekeys::motorolaBpApply((uint16_t)c_.testBasic, d.data());
             char fr[4][24];
             voicefec::ambeFrameFrom49(d.data(), fr);
-            for (int i = 0; i < 4; i++) fr[3][i] = (char)(nib[k] >> (3 - i) & 1);
+            if (nib) for (int i = 0; i < 4; i++) fr[3][i] = (char)(nib[k] >> (3 - i) & 1);
             for (int i = 0; i < 96; i++) if (perm[i] >= 0) vs[(size_t)(72 * k + perm[i])] = (uint8_t)fr[i / 24][i % 24];
         }
     }
@@ -340,6 +343,7 @@ private:
         lc.flco = kind == 1 ? kFlcoUnitVoice : kFlcoGroupVoice;
         lc.svc = (kind == 2 ? 0x08 : 0x00) | (c_.encrypted ? 0x40 : 0x00);
         lc.src = src; lc.dst = dst;
+        if (c_.testBasic >= 0) lc.fid = voicekeys::kFidMotorola;
         uint8_t raw[9];
         packFullLc(lc, raw);
         const int traffic = c_.traffic;
@@ -394,6 +398,7 @@ private:
             for (int burst = 0; burst < 6; burst++) {
                 for (auto& x : vs) x = (uint8_t)(rng_.next() & 1);
                 if (crypt) testVoice(vs, burst, ks, nib[burst]);
+                else if (c_.testBasic >= 0) testVoice(vs, burst, nullptr, nullptr);
                 Burst b;
                 if (burst == 0) b.bits = makeVoiceBurst(vs, sync(true), c_.cc, 0, 0, Bits());
                 else if (burst < 5) b.bits = makeVoiceBurst(vs, -1, c_.cc, 0, burst == 1 ? 1 : burst == 4 ? 2 : 3, fr[burst - 1]);
@@ -617,6 +622,7 @@ struct DmrSignal::Impl {
     DmrGenConfig c;
     Rng rng;
     Rng noiseRng;
+    std::mt19937 errRng{1};     // DmrGenConfig::bitErrorRate
     std::vector<DmrTruth> truth;
     SlotScript s1, s2;
     Shaper shaper;
@@ -686,7 +692,10 @@ struct DmrSignal::Impl {
             cachPhase = (cachPhase + 1) & 3;
         }
         std::vector<int8_t> sy;
-        bitsToSymbols(b.bits, sy);
+        Bits bits = b.bits;
+        if (c.bitErrorRate > 0)
+            for (auto& v : bits) if (errRng() < c.bitErrorRate * 4294967296.0) v ^= 1;
+        bitsToSymbols(bits, sy);
         for (int8_t s : sy) symQ.push_back({(float)s, 1});
     }
 

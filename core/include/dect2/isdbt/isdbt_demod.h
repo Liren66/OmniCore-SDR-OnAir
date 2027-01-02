@@ -35,6 +35,7 @@ public:
     // Packets of all layers of the frames decoded since the last call, merged in the order of the model receiver (a packet is ready when its
     // layer has received the corresponding share of the frame). Returns the number of packets.
     size_t takeMerged(std::vector<uint8_t>& out);
+    void drain();   // waits until everything pushed so far is decoded, for takePackets() and takeMerged()
     const LayerStats& layerStats(int layer) const;
     double noiseVariance() const;                 // of the carriers, in the units of the received values
     double snrDb() const;                         // of the data carriers after equalisation (from the pilots)
@@ -46,10 +47,15 @@ public:
     const std::vector<cf32>& pilotCells() const;
     // the last symbol after the common phase and timing correction (K carriers)
     const std::vector<cf32>& corrected() const;
-    const std::vector<float>& channelDb() const;
-    uint64_t symbolsDone() const;
     // centre of the delay window of the channel estimate, in samples relative to the start of the FFT window (see GridInterpolator)
     void setDelayCentre(double tau0);
+    // For the placement of the FFT window: every 16 symbols the channel at every third carrier of the widest run of synchronous segments (empty
+    // otherwise, and always without such segments); slopeDelay(): how many samples the tracked phase ramp has turned the carriers forward.
+    const std::vector<cf32>& windowGrid() const;
+    double slopeDelay() const;
+    bool takeJump();   // true once after samples were lost: the window has to be placed again
+    // the earliest and the latest path (delays in that grid): the channel estimate then passes exactly these
+    void setPaths(double lo, double hi);
 
 private:
     struct Impl;

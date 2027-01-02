@@ -115,7 +115,7 @@ void fmStatus(App& a) {
     const bool live = run && a.rx.standard == 6;
     const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Carrier", !live ? 0 : fm.state == 2 ? 1 : fm.state == 1 ? 2 : 0); flowNext(12 * gUi);
     lamp("Stereo", !live ? 0 : fm.stereo ? 1 : fm.carrier ? 2 : 0, (int)Ic::Speaker); flowNext(12 * gUi);
     lamp("RDS", !live ? 0 : fm.rdsSync && fm.rdsBlockOkPct >= 60 ? 1 : fm.rdsSync ? 2 : 0); flowNext(10 * gUi);
@@ -188,13 +188,8 @@ void fmStatus(App& a) {
     }
     flowNext(15 * gUi);
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), 27, lossColour(l)); lossTooltip(l); }
-    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
-        ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), adcOverloadAdvice(a, "reduce the gain (strong FM stations nearby)")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
-        else flowBreak();
-    } else flowBreak();
+    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) adcNote(a, adc, N_("reduce the gain (strong FM stations nearby)"));
+    else flowBreak();
 }
 
 // ------------------------------------------------------------------ history, volume
@@ -264,7 +259,7 @@ void fmPanels(App& a) {
     captionFit(colW, "Multiplex spectrum (kHz)");
     if (plt::BeginPlot("##fmmpx", sz, plt::Flags_NoLegend | plt::Flags_NoTitle)) {
         plt::SetupAxes(nullptr, nullptr, 0, plt::AxisFlags_NoTickLabels);
-        plt::SetupAxisLimits(plt::X1, 0, 80, plt::Cond_Always);
+        plt::SetupAxisLimits(plt::X1, 0, 100, plt::Cond_Always);
         plt::SetupAxisLimits(plt::Y1, -100, 0, plt::Cond_Always);
         const double marks[3] = {19, 38, 57};   // pilot, stereo difference, RDS
         for (int i = 0; i < 3; i++) {
@@ -694,7 +689,7 @@ void fmRadioTab(App& a) {
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 34 * gUi); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
         ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn(tr("Sound"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < a.fmScan.results.size(); i++) {
             const auto& r = a.fmScan.results[i];
             if (!r.found) continue;
@@ -820,7 +815,7 @@ void fmScanTab(App& a) {
         ImGui::BeginDisabled(s.running);
         float flo = (float)lo, fhi = (float)hi;
         if (ImGui::InputFloat(tr("from MHz"), &flo, 0.1f, 1.0f, "%.1f")) { lo = flo; plat::prefs().setD("fmScanLoMhz", lo); plat::prefs().flush(); }
-        ImGui::SameLine();
+        sameLineIf(ImGui::CalcItemWidth() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(tr("to MHz")).x);
         if (ImGui::InputFloat(tr("to MHz"), &fhi, 0.1f, 1.0f, "%.1f")) { hi = fhi; plat::prefs().setD("fmScanHiMhz", hi); plat::prefs().flush(); }
         fmScanPrefsRange(lo, hi);
         ImGui::EndDisabled();
@@ -871,7 +866,7 @@ void fmScanTab(App& a) {
         ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi); ImGui::TableSetupColumn(tr("Sound"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn("RDS", ImGuiTableColumnFlags_WidthFixed, 50 * gUi); ImGui::TableSetupColumn("PI", ImGuiTableColumnFlags_WidthFixed, 50 * gUi);
         ImGui::TableSetupColumn(tr("Radio text"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < s.results.size(); i++) {
             const auto& r = s.results[i];
             if (!r.found) continue;

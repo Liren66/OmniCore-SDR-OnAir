@@ -152,7 +152,7 @@ double refineG(const cf32* v, const HdrFit& f, double step) {
 
 } // namespace
 
-S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots) {
+S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots, bool vlSnr) {
     g_sfPilots = sfPilots;
     S2HuntResult best;
     if (n < 4000) return best;
@@ -252,23 +252,22 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots) {
         if (seen) continue;
         HdrFit f = fitHeader(z + cd.p, 0.0, 0.14, 0.012, true);
         // The grid covers +-0.14 radians per symbol (2 % of the symbol rate) around the carrier the spectrum gave. An echo or the tilt of a long cable
-        // bends the spectrum and moves that further off: the products of neighbouring SOF symbols give the frequency without that limit (in either
-        // sense of the spectrum), and when the grid around zero finds no header the grid is searched around that frequency (only then: a second
-        // search would also find more false headers in noise)
-        if (f.code < 0 || f.rho < 0.36f || f.rho2 > 0.88f * f.rho) {
-            cf32 a(0, 0), b(0, 0);
-            for (int k = 0; k < 25; k++) {
-                const cf32 d = z[cd.p + (size_t)k + 1] * std::conj(z[cd.p + (size_t)k]);
-                a += d * std::conj(R.rs[k]);
-                b += std::conj(d) * std::conj(R.rs[k]);
-            }
-            for (int inv = 0; inv < 2; inv++) {
-                const double g0 = std::arg(inv ? b : a);
-                if (std::fabs(g0) < 0.12) continue;
+        // bends the spectrum and moves that further off: the products of neighbouring SOF symbols give the frequency without that limit, and when the
+        // grid around zero finds no header the grid is searched around that frequency (only then: a second search would also find more false headers
+        // in noise). A header alone does not tell the sense of the spectrum there: a header at the frequency g is, symbol for symbol, the mirrored
+        // one at pi - g, so both fit equally well and the rounding would choose. No carrier is found a quarter of the symbol rate off (the matched
+        // filter would have cut half of it away), so the sense is the one that puts the frequency closer to zero.
+        // The best fit at the edge of the grid is the slope of a header further off, whose word it gets wrong.
+        if (f.code < 0 || f.rho < 0.36f || f.rho2 > 0.88f * f.rho || std::fabs(f.g) > 0.13) {
+            cf32 a(0, 0);
+            for (int k = 0; k < 25; k++) a += z[cd.p + (size_t)k + 1] * std::conj(z[cd.p + (size_t)k]) * std::conj(R.rs[k]);
+            const bool inv = a.real() < 0;
+            const double g0 = std::arg(inv ? -std::conj(a) : a);
+            if (std::fabs(g0) >= 0.12) {
                 cf32 u[90];
                 for (int k = 0; k < 90; k++) u[k] = inv ? std::conj(z[cd.p + (size_t)k]) : z[cd.p + (size_t)k];
                 HdrFit t = fitHeader(u, g0, 0.14, 0.012, false);
-                t.inv = inv != 0;
+                t.inv = inv;
                 if (t.code >= 0 && t.rho > f.rho) f = t;
             }
         }
@@ -317,13 +316,21 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots) {
         if (chains.back().pos.size() >= 4) break;       // plenty: no need to look at the weaker candidates
     }
     // ---- 3. the best chain: a verified header and at least one more a frame later
+    // (or a header that is clear by itself). A clear header goes before any chain of weak ones: noise can give three in a row, and a carrier that drifts
+    // by more than the followed range in a frame has short chains only. Of such chains of one length the earliest is taken: no frame is lost.
     int bi = -1;
+    auto clear = [](const Chain& c) { return c.first.rho >= 0.8f && c.first.snrDb > 6.f; };
+    auto better = [&](const Chain& a, const Chain& b) {
+        const bool ca = clear(a), cb = clear(b);
+        if (ca != cb) return ca;
+        if (ca && a.pos.size() == b.pos.size()) return a.pos[0] < b.pos[0];
+        return a.score > b.score;
+    };
     for (size_t i = 0; i < chains.size(); i++) {
-        const Chain& c = chains[i];
-        if (c.pos.size() < 2 && !(c.first.rho >= 0.8f && c.first.snrDb > 6.f)) continue;
-        if (bi < 0 || c.score > chains[(size_t)bi].score) bi = (int)i;
+        if (chains[i].pos.size() < 2 && !clear(chains[i])) continue;
+        if (bi < 0 || better(chains[i], chains[(size_t)bi])) bi = (int)i;
     }
-    if (bi < 0) { S2HuntResult v; if (vlHunt(z, n, v)) return v; return best; }
+    if (bi < 0) { S2HuntResult v; if (vlSnr && vlHunt(z, n, v)) return v; return best; }
     const Chain& c = chains[(size_t)bi];
     // A chain of two headers at a negative Es/N0 is what noise gives as well (a false 64APSK header, then "frame synchronisation lost", again and again),
     // and a VL-SNR signal at -5 dB looks like it: its 990 known symbols are far more reliable than two 90 symbol headers, so they are asked first
@@ -337,7 +344,7 @@ S2HuntResult s2Hunt(const cf32* z, size_t n, bool sfPilots) {
             s2PlsSplit(code, mc, sh, pl);
             if (s2ModcodSplit(mc, md, rt) && s2QefEsN0(md, rt, sh) < c.first.snrDb + 5.f) possible = true;
         }
-        if (c.pos.size() <= 2 || !possible) { S2HuntResult v; if (vlHunt(z, n, v, true)) return v; }
+        if (c.pos.size() <= 2 || !possible) { S2HuntResult v; if (vlHunt(z, n, v)) return v; }
         if (!possible) return best;
     }
     // the start: the first header that is a data frame (not a dummy), with another header exactly one frame later

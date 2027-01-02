@@ -160,6 +160,8 @@
 #include "dect2/p3i/p3i_rx.h"
 #include "dect2/thuraya/thuraya_rx.h"
 #include "dect2/dtr/dtr_rx.h"
+#include "dect2/hdzero/hdzero_live.h"
+#include "dect2/sigreader/sigreader_live.h"
 #include "dect2/dvbnip/dvbnip_rx.h"
 #include "dect2/lrfhss/lrfhss_rx.h"
 #include "dect2/auracast/auracast_rx.h"
@@ -256,6 +258,8 @@
 #include "dect2/dsp/dc_notch.h"
 #include "dect2/dsp/spur_notch.h"
 #include "dect2/dsp/notch_bank.h"
+#include "dect2/dsp/tuned_channel.h"
+#include "dect2/engine/only_tuned.h"
 #include <map>
 #include <utility>
 
@@ -322,12 +326,10 @@ public:
 #endif
     // The number of this receiver (RX 1, RX 2 ...): the radio it opens is claimed for it (device_claims.h), another receiver cannot open it too
     void setReceiverId(int id) { receiverId_ = id; }
-    int receiverId() const { return receiverId_; }
     // CPU use of this receiver in percent of one core (100 = one core busy), averaged over about the last second (common/cpu_meter.h):
     // its sample path (ring, clean-up, offset mixer, recording copies), its spectrum and its decoder (the mode's receiver, including
     // the jobs it runs on the shared pool and the second mode's thread). cpuUsage() gives the parts, named "rx<N> <part>"; cpu::processPercent()
     // is the whole process (GUI, drivers and audio included) and cpu::usage() every account of every receiver.
-    double cpuPercent() const;
     std::vector<cpu::Usage> cpuUsage() const;
     void stop();
     bool retune(const TuneSettings& tune);
@@ -358,9 +360,11 @@ public:
     // 8 = DVB-S/S2, 9 = DTMB, 10 = analog TV, 11 = DMR, 12 = DRM, 13 = ADS-B, 14 = GNSS,
     // 15 = radiosonde, 16 = AIS, 17 = marine, 18 = ACARS, 19 = Inmarsat-C, 20 = Inmarsat Aero, 21 = Iridium, 22 = mesh,
     // 23 = HD Radio, 24 = CDR, 25 = pagers, 26 = APRS / packet, 27 = HF digital, 28 = airband, 29 = VDL Mode 2, 30 = ISM sensors, 32 = VOR / ILS, 33 = M17, 34 = cell towers, 35 = D-STAR, 36 = CW, 37 = HFDL, 38 = PSK31, 39 = JS8Call, 42 = DVB-C, 46 = Orbcomm, 40 = NXDN, 41 = GSM-R, 45 = Mode S uplink, 47 = dPMR, 51 = HF ALE, 48 = TETRA, 49 = MAC, 50 = radio astronomy, 51 = HF ALE, 52 = P25, 53 = Bluetooth LE, 54 = ionospheric sounders
-    static constexpr int kPollSeqSlots = 914;   // pollMode() seqs[] indices; LBJ uses slot 76
+    static constexpr int kPollSeqSlots = 916;   // pollMode() seqs[] indices; LBJ uses slot 76
     void setStandard(int m) { stdMode_ = m; stdReq_ = true; refreshIdle(); }
     int standardMode() const { return stdMode_.load(); }
+    // The radio decodes the channel itself and sends no samples: no spectrum, no waterfall (DVB-T on an RTL-SDR)
+    bool tvChipActive() const { return tvChip_.load(); }
     int activeStandard() const { return activeStd_.load(); }  // 0 = DVB-T2, 1 = DVB-T, 2 = ATSC, 3 = DAB, 4 = ATSC 3.0, 5 = ISDB-T, 6 = FM, 7 = DVB-S/S2, 8 = DTMB, 9 = analog TV, 10 = DMR, 11 = DRM, 12 = ADS-B, 13 = GNSS, 14 to 27 = radiosonde, AIS, marine, ACARS, Inmarsat-C, Inmarsat Aero, Iridium, mesh, HD Radio, CDR, pagers, APRS / packet, HF digital, airband, VDL Mode 2, ISM sensors, VOR / ILS, M17, 34 = D-STAR, 35 = CW, 36 = HFDL, 37 = PSK31, 38 = JS8Call, 41 = DVB-C, 44 = Mode S uplink, 45 = Orbcomm, 46 = dPMR, 39 = NXDN, 47 = TETRA, 48 = MAC, 49 = radio astronomy, 50 = HF ALE, 51 = P25, 52 = Bluetooth LE, 53 = ionospheric sounders , 54 = QO-100, 55 = Wi-Fi networks, 56 = general receiver (always the standard code minus one)
     double sampleRate() const { return rate_; }
     // The automatic gain's sensors (every sample of the radio's block, on the engine thread; take() from any thread): docs/AUTOGAIN.md
@@ -371,7 +375,6 @@ public:
     void setBandwidthAuto(bool on) { if (bwAuto_.exchange(on) != on) bwReset_ = true; }
     void setBandwidth(double mhz) { bwReqVal_ = mhz; bwReq_ = true; }
     double activeBandwidth() const { return bwActive_.load(); }
-    double detectedBandwidth() const { return bwDetected_.load(); }   // last bandwidth the detector settled on (0 = none yet)
     // Record the radio's raw samples (as they leave the ring, before any clean-up) at the radio's own rate. Not for a file source.
     bool startRecording(const std::string& path, FileFormat fmt, std::string& err);
     void stopRecording() { rec_.stop(); }
@@ -405,22 +408,19 @@ public:
     // 4.0: the receiver on its own thread, behind the front end (docs/PERF-4.0.md). 0 = automatic (on with 4 or more hardware threads, from
     // 4 Msps, not in Low power mode), 1 = always, 2 = never; ONAIR_RX_THREAD=0/1 overrides. Read at start(); the results are the same either way.
     static void setRxThreadMode(int m);
-    static int rxThreadMode();
-    bool rxThreadActive() const { return rxPipeOn_.load(); }
     std::string loadProfile() const;   // seconds the analysis thread spent on the spectrum and on the receiver, and the signal it has processed (diagnostics)
 
     // Latest spectrum snapshot; returns true if newer than `lastSeq`.
     bool latestSpectrum(SpectrumFrame& out, uint64_t lastSeq);
     // no spectrum fft when headless, autobw needs it
     void setSpectrumEnabled(bool on) { analyzer_.setTransform(on); }
-    // display cost: FFT blocks averaged per spectrum frame (16 = every sample at 10 Msps; 4 = a quarter of the FFT work, a noisier trace)
-    void setSpectrumBlocksPerFrame(int n) { specBlocksUser_ = n < 1 ? 1 : n; analyzer_.setBlocksPerFrame((size_t)(n < 1 ? 1 : n)); zoom_.setBlocksPerFrame((size_t)(n < 1 ? 1 : n)); }
     // 4.0 display resolution (docs/WATERFALL-4.0.md): the window of the display transforms (specwin::Type), the overlap of long ones
     // (negative: automatic) and the zoom spectrum. setSpectrumZoom: the view the screen shows (its centre offsetHz from the capture's centre,
     // spanHz wide, px pixels; spanHz 0 = off). When the full-band FFT has fewer bins than pixels there, the visible part is mixed down,
     // decimated and transformed on its own (zoomfft::update decides; an unchanged plan costs nothing). latestZoomSpectrum: its newest frame.
     void setSpectrumWindow(int type) { analyzer_.setWindow(type); zoom_.setWindow(type); }
     int spectrumWindow() const { return analyzer_.window(); }
+    void setSpectrumSharp(bool on) { analyzer_.setSharp(on); zoom_.setSharp(on); }   // SpectrumFrame::sharp and ZoomFrame::sharp, for the waterfall's rows
     void setSpectrumOverlap(double maxOverlap) { analyzer_.setMaxOverlap(maxOverlap); }
     void setSpectrumZoom(double offsetHz, double spanHz, int px, size_t maxBins = zoomfft::kMaxBins);
     zoomfft::Plan spectrumZoomPlan() const;
@@ -428,7 +428,6 @@ public:
     // The impulse noise blanker on the samples, before the spectrum and every decoder (#264; off by default). threshold: times the mean
     // magnitude; widthUs: the blank after a click. nbBlankedPct: the share of samples blanked over the last second or so.
     void setNoiseBlanker(bool on, float threshold, float widthUs) { nbThr_ = threshold; nbWidthUs_ = widthUs; nbOn_ = on; nbDirty_ = true; }
-    bool noiseBlankerOn() const { return nbOn_.load(); }
     float nbBlankedPct() const { return nbPct_.load(); }
     // Fast waterfall rows (SpectrumAnalyzer::setFastRows): 0 = off. The analyser is told the sample rate again after a restart (applyReset).
     void setSpectrumFastRows(double rowsPerSec) { fastRps_ = rowsPerSec; analyzer_.setFastRows(rowsPerSec, rate_.load()); }
@@ -448,8 +447,7 @@ public:
     void clearSecondary() { setSecondary(0, 0); }
     int secondaryStandard() const { return secStd_.load(); }   // the engine standard code asked for, 0 = none
     bool secondaryRunning() const { return secAct_.load() >= 0; }
-    static double secondaryOffsetHz(const DeviceInfo& dev, int stdMode);   // how far above its frequency the second mode expects the radio centre
-    double secondaryHz() const { return secHz_.load(); }
+    static double secondaryOffsetHz(const DeviceInfo& dev, int stdMode, double rateHz = 0);   // how far above its frequency the second mode expects the radio centre
     std::string secondaryNote() const { std::lock_guard<std::mutex> lk(secNoteMu_); return secNote_; }
     uint64_t secondaryDropped() const { return secDropped_.load(); }   // samples the second receiver lost (a live radio only)
     double secondaryRate() const { return secRate_.load(); }   // the rate it decodes at: its mode's own, the capture resampled down to it
@@ -463,7 +461,6 @@ public:
     bool latestRx2(RxTelemetry& out, uint64_t lastSeq);   // the second mode's report (as latestRx)
     // Display only: the spectrum is mixed by hz (the samples the decoders get are not touched). A sound card showing the audio range 0..Nyquist uses it.
     void setSpectrumShiftHz(double hz) { specShiftHz_ = hz; }
-    double spectrumShiftHz() const { return specShiftHz_.load(); }
     double captureCentreHz() const;   // the frequency at the centre of the samples the receivers get
     // The modes that can run second: narrow channels that neither retune the radio, nor make a transport stream, picture or player sound
     static bool secondaryAllowed(int stdMode);
@@ -481,13 +478,11 @@ public:
     void setPlpDump(std::function<void(const PlpResult&)> cb) { plpDump_ = std::move(cb); }
     // DVB-T2: export the BB frames of the decoded PLP as raw frames or T2-MI, to a file and/or UDP (t2mi_out.h). Empty config: off. Returns "" or the reason it failed.
     std::string setT2Export(const T2ExportConfig& c);
-    uint64_t t2ExportFrames() const { return t2Export_ ? t2Export_->frames() : 0; }
 
     // Multi-channel TV (DVB-T / DVB-T2, multitv.h): when the capture is wide enough for more than one channel of the chosen width, one receiver runs for
     // every occupied channel of the raster (up to maxChannels), each with its own telemetry and service list; one channel plays at a time while the others
     // keep decoding. grid: 0 finds out whether the capture is centred on a channel or between two, 1 on a channel, 2 between two. Off: the single receiver as before.
     void setMultiChannel(bool on, int maxChannels = 0, int grid = 0);
-    bool multiChannel() const { return mtvOn_.load(); }                  // asked for
     bool multiChannelActive() const { return mtvActive_.load(); }        // running now (the mode, the span and the width allow it)
     static bool multiChannelSupported(int stdMode) { return stdMode == 1 || stdMode == 2 || stdMode == 8 || stdMode == 3 || stdMode == 5 || stdMode == 6 || stdMode == 9 || stdMode == 42; }   // DVB-T2, DVB-T, DVB-S/S2 ("Whole span")
     // the capture can hold more than one signal of the standard: T/T2 two channels of the width, S/S2 any capture of 3 Msps and up (transponders sit anywhere)
@@ -516,7 +511,6 @@ public:
     // The subtitle decoders follow the stream that plays through player().push() while setPlayerExternal(true)
     void feedPlaybackSubtitles(const uint8_t* pkts, size_t n) { for (size_t i = 0; i < n; i++) { ttx_.feedTs(pkts + i * 188); dvbsub_.feedTs(pkts + i * 188); } }
     void setOutputs(const OutputConfig& c) { outputs_.configure(c); }
-    OutputConfig outputConfig() const { return outputs_.config(); }
     OutputStats outputStats() const { return outputs_.stats(); }
     Player& player() { return player_; }
     const Player& player() const { return player_; }
@@ -571,7 +565,6 @@ public:
     void setAmCensus(bool on) { if (!on) amCensusReady_ = false; amCensusOn_ = on; }
     bool amCensusOn() const { return amCensusOn_.load(); }
     std::vector<AmCensusRow> amCensusRows() const { return amCensus_.rows(); }
-    double amCensusStepHz() const { return amCensus_.stepHz(); }
     // 4.8 AM signal finder: every AM carrier of the capture, any span and band; the raster (0 none) snaps the frequencies
     void setAmFind(bool on, double rasterHz = 0) { amFindRaster_ = rasterHz; if (!on || rasterHz != amFindCfgRaster_) amFindReady_ = false; amFindOn_ = on; }
     bool amFindOn() const { return amFindOn_.load(); }
@@ -644,7 +637,6 @@ public:
     // demodulator, squelch and recording. They are silent (the one that is listened to is general()); n = how many run (0 .. kGeneralExtra).
     static constexpr int kGeneralExtra = 3;
     GeneralReceiver& generalExtra(int i) { return extraGeneral_[(size_t)i]; }
-    int generalExtraCount() const { return extraGeneralN_.load(); }
     void setGeneralExtraCount(int n) { extraGeneralN_ = n < 0 ? 0 : n > kGeneralExtra ? kGeneralExtra : n; }
     GeneralReceiver& general() { return rxGeneral_; }   // general receiver: demodulator, filter, squelch, sound and recording (telemetry through latestRx)
     GlobalstarReceiver& globalstar() { return rxGs_; }   // Globalstar activity monitor: clear the event log (telemetry through latestRx)
@@ -679,6 +671,8 @@ public:
     SidewalkReceiver& sidewalk() { return rxSidewalk_; }   // Amazon Sidewalk (family 905): clear the results (telemetry through latestRx)
     ThurayaReceiver& thuraya() { return rxThuraya_; }   // Thuraya GMR-1 (family 911): carriers at once, clear (telemetry through latestRx)
     DtrReceiver& dtr() { return rxDtr_; }   // Motorola DTR hop follower (family 912): clear (telemetry through latestRx)
+    HdzeroLive& hdzero() { return rxHd_; }   // HDZero digital FPV video (family 914): the pictures (telemetry through latestRx)
+    SigReaderLive& sigReader() { return rxSr_; }   // Unknown signal reader (family 915): clear the results (telemetry through latestRx)
     P3iReceiver& p3i() { return rxP3i_; }   // PilotAware P3i (family 909): receiver position, expiry, clear (telemetry through latestRx)
     WhartReceiver& whart() { return rxWhart_; }   // WirelessHART (family 907): clear the tables, channel mask (telemetry through latestRx)
     MuseReceiver& muse() { return rxMuse_; }   // MUSE Hi-Vision (family 908): pictures (telemetry through latestRx)
@@ -818,6 +812,12 @@ public:
     // Takes effect at once; the single-channel receiver is untouched while it is on. Needs a restart-free toggle: the carriers appear within a second.
     void setWideVoice(bool on) { wideOn_.store(on); for (auto& v : wideSeq_) v = 0; }
     bool wideVoice() const { return wideOn_.load(); }
+    // "Only the tuned channel" (#1061, off by default): the first mode's receiver gets the channel at the dial (only_tuned.h) and noise in place of
+    // everything else in the capture. The searches and the whole-span decoders rest while it is on; their switches keep what they were set to.
+    // Any thread, takes effect at once; nothing happens in a mode without a channel (onlyTunedSupported).
+    void setOnlyTuned(bool on) { onlyReq_.store(on); }
+    bool onlyTuned() const { return onlyReq_.load(); }
+    static bool onlyTunedSupported(int stdMode) { return onlyTunedMode(stdMode); }
     // "Decode everything in view": one wide capture, every signal in it found, identified and decoded at once (wide_session.h). While on it takes
     // the capture before the mode's own receiver (the mode's receiver is idle); off: nothing here runs.
     // Smart CubeSat (docs/CUBESAT-SMART.md): in the CubeSat mode the whole capture goes to the smart decoder (any thread to switch and read)
@@ -845,13 +845,9 @@ public:
     // Multi-VFO (vfo.h): extra channels on the same capture, each with its own frequency, mode, squelch and mixer settings; their sound is mixed
     // and played beside the mode's own. Offsets are from the capture centre (captureCentreHz()). With no channels nothing runs. Any thread.
     void setVfoChannels(const std::vector<VfoConfig>& c) { vfo_.setChannels(c); vfoN_.store((int)c.size()); if (c.empty()) vfoCloseSound(); }
-    size_t vfoChannelCount() const { return (size_t)vfoN_.load(); }
     std::vector<VfoStatus> vfoStatus() const { return vfo_.status(); }
-    bool vfoPager(int id, PagerTelemetry& t) const { return vfo_.pagerTelemetry(id, t); }
-    bool vfoPacket(int id, PacketTelemetry& t) const { return vfo_.packetTelemetry(id, t); }
     double vfoLoad() const { return vfo_.load(); }                       // above 1 the channels fall behind: warn, never refuse
     std::string vfoWarning(int id) const { return vfo_.warning(id); }
-    void vfoClearResults() { vfo_.clearResults(); }
     void setVfoSound(bool on) { vfoSoundOn_.store(on); }                // false: decode and measure, never open the sound device (tests, --mute)
     void clearAllResults();                              // the lists of every mode at once (the top bar's Clear all)
     // the files of the DSM-CC carousels of the stream received, saved to dir/pid_XXXX/path (clear broadcast data); returns the number of files written
@@ -922,6 +918,7 @@ private:
     void syncMultiTv();                       // the analysis thread: starts, changes or stops the multi-channel receivers when the settings or the capture changed
     void onMultiPackets(const uint8_t* pk, size_t n, double secs, const TsSnapshot& snap);
     std::mutex tsMu_;
+    bool tsClosing_ = false;   // under tsMu_: ~Engine has begun, packets of a receiver that still ends are dropped
     BbUnpacker unpack_;
     BbUnpacker commonUnpack_; std::vector<uint8_t> commonFrame_; T2PlpMerge plpMerge_;   // the common PLP of the selected group
     TsDemux demux_;
@@ -939,6 +936,7 @@ private:
     // offHz_ is 0 when it is not in use. offsetDc_: offset tuning was asked for but is not possible, the DC spike is removed instead
     std::atomic<bool> autoOffset_{false}, offsetDc_{false};
     std::atomic<double> offHz_{0}, offRate_{0};
+    std::atomic<double> radioMaxHz_{0};   // the radio's highest rate, 0 = not known (fittingDecimation)
     OffsetMixer offMix_;
     std::atomic<double> decodeShiftHz_{0};
     std::atomic<double> fileCentreHz_{0};
@@ -955,6 +953,13 @@ private:
     std::atomic<double> autoVfoHz_{0};
     void drmSearchFile(const cf32* x, size_t n);
     OffsetMixer decodeMix_;
+    // "Only the tuned channel": onlyOn_ (asked for, and the mode has a channel) and the filter change on the analysis thread while the receiver has no block
+    bool syncOnlyTuned();   // true: the receiver was reset
+    std::atomic<bool> onlyReq_{false}, onlyOn_{false};
+    TunedChannel only_;
+    std::vector<cf32> onlyBuf_;
+    int onlyMode_ = -1;
+    double onlyDialHz_ = 0;
     // with offset tuning the radio runs faster than the mode needs; right after the shift the samples go back to the mode's own rate, so the
     // receivers, the spectrum and the waterfall see exactly what they see without the offset (only the radio's USB stream is larger)
     ExactResampler offRs_;
@@ -964,7 +969,7 @@ private:
     double gmRate_ = 0;
     uint64_t gmOverSeen_ = 0;   // IqSource::adcOverloadSamples as it was last read (engine thread)
     double srcRate_ = 0;   // the radio's rate (rate_ is what the receivers get: the same, or the mode's rate with offset tuning)
-    bool offsetAllowed() const;
+    bool offsetAllowed(double centerHz) const;
     // the steps of start() (engine_start.cpp), called in this order
     void configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tune);
     void placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tune);
@@ -993,6 +998,8 @@ private:
         rxDtmb_.setComputeMode(gpupol::effectiveMode(computeMode_, gpu_.allowed[gpupol::Dtmb]));
     }
     void applyReset();
+    void finishRecording();
+    bool recordingDone_ = false;   // analysis thread
     std::vector<uint8_t> frameBuf_;
     // #734 light mode: the spectrum thread steps its automatic bins down when it uses more than 60% of real time (spec_light.h)
     std::atomic<int> specBlocksUser_{0};   // 0 = the app never chose: wide rates use one block
@@ -1024,6 +1031,7 @@ private:
     std::atomic<bool> iqTapOn_{false};
     bool recSigmf_ = true;
     std::unique_ptr<IqSource> src_;
+    std::thread leftSrc_;   // ends the sources that stopLater() let go
     SpectrumAnalyzer analyzer_{8192};
     ZoomSpectrum zoom_;                 // the zoom spectrum (fed by the spectrum thread after analyzer_, taken by the analysis thread)
     mutable std::mutex zoomMu_;         // zoomPlan_ and zoomFrame_
@@ -1212,6 +1220,8 @@ private:
     P3iReceiver rxP3i_;   // PilotAware P3i (family 909)
     ThurayaReceiver rxThuraya_;   // Thuraya GMR-1 (family 911)
     DtrReceiver rxDtr_;   // Motorola DTR hop follower (family 912)
+    HdzeroLive rxHd_;   // HDZero (family 914)
+    SigReaderLive rxSr_;   // Unknown signal reader (family 915)
     DvbNipReceiver rxDvbNip_;   // DVB-NIP (family 904)
     WhartReceiver rxWhart_;   // WirelessHART (family 907)
     MuseReceiver rxMuse_;   // MUSE (family 908)
@@ -1291,6 +1301,11 @@ private:
     std::atomic<int> stdMode_{0}, activeStd_{0};
     FileOptions lastFile_;   // what start() got, for a restart when a retune changes the radio's sample rate
     bool restartIfRateChanged(const TuneSettings& tune);
+    bool wantsTvChip(const DeviceInfo& dev, const TuneSettings& tune) const;   // DVB-T by the RTL-SDR's own chip: this radio, mode and settings ask for it
+    bool pollTvChip(RxTelemetry& t);      // its report as the DVB-T receiver's; true when there is a new one
+    std::atomic<bool> tvChip_{false};     // the running source is the chip: transport packets, no samples
+    std::string tvChipRefused_;           // the radio whose chip could not be used (another tuner): not tried again
+    uint64_t tvChipSeq_ = 0; int tvChipShown_ = -1;
     std::atomic<bool> stdReq_{false};
     double autoMark_ = 0, lastLockSec_ = 0;
     double bwMhz_ = 8;
@@ -1301,7 +1316,7 @@ private:
     double bwVote_ = 0;
     void bandwidthStep(const SpectrumFrame& f, const RxTelemetry& t, bool tLocked);
     void changeBandwidth(double mhz);
-    void feedRx(const cf32* x, size_t n);
+    void feedRx(int a, const cf32* x, size_t n);
     void feedReceiver(int a, const cf32* x, size_t n);   // the receiver of active standard a; an exception in it resets the receivers (5.2)
     void feedReceiverImpl(int a, const cf32* x, size_t n);
 public:
@@ -1331,6 +1346,7 @@ private:
     void stopSecondaryLocked();
     void refreshSecondary(bool force);        // after a retune: placed again (force: the radio moved), suspended or resumed
     bool placeSecondary(std::string& why);   // checks the pair with the current tuning and shifts the receiver there; false = refused
+    void setVoiceChannel(int a, double hz);
     void placeReceiver(int a, double sigOffHz, double centreHz, double dialHz, double chanHz, bool setOffset = true);
     void placeReceiverAsPrimary(int a, bool setOffset = true);   // back to what start() gave it
     void followRetune(const TuneSettings& tune, bool moved);

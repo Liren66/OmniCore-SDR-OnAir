@@ -50,6 +50,25 @@ std::vector<float> lowpassTaps(double cutoff, int taps);              // cutoff 
 // cubic (Catmull-Rom style Lagrange) interpolation of v at fractional index t; needs 1 sample before and 2 after floor(t)
 cf interpCubic(const cf* v, double frac);
 
+// The cheap question before findCarrier() (and all of analyse()): can there be a signal in the newest `window` samples of a stream? Each
+// stretch of the stream is transformed once, whatever number of looks it is part of. It asks for less than findCarrier() does, so it may say
+// yes to nothing but not no to a signal that findCarrier() would find.
+class SpanLook {
+public:
+    void configure(double fs, size_t window, double bandHz);
+    // hist: the newest `have` samples of the stream, which is `total` samples long by now. nearMaxHz as in findCarrier()
+    bool maybe(const cf* hist, size_t have, uint64_t total, double nearMaxHz);
+    uint64_t transforms() const { return transforms_; }   // so far (tests)
+private:
+    struct Part { uint64_t first = 0, last = 0; int n = 0; std::vector<float> sum; };   // the starts of its first and last transform
+    double fs_ = 0, band_ = 0;
+    size_t window_ = 0, nfft_ = 0;
+    int log2n_ = 0, perPart_ = 1;
+    uint64_t at_ = 0, transforms_ = 0;    // at_: where in the stream the next transform starts, a multiple of half its length
+    std::vector<float> win_, re_, im_;
+    std::vector<Part> parts_;             // oldest first
+};
+
 // Streaming channeliser: mixes offsetHz to 0, low-passes to passHz (two-sided width) and changes the rate from fsIn to about outRate()
 // (an integer decimation, or an integer interpolation, chosen so the output holds the signal with 3-6x oversampling of passHz).
 class Channeliser {
@@ -73,6 +92,14 @@ private:
     std::vector<cf> hist_;                // FIR history, doubled ring
     size_t hpos_ = 0;
     int firN_ = 0;
+    // without a CIC or an interpolator (the front of a wide receiver): the samples are mixed and filtered in blocks
+    static constexpr int kTurn = 64;      // samples a table of the oscillator holds; phase_ belongs to its first one
+    int turnAt_ = 0;                      // where in the table the next sample is
+    float turnRe_[kTurn] = {}, turnIm_[kTurn] = {};
+    std::vector<float> taps2_;            // fir_ for firDot
+    std::vector<cf> line_;                // the filter's reach, then the samples in work
+    size_t next_ = 0;                     // where in line_ the filter of the next output starts
+    void mixed(const cf* x, size_t n, cf* to);
 };
 
 struct DemodConfig {
@@ -87,6 +114,8 @@ struct DemodConfig {
 
 struct DemodStats {
     double freq = 0;             // NCO frequency, radians per sample
+    double ramp = 0;             // its steady change, radians per sample per sample (0 without setRamp)
+    double turned = 0;           // the NCO's phase since reset, radians, not wrapped
     double spsNow = 0;           // the timing loop's samples per symbol (the measured symbol rate is fs / spsNow)
     double evm = 0;              // rms error vector over rms level, recent symbols
     double lockMetric = 0;       // 1 - normalised phase-error variance (1 = clean lock)
@@ -95,6 +124,8 @@ struct DemodStats {
 
 // Matched filter, Gardner timing loop (cubic interpolation; OQPSK: the Q rail is read half a symbol later), Costas loop (decision directed,
 // M = 2 / 4 / 8) with an FLL assist from the M-th power of the symbols. Emits one normalised symbol per symbol period.
+// On noise (before a signal starts, or in a gap) the frequency stays near the last one that gave a clean carrier, so that the signal is
+// found again at its own carrier and not at a false one a fraction of the symbol rate away.
 class Demod {
 public:
     void configure(const DemodConfig& c);
@@ -104,7 +135,10 @@ public:
                  std::vector<float>* eye = nullptr);   // eye: the I rail, 16 points per symbol (resampled), for the eye diagram
     DemodStats stats() const;
     const DemodConfig& config() const { return c_; }
-    void addFreq(double radPerSample) { freq_ += radPerSample; }   // the channel ahead was retuned: keep the carrier where it is
+    void addFreq(double radPerSample) { freq_ += radPerSample; freqHome_ += radPerSample; }   // the channel ahead was retuned: keep the carrier where it is
+    // From here on the carrier moves steadily (radians per sample per sample): the frequency moves along, on noise too, and the loop corrects
+    // the ramp from the carrier it holds. Without it a ramp holds the loop off the right phase, or makes it slip.
+    void setRamp(double radPerSample2) { ramp_ = radPerSample2; ramped_ = true; }
 private:
     DemodConfig c_;
     std::vector<float> mf_;
@@ -114,7 +148,10 @@ private:
     double nextT_ = 0;           // absolute fractional index of the next symbol strobe
     double spsAdj_ = 0;          // timing loop integrator
     double tKp_ = 0, tKi_ = 0, cKp_ = 0, cKi_ = 0;
-    double phase_ = 0, freq_ = 0;
+    double phase_ = 0, freq_ = 0, turned_ = 0;
+    double ramp_ = 0; bool ramped_ = false;
+    double freqHome_ = 0;        // the frequency the loop may not leave: the starting one, then the one of the carrier it holds
+    double held_ = 0, heldFast_ = 0;   // how surely it holds one: the mean cosine of the M-th power's turn per symbol
     double agc_ = 1;
     cf prevSym_{0, 0}, prevM_{0, 0};
     bool havePrev_ = false;
@@ -152,7 +189,8 @@ struct Analysis {
     std::vector<std::pair<Order, double>> orderEvm;          // trial demodulation: EVM per order tried
     double alpha = 0.35; bool rect = false; std::string shape;   // pulse shape estimate
     double carrierHz = 0;        // final carrier from the samples' centre (channel offset + loop frequency)
-    double dopplerHzPerSec = 0;  // slope of the loop frequency over the block
+    double dopplerHzPerSec = 0;  // from the carrier phase over the later part of the block
+    double rampHzPerSec = 0;     // the ramp taken out ahead of the trial demodulations; 0: none, or one the loops follow by themselves
     double evm = 0, merDb = 0, esn0Db = 0, ebn0Db = 0;
     double bitRate = 0;
     // displays
@@ -161,6 +199,7 @@ struct Analysis {
     std::vector<cf> symbols;     // the trial demodulation's symbols with the chosen order (constellation)
 };
 Analysis analyse(const cf* x, size_t n, double fs, const AnalyseOptions& o = {});
+void noSignal(Analysis& a);   // what analyse() says when there is nothing above the noise
 // the standard rate nearest b when within tol (fraction), else 0
 double snapRate(double b, double tol = 0.006);
 // roll-off from the power spectrum of the channel and the symbol rate: alpha, and rect = true for rectangular (sinc^2) pulses
@@ -171,7 +210,6 @@ double estimateRolloff(const cf* y, size_t n, double fs, double baud, bool* rect
 enum class Diff { None = 0, Dpsk = 1, NrzM = 2, NrzS = 3 };   // NRZI is NRZ-S here (a 0 is a change, as AX.25 / HDLC)
 enum class Scrambler { None = 0, G3ruh = 1, Ccsds = 2 };
 const char* diffName(Diff d);
-const char* scramblerName(Scrambler s);
 // symbol index (0..M-1, counter-clockwise from decide()) to bits, MSB first. BPSK: 0 -> 0. QPSK / OQPSK: bit 0 from I (I < 0 -> 1), bit 1
 // from Q. 8PSK: Gray code along the circle.
 void symbolBits(int idx, Order o, uint8_t* out);
@@ -208,7 +246,6 @@ std::vector<size_t> findSync(const Bits& b, const Bits& sync, int maxErr);   // 
 std::vector<uint8_t> packBits(const Bits& b, bool lsbFirst = false);
 Bits parseBitsOrHex(const std::string& s);   // "0101..." or hex "1ACFFC1D" / "0x1ACFFC1D"
 std::string bitsHex(const Bits& b, size_t from, size_t n);
-std::string bitsAscii(const Bits& b, size_t from, size_t n);   // printable bytes, others as '.'
 
 // Streaming bit decoder for the receiver: the same as symbolsToBits but symbol by symbol, with a sync hunt over a window to fix the ambiguity.
 class BitDecoder {

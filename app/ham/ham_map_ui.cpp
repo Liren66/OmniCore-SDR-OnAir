@@ -3,6 +3,7 @@
 
 // The Ham view's world map (decoded stations, great-circle lines, the grayline, distance and bearing) and the spots panel (every station
 // heard, from the decodes; nothing is fetched from the network): see ham_ops_ui.h.
+#include "../ui/table_widths.h"
 #include "ham_ops_ui.h"
 #include "../adsb/adsb_map.h"
 #include "dect2/geo/maidenhead.h"
@@ -159,7 +160,7 @@ void hamSpotsTab(App& a, const std::function<void(const std::string&, const std:
     if (!ImGui::BeginTable("##spots", 10, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(1, 1);
     for (const char* c : {"Call", "Country", "Band", "Mode", "dB", "Best", "Grid", "km", "deg", "Last"}) ImGui::TableSetupColumn(c, !std::string(c).compare("Last") ? ImGuiTableColumnFlags_WidthStretch : 0);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     int row = 0;
     for (const auto& s : o.spots.spots()) {
         if (cqOnly && !s.cq) continue;

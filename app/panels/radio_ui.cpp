@@ -5,13 +5,14 @@
 // correction, direct sampling, notch filters, gain modes, ...), only those the selected radio has. The values live in a.tune.radio, are
 // saved per radio (app_state.cpp: syncRadioSettings / saveRadioSettings) and reach a running radio at once (a retune); one that takes
 // effect when the radio is opened restarts a running receiver. A value set back to its default is dropped, so the driver does what it always did.
+#include "setting_row_ui.h"
+#include "../station/station_loc.h"
 #include "dect2/common/exit_stop.h"
 #include "../app.h"
 #include "../ui/ui_common.h"
 #include "dect2/common/thread_name.h"
 #include <atomic>
 #include <mutex>
-#include <set>
 #include <thread>
 #include "dect2/source/converter.h"
 #include "dect2/source/omnicore.h"
@@ -24,12 +25,6 @@
 
 namespace {
 
-std::string numText(double v) {
-    char b[48];
-    snprintf(b, sizeof b, "%.6g", v);
-    return b;
-}
-
 // one setting; true when its value changed (the new value is in v, "" = back to the default)
 bool settingRow(const RadioSetting& r, std::string& v, bool vertical) {
     const std::string cur = v.empty() ? r.def : v;
@@ -37,24 +32,15 @@ bool settingRow(const RadioSetting& r, std::string& v, bool vertical) {
     ImGui::PushID(r.key.c_str());
     const float w = (vertical ? 150 : 170) * gUi;
     switch (r.type) {
-    case RadioSetting::Bool: {
-        bool on = cur == "1";
-        if (ImGui::Checkbox(r.label.c_str(), &on)) { v = on ? "1" : "0"; changed = true; }
+    case RadioSetting::Bool:
+        changed = settingui::drawBool(r.label.c_str(), cur, v);
         break;
-    }
-    case RadioSetting::Choice: {
-        size_t at = 0;
-        for (size_t i = 0; i < r.values.size(); i++) if (r.values[i] == cur) at = i;
+    case RadioSetting::Choice:
         ImGui::TextDisabled("%s", r.label.c_str());
         if (ImGui::IsItemHovered() && !r.help.empty()) ImGui::SetTooltip("%s", r.help.c_str());
         ImGui::SetNextItemWidth(w);
-        if (ImGui::BeginCombo("##v", at < r.names.size() ? r.names[at].c_str() : cur.c_str())) {
-            for (size_t i = 0; i < r.values.size(); i++)
-                if (ImGui::Selectable(i < r.names.size() ? r.names[i].c_str() : r.values[i].c_str(), i == at) && i != at) { v = r.values[i]; changed = true; }
-            ImGui::EndCombo();
-        }
+        changed = settingui::drawChoice("##v", r, cur, v);
         break;
-    }
     case RadioSetting::Number: {
         // typed values are taken when the field is left (not at every key); the step buttons take effect at once
         static std::map<std::string, double> editing;
@@ -63,19 +49,9 @@ bool settingRow(const RadioSetting& r, std::string& v, bool vertical) {
         ImGui::TextDisabled("%s", r.label.c_str());
         if (ImGui::IsItemHovered() && !r.help.empty()) ImGui::SetTooltip("%s", r.help.c_str());
         ImGui::SetNextItemWidth(w);
-        char fmt[32];
-        const int dec = r.step >= 1 ? 0 : r.step >= 0.1 ? 1 : r.step >= 0.01 ? 2 : 3;
-        snprintf(fmt, sizeof fmt, "%%.%df%s%s", dec, r.unit.empty() ? "" : " ", r.unit.c_str());
-        if (ImGui::InputDouble("##v", &val, r.step > 0 ? r.step : 0.0, r.step > 0 ? r.step * 10 : 0.0, fmt)) editing[r.key] = val;
-        it = editing.find(r.key);
-        if (it != editing.end() && !ImGui::IsItemActive()) {
-            double x = it->second;
-            if (r.maxV > r.minV) x = std::min(r.maxV, std::max(r.minV, x));
-            if (r.step >= 1) x = std::round(x);
-            editing.erase(it);
-            const std::string nv = numText(x);
-            if (nv != numText(atof(cur.c_str()))) { v = nv; changed = true; }
-        }
+        const std::string fmt = settingui::numberFormat(r);
+        if (ImGui::InputDouble("##v", &val, r.step > 0 ? r.step : 0.0, r.step > 0 ? r.step * 10 : 0.0, fmt.c_str())) editing[r.key] = val;
+        changed = settingui::finishNumberEdit(editing, r.key, r, cur, v);
         break;
     }
     case RadioSetting::Text: {
@@ -89,18 +65,13 @@ bool settingRow(const RadioSetting& r, std::string& v, bool vertical) {
         snprintf(buf, sizeof buf, "%s", shown.c_str());
         ImGui::SetNextItemWidth(w);
         if (ImGui::InputText("##v", buf, sizeof buf, r.secret ? ImGuiInputTextFlags_Password : 0)) editing[r.key] = buf;
-        it = editing.find(r.key);
-        if (it != editing.end() && !ImGui::IsItemActive()) {
-            if (it->second != cur) { v = it->second; changed = true; }
-            editing.erase(it);
-        }
+        changed = settingui::finishTextEdit(editing, r.key, cur, v);
         break;
     }
     }
     if (r.type == RadioSetting::Bool && ImGui::IsItemHovered() && !r.help.empty()) ImGui::SetTooltip("%s", r.help.c_str());
     ImGui::PopID();
-    if (changed && (v == r.def || (r.type == RadioSetting::Number && numText(atof(v.c_str())) == numText(atof(r.def.c_str()))))) v.clear();
-    return changed;
+    return settingui::clearIfDefault(r, v, changed);
 }
 
 // The converter in front of the radio (converter.h): up-converter or LNB. The app then works with the frequency at the antenna; the radio
@@ -137,7 +108,7 @@ bool converterUi(App& a, bool vertical) {
     if (cur->custom) {
         double lo = atof(get(convKeyLo(), "125").c_str());
         ImGui::SetNextItemWidth(120 * gUi);
-        if (ImGui::InputDouble(tr("LO (MHz)"), &lo, 0, 0, "%.6f") && lo >= 0) put(convKeyLo(), numText(lo), "");
+        if (ImGui::InputDouble(tr("LO (MHz)"), &lo, 0, 0, "%.6f") && lo >= 0) put(convKeyLo(), settingui::numberText(lo), "");
         const std::string m = get(convKeyMode(), "add");
         int mi = m == "sub" ? 1 : m == "high" ? 2 : 0;
         const char* names[3] = {tr("Up: radio = RF + LO"), tr("Down, LO below: radio = RF - LO"), tr("Down, LO above: radio = LO - RF (mirrored)")};
@@ -147,7 +118,7 @@ bool converterUi(App& a, bool vertical) {
     if (cur->hasPpm) {
         double ppm = atof(get(convKeyPpm(), "0").c_str());
         ImGui::SetNextItemWidth(120 * gUi);
-        if (ImGui::InputDouble(tr("LO correction (ppm)"), &ppm, 0, 0, "%.3f")) put(convKeyPpm(), numText(ppm), "0");
+        if (ImGui::InputDouble(tr("LO correction (ppm)"), &ppm, 0, 0, "%.3f")) put(convKeyPpm(), settingui::numberText(ppm), "0");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("How far the converter's oscillator runs fast (positive) or slow. The LO used is LO x (1 + ppm / 1e6)."));
     }
     if (std::string(cur->id) != "none") {
@@ -632,10 +603,8 @@ void radioSettingsUi(App& a, bool vertical) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("%s: frequency correction and the other settings of this radio"), title);
         open = ImGui::BeginPopup("##radiosetpop");
     }
-    static std::mutex probeMu;
-    static std::set<std::string> probedOk;      // radios where a probe succeeded: never probed again
-    static std::set<std::string> probedTried;   // tried while the panel stayed open; cleared on close so a failed probe retries
-    if (!open) { probedTried.clear(); return; }
+    settingui::SoapyProbe& probe = settingui::radioSoapyProbe();
+    if (!open) { probe.clearTried(); return; }   // a failed probe retries the next time the panel is opened
     bool restart = false, retune = false;
     const bool server = serverRadio(a), known = !server || serverRadioInfo().valid;   // an OnAir server: its radio's settings, shown and changed over the link (#1021)
     if (!known) {
@@ -693,7 +662,9 @@ void radioSettingsUi(App& a, bool vertical) {
         static const int kDec[] = {1, 2, 4, 8, 16};
         const int cur = dect2::radioDecimation(a.tune);
         char lb[48];
-        if (cur > 1) snprintf(lb, sizeof lb, "%d x", cur); else snprintf(lb, sizeof lb, "%s", tr("Off"));
+        const int fits = dect2::fittingDecimation(a.tune, a.tune.sampleRate, d.maxRateHz > 0 ? d.maxRateHz : d.kind == DeviceInfo::HackRF ? 20e6 : 0);
+        if (fits < cur) snprintf(lb, sizeof lb, "%d x → %d x", cur, fits);   // what this radio can run at the rate chosen
+        else if (cur > 1) snprintf(lb, sizeof lb, "%d x", cur); else snprintf(lb, sizeof lb, "%s", tr("Off"));
         ImGui::SetNextItemWidth(110 * gUi);
         if (ImGui::BeginCombo(tr("Decimate in OnAir SDR"), lb)) {
             for (int v : kDec) {
@@ -720,6 +691,8 @@ void radioSettingsUi(App& a, bool vertical) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Measure this radio's frequency error against an FM station or a carrier of known frequency"));
         }
     }
+    stationloc::radioRow(a);
+    if (stationloc::radioIsElsewhere()) receiverPositionFields(a);
     {   // the level offset of this radio, for the spectrum in dBm (plots.cpp): only the picture changes, the radio is not touched
         float off = dbmOffset(a);
         ImGui::SetNextItemWidth((vertical ? 150 : 170) * gUi);
@@ -727,20 +700,9 @@ void radioSettingsUi(App& a, bool vertical) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Added to a level in dBFS to give dBm for this radio: feed a known signal into the antenna port and set the difference. Used when the spectrum shows dBm (Spectrum button on the plot)."));
     }
     if (d.kind == DeviceInfo::Soapy && d.settings.size() <= 1) {   // a host, a port or a password can be edited before Play
-        static std::atomic<bool> probing{false};
         const std::string key = d.serial.empty() ? d.soapyArgs : d.serial;
-        bool known;
-        { std::lock_guard<std::mutex> lk(probeMu); known = probedOk.count(key) > 0; }
-        if (!a.engine.running() && !probing.load() && !known && !probedTried.count(key)) {
-            probedTried.insert(key);
-            probing = true;
-            DeviceInfo copy = d;
-            dect2::namedThread("onair-probe", [copy, key]() {
-                if (probeSoapyRanges(copy)) { std::lock_guard<std::mutex> lk(probeMu); probedOk.insert(key); }
-                probing = false;
-            }).detach();
-        }
-        if (probing.load()) ImGui::TextDisabled("%s", tr("Loading driver settings..."));
+        if (!a.engine.running()) probe.start(d, key);
+        if (probe.busy()) ImGui::TextDisabled("%s", tr("Loading driver settings..."));
         else ImGui::TextDisabled("%s", tr("The driver's own settings show up here\nonce this radio has been started."));
     }
     if (vertical) ImGui::TreePop(); else ImGui::EndPopup();

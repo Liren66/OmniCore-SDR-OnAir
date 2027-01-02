@@ -3,21 +3,68 @@
 
 // ADS-B pulse demodulator (see adsb_demod.h).
 #include "dect2/adsb/adsb_demod.h"
-#include "dect2/dsp/dsp_compat.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
 namespace dect2 {
 
-static const size_t kPiece = 4096;               // samples handled at a time: bounds the buffers
+static const int kChunk = 512;                   // input samples handled at a time, counted from the start: the results do not depend on how they are fed
+static const size_t kPiece = 4096;               // the buffers are moved up when they are done with twice this many samples
 static const int kFrameBins = (8 + 112) * 4;     // preamble and a long message, in bins
 static const int kLookahead = kFrameBins + 12;   // a candidate is examined when this many bins follow it
 static const int kBlockBins = 256;
 static const float kQuartileBias = 0.93f;        // the lower quartile of the block means is this much below the mean (measured on noise, see test_adsb_rx)
 
+namespace {
+typedef float Vec4f __attribute__((vector_size(16)));
+typedef int32_t Vec4i __attribute__((vector_size(16)));
+inline Vec4f load4(const float* p) { Vec4f v; std::memcpy(&v, p, sizeof v); return v; }
+inline void store4(float* p, Vec4f v) { std::memcpy(p, &v, sizeof v); }
+inline Vec4f all4(float v) { return Vec4f{v, v, v, v}; }
+inline float sum4(Vec4f v) { return (v[0] + v[1]) + (v[2] + v[3]); }
+inline bool any4(Vec4i v) { uint64_t u[2]; std::memcpy(u, &v, sizeof u); return (u[0] | u[1]) != 0; }
+
 // A sample that is not a number, or absurdly large, becomes zero: one bad value from a radio must not poison the running sums for good.
-static inline float clean(float v) { return (v > -64.f && v < 64.f) ? v : 0.f; }
+void cleanCopy(const float* x, float* y, size_t n) {
+    for (size_t i = 0; i < n; i += 4) {
+        const Vec4f v = load4(x + i);
+        store4(y + i, (Vec4f)((Vec4i)v & ((v > all4(-64.f)) & (v < all4(64.f)))));
+    }
+}
+
+// 64 samples: the offset is taken out (zs), the power of each (pw). sum: the real parts, the imaginary parts, the powers.
+// With taps, x is at half the rate: sample 2 j is x[5 + j], sample 2 j + 1 the point half way to the next one, made from the 12 around it (the taps
+// are the same from both ends).
+DECT2_SIMD_BODY void block64(const float* x, const float* taps, float dr, float di, float* zs, float* pw, float* sum) {
+    const Vec4f d = {dr, di, dr, di};
+    Vec4f s0 = {}, s1 = {}, sp = {};
+    for (int j = 0; j < 64; j += 4, zs += 8, pw += 4) {
+        Vec4f a, b;
+        if (taps) {
+            Vec4f y = all4(taps[0]) * (load4(x) + load4(x + 22));
+            for (int k = 1; k < 6; k++) y += all4(taps[k]) * (load4(x + 2 * k) + load4(x + 2 * (11 - k)));
+            const Vec4f u = load4(x + 10);
+            a = __builtin_shufflevector(u, y, 0, 1, 4, 5); b = __builtin_shufflevector(u, y, 2, 3, 6, 7);
+            x += 4;
+        } else { a = load4(x); b = load4(x + 4); x += 8; }
+        const Vec4f u = a - d, v = b - d;
+        s0 += a; s1 += b;
+        store4(zs, u); store4(zs + 4, v);
+        const Vec4f re = __builtin_shufflevector(u, v, 0, 2, 4, 6), im = __builtin_shufflevector(u, v, 1, 3, 5, 7);
+        const Vec4f p = re * re + im * im;
+        sp += p;
+        store4(pw, p);
+    }
+    s0 += s1;
+    sum[0] = s0[0] + s0[2]; sum[1] = s0[1] + s0[3]; sum[2] = sum4(sp);
+}
+DECT2_SIMD_BODY void powerBlockBody(const float* x, float dr, float di, float* zs, float* pw, float* sum) { block64(x, nullptr, dr, di, zs, pw, sum); }
+DECT2_SIMD_BODY void doubleBlockBody(const float* x, const float* taps, float dr, float di, float* zs, float* pw, float* sum) { block64(x, taps, dr, di, zs, pw, sum); }
+DECT2_AVX2_DISPATCH(void, powerBlock, (const float* x, float dr, float di, float* zs, float* pw, float* sum), (x, dr, di, zs, pw, sum))
+DECT2_AVX2_DISPATCH(void, doubleBlock, (const float* x, const float* taps, float dr, float di, float* zs, float* pw, float* sum), (x, taps, dr, di, zs, pw, sum))
+}  // namespace
 
 // Integral of the power from the start of the buffer to position x (in samples; sample j is at position j), the power being the straight line
 // between neighbouring samples. A pulse that falls between two samples then keeps its place: the hold model that treated every sample as a flat
@@ -26,6 +73,25 @@ static inline double integral(const double* cum, const float* pw, double x) {
     const size_t j = (size_t)x;
     const double f = x - (double)j;
     return cum[j] + f * pw[j] + 0.5 * f * f * ((double)pw[j + 1] - (double)pw[j]);
+}
+
+// The same integral between two positions, straight from the power
+static double lineSum(const float* pw, double x0, double x1) {
+    const size_t j0 = (size_t)x0, j1 = (size_t)x1;
+    const double f0 = x0 - (double)j0, f1 = x1 - (double)j1;
+    double s = f1 * pw[j1] + 0.5 * f1 * f1 * ((double)pw[j1 + 1] - pw[j1]) - f0 * pw[j0] - 0.5 * f0 * f0 * ((double)pw[j0 + 1] - pw[j0]);
+    for (size_t j = j0; j < j1; j++) s += 0.5 * ((double)pw[j] + pw[j + 1]);
+    return s;
+}
+
+// cum_ valid for positions a to b (as far as there are samples). Only the places the search looks at closely need it.
+void AdsbDemod::needIntegral(double a, double b) {
+    const size_t lo = a > 1.0 ? (size_t)a - 1 : 0, hi = std::min(pw_.size() - 1, (size_t)std::max(b, 0.0) + 2);
+    if (lo < cumLo_ || lo > cumHi_) { cumLo_ = cumHi_ = lo; cum_[lo] = 0; }
+    const float* pw = pw_.data();
+    double c = cum_[cumHi_];
+    for (size_t j = cumHi_; j < hi; j++) cum_[j + 1] = c += 0.5 * ((double)pw[j] + (double)pw[j + 1]);
+    cumHi_ = std::max(cumHi_, hi);
 }
 
 void AdsbDemod::configure(double rate) {
@@ -47,10 +113,21 @@ void AdsbDemod::configure(double rate) {
             sum += c[k];
         }
         for (int k = 0; k < 12; k++) taps_[k] = (float)(c[k] / sum);
-        tmp_.assign(2048 + 11, cf32(0, 0));
-        z_.assign(4096, cf32(0, 0));
     }
-    for (auto& h : hist_) h = cf32(0, 0);
+    in_.assign(kChunk + 12, cf32(0, 0));
+    // the weights that make a bin from the samples around it, for every place a bin can start between two samples: a whole number of places when
+    // the rate allows it, otherwise the nearest of 256
+    phases_ = 0;
+    for (int d = 1; d <= 512 && !phases_ && rate_ > 0; d++) if (std::fabs(spb_ * d - std::round(spb_ * d)) < 1e-9) phases_ = d;
+    exactPhase_ = phases_ > 0;
+    if (!exactPhase_) phases_ = 256;
+    nw_ = ((int)std::ceil(spb_) + 2 + 3) / 4 * 4;
+    weights_.assign((size_t)(phases_ + 1) * nw_, 0.f);
+    const auto H = [](double u) { return u <= -1 ? 0.0 : u < 0 ? 0.5 * (u + 1) * (u + 1) : u < 1 ? 1.0 - 0.5 * (1 - u) * (1 - u) : 1.0; };
+    for (int q = 0; q <= phases_ && rate_ > 0; q++) {
+        const double at = exactPhase_ ? (double)q * spb_ : (double)q / 256, f = exactPhase_ ? at - std::floor(at + 1e-9) : at;
+        for (int k = 0; k < nw_; k++) weights_[(size_t)(q * nw_ + k)] = (float)((H(f + spb_ - k) - H(f - k)) / spb_);
+    }
     samples_ = rate_ > 0 ? (uint64_t)std::llround(keepSec * rate_) : 0;
     reset();
     pw_.reserve(kPiece + (size_t)(spus_ * 140) + 64);
@@ -64,10 +141,13 @@ void AdsbDemod::reset() {
     smpBase_ = samples_;
     pw_.clear();
     zs_.clear();
-    cum_.assign(1, 0.0);   // an empty buffer still has cum_[0]
+    cumLo_ = cumHi_ = 0;
+    part_.clear();
+    std::fill(in_.begin(), in_.end(), cf32(0, 0));
     dcInit_ = false; dcRe_ = dcIm_ = 0;
     binBase_ = spb_ > 0 ? (int64_t)std::ceil((double)smpBase_ / spb_) : 0;   // first bin that starts inside the data
-    bin_.clear(); score_.clear();
+    bin_.clear(); pair_.clear(); score_.clear();
+    lastScore_ = -1; prevBin_ = 0;
     scoreEnd_ = scanBin_ = skipUntil_ = binBase_;
     cancelStart_ = cancelEnd_ = goodEnd_ = binBase_;
     failed_.clear();
@@ -76,105 +156,73 @@ void AdsbDemod::reset() {
 }
 
 void AdsbDemod::feed(const cf32* x, size_t n) {
-    if (!ready()) return;
-    while (n) {
-        if (up_) {
-            const size_t m = std::min<size_t>(n, 2048);
-            // the real and the imaginary parts as two real streams through the 12 taps (the correlation kernel of dsp_compat)
-            tmpR_.resize(11 + m); tmpI_.resize(11 + m); yR_.resize(m); yI_.resize(m);
-            for (int k = 0; k < 11; k++) { tmpR_[(size_t)k] = hist_[k].real(); tmpI_[(size_t)k] = hist_[k].imag(); }
-            for (size_t j = 0; j < m; j++) { tmpR_[11 + j] = clean(x[j].real()); tmpI_[11 + j] = clean(x[j].imag()); }
-            desamp(tmpR_.data(), 1, taps_, yR_.data(), (int)m, 12);
-            desamp(tmpI_.data(), 1, taps_, yI_.data(), (int)m, 12);
-            for (size_t j = 0; j < m; j++) {
-                z_[2 * j] = cf32(tmpR_[j + 5], tmpI_[j + 5]);
-                z_[2 * j + 1] = cf32(yR_[j], yI_[j]);
-            }
-            for (int k = 0; k < 11; k++) hist_[k] = cf32(tmpR_[m + (size_t)k], tmpI_[m + (size_t)k]);
-            pushSamples(z_.data(), 2 * m);
-            x += m; n -= m;
-        } else {
-            const size_t m = std::min(n, kPiece);
-            pushSamples(x, m);
-            x += m; n -= m;
-        }
-        makeBins();
-        scanCandidates();
-        compact();
+    if (!ready() || n == 0) return;
+    samples_ += up_ ? 2 * n : n;
+    if (!part_.empty()) {
+        const size_t m = std::min(n, (size_t)kChunk - part_.size());
+        part_.insert(part_.end(), x, x + m);
+        x += m; n -= m;
+        if (part_.size() < (size_t)kChunk) return;
+        chunk(part_.data());
+        part_.clear();
     }
+    for (; n >= (size_t)kChunk; x += kChunk, n -= kChunk) chunk(x);
+    part_.assign(x, x + n);
+}
+
+void AdsbDemod::chunk(const cf32* x) {
+    float* in = reinterpret_cast<float*>(in_.data());             // the last 11 samples before these, then these
+    cleanCopy(reinterpret_cast<const float*>(x), in + 22, 2 * (size_t)kChunk);
+    pushSamples();
+    std::copy(in_.begin() + kChunk, in_.begin() + kChunk + 11, in_.begin());
+    makeBins();
+    scanCandidates();
+    compact();
 }
 
 // Power of every sample, with the radio's DC offset taken out. The offset is followed with a time constant of about a millisecond, from blocks
 // of 64 samples that hold no signal (a pulse train raises the block mean well above the noise).
-void AdsbDemod::pushSamples(const cf32* x, size_t m) {
-    const float* xf = reinterpret_cast<const float*>(x);
-    const size_t base = pw_.size();
+void AdsbDemod::pushSamples() {
+    const float* xf = reinterpret_cast<const float*>(in_.data() + (up_ ? 0 : 11));
+    const size_t base = pw_.size(), m = up_ ? 2 * (size_t)kChunk : (size_t)kChunk;
     pw_.resize(base + m);
     zs_.resize(base + m);
-    cum_.resize(base + m);
-    float* pw = pw_.data() + base;
-    cf32* zs = zs_.data() + base;
+    if (cum_.size() < base + m) cum_.resize(base + m + kPiece);   // here and not in needIntegral: its callers hold a pointer to it
     const float beta = (float)std::min(0.5, 64.0 / (rate_ * 1e-3));
     for (size_t i = 0; i < m; i += 64) {
-        const size_t c = std::min<size_t>(64, m - i);
-        const float* b = xf + 2 * i;
-        if (!dcInit_) {
-            float sr = 0, si = 0;
-            for (size_t j = 0; j < c; j++) { sr += clean(b[2 * j]); si += clean(b[2 * j + 1]); }
-            dcRe_ = sr / c; dcIm_ = si / c; dcInit_ = true;
-        }
-        const float dr = dcRe_, di = dcIm_;
-        // four lanes of partial sums (a single running sum would make every addition wait for the last, and keep the loop from vectorising)
-        float sr4[4] = {0, 0, 0, 0}, si4[4] = {0, 0, 0, 0}, bp4[4] = {0, 0, 0, 0};
-        size_t j = 0;
-        for (; j + 4 <= c; j += 4) {
-            for (size_t l = 0; l < 4; l++) {
-                const float xr = clean(b[2 * (j + l)]), xi = clean(b[2 * (j + l) + 1]);
-                const float re = xr - dr, im = xi - di;
-                const float p = re * re + im * im;
-                pw[i + j + l] = p;
-                zs[i + j + l] = cf32(re, im);
-                bp4[l] += p; sr4[l] += xr; si4[l] += xi;
-            }
-        }
-        for (; j < c; j++) {
-            const float xr = clean(b[2 * j]), xi = clean(b[2 * j + 1]);
-            const float re = xr - dr, im = xi - di;
-            const float p = re * re + im * im;
-            pw[i + j] = p;
-            zs[i + j] = cf32(re, im);
-            bp4[0] += p; sr4[0] += xr; si4[0] += xi;
-        }
-        float bp = (bp4[0] + bp4[1]) + (bp4[2] + bp4[3]), sr = (sr4[0] + sr4[1]) + (sr4[2] + sr4[3]), si = (si4[0] + si4[1]) + (si4[2] + si4[3]);
-        bp /= c;
-        if (!noiseReady_ || bp < 4.0f * n0_) {
-            const float k = beta * (float)c / 64.0f;
-            dcRe_ += k * (sr / c - dcRe_); dcIm_ += k * (si / c - dcIm_);
+        float* pw = pw_.data() + base + i;
+        float* zs = reinterpret_cast<float*>(zs_.data() + base + i);
+        float s[3];                                               // sums of the real parts, the imaginary parts, the powers
+        const auto run = [&] { if (up_) doubleBlock(xf + i, taps_, dcRe_, dcIm_, zs, pw, s); else powerBlock(xf + 2 * i, dcRe_, dcIm_, zs, pw, s); };
+        run();
+        if (!dcInit_) { dcRe_ = s[0] / 64; dcIm_ = s[1] / 64; dcInit_ = true; run(); }
+        if (!noiseReady_ || s[2] / 64 < 4.0f * n0_) {
+            dcRe_ += beta * (s[0] / 64 - dcRe_); dcIm_ += beta * (s[1] / 64 - dcIm_);
         }
     }
-    // cum_[j] = integral of the power from sample 0 to sample j, with the power interpolated linearly between the samples
-    const float* all = pw_.data();
-    for (size_t j = base ? base - 1 : 0; j + 1 < base + m; j++) cum_[j + 1] = cum_[j] + 0.5 * ((double)all[j] + (double)all[j + 1]);
-    samples_ += m;
 }
 
-void AdsbDemod::updateNoise(float m) { updateNoiseRun(&m, 1); }
-
 // The bins are taken a block of kBlockBins at a time: each block gives its mean and the spread of its half-microsecond windows, and the
-// lower quartile of the last 16 blocks is the noise level.
-void AdsbDemod::updateNoiseRun(const float* m, size_t n) {
+// lower quartile of the last 16 blocks is the noise level. pair: the sum of every bin and the one before it, for the preamble search.
+void AdsbDemod::updateNoiseRun(const float* m, float* pair, size_t n) {
     size_t i = 0;
     while (i < n) {
         const size_t take = std::min(n - i, (size_t)(kBlockBins - blockCount_));
-        double sum = blockSum_, sumW = blockSumW_, sumW2 = blockSumW2_;
-        float prev = prevBin_;
-        for (size_t k = 0; k < take; k++) {
-            const float v = m[i + k];
-            const float w = 0.5f * (v + prev);             // a window of 0.5 us
-            prev = v;
-            sum += v; sumW += w; sumW2 += (double)w * w;
+        const float* v = m + i;
+        float* const pr = pair + i;
+        pr[0] = v[0] + prevBin_;
+        float sum = v[0], sumP = pr[0], sumP2 = pr[0] * pr[0];
+        Vec4f s = {}, sp = {}, sp2 = {};
+        size_t k = 1;
+        for (; k + 4 <= take; k += 4) {
+            const Vec4f a = load4(v + k), w = a + load4(v + k - 1);
+            store4(pr + k, w);
+            s += a; sp += w; sp2 += w * w;
         }
-        blockSum_ = sum; blockSumW_ = sumW; blockSumW2_ = sumW2; prevBin_ = prev;
+        for (; k < take; k++) { const float w = v[k] + v[k - 1]; pr[k] = w; sum += v[k]; sumP += w; sumP2 += w * w; }
+        // the windows of 0.5 us are half the pairs
+        blockSum_ += sum + sum4(s); blockSumW_ += 0.5 * (sumP + sum4(sp)); blockSumW2_ += 0.25 * (sumP2 + sum4(sp2));
+        prevBin_ = v[take - 1];
         blockCount_ += (int)take;
         i += take;
         if (blockCount_ >= kBlockBins) endBlock();
@@ -201,75 +249,82 @@ void AdsbDemod::endBlock() {
 }
 
 void AdsbDemod::makeBins() {
-    const size_t len = pw_.size();
-    const double* cum = cum_.data();
+    const int64_t len = (int64_t)pw_.size();
     const float* pw = pw_.data();
-    auto F = [&](double x) { return integral(cum, pw, x); };
-    int64_t next = binBase_ + (int64_t)bin_.size();
+    const int64_t next = binBase_ + (int64_t)bin_.size();
     const double base = (double)smpBase_;
-    double x0 = (double)next * spb_ - base;
-    double f0 = F(x0);
-    if (spb_ >= 1.0 && spb_ <= 16.0 && spb_ == (double)(int)spb_) {
-        // a whole number of samples a bin (1 at 4 Msps in, 2 for the interpolated 2 to 4.4 Msps): the bins start on samples, and a bin is the mean of
-        // the straight lines between the samples, half weights on the two ends
+    const size_t o = bin_.size();
+    if (spb_ == 2.0 || spb_ == 1.0) {
+        // one or two samples a bin (2 and 4 Msps in, interpolated): the mean of the straight lines between the samples, half weights on the two ends
         const int s = (int)spb_;
-        const double x0i = (double)next * spb_ - base;                       // integer: sample index of the first new bin
-        const int64_t js = (int64_t)x0i;
-        if (js >= 0 && js + s + 2 <= (int64_t)len) {
-            const size_t cnt = (size_t)(((int64_t)len - 2 - s - js) / s) + 1;     // bins with js + k s + s < len - 1
-            const size_t o = bin_.size();
-            bin_.resize(o + cnt);
-            float* out = bin_.data() + o;
-            const float* p = pw + js;
-            const float inv = 1.f / (float)s;
-            for (size_t q = 0; q < cnt; q++) {
-                const float* a = p + q * (size_t)s;
-                float sum = 0.5f * (a[0] + a[s]);
-                for (int k = 1; k < s; k++) sum += a[k];
-                out[q] = sum * inv;
-            }
-            updateNoiseRun(out, cnt);
-            next += (int64_t)cnt;
+        const int64_t js = next * s - (int64_t)smpBase_, cnt = std::max<int64_t>(0, (len - 2 - js) / s);   // bins with js + k s + s < len - 1
+        bin_.resize(o + (size_t)cnt);
+        float* out = bin_.data() + o;
+        const float* p = pw + js;
+        int64_t q = 0;
+        if (s == 1) for (; q + 4 <= cnt; q += 4) store4(out + q, all4(0.5f) * (load4(p + q) + load4(p + q + 1)));
+        else for (; q + 4 <= cnt && js + 2 * q + 10 <= len; q += 4) {
+            const Vec4f a = load4(p + 2 * q), b = load4(p + 2 * q + 4), c = load4(p + 2 * q + 2), d = load4(p + 2 * q + 6);
+            const Vec4f e = __builtin_shufflevector(a, b, 0, 2, 4, 6), m = __builtin_shufflevector(a, b, 1, 3, 5, 7), f = __builtin_shufflevector(c, d, 0, 2, 4, 6);
+            store4(out + q, all4(0.5f) * (all4(0.5f) * (e + f) + m));
         }
-        x0 = (double)next * spb_ - base;
-        f0 = F(x0);
+        for (; q < cnt; q++) out[q] = s == 1 ? 0.5f * (p[q] + p[q + 1]) : 0.5f * (0.5f * (p[2 * q] + p[2 * q + 2]) + p[2 * q + 1]);
+    } else {
+        int64_t cnt = std::max<int64_t>(0, (int64_t)(((double)len - 1.0 + base) / spb_) - next + 1);
+        while (cnt > 0 && (double)(next + cnt) * spb_ - base >= (double)len - 1.0) cnt--;
+        bin_.resize(o + (size_t)cnt);
+        float* out = bin_.data() + o;
+        const float* W = weights_.data();
+        const double eps = exactPhase_ ? 1e-6 : 0.0;             // a bin that starts on a sample must not land just before it
+        int ph = (int)(next % phases_);
+        for (int64_t q = 0; q < cnt; q++) {
+            const double x0 = (double)(next + q) * spb_ - base;
+            const int64_t j = (int64_t)(x0 + eps);
+            if (!exactPhase_) ph = (int)((x0 - (double)j) * 256.0 + 0.5);
+            if (j + nw_ <= len) {
+                const float *w = W + (size_t)ph * (size_t)nw_, *p = pw + j;
+                Vec4f s = load4(w) * load4(p);
+                for (int k = 4; k < nw_; k += 4) s += load4(w + k) * load4(p + k);
+                out[q] = sum4(s);
+            } else out[q] = (float)(lineSum(pw, x0, x0 + spb_) / spb_);
+            if (exactPhase_ && ++ph == phases_) ph = 0;
+        }
     }
-    for (;;) {
-        const double x1 = (double)(next + 1) * spb_ - base;
-        if (x1 >= (double)len - 1.0) break;
-        const double f1 = F(x1);
-        const float m = (float)((f1 - f0) / spb_);
-        bin_.push_back(m);
-        updateNoise(m);
-        f0 = f1;
-        next++;
-    }
+    pair_.resize(bin_.size());
+    if (bin_.size() > o) updateNoiseRun(bin_.data() + o, pair_.data() + o, bin_.size() - o);
     // preamble score for every bin that has the 8 us of its preamble (32 bins) behind it
     const int64_t binEnd = binBase_ + (int64_t)bin_.size();
     const float* bn = bin_.data();
     const bool legacy = kSum_ <= 0;
     const float thr = legacy ? pulseThreshold() : n0_ * (1.0f + kMinP_ * cv_);
     const float dThr = legacy ? 0.f : 2.0f * kSum_ * 0.58f * cv_ * n0_;   // pulse mean over quiet mean, in the units of `pulse` below (twice the window mean)
-    int64_t b = scoreEnd_;
+    if (blockN_ < 16) return;                                     // the bins of the first millisecond wait for a noise level from all 16 blocks
     const int64_t last = binEnd - 32;
-    const size_t need = (size_t)std::max<int64_t>(0, last - binBase_);
-    if (score_.size() < need) score_.resize(need, 0.f);
-    // the cheapest rejection first, for all bins at once (plain arithmetic, so that it vectorises): both of the first two pulses (windows of
-    // two bins, 0.5 us, at 0 and 1 us) have to be above the threshold
-    const size_t nflag = last > b ? (size_t)(last - b) : 0;
-    flag_.resize(nflag);
-    if (noiseReady_ && nflag) {
-        const float* fp = bn + (b - binBase_);
-        const float thr2 = 2.f * thr;
-        uint8_t* fl = flag_.data();
-        for (size_t q = 0; q < nflag; q++) fl[q] = (uint8_t)((fp[q] + fp[q + 1] > thr2) & (fp[q + 4] + fp[q + 5] > thr2));
+    const int64_t n = last - binBase_;
+    if ((int64_t)score_.size() < n) score_.resize((size_t)n, 0.f);
+    // the cheapest rejection first, for four bins at once: all four pulses (windows of two bins, 0.5 us) have to be above the threshold. This is
+    // the first test of scoreAt itself, so no bin with a score is passed over
+    const Vec4f t = all4(2.f * thr);
+    int64_t i = scoreEnd_ - binBase_;
+    const auto score = [&](int64_t k) { if ((score_[(size_t)k] = scoreAt(bn + k, thr, dThr)) > 0.f) lastScore_ = binBase_ + k; };
+    for (; i + 4 <= n; i += 4) {
+        const float* p = pair_.data() + i + 1;
+        const Vec4i hit = (load4(p) > t) & (load4(p + 4) > t) & (load4(p + 14) > t) & (load4(p + 18) > t);
+        if (any4(hit)) for (int k = 0; k < 4; k++) if (hit[k]) score(i + k);
     }
-    const int64_t b0 = b;
-    for (; b < last; b++) {
-        const float* p = bn + (b - binBase_);
-        score_[(size_t)(b - binBase_)] = noiseReady_ && flag_[(size_t)(b - b0)] ? scoreAt(p, thr, dThr) : 0.f;
-    }
+    for (; i < n; i++) score(i);
     scoreEnd_ = std::max(scoreEnd_, last);
+}
+
+// The first bin from b on (below end) with a score, or end
+int64_t AdsbDemod::nextScore(int64_t b, int64_t end) const {
+    if (b > lastScore_) return std::max(b, end);
+    const float* s = score_.data();
+    int64_t i = b - binBase_;
+    const int64_t e = end - binBase_;
+    while (i + 4 <= e && !any4(load4(s + i) > all4(0.f))) i += 4;
+    while (i < e && !(s[i] > 0.f)) i++;
+    return i + binBase_;
 }
 
 float AdsbDemod::scoreAt(const float* p, float thr, float dThr) const {
@@ -289,9 +344,11 @@ float AdsbDemod::scoreAt(const float* p, float thr, float dThr) const {
 
 void AdsbDemod::scanCandidates() {
     const int64_t binEnd = binBase_ + (int64_t)bin_.size();
-    while (scanBin_ + 2 < scoreEnd_ && scanBin_ + kLookahead <= binEnd) {
-        const int64_t b = scanBin_++;
-        if (b < skipUntil_) continue;
+    const int64_t limit = std::min(scoreEnd_ - 2, binEnd - kLookahead + 1);
+    while (scanBin_ < limit) {
+        const int64_t b = nextScore(std::min(limit, std::max(scanBin_, skipUntil_)), limit);
+        scanBin_ = std::min(limit, b + 1);
+        if (b >= limit) break;
         const int64_t i = b - binBase_;
         const float s = score_[(size_t)i];
         if (s <= 0) continue;
@@ -328,6 +385,7 @@ bool AdsbDemod::tryFrame(int64_t bin) {
         for (double p : pulseAt) { const double xs = x0 + p * spus_; e += F(xs + hw) - F(xs); }
         return e;
     };
+    needIntegral(xb - spus_, xb + 9.0 * spus_);                       // the preamble; the data only when it passes
     // timing: the shift (within +-0.5 us of the coarse position) that puts the most energy into the four pulse windows
     double best = -1, x0 = xb;
     for (int k = -10; k <= 10; k++) {
@@ -367,22 +425,26 @@ bool AdsbDemod::tryFrame(int64_t bin) {
         // the data: a real frame has a pulse in one half of every bit, noise has about the same power in both. Mean contrast of the first 56 bits
         // against kData_ standard deviations of a noise window (noise alone: about 1.13, with about 0.11 of spread).
         double c = 0;
+        needIntegral(x0, x0 + 64.5 * spus_);
+        double f0 = F(x0 + 8.0 * spus_);
         for (int k = 0; k < 56; k++) {
-            const double s0 = x0 + (8.0 + k) * spus_;
-            c += std::fabs((F(s0 + hw) - F(s0)) - (F(s0 + 2 * hw) - F(s0 + hw)));
+            const double s0 = x0 + (8.0 + k) * spus_, f1 = F(s0 + hw), f2 = F(s0 + 2 * hw);
+            c += std::fabs((f1 - f0) - (f2 - f1));
+            f0 = f2;
         }
         c /= 56.0 * hw;
         if (c <= kData_ * cv_ * n0_) { dataRejects_++; return false; }
     }
     preambles_++;
+    needIntegral(x0 - spus_, x0 + 122.0 * spus_);
     // Overlapping replies (step 6): the candidate lies in a frame that was subtracted, or is tried again after one was, or another preamble shows
     // inside its data, or a frame that decoded ends after its start, or it is strong (10 dB and more) and still fails everything else: a
     // stronger reply hides the preamble of a weaker one in its data, where the preamble test cannot see it.
     const bool inCancel = overlap_ && bin >= cancelStart_ && bin < cancelEnd_;
     bool second = false;
     if (overlap_ && effort_ >= 1) {
-        for (int64_t k = bin + 24, e = std::min<int64_t>(bin + kFrameBins - 24, scoreEnd_); k < e && !second; k++)
-            second = k >= binBase_ && score_[(size_t)(k - binBase_)] > 0.f;
+        const int64_t k = std::max(binBase_, bin + 24), e = std::min<int64_t>(bin + kFrameBins - 24, scoreEnd_);
+        second = k < e && nextScore(k, e) < e;
     }
     // A failure is only counted (the "failed the CRC" figure, and the sign of activity on the channel) for a preamble that would also have passed
     // the stricter test of before 3.0: the looser one finds many weak candidates that the figure would otherwise be full of. Not for a candidate
@@ -428,6 +490,21 @@ bool AdsbDemod::tryFrame(int64_t bin) {
         r.levelDbfs = levelDbfs; r.snrDb = snrDb;
         r.timeSec = ((double)smpBase_ + x) / rate_ - delaySec_;
     };
+    // A message has a pulse in every bit. When 14 of its first 56 bits in a row hold less than an eighth of the energy that the pulses of the preamble
+    // promise, and less than half of what the weakest message worth a retry has (one that fades may still be read there), it is no message (a Mode A / C
+    // reply, 20 us long, can look like a preamble with a few bits): it is sliced once and counted, without the passes that follow a failure. Only
+    // well above the noise, where the energy is certain.
+    bool hollow = false;
+    if (!legacy && pulse > 5.0 * nz) {
+        const double weakest = 0.25 * std::pow(10.0, 0.1 * kWorthDb_) * nz * std::max(1e-3, (double)cv_ * cv_);
+        const double least = std::min(0.0625 * (pulse - nz), weakest);
+        double f0 = F(x0 + 8.0 * spus_);
+        for (int k = 1; k <= 4 && !hollow; k++) {
+            const double f1 = F(x0 + (8.0 + 14.0 * k) * spus_);
+            hollow = (f1 - f0) / (14.0 * spus_) - nz < least;
+            f0 = f1;
+        }
+    }
     double xUsed = x0;                                                 // the timing of the slice handed on last (for the cancellation)
     auto attempt = [&](double x, double w, bool last, double tie = 0.0) {
         slice(raw, x, w, tie);
@@ -437,9 +514,9 @@ bool AdsbDemod::tryFrame(int64_t bin) {
 
     // effort (setEffort): 2 every pass for every candidate; 1 the coherent pass and the retries only for candidates that pass the stricter test of
     // before 3.0; 0 no coherent pass, retries only for those (about the cost of before 3.0)
-    const bool retries = worth && (effort_ >= 2 || countable);
-    const bool useCoh = coherent_ && (effort_ >= 2 || (effort_ == 1 && countable));
-    const bool more = suspect;                                         // the separation slicers come last: no failure is counted before them
+    const bool retries = !hollow && worth && (effort_ >= 2 || countable);
+    const bool useCoh = !hollow && coherent_ && (effort_ >= 2 || (effort_ == 1 && countable));
+    const bool more = suspect && !hollow;                              // the separation slicers come last: no failure is counted before them
     bool good = coherentFirst_ ? (slice(raw, x0, hw, 0.0), false) : attempt(x0, hw, !retries && !useCoh && !more);
     // the coherent slicer, guided by the bits just sliced: helps most near the threshold, where the power slicer loses about 1.5 dB
     if (!good && useCoh) {
@@ -524,7 +601,7 @@ bool AdsbDemod::tryFrame(int64_t bin) {
                 retrying_ = false;
             }
         } else skipUntil_ = std::max(skipUntil_, end - 4);
-    } else if (overlap_ && !retrying_ && effort_ >= 1) {
+    } else if (overlap_ && !retrying_ && !hollow && effort_ >= 1) {
         failed_.erase(std::remove_if(failed_.begin(), failed_.end(), [&](int64_t f) { return f < bin - kFrameBins; }), failed_.end());
         if (failed_.size() < 16) failed_.push_back(bin);
     }
@@ -568,16 +645,19 @@ bool AdsbDemod::sliceCoherent(AdsbRaw& r, double x, double w, const AdsbRaw& gui
     // derotate and integrate (the same straight-line model between samples as the power integral)
     ly_.resize(L); lc_.resize(L);
     {
-        const std::complex<double> st = std::polar(1.0, -om);
-        std::complex<double> ph(1, 0);
+        const double cr = std::cos(om), ci = -std::sin(om);
+        double a = 1, b = 0, sr = 0, si = 0;
+        cf32 before(0, 0);
         for (size_t n = 0; n < L; n++) {
-            const std::complex<double> v = std::complex<double>(z[n].real(), z[n].imag()) * ph;
-            ly_[n] = cf32((float)v.real(), (float)v.imag());
-            ph *= st;
-            if ((n & 255) == 255) ph /= std::abs(ph);
+            const double re = z[n].real(), im = z[n].imag();
+            const cf32 y((float)(re * a - im * b), (float)(re * b + im * a));
+            if (n > 0) { sr += 0.5 * ((double)before.real() + (double)y.real()); si += 0.5 * ((double)before.imag() + (double)y.imag()); }
+            ly_[n] = before = y;
+            lc_[n] = std::complex<double>(sr, si);
+            const double t = a * cr - b * ci;
+            b = a * ci + b * cr; a = t;
+            if ((n & 255) == 255) { const double m = 1.0 / std::sqrt(a * a + b * b); a *= m; b *= m; }
         }
-        lc_[0] = 0;
-        for (size_t n = 0; n + 1 < L; n++) lc_[n + 1] = lc_[n] + 0.5 * (std::complex<double>(ly_[n].real(), ly_[n].imag()) + std::complex<double>(ly_[n + 1].real(), ly_[n + 1].imag()));
     }
     auto Fc = [&](double xl) {
         if (xl < 0) xl = 0;
@@ -601,25 +681,18 @@ bool AdsbDemod::sliceCoherent(AdsbRaw& r, double x, double w, const AdsbRaw& gui
     // frame). The fine offset: the turn per microsecond that lines up the pulses of the whole frame (the preamble and the guide's pulses), searched
     // over +-1.2 rad/us (+-190 kHz) and refined on a parabola; the halves are then turned back by it at their centres.
     {
-        double tc[4 + 112];
+        // the pulse centres lie on a grid of 0.5 us: half bit h of the frame
+        static const int preAt[4] = {0, 2, 7, 9};
+        int at2[4 + 112];
         std::complex<double> Q[4 + 112];
-        for (int i = 0; i < 4; i++) { Q[i] = P[i]; tc[i] = (x + pre[i] * spus_ + 0.5 * hw - (double)s0) / spus_; }
-        for (int k = 0; k < nb; k++) { Q[4 + k] = bits[k] ? A1[k] : A0[k]; tc[4 + k] = (x + (8.0 + k + (bits[k] ? 0.25 : 0.75)) * spus_ - (double)s0) / spus_; }
-        const double t0 = tc[0];
-        auto power = [&](double d) {
-            std::complex<double> s(0, 0);
-            for (int i = 0; i < 4 + nb; i++) s += Q[i] * std::polar(1.0, -d * (tc[i] - t0));
-            return std::norm(s);
-        };
-        // the pulse centres lie on a grid of 0.25 us: one FFT of the pulses placed on that grid gives the whole search at once
-        const int N = 2048;
+        for (int i = 0; i < 4; i++) { Q[i] = P[i]; at2[i] = preAt[i]; }
+        for (int k = 0; k < nb; k++) { Q[4 + k] = bits[k] ? A1[k] : A0[k]; at2[4 + k] = 16 + 2 * k + (bits[k] ? 0 : 1); }
+        // one FFT of the pulses placed on that grid gives the whole search at once
+        const int N = 1024;
         fftBuf_.assign(N, cf32(0, 0));
-        for (int i = 0; i < 4 + nb; i++) {
-            const int m = (int)std::lround(4.0 * (tc[i] - t0));
-            if (m >= 0 && m < N) fftBuf_[(size_t)m] += cf32((float)Q[i].real(), (float)Q[i].imag());
-        }
+        for (int i = 0; i < 4 + nb; i++) fftBuf_[(size_t)at2[i]] = cf32((float)Q[i].real(), (float)Q[i].imag());
         fft_.forward(fftBuf_.data());
-        const int K = 98;                                    // +-1.2 rad/us: d = 8 pi k / N rad/us for bin k
+        const int K = 98;                                    // +-1.2 rad/us: d = 4 pi k / N rad/us for bin k
         double best = -1; int bi = 0;
         auto at = [&](int k) { return (double)std::norm(fftBuf_[(size_t)((k + N) % N)]); };
         for (int k = -K; k <= K; k++) { const double v = at(k); if (v > best) { best = v; bi = k; } }
@@ -628,13 +701,25 @@ bool AdsbDemod::sliceCoherent(AdsbRaw& r, double x, double w, const AdsbRaw& gui
             const double y0 = at(bi - 1), y1 = at(bi), y2 = at(bi + 1), den = y0 - 2 * y1 + y2;
             if (den < 0) kf += 0.5 * (y0 - y2) / den;
         }
-        double d = 8.0 * M_PI * kf / N;
-        if (power(-d) > power(d)) d = -d;                    // whichever sign convention the FFT has
-        for (int i = 0; i < 4; i++) P[i] *= std::polar(1.0, -d * (tc[i] - t0));
-        for (int k = 0; k < 112; k++) {
-            A1[k] *= std::polar(1.0, -d * ((x + (8.0 + k + 0.25) * spus_ - (double)s0) / spus_ - t0));
-            A0[k] *= std::polar(1.0, -d * ((x + (8.0 + k + 0.75) * spus_ - (double)s0) / spus_ - t0));
+        const double d = 4.0 * M_PI * kf / N;
+        double tr[16 + 224], ti[16 + 224];                   // e^(-i d h / 2)
+        const double cr = std::cos(0.5 * d), ci = -std::sin(0.5 * d);
+        tr[0] = 1; ti[0] = 0;
+        for (int h = 1; h < 16 + 224; h++) { tr[h] = tr[h - 1] * cr - ti[h - 1] * ci; ti[h] = tr[h - 1] * ci + ti[h - 1] * cr; }
+        double rr = 0, ii = 0, ri = 0, ir = 0;
+        for (int i = 0; i < 4 + nb; i++) {
+            const double c = tr[at2[i]], e = ti[at2[i]];
+            rr += Q[i].real() * c; ii += Q[i].imag() * e; ri += Q[i].real() * e; ir += Q[i].imag() * c;
         }
+        // whichever sign convention the FFT has: the turn that lines the pulses up better
+        const auto sq2 = [](double a, double b) { return a * a + b * b; };
+        const double sign = sq2(rr + ii, ir - ri) > sq2(rr - ii, ir + ri) ? -1.0 : 1.0;
+        const auto turned = [&](const std::complex<double>& v, int h) {
+            const double c = tr[h], e = sign * ti[h];
+            return std::complex<double>(v.real() * c - v.imag() * e, v.real() * e + v.imag() * c);
+        };
+        for (int i = 0; i < 4; i++) P[i] = turned(P[i], preAt[i]);
+        for (int k = 0; k < 112; k++) { A1[k] = turned(A1[k], 16 + 2 * k); A0[k] = turned(A0[k], 17 + 2 * k); }
     }
     std::complex<double> refs[112];
     // two passes: the reference from the guide's decisions, then from the coherent decisions
@@ -831,10 +916,10 @@ bool AdsbDemod::cancelFrame(double x, const AdsbRaw& r) {
     turn(om);
     phasors();
     {
-        // the fine offset: the pulse centres lie on a grid of 0.25 us (half bit j at 2 j + 1), one FFT gives the turn per microsecond that lines them up
-        const int N = 2048;
+        // the fine offset: the pulse centres lie on a grid of 0.5 us, one FFT gives the turn per microsecond that lines them up
+        const int N = 1024;
         fftBuf_.assign(N, cf32(0, 0));
-        for (int j = 0; j < nh; j++) if (q[j]) fftBuf_[(size_t)(2 * j + 1)] += cf32((float)P[j].real(), (float)P[j].imag());
+        for (int j = 0; j < nh; j++) if (q[j]) fftBuf_[(size_t)j] = cf32((float)P[j].real(), (float)P[j].imag());
         fft_.forward(fftBuf_.data());
         const int K = 98;
         auto at = [&](int k) { return (double)std::norm(fftBuf_[(size_t)((k + N) % N)]); };
@@ -843,7 +928,7 @@ bool AdsbDemod::cancelFrame(double x, const AdsbRaw& r) {
         double kf = bi;
         const double y0 = at(bi - 1), y1 = at(bi), y2 = at(bi + 1), den = y0 - 2 * y1 + y2;
         if (den < 0) kf += 0.5 * (y0 - y2) / den;
-        double d = 8.0 * M_PI * kf / N;                           // radians per microsecond
+        double d = 4.0 * M_PI * kf / N;                           // radians per microsecond
         auto power = [&](double dd) {
             std::complex<double> s(0, 0);
             for (int j = 0; j < nh; j++) if (q[j]) s += P[j] * std::polar(1.0, -dd * (0.5 * j));
@@ -903,7 +988,7 @@ bool AdsbDemod::cancelFrame(double x, const AdsbRaw& r) {
     double* cum = cum_.data();
     const size_t len = pw_.size();
     for (int64_t n = s0; n < s1; n++) pw[n] = std::norm(z[n]);
-    for (size_t j = (size_t)s0 - 1; j + 1 < len; j++) cum[j + 1] = cum[j] + 0.5 * ((double)pw[j] + (double)pw[j + 1]);
+    for (size_t j = std::max(cumLo_, (size_t)s0 - 1); j + 1 <= cumHi_; j++) cum[j + 1] = cum[j] + 0.5 * ((double)pw[j] + (double)pw[j + 1]);
     const double base = (double)smpBase_;
     const int64_t binEnd = binBase_ + (int64_t)bin_.size();
     const int64_t bLo = std::max(binBase_, (int64_t)std::floor(((double)s0 + base) / spb_) - 1);
@@ -911,13 +996,14 @@ bool AdsbDemod::cancelFrame(double x, const AdsbRaw& r) {
     for (int64_t b = bLo; b < bHi; b++) {
         const double xa = (double)b * spb_ - base;
         if (xa < 0 || xa + spb_ >= (double)len - 1.0) continue;
-        bin_[(size_t)(b - binBase_)] = (float)((integral(cum, pw, xa + spb_) - integral(cum, pw, xa)) / spb_);
+        bin_[(size_t)(b - binBase_)] = (float)(lineSum(pw, xa, xa + spb_) / spb_);
     }
     const bool legacy = kSum_ <= 0;
     const float thr = legacy ? pulseThreshold() : n0_ * (1.0f + kMinP_ * cv_);
     const float dThr = legacy ? 0.f : 2.0f * kSum_ * 0.58f * cv_ * n0_;
+    for (int64_t b = bLo; b < std::min(bHi + 1, binEnd); b++) if (b > binBase_) pair_[(size_t)(b - binBase_)] = bin_[(size_t)(b - binBase_)] + bin_[(size_t)(b - binBase_) - 1];
     const int64_t e = std::min<int64_t>(bHi, std::min<int64_t>(scoreEnd_, binBase_ + (int64_t)score_.size()));
-    for (int64_t b = std::max(binBase_, bLo - 31); b < e; b++) score_[(size_t)(b - binBase_)] = scoreAt(bin_.data() + (b - binBase_), thr, dThr);
+    for (int64_t b = std::max(binBase_, bLo - 31); b < e; b++) if ((score_[(size_t)(b - binBase_)] = scoreAt(bin_.data() + (b - binBase_), thr, dThr)) > 0.f) lastScore_ = std::max(lastScore_, b);
     return true;
 }
 
@@ -927,6 +1013,7 @@ void AdsbDemod::compact() {
     const size_t dropBins = (size_t)(keepBin - binBase_);
     if (dropBins >= 2048) {
         bin_.erase(bin_.begin(), bin_.begin() + dropBins);
+        pair_.erase(pair_.begin(), pair_.begin() + dropBins);
         score_.erase(score_.begin(), score_.begin() + std::min(dropBins, score_.size()));
         binBase_ = keepBin;
     }
@@ -934,11 +1021,9 @@ void AdsbDemod::compact() {
     const double firstX = (double)binBase_ * spb_ - 1.5 * spus_ - (double)smpBase_;
     if (firstX > 2.0 * kPiece) {
         const size_t drop = (size_t)firstX;
-        const double c = cum_[drop];
         pw_.erase(pw_.begin(), pw_.begin() + drop);
         zs_.erase(zs_.begin(), zs_.begin() + drop);
-        cum_.erase(cum_.begin(), cum_.begin() + drop);
-        for (double& v : cum_) v -= c;
+        cumLo_ = cumHi_ = 0;
         smpBase_ += drop;
     }
 }

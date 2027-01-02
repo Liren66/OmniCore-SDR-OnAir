@@ -151,6 +151,7 @@ struct Host {
     virtual bool apply(const Action& a, std::string& err) = 0;
     virtual bool startRecording(const RecordSpec& r, std::string& err) = 0;
     virtual std::vector<FileResult> stopRecording() = 0;   // the files with their final sizes
+    virtual std::string recordingError() const { return {}; }   // final writer error after stopRecording()
     virtual void restore(const RadioState& before) = 0;    // tune back, stop the receiver if it was stopped before
     virtual int64_t freeBytes(const std::string& dir) = 0;
     virtual std::vector<PassWindow> passes(const std::string& satellite, double minElDeg, int64_t from, int64_t to) = 0;

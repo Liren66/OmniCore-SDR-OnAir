@@ -12,6 +12,7 @@
 #include "ui/kit/kit.h"
 #include "../adsb/adsb_map.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "map/pos_predict.h"
 #include "map/derived_kin.h"
 #include "hfdl_expire.h"
@@ -236,7 +237,7 @@ void tick(App& a) {
     loadState();
     if (live(a)) feedRange(a.rx.hfdl);
     if (!a.engine.running()) { S.pushedChans[0] = '\x01'; S.pushedChans[1] = 0; return; }
-    a.engine.hfdl().setWholeSpan(a.family == 35 && a.wideDecode);   // the Whole span switch (top right of the spectrum)
+    a.engine.hfdl().setWholeSpan(a.family == 35 && a.wideDecode && !onlyTunedHere(a));   // the Whole span switch (top right of the spectrum)
     hopTick(a);
     hfdlst::tick(a, S.hopMode != 0 && live(a));   // the opt-in live station list, when the band choice uses it
     if (std::strcmp(S.pushedChans, S.chans) != 0) {
@@ -311,7 +312,7 @@ void messageView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn("bit/s"); ImGui::TableSetupColumn(tr("GS"));
         ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         if (on) {
             for (const auto& m : t.messages) {
@@ -555,7 +556,7 @@ void aircraftView(const App& a) {
     ImGui::TableSetupColumn(tr("Msgs")); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Position"));
     ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Track"));
     ImGui::TableSetupColumn(tr("Range"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (live(a))
         for (const auto& c : t.aircraft) {
             if (S.onlyPos && !c.hasPos) continue;
@@ -582,7 +583,7 @@ void stationView(const App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Status")); ImGui::TableSetupColumn("Squitters"); ImGui::TableSetupColumn(tr("Heard on"));
     ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Frame")); ImGui::TableSetupColumn(tr("In use (kHz)"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const std::vector<dect2::HfdlFreqLearner::Row> learnRows = dect2::HfdlFreqLearner::global().rows();
     for (const auto& s : dect2::hfdlStations()) {
         const dect2::HfdlGroundStation* g = nullptr;
@@ -674,7 +675,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##hfl_s", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn(tr("Msgs"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : t.aircraft) {
         if (S.onlyPos && !c.hasPos) continue;
         ImGui::TableNextRow();
@@ -710,11 +711,9 @@ void receiver(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const dect2::HfdlTelemetry& t = a.rx.hfdl;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     int act = 0;
     for (const auto& c : t.channels) act += c.active;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Preambles", !on ? 0 : t.state >= 1 ? 1 : 0); flowNext(12 * gUi);
     lamp("PDUs", !on ? 0 : t.state == 2 ? 1 : t.blocksOk > 0 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

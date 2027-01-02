@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // DVB-S / S2: blind scan of the capture into a transponder list, modcods that fit the measured Es/N0, dish pointing readout. docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "d40_ui.h"
 #include "../ui/typography.h"
 #include "dect2/d40/sat_d40.h"
@@ -60,7 +61,7 @@ void d40SatCard(App& a) {
         if (ImGui::BeginTable("##d40bs", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY, ImVec2(0, 170 * gUi))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("MHz")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Symbol rate")); ImGui::TableSetupColumn(tr("C/N")); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             int id = 0;
             for (const auto& t : S.list) {
                 ImGui::TableNextRow();

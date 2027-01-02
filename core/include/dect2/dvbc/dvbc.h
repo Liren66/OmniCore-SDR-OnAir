@@ -76,6 +76,7 @@ class Demapper {
 public:
     void setQam(int q) { m_ = qamBits(q); prevQuad_ = 0; }
     int bits() const { return m_; }
+    int quad() const { return prevQuad_; }   // of the last symbol
     void push(int sym, std::vector<uint8_t>& bits) {
         const int quad = quadOf(sym >> (m_ - 2));
         const int d = (quad - prevQuad_) & 3;

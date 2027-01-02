@@ -4,10 +4,10 @@
 cmake_minimum_required(VERSION 3.20)
 set(ONAIR_ROOT ${CMAKE_CURRENT_SOURCE_DIR})   # the repository root (CMAKE_SOURCE_DIR is the bridge's folder when this is built as a subproject, as the Android app does)
 if(APPLE AND NOT DEFINED ANDROID_ABI)
-  project(OnAir VERSION 5.7 LANGUAGES C CXX OBJCXX)
+  project(OnAir VERSION 5.9 LANGUAGES C CXX OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 20)
 else()
-  project(OnAir VERSION 5.7 LANGUAGES C CXX)
+  project(OnAir VERSION 5.9 LANGUAGES C CXX)
 endif()
 
 # A compiler cache, when one is installed, makes repeat builds take seconds (-DDECT2_CCACHE=OFF turns it off).
@@ -62,6 +62,10 @@ endif()
 # Windows: GCC keeps 32-byte vectors on the stack with aligned moves, but the stack is only 16-byte aligned there (GCC bug 54412), so any AVX2 copy
 # of a hot loop (dect2/dsp/simd.h) that spills a register could crash, depending on the caller's stack. The assembler writes the aligned moves as
 # unaligned ones, which run at the same speed on every processor with AVX.
+# GCC 11 (Ubuntu 22.04) lacks __builtin_shufflevector: a stand-in goes in front of every C++ file
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 12)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-include>" "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_SOURCE_DIR}/core/include/dect2/common/shufflevector_compat.h>")
+endif()
 if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   include(CheckCXXCompilerFlag)
   check_cxx_compiler_flag(-Wa,-muse-unaligned-vector-move DECT2_HAS_UNALIGNED_VMOVE)
@@ -306,13 +310,17 @@ endif()
 list(APPEND CMAKE_MODULE_PATH ${ONAIR_ROOT}/cmake)
 include(OnairRust)   # the Rust workspace rust/ is mandatory (cmake/OnairRust.cmake): sets ONAIR_RUST_<MODULE>, onair_rust_use(); DECT2_RUST_RING / DECT2_RUST_USB are the opt-in ones
 
-add_library(dect2core STATIC core/src/source/source.cpp core/src/source/source_tci.cpp core/src/source/source_audio.cpp core/src/source/audio_if.cpp core/src/source/hamlib_rig.cpp core/src/source/rig_setup.cpp core/src/source/rig_control.cpp core/src/dsp/spectrum.cpp core/src/engine/engine.cpp core/src/engine/engine_log.cpp core/src/engine/engine_output.cpp core/src/engine/engine_tune.cpp core/src/engine/engine_watch.cpp core/src/engine/engine_loops.cpp core/src/engine/engine_start.cpp core/src/engine/engine_place.cpp core/src/engine/engine_secondary.cpp core/src/engine/engine_telemetry.cpp core/src/results/engine_results.cpp core/src/t2/t2_tables.cpp core/src/t2/t2gen.cpp core/src/t2/t2rx.cpp core/src/t2/rx_telemetry.cpp core/src/t2/t2rx_sync.cpp core/src/t2/t2rx_symbols.cpp core/src/t2/t2rx_l1.cpp core/src/t2/t2rx_data.cpp core/src/t2/t2pilots.cpp core/src/t2/t2ofdm.cpp core/src/dsp/ldpc.cpp core/src/t2/t2l1.cpp core/src/t2/t2interleave.cpp core/src/t2/t2fec_tables.cpp core/src/t2/t2fec.cpp core/src/t2/t2plp.cpp core/src/dsp/resampler.cpp core/src/dsp/clock_correct.cpp core/src/tv/bbunpack.cpp core/src/tv/ts.cpp core/src/tv/mpe_fec.cpp core/src/tv/psip.cpp core/src/tv/tr101290.cpp core/src/tv/arib_text.cpp core/src/tv/cc_decode.cpp core/src/tv/tsout.cpp core/src/engine/scanner.cpp core/src/source/gain.cpp core/src/channels/channel.cpp core/src/dsp/direction.cpp core/src/dsp/dsp_compat.cpp core/src/dsp/bandwidth.cpp core/src/atsc/atsc.cpp core/src/atsc/atsc_gen.cpp core/src/atsc/atsc_rx.cpp core/src/atsc/atsc_mh.cpp core/src/atsc3/atsc3_bootstrap.cpp core/src/atsc3/atsc3_ofdm.cpp core/src/atsc3/atsc3_tables.cpp core/src/atsc3/atsc3_ldpc.cpp core/src/atsc3/atsc3_ldpc_q16.c core/src/atsc3/atsc3_ldpc_tables.cpp core/src/atsc3/atsc3_ldpc_tables64.cpp core/src/atsc3/atsc3_data_tables.cpp core/src/atsc3/atsc3_l1.cpp core/src/atsc3/atsc3_sync.cpp core/src/atsc3/atsc3_rx.cpp core/src/atsc3/atsc3_receiver.cpp core/src/atsc3/atsc3_esg.cpp core/src/atsc3/atsc3_frame.cpp core/src/atsc3/atsc3_remux.cpp core/src/audio/ac4_dec.cpp core/src/audio/ac4_xcode.cpp core/src/audio/dolby_audio.cpp core/src/atsc3/atsc3_route.cpp core/src/atsc3/atsc3_mmtp.cpp core/src/atsc3/atsc3_ip.cpp core/src/common/inflate.cpp core/src/common/xmlmini.cpp core/src/atsc3/atsc3_alp.cpp core/src/atsc3/atsc3_ti.cpp core/src/atsc3/atsc3_subframe.cpp core/src/atsc3/atsc3_cellmux.cpp core/src/atsc3/atsc3_bb.cpp core/src/atsc3/atsc3_bicm.cpp core/src/atsc3/atsc3_preamble.cpp core/src/atsc3/atsc3_constellations.cpp core/src/isdbt/isdbt.cpp core/src/isdbt/isdbt_tables_data.cpp core/src/isdbt/isdbt_gen.cpp core/src/isdbt/isdbt_demod.cpp core/src/isdbt/isdbt_rx.cpp core/src/dsp/exact_resampler.cpp core/src/engine/updater.cpp core/src/engine/http_web.cpp core/src/channels/channel_db.cpp core/src/engine/quality.cpp core/src/tv/teletext.cpp core/src/tv/dvbsub.cpp core/src/dvbt/dvbt.cpp core/src/dvbt/dvbt_fec.cpp core/src/dvbt/dvbt_gen.cpp core/src/dvbt/dvbt_rx.cpp core/src/tv/player.cpp core/src/tv/es_save.cpp core/src/audio/audioout.cpp core/src/t2/t2_pilot_tables.cpp core/src/fm/fm_rx.cpp core/src/fm/fm_subcarrier.cpp core/src/fm/rds2_rft.cpp core/src/fm/fm_rds.cpp core/src/fm/fm_tmc.cpp core/src/fm/fm_rbds.cpp core/src/fm/fm_tone.cpp core/src/fm/fm_gen.cpp core/src/fm/rds_live.cpp core/src/fm/fm_census.cpp core/src/fm/fm_af.cpp core/src/fm/fm_dx.cpp core/src/fm/fm_neighbour.cpp core/src/general/am_census.cpp core/src/general/am_find.cpp core/src/general/am_diversity.cpp core/src/general/sw_ident.cpp core/src/tv/conceal.cpp core/src/net/nettuner.cpp core/src/tv/hls.cpp core/src/source/hackrf_usb.cpp core/src/tv/demo_ts.cpp core/src/engine/crash_report.cpp core/src/engine/debug_dump.cpp core/src/source/source_native.cpp core/src/source/source_omnicore.cpp core/src/source/source_hydrasdr.cpp core/src/source/source_rtlsdr.cpp core/src/source/source_airspy.cpp core/src/source/source_bladerf.cpp core/src/source/source_limesdr.cpp core/src/source/source_plutosdr.cpp core/src/source/source_usrp.cpp core/src/source/source_sdrplay.cpp core/src/source/source_airspyhf.cpp core/src/source/source_rtltcp.cpp core/src/source/source_spyserver.cpp core/src/source/source_sdrpp.cpp core/src/source/source_hermeslite2.cpp core/src/net/netradio.cpp core/src/net/share_server.cpp core/src/source/usb_diag.cpp core/src/common/png.cpp core/src/common/threadpool.cpp core/src/power/power.cpp core/src/source/iq_record.cpp core/src/source/time_machine.cpp core/src/common/text_charset.cpp core/src/channels/channel_find.cpp core/src/channels/tvplan.cpp core/src/channels/memory_bank.cpp core/src/channels/memory_io.cpp core/src/channels/memory_json.cpp core/src/channels/memory_formats.cpp core/src/channels/radioreference.cpp core/src/net/feeds.cpp core/src/net/feed_targets.cpp core/src/net/feeds_fmt.cpp core/src/net/aprs_gate.cpp core/src/net/pskreporter.cpp core/src/net/wsprnet.cpp core/src/source/iq_file.cpp core/src/source/bluefile.cpp core/src/dsp/carrierfind.cpp core/src/engine/wide_modes.cpp core/src/engine/widespan.cpp core/src/engine/device_claims.cpp core/src/source/source_fobos.cpp core/src/source/source_perseus.cpp core/src/source/source_g33ddc.cpp core/src/source/source_winradio.cpp core/src/source/source_spectran.cpp core/src/source/source_rsa.cpp core/src/source/source_signalhound.cpp core/src/source/source_rx888.cpp core/src/source/source_icom.cpp core/src/source/icom_r8600.cpp core/src/engine/engine_multitv.cpp core/src/engine/channelizer.cpp core/src/engine/multitv.cpp core/src/engine/transponders.cpp core/src/tv/ts_record.cpp core/src/sweep/sweep.cpp core/src/sweep/sweep_io.cpp core/src/audio/audio_rec.cpp core/src/channels/freq_db.cpp core/src/source/source_nrspst.cpp core/src/audio/audio_monitor.cpp core/src/audio/audio_mirror.cpp core/src/audio/clip_ring.cpp core/src/export/exporters.cpp core/src/source/source_kiwisdr.cpp core/src/net/kiwi_list.cpp core/src/sweep/survey.cpp core/src/engine/vfo.cpp core/src/engine/wide_session.cpp core/src/source/source_openwebrx.cpp core/src/source/source_iqstream.cpp core/src/export/mode_exports.cpp core/src/source/source_hpsdr2.cpp)
+add_library(dect2core STATIC core/src/source/source.cpp core/src/source/source_tci.cpp core/src/source/source_audio.cpp core/src/source/audio_if.cpp core/src/source/hamlib_rig.cpp core/src/source/rig_setup.cpp core/src/source/rig_control.cpp core/src/dsp/spectrum.cpp core/src/engine/engine.cpp core/src/engine/engine_log.cpp core/src/engine/engine_output.cpp core/src/engine/engine_tune.cpp core/src/engine/engine_watch.cpp core/src/engine/engine_loops.cpp core/src/engine/engine_start.cpp core/src/engine/engine_place.cpp core/src/engine/engine_secondary.cpp core/src/engine/engine_telemetry.cpp core/src/results/engine_results.cpp core/src/t2/t2_tables.cpp core/src/t2/t2gen.cpp core/src/t2/t2rx.cpp core/src/t2/rx_telemetry.cpp core/src/t2/t2rx_sync.cpp core/src/t2/t2rx_symbols.cpp core/src/t2/t2rx_l1.cpp core/src/t2/t2rx_data.cpp core/src/t2/t2pilots.cpp core/src/t2/t2ofdm.cpp core/src/dsp/ldpc.cpp core/src/t2/t2l1.cpp core/src/t2/t2interleave.cpp core/src/t2/t2fec_tables.cpp core/src/t2/t2fec.cpp core/src/t2/t2plp.cpp core/src/dsp/resampler.cpp core/src/dsp/clock_correct.cpp core/src/tv/bbunpack.cpp core/src/tv/ts.cpp core/src/tv/mpe_fec.cpp core/src/tv/psip.cpp core/src/tv/tr101290.cpp core/src/tv/arib_text.cpp core/src/tv/cc_decode.cpp core/src/tv/tsout.cpp core/src/engine/scanner.cpp core/src/source/gain.cpp core/src/channels/channel.cpp core/src/dsp/direction.cpp core/src/dsp/dsp_compat.cpp core/src/dsp/bandwidth.cpp core/src/atsc/atsc.cpp core/src/atsc/atsc_gen.cpp core/src/atsc/atsc_rx.cpp core/src/atsc/atsc_mh.cpp core/src/atsc3/atsc3_bootstrap.cpp core/src/atsc3/atsc3_ofdm.cpp core/src/atsc3/atsc3_tables.cpp core/src/atsc3/atsc3_ldpc.cpp core/src/atsc3/atsc3_ldpc_q16.c core/src/atsc3/atsc3_ldpc_tables.cpp core/src/atsc3/atsc3_ldpc_tables64.cpp core/src/atsc3/atsc3_data_tables.cpp core/src/atsc3/atsc3_l1.cpp core/src/atsc3/atsc3_sync.cpp core/src/atsc3/atsc3_bootgate.cpp core/src/atsc3/atsc3_rx.cpp core/src/atsc3/atsc3_receiver.cpp core/src/atsc3/atsc3_esg.cpp core/src/atsc3/atsc3_frame.cpp core/src/atsc3/atsc3_remux.cpp core/src/common/abort_guard.cpp core/src/audio/ac4_dec.cpp core/src/audio/ac4_xcode.cpp core/src/audio/dolby_audio.cpp core/src/atsc3/atsc3_route.cpp core/src/atsc3/atsc3_mmtp.cpp core/src/atsc3/atsc3_ip.cpp core/src/common/inflate.cpp core/src/common/xmlmini.cpp core/src/atsc3/atsc3_alp.cpp core/src/atsc3/atsc3_ti.cpp core/src/atsc3/atsc3_subframe.cpp core/src/atsc3/atsc3_cellmux.cpp core/src/atsc3/atsc3_bb.cpp core/src/atsc3/atsc3_bicm.cpp core/src/atsc3/atsc3_demap.cpp core/src/atsc3/atsc3_preamble.cpp core/src/atsc3/atsc3_constellations.cpp core/src/isdbt/isdbt.cpp core/src/isdbt/isdbt_tables_data.cpp core/src/isdbt/isdbt_gen.cpp core/src/isdbt/isdbt_demod.cpp core/src/isdbt/isdbt_rx.cpp core/src/dsp/exact_resampler.cpp core/src/engine/updater.cpp core/src/engine/http_web.cpp core/src/channels/channel_db.cpp core/src/engine/quality.cpp core/src/tv/teletext.cpp core/src/tv/dvbsub.cpp core/src/dvbt/dvbt.cpp core/src/dvbt/dvbt_fec.cpp core/src/dvbt/dvbt_gen.cpp core/src/dvbt/dvbt_rx.cpp core/src/tv/player.cpp core/src/tv/es_save.cpp core/src/audio/audioout.cpp core/src/t2/t2_pilot_tables.cpp core/src/fm/fm_rx.cpp core/src/fm/fm_subcarrier.cpp core/src/fm/rds2_rft.cpp core/src/fm/fm_rds.cpp core/src/fm/fm_tmc.cpp core/src/fm/fm_rbds.cpp core/src/fm/fm_tone.cpp core/src/fm/fm_gen.cpp core/src/fm/rds_live.cpp core/src/fm/fm_census.cpp core/src/fm/fm_af.cpp core/src/fm/fm_dx.cpp core/src/fm/fm_neighbour.cpp core/src/general/am_census.cpp core/src/general/am_find.cpp core/src/general/am_diversity.cpp core/src/general/sw_ident.cpp core/src/tv/conceal.cpp core/src/net/nettuner.cpp core/src/tv/hls.cpp core/src/source/hackrf_usb.cpp core/src/tv/demo_ts.cpp core/src/engine/crash_report.cpp core/src/engine/debug_dump.cpp core/src/source/source_native.cpp core/src/source/source_omnicore.cpp core/src/source/source_hydrasdr.cpp core/src/source/source_rtlsdr.cpp core/src/source/source_airspy.cpp core/src/source/source_bladerf.cpp core/src/source/source_limesdr.cpp core/src/source/source_plutosdr.cpp core/src/source/source_usrp.cpp core/src/source/source_sdrplay.cpp core/src/source/source_airspyhf.cpp core/src/source/source_rtltcp.cpp core/src/source/source_spyserver.cpp core/src/source/source_sdrpp.cpp core/src/source/source_hermeslite2.cpp core/src/net/netradio.cpp core/src/net/share_server.cpp core/src/source/usb_diag.cpp core/src/source/portapack.cpp core/src/common/png.cpp core/src/common/threadpool.cpp core/src/power/power.cpp core/src/source/iq_record.cpp core/src/source/time_machine.cpp core/src/common/text_charset.cpp core/src/channels/channel_find.cpp core/src/channels/tvplan.cpp core/src/channels/memory_bank.cpp core/src/channels/memory_io.cpp core/src/channels/memory_json.cpp core/src/channels/memory_formats.cpp core/src/channels/radioreference.cpp core/src/net/feeds.cpp core/src/net/feed_targets.cpp core/src/net/feeds_fmt.cpp core/src/net/aprs_gate.cpp core/src/net/pskreporter.cpp core/src/net/wsprnet.cpp core/src/source/iq_file.cpp core/src/source/bluefile.cpp core/src/dsp/carrierfind.cpp core/src/dsp/viterbi27_block.cpp core/src/engine/wide_modes.cpp core/src/engine/widespan.cpp core/src/engine/device_claims.cpp core/src/source/source_fobos.cpp core/src/source/source_perseus.cpp core/src/source/source_g33ddc.cpp core/src/source/source_winradio.cpp core/src/source/source_spectran.cpp core/src/source/source_rsa.cpp core/src/source/source_signalhound.cpp core/src/source/source_rx888.cpp core/src/source/source_icom.cpp core/src/source/icom_r8600.cpp core/src/engine/engine_multitv.cpp core/src/engine/channelizer.cpp core/src/engine/multitv.cpp core/src/engine/transponders.cpp core/src/tv/ts_record.cpp core/src/sweep/sweep.cpp core/src/sweep/sweep_io.cpp core/src/audio/audio_rec.cpp core/src/channels/freq_db.cpp core/src/source/source_nrspst.cpp core/src/audio/audio_monitor.cpp core/src/audio/audio_mirror.cpp core/src/audio/clip_ring.cpp core/src/export/exporters.cpp core/src/source/source_kiwisdr.cpp core/src/net/kiwi_list.cpp core/src/sweep/survey.cpp core/src/engine/vfo.cpp core/src/engine/wide_session.cpp core/src/source/source_openwebrx.cpp core/src/source/source_iqstream.cpp core/src/export/mode_exports.cpp core/src/source/source_hpsdr2.cpp core/src/source/source_eb200.cpp core/src/source/source_netsdr.cpp)
 target_sources(dect2core PRIVATE core/src/dsp/synth_wide.cpp)
+target_sources(dect2core PRIVATE core/src/source/iq_push.cpp)   # IQ the platform receives itself (Android: PlutoSDR over USB)
+target_sources(dect2core PRIVATE core/src/source/source_rtltv.cpp)   # DVB-T by the RTL-SDR's own chip
+set_source_files_properties(core/src/source/source_rtltv.cpp PROPERTIES COMPILE_DEFINITIONS DECT2_RUST_USB)   # the Rust protocol layer, on every platform
 target_sources(dect2core PRIVATE core/src/source/synth_group.cpp)
 target_sources(dect2core PRIVATE core/src/source/synth_media.cpp)   # the picture and sound files of the synthetic source (synth_media.h)
 target_sources(dect2core PRIVATE core/src/t2/t2ldpc.cpp core/src/t2/t2mi_out.cpp core/src/t2/t2mi_in.cpp core/src/t2/t2profile.cpp)   # t2profile: the configurations EN 302 755 allows (Base, Lite)
 target_sources(dect2core PRIVATE core/src/dsp/synth_wide.cpp)
 target_sources(dect2core PRIVATE core/src/source/synth_group.cpp core/src/source/diversity_source.cpp core/src/dsp/diversity.cpp)   # radio groups: stitched wide (synth_group.h) and diversity pairs (diversity_source.h, dsp/diversity.h)
+target_sources(dect2core PRIVATE core/src/dsp/sharp_row.cpp)   # the sharp waterfall row: long and short transforms merged
 target_sources(dect2core PRIVATE core/src/dsp/zoom_spectrum.cpp)   # 4.0: the zoom spectrum and the display windows (docs/WATERFALL-4.0.md)
 target_sources(dect2core PRIVATE core/src/t2/t2ldpc.cpp)
 target_sources(dect2core PRIVATE core/src/tv/avsplus_dec.cpp)
@@ -357,7 +365,7 @@ target_link_libraries(dect2core PUBLIC dect2_diag)   # diagnostic codes, [E#####
 target_sources(dect2core PRIVATE core/src/common/seen_store.cpp core/src/common/records.cpp core/src/image/gif_loop.cpp)   # heard over days and years (ADS-B, AIS): docs/SEEN-STORE-3.9.md
 target_sources(dect2core PRIVATE core/src/station/station.cpp core/src/station/heard.cpp core/src/station/fun.cpp core/src/engine/wide_placed.cpp)   # My station: radios, antennas, which mode can use what (docs/STATION-3.8.md)
 target_sources(dect2core PRIVATE core/src/sweep/station_health.cpp core/src/source/agc.cpp)   # station and antenna health report (docs/STATION_HEALTH.md)
-target_sources(dect2core PRIVATE core/src/source/autogain.cpp core/src/source/autogain_radio.cpp core/src/source/autogain_measure.cpp core/src/source/autogain_v2.cpp core/src/source/gain_meter.cpp core/src/source/gain_cal.cpp core/src/dsp/spur_notch.cpp core/src/dsp/notch_bank.cpp)   # automatic gain for every radio and mode (docs/AUTOGAIN.md)
+target_sources(dect2core PRIVATE core/src/source/autogain.cpp core/src/source/autogain_radio.cpp core/src/source/autogain_measure.cpp core/src/source/autogain_v2.cpp core/src/source/gain_meter.cpp core/src/source/gain_cal.cpp core/src/dsp/spur_notch.cpp core/src/dsp/notch_bank.cpp core/src/dsp/tuned_channel.cpp core/src/engine/only_tuned.cpp)   # automatic gain for every radio and mode (docs/AUTOGAIN.md)
 target_sources(dect2core PRIVATE core/src/source/margin.cpp core/src/source/optimise.cpp)   # signal margin meter and one-click Optimise search logic
 target_sources(dect2core PRIVATE core/src/amss/amss.cpp)   # AMSS, the AM signalling system (ETSI TS 102 386): service ID and label of AM
 target_sources(dect2core PRIVATE core/src/wirecap/wire.cpp core/src/wirecap/wire_format.cpp)   # Wireshark output (docs/WIRESHARK-3.8.md)
@@ -365,6 +373,7 @@ target_sources(dect2core PRIVATE core/src/backup/backup.cpp)   # Backup and rest
 # The modes added after FM (DVB-S/S2, DTMB, analog TV, DMR, DRM, ADS-B): every core/src/<mode>/*.cpp belongs to its mode, so a mode can add files without editing this list
   set(DECT2_MODES autodet fsq ifkp cquam selfcal dvbs dtmb atv dmr drm adsb gnss dab sonde ais marine acars inmc aero iridium mesh hdr cdr pager packet hfdig airband vdl2 ism vor ils m17 cell cw dstar hfdl nxdn gsmr psk js8 specx wb specan dvbc dpmr orbcomm uplink tetra tetrapol ale mac astro p25 ble iono qo100 wifi general time rid meteor nr cubesat ccsds goes globalstar vdes hrpt zigbee flarm hfbeacon dji nbiot halow codar datawell same multitone loraraw ant dect elektro ndb lbj railway horus eczas vdl4 uat wisun fpv wmbus tones sarsat mt63 zwave mscatter dgps dme sitor kris kavb kapp kaft eloran mpt1327 trunkpool fusion ardop goesdcs modeac bletrk ltr edacs p25p2 kait satbeacon kaws milhf nfc kaal ham prop antd lorawan lorasat isdbs marinevhf argos sigfox sbas asterix voice)
   list(APPEND DECT2_MODES avroad)   # aviation, rail and road modes (families 400 - 411, docs/AVIA-ROAD-3.8.md): core/src/avroad, app/avroad, tests/avroad
+  list(APPEND DECT2_MODES sigreader)   # the reader of unknown signals: core/src/sigreader, tests/sigreader
   list(APPEND DECT2_MODES adsl)   # ADS-L (family 300, docs/ADSL-3.8.md): core/src/adsl, app/adsl, tests/adsl
   list(APPEND DECT2_MODES autoparam)   # the shared Auto detectors (docs/AUTO-PARAMS-3.8.md)
   list(APPEND DECT2_MODES ease)   # first-use helpers across modes (3.8): core/src/ease, app/ease, tests/ease
@@ -373,6 +382,7 @@ target_sources(dect2core PRIVATE core/src/backup/backup.cpp)   # Backup and rest
   list(APPEND DECT2_MODES auracast)   # Auracast (LE Audio broadcast) metadata receiver core (family 902, engine standard 904): core/src/auracast, tests/auracast
   list(APPEND DECT2_MODES lrfhss)   # LR-FHSS (family 903): core/src/lrfhss, tests/lrfhss
   list(APPEND DECT2_MODES cats)   # CATS balloon packet radio (#643): core/src/cats, tests/cats
+  list(APPEND DECT2_MODES hdzero)   # HDZero digital FPV video, 5.8 GHz (family 914, engine standard 916): core/src/hdzero, app/hdzero, tests/hdzero
   list(APPEND DECT2_MODES thuraya)   # Thuraya GMR-1 satellite phone downlink, 1525 - 1559 MHz (family 911, engine standard 913): core/src/thuraya, app/thuraya, tests/thuraya
   list(APPEND DECT2_MODES dtr)   # Motorola DTR / CLR 900 MHz hop follower (family 912, engine standard 914): core/src/dtr, app/dtr, tests/dtr
   list(APPEND DECT2_MODES p3i)   # PilotAware P3i traffic awareness, 869.525 MHz (family 909, engine standard 911): core/src/p3i, tests/p3i
@@ -443,8 +453,8 @@ if(ONAIR_RUST_RING)
   target_compile_definitions(dect2core PUBLIC DECT2_RUST_RING)   # ring.h is included by the app and the tests too: every user must see the same IqRing
 endif()
 onair_rust_use(dect2core)   # links the Rust library onair_rs
-target_sources(dect2core PRIVATE core/src/engine/modes.cpp core/src/engine/rate_choice.cpp core/src/geo/passes.cpp core/src/geo/sat_plan.cpp core/src/dsp/imgproc.cpp core/src/dsp/wxstudio.cpp core/src/dsp/wx_vectors.cpp core/src/engine/sig_ident.cpp core/src/geo/maidenhead.cpp core/src/geo/maplayers.cpp core/src/geo/tilecache.cpp core/src/mesh/mesh_report.cpp core/src/df/df.cpp core/src/df/source.cpp core/src/df/position.cpp core/src/df/rfcam.cpp core/src/df/group.cpp core/src/df/rtl_group.cpp core/src/geo/pass_sched.cpp core/src/geo/doppler_fit.cpp core/src/geo/wx_overlay.cpp core/src/engine/sig_known.cpp core/src/engine/sig_known_gen.cpp core/src/radar/passive.cpp core/src/rfi/rfi.cpp core/src/map/contact_graph.cpp)
-target_sources(dect2core PRIVATE core/src/engine/modes.cpp core/src/engine/rate_choice.cpp core/src/geo/passes.cpp core/src/geo/sat_plan.cpp core/src/dsp/imgproc.cpp core/src/dsp/wxstudio.cpp core/src/dsp/wx_vectors.cpp core/src/engine/sig_ident.cpp core/src/geo/maidenhead.cpp core/src/geo/maplayers.cpp core/src/geo/tilecache.cpp core/src/mesh/mesh_report.cpp core/src/df/df.cpp core/src/df/source.cpp core/src/df/position.cpp core/src/df/rfcam.cpp core/src/df/group.cpp core/src/df/rtl_group.cpp core/src/geo/pass_sched.cpp core/src/geo/doppler_fit.cpp core/src/geo/wx_overlay.cpp core/src/engine/sig_known.cpp core/src/radar/passive.cpp core/src/rfi/rfi.cpp core/src/map/contact_graph.cpp)
+target_sources(dect2core PRIVATE core/src/engine/modes.cpp core/src/engine/rate_choice.cpp core/src/geo/passes.cpp core/src/geo/sat_plan.cpp core/src/dsp/imgproc.cpp core/src/dsp/wxstudio.cpp core/src/dsp/wx_vectors.cpp core/src/engine/sig_find.cpp core/src/engine/sig_ident.cpp core/src/geo/maidenhead.cpp core/src/geo/maplayers.cpp core/src/geo/tilecache.cpp core/src/mesh/mesh_report.cpp core/src/df/df.cpp core/src/df/source.cpp core/src/df/position.cpp core/src/df/rfcam.cpp core/src/df/group.cpp core/src/df/rtl_group.cpp core/src/geo/pass_sched.cpp core/src/geo/doppler_fit.cpp core/src/geo/wx_overlay.cpp core/src/engine/sig_known.cpp core/src/engine/sig_known_gen.cpp core/src/engine/sig_likeness.cpp core/src/engine/sig_likeness_gen.cpp core/src/radar/passive.cpp core/src/rfi/rfi.cpp core/src/map/contact_graph.cpp)
+target_sources(dect2core PRIVATE core/src/engine/modes.cpp core/src/engine/rate_choice.cpp core/src/geo/passes.cpp core/src/geo/sat_plan.cpp core/src/dsp/imgproc.cpp core/src/dsp/wxstudio.cpp core/src/dsp/wx_vectors.cpp core/src/engine/sig_find.cpp core/src/engine/sig_ident.cpp core/src/geo/maidenhead.cpp core/src/geo/maplayers.cpp core/src/geo/tilecache.cpp core/src/mesh/mesh_report.cpp core/src/df/df.cpp core/src/df/source.cpp core/src/df/position.cpp core/src/df/rfcam.cpp core/src/df/group.cpp core/src/df/rtl_group.cpp core/src/geo/pass_sched.cpp core/src/geo/doppler_fit.cpp core/src/geo/wx_overlay.cpp core/src/engine/sig_known.cpp core/src/radar/passive.cpp core/src/rfi/rfi.cpp core/src/map/contact_graph.cpp)
 target_sources(dect2core PRIVATE core/src/fm/fm_tmc_db.cpp core/src/rfi/display_emission.cpp)   # RDS-TMC user tables and log (tmc_db.h), display / HDMI emission (display_emission.h)
 target_sources(dect2core PRIVATE core/src/image/j2k.cpp core/src/common/des.cpp core/src/image/enhance.cpp core/src/image/enhance_geom.cpp core/src/image/enhance_filter.cpp core/src/image/enhance_tone.cpp)   # shared image enhancement of every picture mode (docs/IMAGE-ENHANCE.md)
 target_sources(dect2core PRIVATE core/src/df/beam.cpp)
@@ -453,7 +463,7 @@ target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/satnog
 target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
 target_sources(dect2core PRIVATE core/src/packs/packs.cpp core/src/packs/datasets.cpp core/src/packs/datasets_inventory.cpp)   # offline data packs: catalog, download with resume, checksums, disk guard, delete
 # User-supplied voice decryption keys: the key store, standard cipher primitives, per-call decryption and encrypted-at-rest persistence (docs/KEYS.md). Never an auto-decrypter.
-target_sources(dect2core PRIVATE core/src/voicekeys/voice_crypto.cpp core/src/voicekeys/net_crypto.cpp core/src/voicekeys/voice_keys.cpp core/src/voicekeys/voice_decrypt.cpp core/src/voicekeys/hytera.cpp core/src/voicekeys/key_persist.cpp)
+target_sources(dect2core PRIVATE core/src/voicekeys/voice_crypto.cpp core/src/voicekeys/net_crypto.cpp core/src/voicekeys/voice_keys.cpp core/src/voicekeys/voice_decrypt.cpp core/src/voicekeys/hytera.cpp core/src/voicekeys/motorola_bp.cpp core/src/voicekeys/key_persist.cpp)
 target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/api_policy.cpp core/src/net/map_guard.cpp core/src/net/api_servers.cpp core/src/net/cat_ts2000.cpp core/src/net/satnogs.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/source/radio_settings.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
 target_sources(dect2core PRIVATE core/src/net/remote_api.cpp core/src/net/api_policy.cpp core/src/net/api_servers.cpp core/src/net/cat_ts2000.cpp core/src/results/rx_json.cpp core/src/source/gain_opt.cpp core/src/mesh/mesh_report.cpp core/src/source/rotator.cpp)   # remote-control API server, telemetry JSON, gain optimiser, mesh report text, antenna rotator
 target_sources(dect2core PRIVATE core/src/source/mount_driver.cpp core/src/source/mount_track.cpp)   # antenna mount drivers: Hamlib rotctld, ASCOM Alpaca; pass-driven mount plan
@@ -475,8 +485,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   # RxTelemetry's copy, move and destroy only (about 200 result structs): at -O3 this one file took 134 s, the slowest of the build; the copies
   # are member by member at any level, and they run a few times a second
   set_source_files_properties(core/src/t2/rx_telemetry.cpp PROPERTIES COMPILE_OPTIONS "-O1" SKIP_PRECOMPILE_HEADERS ON)
-  # 17,000 generated lines that copy JSON members into structs, 52 s at -O3: the last file every build waited for
-  set_source_files_properties(core/src/results/web_import_gen.cpp PROPERTIES COMPILE_OPTIONS "-O1" SKIP_PRECOMPILE_HEADERS ON)
+  # the tables of about 800 result structs and the small functions that write and read each type; the loops over them are in web_fields.cpp
+  set_source_files_properties(core/src/results/web_schema_gen.cpp PROPERTIES COMPILE_OPTIONS "-O1" SKIP_PRECOMPILE_HEADERS ON)
+  # the loops there give the same frames however the caller cuts the samples: a block's kernel and the plain loop for its rest have to round alike,
+  # and GCC on ARM (and in the AVX2 functions) fuses products and sums in one and not in the other
+  set_source_files_properties(core/src/sd3/sd3_rx.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off" SKIP_PRECOMPILE_HEADERS ON)
 endif()
 # libacars (szpajder/libacars, MIT, third_party/libacars): the asn1c tables, runtime and text formatter of the FANS-1/A CPDLC messages, see THIRD_PARTY.md
 file(GLOB ONAIR_LA_SRC CONFIGURE_DEPENDS third_party/libacars/libacars/*.c third_party/libacars/libacars/asn1/*.c)
@@ -493,6 +506,7 @@ target_sources(dect2core PRIVATE core/src/net/tls_conn.cpp core/src/net/remote_j
 target_sources(dect2core PRIVATE core/src/net/sonde_upload.cpp)
 target_sources(dect2core PRIVATE core/src/net/tls_stream.cpp core/src/net/simtx.cpp core/src/net/simtx_stations.cpp core/src/net/simtx_account.cpp core/src/source/source_simtx.cpp)   # SimTX game servers: TLS through the system, the protocol, the receiver and the station list   # radiosonde upload to APRS-IS aggregators
 target_sources(dect2core PRIVATE core/src/net/h2_client.cpp core/src/net/felinet.cpp)   # minimal HTTP/2 client over tls_conn (gRPC upload to FELiNET)
+target_sources(dect2core PRIVATE core/src/net/cats_report.cpp)   # CATS balloon positions to the amateur SondeHub map
 target_sources(dect2core PRIVATE core/src/net/sondehub.cpp)   # radiosonde upload to SondeHub (docs/SONDEHUB-4.0.md)
 target_sources(dect2core PRIVATE core/src/integrations/mqtt.cpp core/src/integrations/integrations.cpp core/src/integrations/msg_archive.cpp core/src/integrations/commands.cpp)   # Integrations: MQTT client, webhook and JSON-lines sinks (docs/INTEGRATIONS.md)
 target_sources(dect2core PRIVATE core/src/net/swarm.cpp core/src/net/swarm_net.cpp core/src/net/swarm_ctl.cpp core/src/net/cast.cpp core/src/net/chromecast.cpp)   # LAN swarm: announce packets, merged results, range splitting, pairing handshake, memory sync
@@ -507,7 +521,10 @@ if(DECT2_WITH_TLS)
   target_compile_definitions(dect2core PRIVATE DECT2_TLS)
   target_link_libraries(dect2core PUBLIC OpenSSL::SSL OpenSSL::Crypto)
 endif()
+target_sources(dect2core PRIVATE core/src/tx/tx_dpd.cpp core/src/tx/tx_dpd_obs.cpp)   # the DPD engine and its observation receivers (docs/TX-DPD.md)
 target_sources(dect2core PRIVATE core/src/tx/tx.cpp core/src/tx/tx_payload.cpp core/src/tx/tx_voice.cpp core/src/tx/tx_dtmf.cpp core/src/tx/tx_iqfile.cpp core/src/tx/tx_iqstream.cpp core/src/tx/tx_netsink.cpp core/src/tx/tx_measure.cpp core/src/tx/tx_control.cpp core/src/tx/tx_studio.cpp core/src/audio/audioin.cpp core/src/audio/videoin.cpp core/src/audio/neural_nr.cpp core/src/audio/audio_cleanup.cpp core/src/audio/audio_control.cpp core/src/audio/voice_inversion.cpp) # transmit: modes, payloads, live voice/video, the TX session (tx.h)
+target_sources(dect2core PRIVATE core/src/tx/tx_paint.cpp)   # transmit: RF painting, a picture on the receiver's waterfall (tx_paint.h)
+target_sources(dect2core PRIVATE core/src/tx/tx_paint_editor.cpp)   # RF painting's picture editor without a screen: items in greys, JSON, ready-made pictures (tx_paint_editor.h)
 target_sources(dect2core PRIVATE core/src/tx/tx_params.cpp)   # transmit: the per-mode parameter table (tx_params.h)
 target_sources(dect2core PRIVATE core/src/tx/tx_station.cpp)   # transmit: the broadcast station, song list and now playing (tx_station.h)
 # scan: session, radio pool, spur database, comb detector, lockout (pure logic, no radio code)
@@ -636,9 +653,9 @@ target_link_libraries(kris_samples PRIVATE dect2core)
 target_link_libraries(onair-plugin-host PRIVATE dect2_plugin)
 # MCP (Model Context Protocol) server: an AI assistant drives the radio (docs/MCP.md)
 target_sources(dect2core PRIVATE core/src/mcp/mcp_json.cpp core/src/mcp/mcp_server.cpp core/src/mcp/mcp_tools.cpp)
-# OnAir Web 3.9: the panel schema and JSON exporter of every mode (web_schema_gen.cpp is generated by tools/gen_web_schema.py; docs/WEB-SCHEMA-3.9.md)
-target_sources(dect2core PRIVATE core/src/results/web_schema.cpp core/src/results/web_schema_gen.cpp core/src/results/web_options.cpp core/src/results/web_options_gen.cpp)
-target_sources(dect2core PRIVATE core/src/results/web_import.cpp core/src/results/web_import_gen.cpp)   # 5.4: the same JSON read back (a desktop app on an OnAir server)   # and the mode options (web_options_gen.cpp: tools/gen_web_options.py)
+# OnAir Web 3.9: the panel schema, JSON exporter and reader of every mode (web_fields.cpp walks the tables of web_schema_gen.cpp, generated by tools/gen_web_schema.py; docs/WEB-SCHEMA-3.9.md)
+target_sources(dect2core PRIVATE core/src/results/web_schema.cpp core/src/results/web_fields.cpp core/src/results/web_schema_gen.cpp core/src/results/web_options.cpp core/src/results/web_options_gen.cpp)
+target_sources(dect2core PRIVATE core/src/results/web_import.cpp)   # 5.4: the same JSON read back (a desktop app on an OnAir server)   # and the mode options (web_options_gen.cpp: tools/gen_web_options.py)
 
 # onair-server: OnAir with no window (a Raspberry Pi, a Linux box, a Windows PC without a screen), controlled from a browser; docs/headless-server.md
 # OnAir Web: many listeners, each with an own receiver inside the host's capture (server/web, docs/ONAIR-WEB.md). Every web source is built with
@@ -842,15 +859,29 @@ set(ONAIR_VERSION "${PROJECT_VERSION}" CACHE STRING "Version the program reports
 # In a header of its own (dect2/common/version.h), not on every file's command line: a new number must not compile the whole program again.
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/version/onair_version_gen.h CONTENT "#define ONAIR_VERSION \"${ONAIR_VERSION}\"\n" @ONLY)
 target_include_directories(dect2core PUBLIC ${CMAKE_BINARY_DIR}/generated/version)
-target_include_directories(dect2core PUBLIC ${HACKRF_INCLUDE_DIRS})
+if(ANDROID)
+  # Host headers are only needed for the few USB/FFmpeg declarations. Put them after the NDK sysroot so a host header
+  # with the same name (MSYS2's iconv.h) cannot shadow the Android one.
+  foreach(_host_inc IN LISTS HACKRF_INCLUDE_DIRS LIBUSB_INCLUDE_DIRS FFMPEG_INCLUDE_DIRS)
+    if(_host_inc)
+      target_compile_options(dect2core PRIVATE "SHELL:-idirafter \"${_host_inc}\"")
+    endif()
+  endforeach()
+else()
+  target_include_directories(dect2core PUBLIC ${HACKRF_INCLUDE_DIRS})
+endif()
 if(NOT ANDROID AND NOT IOS)
   target_link_directories(dect2core PUBLIC ${HACKRF_LIBRARY_DIRS})
 endif()
-target_include_directories(dect2core PRIVATE ${LIBUSB_INCLUDE_DIRS})
+if(NOT ANDROID)
+  target_include_directories(dect2core PRIVATE ${LIBUSB_INCLUDE_DIRS})
+endif()
 if(ANDROID OR IOS)
   # Cross-compiling: the headers found on the build machine are enough to compile; its libraries are not for this CPU. The Android
   # library (android/native) provides the few libusb / FFmpeg entry points itself.
-  target_include_directories(dect2core PRIVATE ${FFMPEG_INCLUDE_DIRS})
+  if(IOS)
+    target_include_directories(dect2core PRIVATE ${FFMPEG_INCLUDE_DIRS})
+  endif()
 else()
   target_link_directories(dect2core PUBLIC ${LIBUSB_LIBRARY_DIRS})
   target_link_libraries(dect2core PUBLIC ${HACKRF_LIBRARIES} ${LIBUSB_LIBRARIES} PkgConfig::FFMPEG)
@@ -954,13 +985,22 @@ else()
   if(Iconv_FOUND AND NOT Iconv_IS_BUILT_IN)
     target_link_libraries(dect2core PUBLIC Iconv::Iconv)
   endif()
+  if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    target_link_libraries(dect2core PUBLIC execinfo)   # backtrace() of the crash report
+    # The system has its own iconv, but with the libiconv package installed (FFmpeg and GLib bring it) its header in /usr/local/include is found first
+    # and renames the functions to those of the package's library.
+    find_library(ONAIR_LIBICONV iconv PATHS /usr/local/lib)
+    if(ONAIR_LIBICONV)
+      target_link_libraries(dect2core PUBLIC ${ONAIR_LIBICONV})
+    endif()
+  endif()
 endif()
 
 if(DECT2_BUILD_APP)
   set(IMGUI_SOURCES
     third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
     third_party/imgui/backends/imgui_impl_glfw.cpp)
-  set(APP_SOURCES app/panels/heard_ui.cpp app/panels/insight_ui.cpp app/panels/radio_pick.cpp app/ui/window_groups.cpp app/wirecap/wireshark_ui.cpp app/ui/first_start.cpp app/ui/mode_hints.cpp app/panels/carousel_view.cpp app/main.cpp app/main_window.cpp app/main_start.cpp app/ui/kit/mode_actions.cpp app/ui/draw_ui.cpp app/ui/touch.cpp app/ui/touch_sheets.cpp app/ui/touch_shell.cpp app/ui/main_tabs.cpp app/ui/light_theme.cpp app/state/app_state.cpp app/state/presets_app.cpp app/state/prefs.cpp app/state/undo_ui.cpp app/ui/widgets.cpp app/ui/toolbar.cpp app/ui/toolbar_source.cpp app/ui/toolbar_rig.cpp app/ui/statusbar.cpp app/ui/mode_table.cpp app/ui/mode_select.cpp app/ui/mode_visibility.cpp app/ui/ui_common.cpp app/panels/radio_ui.cpp app/gfx/plots.cpp app/panels/analysis_tabs.cpp app/panels/tv.cpp app/panels/tv_hd.cpp app/panels/subs_ui.cpp app/scan/scan_outputs.cpp app/scan/cast_panel.cpp app/panels/antenna.cpp app/fm/fm_ui.cpp app/fm/fm_smart_ui.cpp app/fm/fm_tmc_ui.cpp app/shortwave/am_smart_ui.cpp app/shortwave/am_find_ui.cpp app/ui/ui2.cpp app/ui/ui2_theme.cpp app/ui/ui2_widgets.cpp app/ui/ui2_shell.cpp app/ui/command_palette.cpp app/panels/modeui.cpp app/atsc3/atsc3_ui.cpp app/isdbt/isdbt_ui.cpp app/panels/update_ui.cpp app/scan/scan_db_ui.cpp app/panels/diag_ui.cpp app/panels/hardware_ui.cpp app/ui/wizard.cpp app/gfx/plot.cpp app/gfx/gfx_png.cpp app/ui/popout.cpp app/ui/own_window.cpp app/panels/codec_help.cpp app/platform/discord_rpc.cpp app/panels/passes_ui.cpp app/panels/satnogs_ui.cpp app/df/df_ui.cpp app/panels/feeds_ui.cpp app/scan/scanner_ui.cpp app/memory/memory_options.cpp app/memory/mode_bookmark.cpp app/memory/memory_ui.cpp app/memory/bookmarks_ui.cpp app/memory/memory_lists_ui.cpp app/memory/radioreference_ui.cpp app/memory/memory_edit.cpp app/memory/memory_selftest.cpp app/map/map_ui.cpp app/map/wx_overlay.cpp app/map/map_send.cpp app/webshare/webshare.cpp app/webshare/webshare_text.cpp app/panels/rotator_ui.cpp app/panels/results_ui.cpp app/state/rx_prefs.cpp app/state/receivers.cpp app/panels/fixit.cpp app/panels/gallery_ui.cpp app/panels/enhance_ui.cpp app/state/results_export.cpp app/state/results_export_ui.cpp app/vdl2/vdl2_log.cpp app/state/rx_width.cpp app/panels/credits_ui.cpp app/bandplan/bandplan_ui.cpp app/sweep/sweep_ui.cpp app/sweep/panorama_ui.cpp app/freqdb/freqdb_ui.cpp app/clips/clips_core.cpp app/clips/clips_gen.cpp app/clips/clips_ui.cpp app/transcribe/transcribe_app.cpp app/panels/automation_ui.cpp app/panels/automation_sink.cpp app/panels/protolab_ui.cpp app/panels/modebuilder_ui.cpp app/panels/signallab_ui.cpp app/panels/msgdb_ui.cpp app/platform/spawn.cpp app/plugin/plugin_app.cpp app/panels/tvrec_ui.cpp app/panels/timemachine_ui.cpp app/panels/audio_cleanup_ui.cpp app/panels/audio_control_ui.cpp app/panels/voice_inversion_ui.cpp app/radar/passive_ui.cpp app/radar/radar_timeline.cpp app/radar/radar_timeline_ui.cpp app/rfi/rfi_ui.cpp app/watchlist/watchlist_ui.cpp app/integrations/integrations_ui.cpp app/df/rfcam_ui.cpp app/rooms/rooms_send.cpp app/rooms/rooms_net.cpp app/panels/report_problem.cpp app/panels/debug_report.cpp app/panels/sysinfo.cpp app/ui/typography.cpp app/ui/meter_ui.cpp app/platform/proc_cpu.cpp app/state/workspace.cpp app/state/layout.cpp app/state/workspace_ui.cpp app/panels/recording_open.cpp app/state/rec_tags.cpp app/state/spec_ghost.cpp app/gfx/spec_ghost_ui.cpp app/panels/backup_ui.cpp app/panels/scheduler_ui.cpp app/panels/recmgr_ui.cpp app/ui/dock_tree.cpp app/ui/ui2_dock.cpp app/ui/kit/kit.cpp app/ui/kit/anim.cpp app/ui/kit/level.cpp app/ui/kit/notice.cpp app/ui/text_overlap.cpp app/ui/kit/kit_gallery.cpp app/panels/swarm_ui.cpp app/bandplan/tvchan_ui.cpp app/vfo/vfo_ui.cpp app/ui/kit/session_list.cpp app/ui/kit/export.cpp app/ui/kit/export_ui.cpp app/state/recdir.cpp app/state/recdir_core.cpp app/ui/kit/record_rules_ui.cpp app/ui/kit/mode_frame.cpp app/ui/kit/mode_panel.cpp app/ssbconv/ssbconv_ui.cpp app/ui/mode_picker.cpp app/ui/mode_info.cpp app/ui/ui_drive.cpp app/ui/settings_window.cpp app/ui/gpu_ui.cpp app/webshare/webshare_core.cpp app/webshare/webshare_net.cpp app/webshare/qr.cpp app/state/session_bundle.cpp app/clips/snapshot.cpp app/panels/sound_cues_ui.cpp app/trigger/trigger_ui.cpp app/ui/kit/mode_export_ui.cpp app/ui/incognito_ui.cpp)
+  set(APP_SOURCES app/panels/heard_ui.cpp app/panels/insight_ui.cpp app/panels/radio_pick.cpp app/ui/window_groups.cpp app/ui/table_widths.cpp app/wirecap/wireshark_ui.cpp app/ui/first_start.cpp app/ui/mode_hints.cpp app/panels/carousel_view.cpp app/main.cpp app/main_window.cpp app/main_start.cpp app/ui/kit/mode_actions.cpp app/ui/draw_ui.cpp app/ui/touch.cpp app/ui/touch_sheets.cpp app/ui/touch_shell.cpp app/ui/main_tabs.cpp app/ui/light_theme.cpp app/state/app_state.cpp app/state/presets_app.cpp app/state/prefs.cpp app/state/undo_ui.cpp app/ui/widgets.cpp app/ui/toolbar.cpp app/ui/toolbar_source.cpp app/ui/toolbar_rig.cpp app/ui/statusbar.cpp app/ui/mode_table.cpp app/ui/mode_select.cpp app/ui/mode_visibility.cpp app/ui/ui_common.cpp app/panels/radio_ui.cpp app/gfx/plots.cpp app/panels/analysis_tabs.cpp app/panels/tv.cpp app/panels/tv_hd.cpp app/panels/subs_ui.cpp app/scan/scan_outputs.cpp app/scan/cast_panel.cpp app/panels/antenna.cpp app/fm/fm_ui.cpp app/fm/fm_smart_ui.cpp app/fm/fm_tmc_ui.cpp app/shortwave/am_smart_ui.cpp app/shortwave/am_find_ui.cpp app/ui/ui2.cpp app/ui/ui2_theme.cpp app/ui/ui2_widgets.cpp app/ui/ui2_shell.cpp app/ui/command_palette.cpp app/panels/modeui.cpp app/atsc3/atsc3_ui.cpp app/isdbt/isdbt_ui.cpp app/panels/update_ui.cpp app/scan/scan_db_ui.cpp app/panels/diag_ui.cpp app/panels/hardware_ui.cpp app/ui/wizard.cpp app/gfx/plot.cpp app/gfx/gfx_png.cpp app/ui/popout.cpp app/ui/own_window.cpp app/panels/codec_help.cpp app/platform/discord_rpc.cpp app/panels/passes_ui.cpp app/panels/satnogs_ui.cpp app/df/df_ui.cpp app/panels/feeds_ui.cpp app/scan/scanner_ui.cpp app/memory/memory_options.cpp app/memory/mode_bookmark.cpp app/memory/memory_ui.cpp app/memory/bookmarks_ui.cpp app/memory/memory_lists_ui.cpp app/memory/radioreference_ui.cpp app/memory/memory_edit.cpp app/memory/memory_selftest.cpp app/map/map_ui.cpp app/map/wx_overlay.cpp app/map/map_send.cpp app/webshare/webshare.cpp app/webshare/webshare_text.cpp app/panels/rotator_ui.cpp app/panels/results_ui.cpp app/state/rx_prefs.cpp app/state/receivers.cpp app/panels/fixit.cpp app/panels/gallery_ui.cpp app/panels/enhance_ui.cpp app/state/results_export.cpp app/state/results_export_ui.cpp app/vdl2/vdl2_log.cpp app/state/rx_width.cpp app/panels/credits_ui.cpp app/bandplan/bandplan_ui.cpp app/sweep/sweep_ui.cpp app/sweep/panorama_ui.cpp app/freqdb/freqdb_ui.cpp app/clips/clips_core.cpp app/clips/clips_gen.cpp app/clips/clips_ui.cpp app/transcribe/transcribe_app.cpp app/panels/automation_ui.cpp app/panels/automation_sink.cpp app/panels/protolab_ui.cpp app/panels/modebuilder_ui.cpp app/panels/signallab_ui.cpp app/panels/msgdb_ui.cpp app/platform/spawn.cpp app/plugin/plugin_app.cpp app/panels/tvrec_ui.cpp app/panels/timemachine_ui.cpp app/panels/audio_cleanup_ui.cpp app/panels/audio_control_ui.cpp app/panels/voice_inversion_ui.cpp app/radar/passive_ui.cpp app/radar/radar_timeline.cpp app/radar/radar_timeline_ui.cpp app/rfi/rfi_ui.cpp app/watchlist/watchlist_ui.cpp app/integrations/integrations_ui.cpp app/df/rfcam_ui.cpp app/rooms/rooms_send.cpp app/rooms/rooms_net.cpp app/panels/report_problem.cpp app/panels/debug_report.cpp app/panels/sysinfo.cpp app/ui/typography.cpp app/ui/font_file.cpp app/ui/hot_reload.cpp app/ui/meter_ui.cpp app/platform/proc_cpu.cpp app/state/workspace.cpp app/state/layout.cpp app/state/workspace_ui.cpp app/panels/recording_open.cpp app/state/rec_tags.cpp app/state/spec_ghost.cpp app/gfx/spec_ghost_ui.cpp app/panels/backup_ui.cpp app/panels/scheduler_ui.cpp app/panels/recmgr_ui.cpp app/ui/dock_tree.cpp app/ui/ui2_dock.cpp app/ui/kit/kit.cpp app/ui/kit/anim.cpp app/ui/kit/level.cpp app/ui/kit/notice.cpp app/ui/text_overlap.cpp app/ui/kit/kit_gallery.cpp app/panels/swarm_ui.cpp app/bandplan/tvchan_ui.cpp app/vfo/vfo_ui.cpp app/ui/kit/session_list.cpp app/ui/kit/export.cpp app/ui/kit/export_ui.cpp app/state/recdir.cpp app/state/recdir_core.cpp app/ui/kit/record_rules_ui.cpp app/ui/kit/mode_frame.cpp app/ui/kit/mode_panel.cpp app/ssbconv/ssbconv_ui.cpp app/ui/mode_picker.cpp app/ui/mode_info.cpp app/ui/ui_drive.cpp app/ui/settings_window.cpp app/ui/gpu_ui.cpp app/webshare/webshare_core.cpp app/webshare/webshare_net.cpp app/webshare/qr.cpp app/state/session_bundle.cpp app/clips/snapshot.cpp app/panels/sound_cues_ui.cpp app/trigger/trigger_ui.cpp app/ui/kit/mode_export_ui.cpp app/ui/incognito_ui.cpp)
   list(APPEND APP_SOURCES app/ui/synth_group_ui.cpp)
   list(APPEND APP_SOURCES app/state/tune_worker.cpp)   # the radio retune off the UI thread, newest request wins
   list(APPEND APP_SOURCES app/scan/fast_scan_ui.cpp app/scan/hunt_run.cpp app/ui/input_map.cpp)
@@ -1054,9 +1094,12 @@ if(DECT2_BUILD_APP)
   endif()
   if(APPLE)
     list(APPEND APP_SOURCES app/platform/platform_cocoa.mm app/platform/airplay_cocoa.mm app/platform/power_cocoa.mm app/platform/clipimg_cocoa.mm)
+    list(APPEND APP_SOURCES app/tv/hbbtv_view.mm)
+    set_source_files_properties(app/tv/hbbtv_view.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   else()
-    list(APPEND APP_SOURCES app/platform/platform_posix.cpp app/platform/clipimg.cpp)
+    list(APPEND APP_SOURCES app/platform/platform_posix.cpp app/platform/clipimg.cpp app/tv/hbbtv_view_stub.cpp)
   endif()
+  list(APPEND APP_SOURCES app/tv/hbbtv_logic.cpp app/tv/hbbtv_ui.cpp)   # HbbTV: the choice of the application, the address check, when a page closes; the button, the remote control and the page over the picture
   list(APPEND APP_SOURCES app/platform/platform_web.cpp)   # the browser build's platform services (Emscripten only; empty elsewhere)
   list(APPEND APP_SOURCES app/web/store_web.cpp)   # the browser store (Emscripten: IDBFS under /onair); empty code on desktop
   # the voice key window and the OS keychain behind it (app/keys, app/platform/keychain_*): one keychain file per system, compiled only there
@@ -1124,7 +1167,7 @@ if(DECT2_BUILD_APP)
   endforeach()
   string(APPEND _i18n_out "    {\"\", \"\"}};\n")
   file(CONFIGURE OUTPUT ${_i18n_inc} CONTENT "${_i18n_out}" @ONLY)
-  list(APPEND APP_SOURCES app/i18n/i18n.cpp app/platform/remote_api_app.cpp app/panels/agc_ui.cpp app/panels/autogain_ui.cpp app/panels/notch_ui.cpp app/panels/photo_links_ui.cpp app/panels/tx_ui.cpp app/panels/tx_payload_ui.cpp app/panels/sstv_editor_ui.cpp app/panels/tx_params.cpp app/panels/tx_control_ui.cpp app/panels/tx_panel.cpp app/panels/tx_step_signal.cpp app/panels/tx_step_settings.cpp app/panels/tx_step_send.cpp app/panels/tx_preview.cpp app/panels/tx_studio.cpp app/panels/videogen_ui.cpp app/panels/videogen_modes_ui.cpp)
+  list(APPEND APP_SOURCES app/i18n/i18n.cpp app/platform/remote_api_app.cpp app/panels/tx_dpd_ui.cpp app/panels/agc_ui.cpp app/panels/autogain_ui.cpp app/panels/notch_ui.cpp app/panels/photo_links_ui.cpp app/panels/tx_ui.cpp app/panels/tx_payload_ui.cpp app/panels/sstv_editor_ui.cpp app/panels/tx_paint_ui.cpp app/panels/tx_paint_editor_ui.cpp app/panels/tx_params.cpp app/panels/tx_control_ui.cpp app/panels/tx_panel.cpp app/panels/tx_step_signal.cpp app/panels/tx_step_settings.cpp app/panels/tx_step_send.cpp app/panels/tx_preview.cpp app/panels/tx_studio.cpp app/panels/videogen_ui.cpp app/panels/videogen_modes_ui.cpp)
   list(APPEND APP_SOURCES app/panels/tx_api.cpp)   # the transmit panel's pieces for other screens (tx_api.h)
   list(APPEND APP_SOURCES app/gfx/autolabel.cpp)   # names drawn on the spectrum and waterfall (logic: app/gfx/autolabel_logic.h)
   list(APPEND APP_SOURCES app/gfx/wf3d_plot.cpp)   # the 3D waterfall (logic: app/gfx/wf3d.h, tested in tests/app/test_wf3d.cpp)
@@ -1178,6 +1221,8 @@ if(DECT2_BUILD_APP)
   add_test(NAME input_done COMMAND test_input_done)
   add_executable(test_uni_split tests/app/test_uni_split.cpp)   # the divider under the spectrum moves both ways (it was held at 68-70 %)
   add_test(NAME uni_split COMMAND test_uni_split)
+  add_executable(test_stage_logic tests/app/test_stage_logic.cpp)   # the picture above the spectrum: large, and never without the plots
+  add_test(NAME stage_logic COMMAND test_stage_logic)
   add_executable(test_recdir tests/app/test_recdir.cpp app/state/recdir_core.cpp)   # the recordings folder: default, chosen, unwritable fallback, odd paths (docs/RECORDINGS-FOLDER.md)
   add_test(NAME recdir COMMAND test_recdir)
   add_executable(test_rec_tags tests/app/test_rec_tags.cpp app/state/rec_tags.cpp)   # recording tags and notes: parse, save/load, search (docs/RECORDING-TAGS.md)
@@ -1195,6 +1240,14 @@ if(DECT2_BUILD_APP)
   add_executable(test_airband_name_cell tests/app/test_airband_name_cell.cpp)   # #844: rename and remove from the channel table's Name cell
   target_link_libraries(test_airband_name_cell PRIVATE imgui)
   add_test(NAME airband_name_cell COMMAND test_airband_name_cell)
+  add_executable(test_table_widths tests/app/test_table_widths.cpp app/ui/table_widths.cpp)   # #1041: column edges can be dragged and the widths are remembered
+  target_compile_definitions(test_table_widths PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
+  target_link_libraries(test_table_widths PRIVATE imgui)
+  add_test(NAME table_widths COMMAND test_table_widths)
+  add_executable(test_steady_text tests/app/test_steady_text.cpp)   # #1119: a message above controls keeps its place, nothing below moves
+  target_compile_definitions(test_steady_text PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
+  target_link_libraries(test_steady_text PRIVATE imgui)
+  add_test(NAME steady_text COMMAND test_steady_text)
   add_executable(test_gpu_policy tests/app/test_gpu_policy.cpp)
   target_include_directories(test_gpu_policy PRIVATE core/include)    # Use GPU where available: overrides, reasons, CPU forced when off (app/ui/gpu_logic.h)
   add_test(NAME gpu_policy COMMAND test_gpu_policy)
@@ -1263,6 +1316,12 @@ if(DECT2_BUILD_APP)
   add_executable(spec_render tools/spec_render.cpp app/gfx/plot.cpp app/gfx/gfx_png.cpp)
   target_include_directories(spec_render PRIVATE app)
   target_link_libraries(spec_render PRIVATE dect2core imgui)
+  add_executable(test_radio_gain tests/app/test_radio_gain.cpp)   # #1051 each radio keeps its own gain
+  target_include_directories(test_radio_gain PRIVATE app)
+  add_test(NAME radio_gain COMMAND test_radio_gain)
+  add_executable(test_radio_place tests/app/test_radio_place.cpp app/state/rx_prefs.cpp)   # #1056 a location per network radio
+  target_include_directories(test_radio_place PRIVATE app core/include)
+  add_test(NAME radio_place COMMAND test_radio_place)
   add_executable(test_wheel_zoom_limits tests/app/test_wheel_zoom_limits.cpp app/gfx/plot.cpp)   # #425 #442 the wheel stops at limits and never hangs; #465 modes without a slot
   target_include_directories(test_wheel_zoom_limits PRIVATE app core/include)
   target_compile_definitions(test_wheel_zoom_limits PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
@@ -1276,10 +1335,23 @@ if(DECT2_BUILD_APP)
   add_test(NAME dmr_call_filter COMMAND test_dmr_call_filter)
   add_executable(test_spec_look tests/app/test_spec_look.cpp)
   add_test(NAME spec_look COMMAND test_spec_look)
+  add_executable(test_density tests/app/test_density.cpp app/gfx/gfx_png.cpp)   # the signal density behind the trace (app/gfx/density.h)
+  target_include_directories(test_density PRIVATE app core/include core/src third_party/imgui)
+  add_test(NAME density COMMAND test_density)
   add_executable(test_zoom_detail tests/app/test_zoom_detail.cpp)   # 4.0 pixel-exact waterfall and trace mapping, the zoom history, the resolution table
   target_include_directories(test_zoom_detail PRIVATE app core/include)
   target_link_libraries(test_zoom_detail PRIVATE dect2core)
   add_test(NAME zoom_detail COMMAND test_zoom_detail)
+  add_executable(test_wf_steady_noise tests/app/test_wf_steady_noise.cpp)   # the noise keeps its colour at every window size and zoom
+  target_include_directories(test_wf_steady_noise PRIVATE app core/include)
+  target_link_libraries(test_wf_steady_noise PRIVATE dect2core)
+  add_test(NAME wf_steady_noise COMMAND test_wf_steady_noise)
+  add_executable(test_wf_history tests/app/test_wf_history.cpp)   # the waterfall's long history: no burst lost at any level of detail, true frequencies after a retune, the memory limit
+  target_include_directories(test_wf_history PRIVATE app core/include core/src third_party/imgui)
+  target_link_libraries(test_wf_history PRIVATE dect2core)
+  add_test(NAME wf_history COMMAND test_wf_history)
+  add_executable(test_wf_scroll tests/app/test_wf_scroll.cpp)   # the even motion of the waterfall and the trace between uneven spectra (app/gfx/wf_scroll.h)
+  add_test(NAME wf_scroll COMMAND test_wf_scroll)
   add_executable(test_input_map tests/app/test_input_map.cpp)   # View > Controls: defaults = old behaviour, saved text, conflicts, wheel steps (app/ui/input_map.h)
   target_link_libraries(test_input_map PRIVATE imgui)
   target_include_directories(test_input_map PRIVATE third_party/imgui)
@@ -1288,12 +1360,20 @@ if(DECT2_BUILD_APP)
   target_link_libraries(test_undo_history PRIVATE imgui)
   target_include_directories(test_undo_history PRIVATE third_party/imgui)
   add_test(NAME undo_history COMMAND test_undo_history)
+  add_executable(test_harvest_rule tests/app/test_harvest_rule.cpp)   # what a scan may change in a remembered channel (app/state/harvest_rule.h)
+  add_test(NAME harvest_rule COMMAND test_harvest_rule)
+  add_executable(test_tv_scan_rows tests/app/test_tv_scan_rows.cpp)   # the live channel list of the scan tab (app/scan/tv_scan_rows.h)
+  target_link_libraries(test_tv_scan_rows PRIVATE dect2core)
+  add_test(NAME tv_scan_rows COMMAND test_tv_scan_rows)
   add_executable(test_wheel_rule tests/app/test_wheel_rule.cpp)   # the wheel scrolls a scrollable panel, changes a slider only in a fixed one (third_party/imgui/onair_wheel.h)
   target_include_directories(test_wheel_rule PRIVATE third_party/imgui)
   add_test(NAME wheel_rule COMMAND test_wheel_rule)
   add_executable(test_wf_fast tests/app/test_wf_fast.cpp)   # the waterfall's fast rows (CW preset): rate threshold, exact row time, order, no averaging down the rows
   target_link_libraries(test_wf_fast PRIVATE imgui)
   add_test(NAME wf_fast COMMAND test_wf_fast)
+  add_executable(test_wf_fast_scroll tests/app/test_wf_fast_scroll.cpp)   # the even motion of the fast rows, which come several at a time
+  target_link_libraries(test_wf_fast_scroll PRIVATE imgui)
+  add_test(NAME wf_fast_scroll COMMAND test_wf_fast_scroll)
   # Embed OFL Chinese subsets: GB2312 + the interface catalog, with system fallbacks for other characters.
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(_cjk_sources "")
@@ -1337,6 +1417,11 @@ if(DECT2_BUILD_APP)
     target_compile_options(dect2 PRIVATE -fobjc-arc)
   endif()
   target_link_libraries(dect2 PRIVATE dect2core imgui)
+  option(ONAIR_HOT_RELOAD "Development, macOS: changed interface code goes into the running program (tools/ui_live.sh)" OFF)
+  if(ONAIR_HOT_RELOAD AND APPLE)
+    set_source_files_properties(app/ui/hot_reload.cpp PROPERTIES COMPILE_DEFINITIONS ONAIR_HOT_RELOAD SKIP_PRECOMPILE_HEADERS ON)
+    target_link_options(dect2 PRIVATE -Wl,-interposable -Wl,-export_dynamic)
+  endif()
   if(APPLE)
     target_link_libraries(dect2 PRIVATE "-framework CoreMIDI")
   elseif(WIN32)
@@ -1351,7 +1436,7 @@ if(DECT2_BUILD_APP)
   target_sources(dect2 PRIVATE server/server_config.cpp)
   target_sources(dect2 PRIVATE app/codec/speech_codec_ui.cpp)   # the user-installed speech codec gate and legal notice (TETRA voice)
   if(APPLE)
-    target_link_libraries(dect2 PRIVATE "-framework AVFoundation" "-framework AVKit" "-framework CoreLocation" "-framework ImageIO" "-framework CoreGraphics" "-framework Security")
+    target_link_libraries(dect2 PRIVATE "-framework AVFoundation" "-framework AVKit" "-framework CoreLocation" "-framework ImageIO" "-framework CoreGraphics" "-framework Security" "-framework WebKit")
   endif()
   if(WIN32)
     target_link_libraries(dect2 PRIVATE comdlg32 ole32 oleaut32 advapi32 wtsapi32)
@@ -1390,7 +1475,7 @@ if(DECT2_BUILD_APP)
     endif()
     set(_ak_lib "")
     set(_ak_expected FALSE)
-    if(NOT _ak_arch OR (NOT APPLE AND NOT WIN32 AND _ak_arch STREQUAL "arm64"))
+    if(NOT _ak_arch OR (NOT APPLE AND NOT WIN32 AND (_ak_arch STREQUAL "arm64" OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")))   # (FreeBSD: the Linux library needs glibc)
       message(STATUS "AccessKit: no prebuilt library for ${CMAKE_SYSTEM_NAME} ${_ak_proc}; the screen reader tree is off")
     else()
       set(_ak_expected TRUE)   # a prebuilt library exists for this system: a release build must use it
@@ -1637,6 +1722,10 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_tv_interactive tests/tv/test_tv_interactive.cpp)   # interactive data services: PMT AIT / carousel streams, AIT launch URLs, carousel files and their text
   target_link_libraries(test_tv_interactive PRIVATE dect2core)
   add_test(NAME tv_interactive COMMAND test_tv_interactive)
+  add_executable(test_hbbtv tests/tv/test_hbbtv.cpp app/tv/hbbtv_logic.cpp)   # HbbTV: which application is offered, which addresses pass, when an open page closes
+  target_include_directories(test_hbbtv PRIVATE app)
+  target_link_libraries(test_hbbtv PRIVATE dect2core)
+  add_test(NAME hbbtv COMMAND test_hbbtv)
   add_executable(test_mpt1327 tests/mpt1327/test_mpt1327.cpp)   # MPT1327 control channel: check code, address codewords, FFSK decoder, engine receiver
   target_link_libraries(test_mpt1327 PRIVATE dect2core)
   add_test(NAME mpt1327 COMMAND test_mpt1327)
@@ -1817,6 +1906,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_spectrum_fastrows tests/dsp/test_spectrum_fastrows.cpp)   # fast waterfall rows: count, spacing, keyed tone timing, level, bounded queue
   target_link_libraries(test_spectrum_fastrows PRIVATE dect2core)
   add_test(NAME spectrum_fastrows COMMAND test_spectrum_fastrows)
+  add_executable(test_sharp_row tests/dsp/test_sharp_row.cpp)   # the sharp waterfall row: tone width, burst length, weak tone, noise level, frames unchanged
+  target_link_libraries(test_sharp_row PRIVATE dect2core)
+  add_test(NAME sharp_row COMMAND test_sharp_row)
   add_executable(test_spectrum_threads tests/dsp/test_spectrum_threads.cpp)   # the spectrum thread feeds while settings change from another: sizes, no stall (run under TSAN too)
   target_link_libraries(test_spectrum_threads PRIVATE dect2core)
   add_test(NAME spectrum_threads COMMAND test_spectrum_threads)
@@ -1835,12 +1927,19 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_channelizer_mix tests/dsp/test_channelizer_mix.cpp)   # carrier channeliser mixer and resampler blocks (docs/PERFORMANCE-DSP.md)
   target_link_libraries(test_channelizer_mix PRIVATE dect2core)
   add_test(NAME channelizer_mix COMMAND test_channelizer_mix)
+  add_executable(test_channelizer_retune tests/dsp/test_channelizer_retune.cpp)   # the channel filter follows a carrier that drifts or a dial that moved
+  target_link_libraries(test_channelizer_retune PRIVATE dect2core)
+  add_test(NAME channelizer_retune COMMAND test_channelizer_retune)
   # the portable FFT and the resampler's NEON path against the plain loops (docs/PERFORMANCE-CORE.md): built from the sources with the
   # portable kernels, so it checks what Windows and Linux run on any machine
   add_executable(test_fft_bits tests/dsp/test_fft_bits.cpp core/src/dsp/dsp_compat.cpp core/src/dsp/resampler.cpp)
   target_include_directories(test_fft_bits PRIVATE core/include)
   target_compile_definitions(test_fft_bits PRIVATE DECT2_PORTABLE)
+  target_link_libraries(test_fft_bits PRIVATE Threads::Threads)
   add_test(NAME fft_bits COMMAND test_fft_bits)
+  add_executable(test_fec_rs_cost tests/fec/test_fec_rs_cost.cpp)   # what a Reed-Solomon word without errors costs
+  target_link_libraries(test_fec_rs_cost PRIVATE dect2core)
+  add_test(NAME fec_rs_cost COMMAND test_fec_rs_cost)
   add_executable(test_viterbi_simd tests/fec/test_viterbi_simd.cpp)   # the vector K = 7 Viterbi against a scalar copy of the trellis
   target_link_libraries(test_viterbi_simd PRIVATE dect2core)
   add_test(NAME viterbi_simd COMMAND test_viterbi_simd)
@@ -1965,6 +2064,8 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(bench_dab PRIVATE dect2core)
     add_executable(bench_modes tests/bench/bench_modes.cpp)
     target_link_libraries(bench_modes PRIVATE dect2core)
+    add_executable(recog_bench tools/recog_bench.cpp)   # how often signal recognition names each mode right (docs/RECOGNITION.md); a measurement, not a test
+    target_link_libraries(recog_bench PRIVATE dect2core)
     add_executable(bench_tx tests/bench/bench_tx.cpp)   # the transmit generators' cost and sample hash (nothing is transmitted)
     target_link_libraries(bench_tx PRIVATE dect2core)
     # keeps the per-mode benchmark from rotting: three modes, one second each (the full run is: bench_modes --out <prefix>, see docs/optimising-a-mode.md)
@@ -2022,6 +2123,13 @@ if(DECT2_BUILD_TESTS)
       endforeach()
       set_tests_properties(${QA_HOSTILE_TESTS} PROPERTIES LABELS "qa;slow" TIMEOUT 3600 PROCESSORS 2)
       set_tests_properties(qa_sweep_sel qa_switch ${QA_SWEEP_TESTS} PROPERTIES LABELS "qa;slow" TIMEOUT 1800 PROCESSORS 3)   # 5-15 min per shard on a CI runner: full scope only
+      # four modes side by side in a part, at most four children at once, a real-time mode alone (tests/qa/test_qa_sweep.cpp): a child mostly
+      # waits. Under a sanitizer a child is bound by the processor, so two there
+      set(QA_SWEEP_JOBS 4)
+      if(DECT2_SANITIZE OR DECT2_SANITIZE_THREAD)
+        set(QA_SWEEP_JOBS 2)
+      endif()
+      set_tests_properties(qa_sweep_sel ${QA_SWEEP_TESTS} PROPERTIES ENVIRONMENT "QA_JOBS=${QA_SWEEP_JOBS}")
       # PROCESSORS 3: one at a time on a 4-core runner, beside one single-core test. Four side by side made real-time tries miss slots (ft8 tx,
       # ft2 false decode on noise, a goesgrb abort in run 46003088536; the same modes pass alone, run 46019656537); two side by side still did
       # (nbiot, ft2, tetra in runs 50012659852 and 50076674241, passing alone in 50050712782)
@@ -2272,12 +2380,18 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_tci tests/source/test_tci.cpp)
   target_link_libraries(test_tci PRIVATE dect2core)
   add_test(NAME native_tci COMMAND test_tci)
+  add_executable(test_eb200 tests/source/test_eb200.cpp)   # R&S PR100 / EB200 source against a fake receiver on localhost
+  target_link_libraries(test_eb200 PRIVATE dect2core)
+  add_test(NAME native_eb200 COMMAND test_eb200)
   add_executable(test_rtltcp_chunks tests/source/test_rtltcp_chunks.cpp)
   target_link_libraries(test_rtltcp_chunks PRIVATE dect2core)
   add_test(NAME native_rtltcp_chunks COMMAND test_rtltcp_chunks)
   add_executable(test_callback_priority tests/source/test_callback_priority.cpp)
   target_link_libraries(test_callback_priority PRIVATE dect2core)
   add_test(NAME native_callback_priority COMMAND test_callback_priority)
+  add_executable(test_netsdr tests/source/test_netsdr.cpp)
+  target_link_libraries(test_netsdr PRIVATE dect2core)
+  add_test(NAME native_netsdr COMMAND test_netsdr)
   add_executable(test_nrspst tests/source/test_nrspst.cpp)
   target_link_libraries(test_nrspst PRIVATE dect2core)
   add_test(NAME native_nrspst COMMAND test_nrspst)
@@ -2300,6 +2414,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_pluto_ports tests/source/test_pluto_ports.cpp)
   target_link_libraries(test_pluto_ports PRIVATE dect2core)
   add_test(NAME pluto_ports COMMAND test_pluto_ports)
+  add_executable(test_iq_push tests/source/test_iq_push.cpp)
+  target_link_libraries(test_iq_push PRIVATE dect2core)
+  add_test(NAME iq_push COMMAND test_iq_push)
 
   add_executable(test_hamlib_rig tests/source/test_hamlib_rig.cpp)
   target_link_libraries(test_hamlib_rig PRIVATE dect2core)
@@ -2307,6 +2424,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_hamlib_dial tests/source/test_hamlib_dial.cpp)   # a Hamlib rig is tuned to the dial, not dial + the mode's tuneOffsetHz (#358)
   target_link_libraries(test_hamlib_dial PRIVATE dect2core)
   add_test(NAME hamlib_dial COMMAND test_hamlib_dial)
+  add_executable(test_portapack tests/source/test_portapack.cpp)   # a PortaPack in its normal mode: found by its USB id, switched to HackRF mode
+  target_link_libraries(test_portapack PRIVATE dect2core)
+  add_test(NAME portapack COMMAND test_portapack)
   add_executable(test_rig_setup tests/source/test_rig_setup.cpp)
   target_link_libraries(test_rig_setup PRIVATE dect2core)
   add_test(NAME rig_setup COMMAND test_rig_setup)
@@ -2316,6 +2436,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_device_pick tests/source/test_device_pick.cpp)   # --list-devices / --device / --antenna of onair-cli and the app (core/include/dect2/source/device_pick.h)
   target_link_libraries(test_device_pick PRIVATE dect2core)
   add_test(NAME device_pick COMMAND test_device_pick)
+  add_executable(test_ts_align tests/source/test_ts_align.cpp)   # the packet cutter and bit rate of the RTL-SDR's own TV receiver (dect2/source/ts_align.h)
+  target_include_directories(test_ts_align PRIVATE core/include)
+  add_test(NAME ts_align COMMAND test_ts_align)
 
   # data feeds out (SBS, Beast, AIVDM, APRS-IS, KISS, ACARS / VDL2 JSON): the formats and a loopback socket test
   add_executable(test_feeds tests/net/test_feeds.cpp)
@@ -2558,6 +2681,12 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_icom_r8600 tests/source/test_icom_r8600.cpp)
   target_link_libraries(test_icom_r8600 PRIVATE dect2core)
   add_test(NAME icom_r8600 COMMAND test_icom_r8600)
+  if(NOT WIN32)   # (a Windows program cannot put its own functions before those of a DLL's import library)
+    add_executable(test_hackrf_unplug tests/source/test_hackrf_unplug.cpp)   # a pretend libusb: the radio drops off, a gain step sends the gain only
+    target_include_directories(test_hackrf_unplug PRIVATE ${LIBUSB_INCLUDE_DIRS})
+    target_link_libraries(test_hackrf_unplug PRIVATE dect2core)
+    add_test(NAME hackrf_unplug COMMAND test_hackrf_unplug)
+  endif()
   add_executable(test_usb_fd tests/source/test_usb_fd.cpp)
   target_link_libraries(test_usb_fd PRIVATE dect2core)
   add_test(NAME usb_fd COMMAND test_usb_fd)
@@ -2567,15 +2696,20 @@ if(DECT2_BUILD_TESTS)
   # the Mirics MSi2500 / MSi001 (SDRplay RSP1) driver's register maths and sample unpacking, no radio
   add_executable(test_mirics tests/source/test_mirics.cpp)
   target_link_libraries(test_mirics PRIVATE dect2core)
+  target_compile_definitions(test_mirics PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")   # #1049: the Android USB filter is read
   add_test(NAME mirics COMMAND test_mirics)
   # the ELAD FDM-DUO driver's tuning word, requests, EEPROM numbers and sample unpacking, no radio (#251)
   add_executable(test_elad tests/source/test_elad.cpp)
+  target_include_directories(test_elad PRIVATE ${LIBUSB_INCLUDE_DIRS})   # a pretend libusb (not on Windows)
   target_link_libraries(test_elad PRIVATE dect2core)
   add_test(NAME elad COMMAND test_elad)
 
   add_executable(test_rx_fault tests/engine/test_rx_fault.cpp)   # 5.2: a receiver that throws is reset, the engine keeps running (Engine::feedReceiver)
   target_link_libraries(test_rx_fault PRIVATE dect2core)
   add_test(NAME rx_fault COMMAND test_rx_fault)
+  add_executable(test_engine_stop tests/engine/test_engine_stop.cpp)   # stop() does not wait for the source's pacing or for samples not yet read
+  target_link_libraries(test_engine_stop PRIVATE dect2core)
+  add_test(NAME engine_stop COMMAND test_engine_stop)
   add_executable(test_crash_report tests/engine/test_crash_report.cpp)
   target_link_libraries(test_crash_report PRIVATE dect2core)
   add_test(NAME crash_report COMMAND test_crash_report)
@@ -2773,34 +2907,42 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_pactorhf_mode PRIVATE dect2core)
     target_compile_definitions(test_pactorhf_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME pactorhf_mode COMMAND test_pactorhf_mode)
-    add_executable(test_crossfire_mode tests/app/test_crossfire_mode.cpp)   # TBS Crossfire: tuning, mode row, engine / panel wiring
+    add_executable(test_crossfire_mode tests/app/test_crossfire_mode.cpp)   # TBS Crossfire: tuning, engine wiring
     target_link_libraries(test_crossfire_mode PRIVATE dect2core)
     target_compile_definitions(test_crossfire_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME crossfire_mode COMMAND test_crossfire_mode)
-    add_executable(test_sidewalk_mode tests/app/test_sidewalk_mode.cpp)   # Amazon Sidewalk: tuning, mode row, engine / panel wiring
+    add_executable(test_sidewalk_mode tests/app/test_sidewalk_mode.cpp)   # Amazon Sidewalk: tuning, engine wiring
     target_link_libraries(test_sidewalk_mode PRIVATE dect2core)
     target_compile_definitions(test_sidewalk_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME sidewalk_mode COMMAND test_sidewalk_mode)
-    add_executable(test_p3i_mode tests/app/test_p3i_mode.cpp)   # PilotAware P3i: tuning, mode row, engine / panel wiring
+    add_executable(test_p3i_mode tests/app/test_p3i_mode.cpp)   # PilotAware P3i: tuning, engine wiring
     target_link_libraries(test_p3i_mode PRIVATE dect2core)
     target_compile_definitions(test_p3i_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME p3i_mode COMMAND test_p3i_mode)
-    add_executable(test_thuraya_mode tests/app/test_thuraya_mode.cpp)   # Thuraya GMR-1: tuning, mode row, engine / panel wiring
+    add_executable(test_thuraya_mode tests/app/test_thuraya_mode.cpp)   # Thuraya GMR-1: tuning, engine wiring
     target_link_libraries(test_thuraya_mode PRIVATE dect2core)
     target_compile_definitions(test_thuraya_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME thuraya_mode COMMAND test_thuraya_mode)
-    add_executable(test_dtr_mode tests/app/test_dtr_mode.cpp)   # Motorola DTR: tuning, mode row, engine / panel wiring
+    add_executable(test_hdzero_mode tests/app/test_hdzero_mode.cpp)   # HDZero: the engine on the test signal, tuning, engine wiring
+    target_link_libraries(test_hdzero_mode PRIVATE dect2core)
+    target_compile_definitions(test_hdzero_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
+    add_test(NAME hdzero_mode COMMAND test_hdzero_mode)
+    add_executable(test_sigreader_mode tests/app/test_sigreader_mode.cpp)   # Unknown signal reader: tuning, engine and screen wiring
+    target_link_libraries(test_sigreader_mode PRIVATE dect2core)
+    target_compile_definitions(test_sigreader_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
+    add_test(NAME sigreader_mode COMMAND test_sigreader_mode)
+    add_executable(test_dtr_mode tests/app/test_dtr_mode.cpp)   # Motorola DTR: tuning, engine wiring
     target_link_libraries(test_dtr_mode PRIVATE dect2core)
     target_compile_definitions(test_dtr_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME dtr_mode COMMAND test_dtr_mode)
     add_executable(test_amss tests/amss/test_amss.cpp)   # AMSS: block code, service ID and label from a phase-modulated AM carrier
     target_link_libraries(test_amss PRIVATE dect2core)
     add_test(NAME amss COMMAND test_amss)
-    add_executable(test_cats_mode tests/app/test_cats_mode.cpp)   # CATS: tuning, mode row, engine / panel wiring
+    add_executable(test_cats_mode tests/app/test_cats_mode.cpp)   # CATS: tuning, engine wiring
     target_link_libraries(test_cats_mode PRIVATE dect2core)
     target_compile_definitions(test_cats_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME cats_mode COMMAND test_cats_mode)
-    add_executable(test_mobitex_mode tests/app/test_mobitex_mode.cpp)   # MOBITEX: tuning, mode row, engine / panel wiring
+    add_executable(test_mobitex_mode tests/app/test_mobitex_mode.cpp)   # MOBITEX: tuning, engine wiring
     target_link_libraries(test_mobitex_mode PRIVATE dect2core)
     target_compile_definitions(test_mobitex_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME mobitex_mode COMMAND test_mobitex_mode)
@@ -2808,15 +2950,15 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_dvbnip_mode PRIVATE dect2core)
     target_compile_definitions(test_dvbnip_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME dvbnip_mode COMMAND test_dvbnip_mode)
-    add_executable(test_whart_mode tests/app/test_whart_mode.cpp)   # WirelessHART: tuning, mode row, engine / panel wiring
+    add_executable(test_whart_mode tests/app/test_whart_mode.cpp)   # WirelessHART: tuning, engine wiring
     target_link_libraries(test_whart_mode PRIVATE dect2core)
     target_compile_definitions(test_whart_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME whart_mode COMMAND test_whart_mode)
-    add_executable(test_auracast_mode tests/app/test_auracast_mode.cpp)   # Auracast: tuning, mode row, engine / panel wiring
+    add_executable(test_auracast_mode tests/app/test_auracast_mode.cpp)   # Auracast: tuning, engine wiring
     target_link_libraries(test_auracast_mode PRIVATE dect2core)
     target_compile_definitions(test_auracast_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME auracast_mode COMMAND test_auracast_mode)
-    add_executable(test_lrfhss_mode tests/app/test_lrfhss_mode.cpp)   # LR-FHSS: tuning, mode row, engine / panel wiring
+    add_executable(test_lrfhss_mode tests/app/test_lrfhss_mode.cpp)   # LR-FHSS: tuning, engine wiring
     target_link_libraries(test_lrfhss_mode PRIVATE dect2core)
     target_compile_definitions(test_lrfhss_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME lrfhss_mode COMMAND test_lrfhss_mode)
@@ -2856,6 +2998,11 @@ if(DECT2_BUILD_TESTS)
     target_link_libraries(test_hamsci_mode PRIVATE dect2core)
     target_compile_definitions(test_hamsci_mode PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
     add_test(NAME hamsci_mode COMMAND test_hamsci_mode)
+    if(WIN32)
+      add_test(NAME windows_setup COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${ONAIR_ROOT}/tests/app/run_windows_setup.ps1"
+               -Nsi "${ONAIR_ROOT}/packaging/windows/onair.nsi" -Icon "${ONAIR_ROOT}/packaging/windows/OnAir.ico" -Work "${CMAKE_CURRENT_BINARY_DIR}/setup-test")
+      set_tests_properties(windows_setup PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    endif()
     add_executable(test_scan_sweep_declutter tests/app/test_scan_sweep_declutter.cpp)   # Sweep tab: one control row, the rest under Advanced
     target_link_libraries(test_scan_sweep_declutter PRIVATE dect2core)
     target_compile_definitions(test_scan_sweep_declutter PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")
@@ -2997,6 +3144,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_common_bits tests/common/test_common_bits.cpp)
   target_include_directories(test_common_bits PRIVATE core/include)
   add_test(NAME common_bits COMMAND test_common_bits)
+  add_executable(test_common_scalar tests/common/test_common_scalar.cpp)
+  target_include_directories(test_common_scalar PRIVATE core/include)
+  add_test(NAME common_scalar COMMAND test_common_scalar)
   add_executable(test_common_str tests/common/test_common_str.cpp)
   target_include_directories(test_common_str PRIVATE core/include)
   add_test(NAME common_str COMMAND test_common_str)
@@ -3225,9 +3375,18 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_autogain_matrix tests/source/test_autogain_matrix.cpp)
   target_link_libraries(test_autogain_matrix PRIVATE dect2core)
   add_test(NAME autogain_matrix COMMAND test_autogain_matrix --quick)   # 3.7: every mode class on every radio through acquisition, interferer, retune, mode switch, idle and bursty channels (docs/AUTOGAIN-3.7.md)
+  if(NOT MSVC)
+    set_source_files_properties(tests/dvbs/test_dvbs_symtimer.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off" SKIP_PRECOMPILE_HEADERS ON)   # it compares kernels bit by bit: GCC on ARM would fuse the plain one, and a precompiled header brings its own setting back
+  endif()
   add_executable(test_autogain_collapse tests/source/test_autogain_collapse.cpp)
   target_link_libraries(test_autogain_collapse PRIVATE dect2core)
   add_test(NAME autogain_collapse COMMAND test_autogain_collapse)   # Auto must not settle at the radio's minimum gain in a normal band (the 2026-11-15 report)
+  add_executable(test_tuned_channel tests/dsp/test_tuned_channel.cpp)
+  target_link_libraries(test_tuned_channel PRIVATE dect2core)
+  add_test(NAME tuned_channel COMMAND test_tuned_channel)   # 5.9: "Only the tuned channel", the filter: 60 dB beside the channel, the channel untouched (#1061)
+  add_executable(test_only_tuned tests/engine/test_only_tuned.cpp)
+  target_link_libraries(test_only_tuned PRIVATE dect2core)
+  add_test(NAME only_tuned COMMAND test_only_tuned)   # the switch in the engine: off bit-identical, the channel follows the dial, a stronger GSM-R / TETRA carrier beside it is not reported
   add_executable(test_notch_bank tests/dsp/test_notch_bank.cpp)
   target_link_libraries(test_notch_bank PRIVATE dect2core)
   add_test(NAME notch_bank COMMAND test_notch_bank)   # 4.3: the manual notches: 40 dB on a carrier, the wanted signal untouched, RF-fixed and follow-the-tuning kinds, empty list bit-exact
@@ -3283,6 +3442,10 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_webshare_core tests/webshare/test_webshare_core.cpp app/webshare/webshare_core.cpp app/webshare/qr.cpp server/server_config.cpp)   # OnAir Web setup: settings, plan, decoders, step 2 state machine, QR
   target_link_libraries(test_webshare_core PRIVATE onair_web)
   add_test(NAME webshare_core COMMAND test_webshare_core)
+  if(UNIX AND TARGET onair-server)
+    add_test(NAME pi_password COMMAND sh ${CMAKE_SOURCE_DIR}/tools/package/test_pi_password.sh $<TARGET_FILE:onair-server>)
+    set_tests_properties(pi_password PROPERTIES TIMEOUT 60)
+  endif()
   find_program(ONAIR_NODE node)
   if(ONAIR_NODE)   # relay + the real directory Worker + onair-server + guests (and Chrome when ONAIR_E2E_PLAYWRIGHT is set); skipped without wrangler
     add_test(NAME webonair_e2e COMMAND ${ONAIR_NODE} ${CMAKE_SOURCE_DIR}/tests/web/webonair_e2e.js $<TARGET_FILE:onair-server>)
@@ -3383,6 +3546,10 @@ if(DECT2_BUILD_TESTS)
     add_test(NAME soapy COMMAND test_soapy $<TARGET_FILE_DIR:SoapyOnAirTest>)
     add_executable(test_soapy_logic tests/source/test_soapy_logic.cpp)   # pure SoapySDR helpers on fake driver tables, no hardware
     add_test(NAME soapy_logic COMMAND test_soapy_logic)
+    add_executable(test_soapy_tx tests/source/test_soapy_tx.cpp tests/source/soapy_testdriver.cpp)   # what the SoapySDR transmitter leaves behind; the fake driver is linked in
+    target_include_directories(test_soapy_tx PRIVATE ${SOAPY_INCLUDE_DIRS})
+    target_link_libraries(test_soapy_tx PRIVATE dect2core)
+    add_test(NAME soapy_tx COMMAND test_soapy_tx)
     add_executable(test_perseus_logic tests/source/test_perseus_logic.cpp)   # Perseus sample conversion and attenuator steps, no hardware
     add_test(NAME perseus_logic COMMAND test_perseus_logic)
     add_executable(test_atten_map tests/source/test_atten_map.cpp)   # the gain slider below 0 dB per radio, no hardware
@@ -3416,6 +3583,13 @@ if(DECT2_BUILD_TESTS)
     add_executable(test_tx_params tests/tx/test_tx_params.cpp)   # TX advanced parameters: SSB sideband and carrier, AM depth, filters, compressor, VOX, output stage (in memory)
     target_link_libraries(test_tx_params PRIVATE dect2core)
     add_test(NAME tx_params COMMAND test_tx_params)
+    add_executable(test_tx_paint tests/tx/test_tx_paint.cpp)   # TX RF painting: the waterfall shows the picture, band, peak, steady carriers, files (in memory)
+    target_link_libraries(test_tx_paint PRIVATE dect2core)
+    add_test(NAME tx_paint COMMAND test_tx_paint)
+    add_executable(test_tx_paint_editor tests/tx/test_tx_paint_editor.cpp)   # RF painting's picture editor: shapes, texts, picture files, stacking, JSON, resize, templates, undo
+    target_link_libraries(test_tx_paint_editor PRIVATE dect2core)
+    target_compile_definitions(test_tx_paint_editor PRIVATE DECT2_SOURCE_DIR="${ONAIR_ROOT}")   # reads a bundled font from the source tree
+    add_test(NAME tx_paint_editor COMMAND test_tx_paint_editor)
     add_executable(test_tx_660_analog_modes tests/tx/test_tx_660_analog_modes.cpp)   # issue #660: every analog modulation of the transmitter (General receiver, AM broadcast, C-QUAM), in memory
     target_link_libraries(test_tx_660_analog_modes PRIVATE dect2core)
     add_test(NAME tx_660_analog_modes COMMAND test_tx_660_analog_modes)
@@ -3436,6 +3610,9 @@ if(DECT2_BUILD_TESTS)
     add_executable(test_tx_loraaprs tests/tx/test_tx_loraaprs.cpp)   # LoRa APRS transmit: TNC2 packet, presets / own LoRa settings, IQ decoded back (in memory)
     target_link_libraries(test_tx_loraaprs PRIVATE dect2core)
     add_test(NAME tx_loraaprs COMMAND test_tx_loraaprs)
+    add_executable(test_tx_cdr tests/tx/test_tx_cdr.cpp)   # CDR transmit: name, texts, IDs, saved DRA+ file and sound input from the settings, read back by the receiver (in memory)
+    target_link_libraries(test_tx_cdr PRIVATE dect2core)
+    add_test(NAME tx_cdr COMMAND test_tx_cdr)
     add_executable(test_tx_iqfile tests/tx/test_tx_iqfile.cpp)   # transmit into an IQ file: every format written and read back with the project reader (nothing is transmitted)
     target_link_libraries(test_tx_iqfile PRIVATE dect2core)
     add_test(NAME tx_iqfile COMMAND test_tx_iqfile)
@@ -3453,6 +3630,9 @@ if(DECT2_BUILD_TESTS)
     add_executable(test_tx_measure tests/tx/test_tx_measure.cpp)   # TX studio measurements: OBW 99 % / -26 dB, PAPR, ACPR, mask, impairments (pure functions)
     target_link_libraries(test_tx_measure PRIVATE dect2core)
     add_test(NAME tx_measure COMMAND test_tx_measure)
+    add_executable(test_tx_dpd tests/tx/test_tx_dpd.cpp)   # the DPD engine: alignment, fit, closed loop against a simulated amplifier and radio
+    target_link_libraries(test_tx_dpd PRIVATE dect2core)
+    add_test(NAME tx_dpd COMMAND test_tx_dpd)
     add_executable(test_tx_studio tests/tx/test_tx_studio.cpp)   # TX studio engine: generate, measure, every file format, batch sweep (nothing is transmitted)
     target_link_libraries(test_tx_studio PRIVATE dect2core)
     add_test(NAME tx_studio COMMAND test_tx_studio)
@@ -3473,6 +3653,10 @@ if(DECT2_BUILD_TESTS)
 
   add_executable(bench_atsc tests/atsc/bench_atsc.cpp)
   target_link_libraries(bench_atsc PRIVATE dect2core)
+
+  add_executable(test_atsc_echo tests/atsc/test_atsc_echo.cpp)   # 8-VSB through echoes as strong as the signal
+  target_link_libraries(test_atsc_echo PRIVATE dect2core)
+  add_test(NAME atsc_echo COMMAND test_atsc_echo)
 
   add_executable(test_audio tests/audio/test_audio.cpp)
   target_link_libraries(test_audio PRIVATE dect2core)
@@ -3548,6 +3732,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_memory_bank tests/channels/test_memory_bank.cpp)   # the memory bank: model, JSON / CSV, damaged files, atomic save, recall order
   target_link_libraries(test_memory_bank PRIVATE dect2core)
   add_test(NAME memory_bank COMMAND test_memory_bank)
+  add_executable(test_group_path tests/channels/test_group_path.cpp)   # sub-groups of the memory bank: the paths, the tree, group scan, rename / delete / undo, every file format
+  target_link_libraries(test_group_path PRIVATE dect2core)
+  add_test(NAME group_path COMMAND test_group_path)
   add_executable(test_bookmarks_quick tests/channels/test_bookmarks_quick.cpp)   # the star and the bookmarks list: quick-store name, toggle, group filter (app/memory/bookmarks_logic.h)
   target_link_libraries(test_bookmarks_quick PRIVATE dect2core)
   add_test(NAME bookmarks_quick COMMAND test_bookmarks_quick)
@@ -3561,12 +3748,31 @@ if(DECT2_BUILD_TESTS)
   target_link_libraries(test_memory_formats PRIVATE dect2core)
   add_test(NAME memory_formats COMMAND test_memory_formats)
 
+  add_executable(test_isdbt_viterbi tests/isdbt/test_isdbt_viterbi.cpp)   # CleanViterbi (also DVB-T's) against the full decoder
+  target_link_libraries(test_isdbt_viterbi PRIVATE dect2core)
+  add_test(NAME isdbt_viterbi COMMAND test_isdbt_viterbi)
+  add_executable(test_recording_end tests/engine/test_recording_end.cpp)   # the last message of a recording that ends with it
+  target_link_libraries(test_recording_end PRIVATE dect2core)
+  add_test(NAME recording_end COMMAND test_recording_end)
   add_executable(test_isdbt_basic tests/isdbt/test_isdbt_basic.cpp)
   target_link_libraries(test_isdbt_basic PRIVATE dect2core)
   add_test(NAME isdbt_basic COMMAND test_isdbt_basic)
   add_executable(test_isdbt_impair tests/isdbt/test_isdbt_impair.cpp)
   target_link_libraries(test_isdbt_impair PRIVATE dect2core)
   add_test(NAME isdbt_impair COMMAND test_isdbt_impair)
+  add_executable(test_isdbt_rest tests/isdbt/test_isdbt_rest.cpp)
+  target_link_libraries(test_isdbt_rest PRIVATE dect2core)
+  add_test(NAME isdbt_rest COMMAND test_isdbt_rest)
+  add_executable(test_isdbt_cost tests/isdbt/test_isdbt_cost.cpp)   # processor time with a good signal, a weak one and noise, as a ratio inside one run
+  target_link_libraries(test_isdbt_cost PRIVATE dect2core)
+  add_test(NAME isdbt_cost COMMAND test_isdbt_cost)
+  add_executable(test_isdbt_resample tests/isdbt/test_isdbt_resample.cpp)   # the shared taps at the signal's own rate, and the thinned output
+  target_link_libraries(test_isdbt_resample PRIVATE dect2core)
+  add_test(NAME isdbt_resample COMMAND test_isdbt_resample)
+  # strong, early and moving echoes
+  add_executable(test_isdbt_echo tests/isdbt/test_isdbt_echo.cpp)
+  target_link_libraries(test_isdbt_echo PRIVATE dect2core)
+  add_test(NAME isdbt_echo COMMAND test_isdbt_echo)
   add_executable(test_isdbtsb tests/isdbt/test_isdbtsb.cpp)
   target_link_libraries(test_isdbtsb PRIVATE dect2core)
   add_test(NAME isdbtsb COMMAND test_isdbtsb)
@@ -3623,6 +3829,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_atsc3_l1ap tests/atsc3/test_atsc3_l1ap.cpp)
   target_link_libraries(test_atsc3_l1ap PRIVATE dect2core)
   add_test(NAME atsc3_l1ap COMMAND test_atsc3_l1ap)
+  add_executable(test_atsc3_ldpccost tests/atsc3/test_atsc3_ldpccost.cpp)
+  target_link_libraries(test_atsc3_ldpccost PRIVATE dect2core)
+  add_test(NAME atsc3_ldpccost COMMAND test_atsc3_ldpccost)
   add_executable(test_atsc3_cticsi tests/atsc3/test_atsc3_cticsi.cpp)   # 4.1: channel state through the convolutional time interleaver (docs/SENSITIVITY-4.1-TV.md)
   target_link_libraries(test_atsc3_cticsi PRIVATE dect2core)
   add_test(NAME atsc3_cticsi COMMAND test_atsc3_cticsi)
@@ -3696,6 +3905,13 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_atsc3_sync tests/atsc3/test_atsc3_sync.cpp)
   target_link_libraries(test_atsc3_sync PRIVATE dect2core)
   add_test(NAME atsc3_sync COMMAND test_atsc3_sync)
+  add_executable(test_atsc3_cost tests/atsc3/test_atsc3_cost.cpp)   # processor time with a good signal, as a ratio inside one run
+  target_link_libraries(test_atsc3_cost PRIVATE dect2core)
+  add_test(NAME atsc3_cost COMMAND test_atsc3_cost)
+
+  add_executable(test_atsc3_bootgate tests/atsc3/test_atsc3_bootgate.cpp)   # processor time of the search on noise as a ratio inside one run, and weak and off-centre signals
+  target_link_libraries(test_atsc3_bootgate PRIVATE dect2core)
+  add_test(NAME atsc3_bootgate COMMAND test_atsc3_bootgate)
 
   add_executable(test_u8fopen_sources tests/tv/test_u8fopen_sources.cpp)   # recording files must open through u8fopen (Windows UTF-8 paths)
   add_test(NAME u8fopen_sources COMMAND test_u8fopen_sources ${ONAIR_ROOT})
@@ -3750,6 +3966,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_chosen_rate_reaches_radio tests/engine/test_chosen_rate_reaches_radio.cpp)   # a fake HackRF records the rate it is asked for
   target_link_libraries(test_chosen_rate_reaches_radio PRIVATE dect2core)
   add_test(NAME chosen_rate_reaches_radio COMMAND test_chosen_rate_reaches_radio)
+  add_executable(test_tv_chip tests/engine/test_tv_chip.cpp)   # DVB-T by the RTL-SDR's own chip, with a pretend stick
+  target_link_libraries(test_tv_chip PRIVATE dect2core)
+  add_test(NAME tv_chip COMMAND test_tv_chip)
   add_executable(test_radio_mode_glue tests/engine/test_radio_mode_glue.cpp)
   target_link_libraries(test_radio_mode_glue PRIVATE dect2core)
   add_test(NAME radio_mode_glue COMMAND test_radio_mode_glue)
@@ -3762,6 +3981,22 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_scan_synth tests/engine/test_scan_synth.cpp)
   target_link_libraries(test_scan_synth PRIVATE dect2core)
   add_test(NAME scan_synth COMMAND test_scan_synth)
+  add_executable(test_tv_look tests/autodet/test_tv_look.cpp)   # the 20 ms look of the channel scan (dect2/autodet/tv_look.h)
+  target_link_libraries(test_tv_look PRIVATE dect2core)
+  add_test(NAME tv_look COMMAND test_tv_look)
+  add_executable(test_ts_complete tests/tv/test_ts_complete.cpp)   # when a multiplex has sent its whole service list (dect2/tv/table_watch.h)
+  target_link_libraries(test_ts_complete PRIVATE dect2core)
+  add_test(NAME ts_complete COMMAND test_ts_complete)
+  add_executable(test_scan_steps tests/engine/test_scan_steps.cpp)   # the scanner's pure decisions (dect2/engine/scan_steps.h)
+  target_link_libraries(test_scan_steps PRIVATE dect2core)
+  add_test(NAME scan_steps COMMAND test_scan_steps)
+  add_executable(test_quick_stop tests/engine/test_quick_stop.cpp)   # stopping does not wait for a test signal that is still being built
+  target_link_libraries(test_quick_stop PRIVATE dect2core)
+  add_test(NAME quick_stop COMMAND test_quick_stop)
+  add_executable(test_scan_band tests/engine/test_scan_band.cpp)   # a whole UHF band on a simulated radio: every channel found, and how fast
+  target_link_libraries(test_scan_band PRIVATE dect2core)
+  add_test(NAME scan_band COMMAND test_scan_band)
+  set_tests_properties(scan_band PROPERTIES RUN_SERIAL TRUE TIMEOUT 600)
   add_executable(test_scan_handover tests/engine/test_scan_handover.cpp)
   target_link_libraries(test_scan_handover PRIVATE dect2core)
   add_test(NAME scan_handover COMMAND test_scan_handover)
@@ -3818,6 +4053,12 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_t2_plp_stop tests/t2/test_t2_plp_stop.cpp)   # closing a receiver never waits forever for its decoder thread
   target_link_libraries(test_t2_plp_stop PRIVATE dect2core)
   add_test(NAME t2_plp_stop COMMAND test_t2_plp_stop)
+  add_executable(test_t2_bad_samples tests/t2/test_t2_bad_samples.cpp)   # a sample that is no number does not end DVB-T2 for good
+  target_link_libraries(test_t2_bad_samples PRIVATE dect2core)
+  add_test(NAME t2_bad_samples COMMAND test_t2_bad_samples)
+  add_executable(test_t2_layer_reset tests/t2/test_t2_layer_reset.cpp)   # the T2 layer followed belongs to the channel, not to the receiver
+  target_link_libraries(test_t2_layer_reset PRIVATE dect2core)
+  add_test(NAME t2_layer_reset COMMAND test_t2_layer_reset)
   add_executable(test_t2_plps tests/t2/test_t2_plps.cpp)   # common PLP, type 2 sub-slices, annex D merge
   target_link_libraries(test_t2_plps PRIVATE dect2core)
   add_test(NAME t2_plps COMMAND test_t2_plps)
@@ -3828,6 +4069,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_t2_p2gather tests/t2/test_t2_p2gather.cpp)   # P2 cell gather with impossible L1-post sizes (the iq_modes heap corruption)
   target_link_libraries(test_t2_p2gather PRIVATE dect2core)
   add_test(NAME t2_p2gather COMMAND test_t2_p2gather)
+  add_executable(test_t2_echo_phase tests/t2/test_t2_echo_phase.cpp)   # two equal paths: phase and timing errors must not add up over the frame
+  target_link_libraries(test_t2_echo_phase PRIVATE dect2core)
+  add_test(NAME t2_echo_phase COMMAND test_t2_echo_phase)
   add_executable(test_t2mi_in tests/t2/test_t2mi_in.cpp)
   target_link_libraries(test_t2mi_in PRIVATE dect2core)
   add_test(NAME t2mi_in COMMAND test_t2mi_in)
@@ -3964,11 +4208,18 @@ if(DECT2_BUILD_TESTS)
   if(NOT WIN32)   # a child process per mode (posix_spawn)
     add_executable(fuzz_engine_modes tests/fuzz/fuzz_engine_modes.cpp)
     target_link_libraries(fuzz_engine_modes PRIVATE dect2core)
+    set_target_properties(fuzz_engine_modes PROPERTIES ENABLE_EXPORTS ON)   # function names in the trace of a crash
     # 8 shards of the mode list (ONAIR_FUZZ_SHARD=k/N): one test of 2 h and more did not fit a CI runner (docs/CI-FAST.md (4.7))
-    # two children at once: about half of a child's 7 s is waiting (each input is let drain for 300 ms, the lifecycle steps run for set times)
+    # four children on two processors: a child uses under half a processor, the rest of its 2 s is waiting (each input is let drain, the lifecycle
+    # steps run for set times); one part took 33.6 s with two children and 17.9 s with four, 31 s of processor time both ways. Under a
+    # sanitizer a child is bound by the processor, so two there
+    set(FUZZ_ENGINE_JOBS 4)
+    if(DECT2_SANITIZE OR DECT2_SANITIZE_THREAD)
+      set(FUZZ_ENGINE_JOBS 2)
+    endif()
     foreach(k RANGE 1 8)
       add_test(NAME fuzz_engine_modes_${k} COMMAND fuzz_engine_modes)
-      set_tests_properties(fuzz_engine_modes_${k} PROPERTIES LABELS slow TIMEOUT 1800 ENVIRONMENT "DECT2_MUTE=1;DECT2_NOPACE=1;ONAIR_FUZZ_SHARD=${k}/8;ONAIR_FUZZ_JOBS=2" PROCESSORS 2)   # two children: two of ctest's slots
+      set_tests_properties(fuzz_engine_modes_${k} PROPERTIES LABELS slow TIMEOUT 1800 ENVIRONMENT "DECT2_MUTE=1;DECT2_NOPACE=1;ONAIR_FUZZ_SHARD=${k}/8;ONAIR_FUZZ_JOBS=${FUZZ_ENGINE_JOBS}" PROCESSORS 2)   # ctest keeps two slots for it
     endforeach()
   endif()
   add_executable(fuzz_parsers tests/fuzz/fuzz_parsers.cpp)
@@ -4051,6 +4302,10 @@ if(DECT2_BUILD_TESTS)
   target_include_directories(test_dmr_key PRIVATE core/include app/keys)
   target_link_libraries(test_dmr_key PRIVATE dect2core)
   add_test(NAME dmr_key COMMAND test_dmr_key)
+  add_executable(test_dmr_basic tests/dmr/test_dmr_basic.cpp app/keys/keys_logic.cpp)
+  target_include_directories(test_dmr_basic PRIVATE core/include app/keys)
+  target_link_libraries(test_dmr_basic PRIVATE dect2core)
+  add_test(NAME dmr_basic COMMAND test_dmr_basic)
   add_executable(test_net_crypto tests/voicekeys/test_net_crypto.cpp)
   target_include_directories(test_net_crypto PRIVATE core/include)
   target_link_libraries(test_net_crypto PRIVATE dect2core)
@@ -4091,6 +4346,21 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_dvbt_rx tests/dvbt/test_dvbt_rx.cpp)
   target_link_libraries(test_dvbt_rx PRIVATE dect2core)
   add_test(NAME dvbt_rx COMMAND test_dvbt_rx)
+  add_executable(test_dvbt_echo tests/dvbt/test_dvbt_echo.cpp)   # strong, early, late and moving echoes, lost samples under them, impulses, a carrier
+  target_link_libraries(test_dvbt_echo PRIVATE dect2core)
+  add_test(NAME dvbt_echo COMMAND test_dvbt_echo)
+  add_executable(test_dvbt_rest tests/dvbt/test_dvbt_rest.cpp)   # noise costs a small part of a signal; a signal after a rest is received from its start
+  target_link_libraries(test_dvbt_rest PRIVATE dect2core)
+  add_test(NAME dvbt_rest COMMAND test_dvbt_rest)
+  add_executable(test_dvbt_cost tests/dvbt/test_dvbt_cost.cpp)   # processor time with a good signal and on noise, as a ratio inside one run
+  target_link_libraries(test_dvbt_cost PRIVATE dect2core)
+  add_test(NAME dvbt_cost COMMAND test_dvbt_cost)
+  add_executable(test_dvbt_simd tests/dvbt/test_dvbt_simd.cpp)   # the loops of the channel estimate against plain code
+  target_link_libraries(test_dvbt_simd PRIVATE dect2core)
+  add_test(NAME dvbt_simd COMMAND test_dvbt_simd)
+  add_executable(test_dvbt_soft tests/dvbt/test_dvbt_soft.cpp)   # the soft values straight from the cells against the plain way, and their cost
+  target_link_libraries(test_dvbt_soft PRIVATE dect2core)
+  add_test(NAME dvbt_soft COMMAND test_dvbt_soft)
   add_executable(test_dvbh tests/dvbt/test_dvbh.cpp)
   target_link_libraries(test_dvbh PRIVATE dect2core)
   add_test(NAME dvbh COMMAND test_dvbh)
@@ -4103,6 +4373,8 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_ofdm_csi_isdbt tests/ofdm/test_ofdm_csi_isdbt.cpp)
   target_link_libraries(test_ofdm_csi_isdbt PRIVATE dect2core)
   add_test(NAME ofdm_csi_isdbt COMMAND test_ofdm_csi_isdbt)
+  # packets counted at the end of a run must not depend on how far the layer decoders' worker thread is (as iq_modes)
+  set_property(TEST ofdm_csi_isdbt APPEND PROPERTY ENVIRONMENT "DECT2_ISDBT_THREADS=0")
   set_tests_properties(ofdm_csi ofdm_csi_isdbt PROPERTIES LABELS slow TIMEOUT 1800)   # threshold sweeps: 450 s on a fast Mac, over 600 s on the Linux runner
   add_executable(test_usb_drops tests/source/test_usb_drops.cpp)
   target_link_libraries(test_usb_drops PRIVATE dect2core)
@@ -4117,6 +4389,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_dvbt_lock tests/dvbt/test_dvbt_lock.cpp)
   target_link_libraries(test_dvbt_lock PRIVATE dect2core)
   add_test(NAME dvbt_lock COMMAND test_dvbt_lock)
+  add_executable(test_dvbt_middle tests/dvbt/test_dvbt_middle.cpp)   # the pilot at 0 Hz, which the DC removal takes out: the channel around it
+  target_link_libraries(test_dvbt_middle PRIVATE dect2core)
+  add_test(NAME dvbt_middle COMMAND test_dvbt_middle)
   add_executable(test_dvbt_real tests/dvbt/test_dvbt_real.cpp)
   target_link_libraries(test_dvbt_real PRIVATE dect2core)
   add_test(NAME dvbt_real COMMAND test_dvbt_real)
@@ -4188,6 +4463,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_sw_ident tests/general/test_sw_ident.cpp)
   target_link_libraries(test_sw_ident PRIVATE dect2core)
   add_test(NAME sw_ident COMMAND test_sw_ident)
+  add_executable(test_fm_mpx_range tests/fm/test_fm_mpx_range.cpp)
+  target_link_libraries(test_fm_mpx_range PRIVATE dect2core)
+  add_test(NAME fm_mpx_range COMMAND test_fm_mpx_range)
   add_executable(test_fm_vote tests/fm/test_fm_vote.cpp)
   target_link_libraries(test_fm_vote PRIVATE dect2core)
   add_test(NAME fm_vote COMMAND test_fm_vote)
@@ -4206,6 +4484,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_fm_subcarrier tests/fm/test_fm_subcarrier.cpp)   # RDS2 and SCA subcarriers
   target_link_libraries(test_fm_subcarrier PRIVATE dect2core)
   add_test(NAME fm_subcarrier COMMAND test_fm_subcarrier)
+  add_executable(test_fm_subcarrier_cost tests/fm/test_fm_subcarrier_cost.cpp)   # processor time without and with subcarriers, as a ratio inside one run; what resting must not cost
+  target_link_libraries(test_fm_subcarrier_cost PRIVATE dect2core)
+  add_test(NAME fm_subcarrier_cost COMMAND test_fm_subcarrier_cost)
   add_executable(test_fm_rds2_rft tests/fm/test_fm_rds2_rft.cpp)   # RDS2 file transfer (station logo): groups, checksums, and FM sent and received
   target_link_libraries(test_fm_rds2_rft PRIVATE dect2core)
   add_test(NAME fm_rds2_rft COMMAND test_fm_rds2_rft)
@@ -4221,6 +4502,9 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_fm_rx tests/fm/test_fm_rx.cpp)
   target_link_libraries(test_fm_rx PRIVATE dect2core)
   add_test(NAME fm_rx COMMAND test_fm_rx)
+  add_executable(test_fm_cost tests/fm/test_fm_cost.cpp)   # processor time with a station and on noise, as a ratio inside one run
+  target_link_libraries(test_fm_cost PRIVATE dect2core)
+  add_test(NAME fm_cost COMMAND test_fm_cost)
   add_executable(test_fm_impair tests/fm/test_fm_impair.cpp)
   target_link_libraries(test_fm_impair PRIVATE dect2core)
   add_test(NAME fm_impair COMMAND test_fm_impair)
@@ -4256,12 +4540,19 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_psip tests/tv/test_psip.cpp)   # ATSC PSIP: MGT, EIT, ETT, STT
   target_link_libraries(test_psip PRIVATE dect2core)
   add_test(NAME psip COMMAND test_psip)
+  add_executable(test_atsc_start tests/atsc/test_atsc_start.cpp)   # 8-VSB: time to the first good packet
+  target_link_libraries(test_atsc_start PRIVATE dect2core)
+  add_test(NAME atsc_start COMMAND test_atsc_start)
+  add_executable(test_atsc_relock tests/atsc/test_atsc_relock.cpp)   # 8-VSB: a response learnt in a lock that did not last is let go
+  target_link_libraries(test_atsc_relock PRIVATE dect2core)
+  add_test(NAME atsc_relock COMMAND test_atsc_relock)
   add_executable(test_atsc_mh tests/atsc/test_atsc_mh.cpp)   # ATSC-M/H presence (not decoded)
   target_link_libraries(test_atsc_mh PRIVATE dect2core)
   add_test(NAME atsc_mh COMMAND test_atsc_mh)
   add_executable(test_atsc_rx tests/atsc/test_atsc_rx.cpp)
   target_link_libraries(test_atsc_rx PRIVATE dect2core)
   add_test(NAME atsc_rx COMMAND test_atsc_rx)
+  add_test(NAME atsc_rx_restart COMMAND test_atsc_rx restart)   # nothing of the channel before after reset()
   add_executable(test_atsc_realworld tests/atsc/test_atsc_realworld.cpp)
   target_link_libraries(test_atsc_realworld PRIVATE dect2core)
   add_test(NAME atsc_realworld COMMAND test_atsc_realworld)
@@ -4277,6 +4568,10 @@ if(DECT2_BUILD_TESTS)
   add_executable(test_atsc_fec tests/atsc/test_atsc_fec.cpp)
   target_link_libraries(test_atsc_fec PRIVATE dect2core)
   add_test(NAME atsc_fec COMMAND test_atsc_fec)
+  add_executable(test_atsc_trellis tests/atsc/test_atsc_trellis.cpp)   # 8-VSB: the trellis path against a full search, and its cost
+  target_link_libraries(test_atsc_trellis PRIVATE dect2core)
+  add_test(NAME atsc_trellis COMMAND test_atsc_trellis)
+  set_tests_properties(atsc_trellis PROPERTIES LABELS timing RUN_SERIAL TRUE)
   # CPU budget: ATSC 1.0 and ATSC 3.0 under one core together at full rate (twice that on the CI runners), with no packet lost to the speed
   add_executable(test_atsc_cpu tests/atsc/test_atsc_cpu.cpp)
   target_link_libraries(test_atsc_cpu PRIVATE dect2core)
@@ -4342,7 +4637,7 @@ if(DECT2_BUILD_TESTS)
   foreach(m ${DECT2_MODES})
     file(GLOB DECT2_MODE_TESTS CONFIGURE_DEPENDS tests/${m}/test_${m}_*.cpp)
     list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_[a-z0-9]+_proto_rs\\.cpp$")   # built above, only when the Rust crate is
-    list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_dmr_key\\.cpp$")   # built above, with the app's key list
+    list(FILTER DECT2_MODE_TESTS EXCLUDE REGEX "/test_dmr_(key|basic)\\.cpp$")   # built above, with the app's key list
     foreach(src ${DECT2_MODE_TESTS})
       get_filename_component(stem ${src} NAME_WE)
       add_executable(${stem} ${src})
@@ -4355,6 +4650,9 @@ if(DECT2_BUILD_TESTS)
       target_link_libraries(${m}tool PRIVATE dect2core)
     endif()
   endforeach()
+  add_executable(test_android_tv_ring tests/android_results/test_android_tv_ring.cpp)
+  target_link_libraries(test_android_tv_ring PRIVATE Threads::Threads)
+  add_test(NAME android_tv_ring COMMAND test_android_tv_ring)
   add_executable(test_android_results_hdr tests/android_results/test_android_results_hdr.cpp android/native/src/results_json.cpp)   # the phone's HD Radio panel data, built on the desktop
   target_include_directories(test_android_results_hdr PRIVATE android/native/src)
   target_link_libraries(test_android_results_hdr PRIVATE dect2core)
@@ -4376,11 +4674,14 @@ if(DECT2_BUILD_TESTS)
     add_custom_target(test_drm_robust_full DEPENDS test_drm_robust)   # the quick CI builds test_<name> for every test it runs
     set_tests_properties(drm_robust_full PROPERTIES LABELS slow TIMEOUT 1800)
   endif()
+  if(TARGET test_sd3_lowrate)   # it turns the index checks of the standard library on before the first header: no precompiled one before that
+    set_source_files_properties(tests/sd3/test_sd3_lowrate.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+  endif()
   if(TEST dtmb_counters)   # a regression of the position overflow can leave feed() stuck
     set_tests_properties(dtmb_counters PROPERTIES TIMEOUT 60)
   endif()
-  if(TEST hfdig_ft8)   # takes about 30 s; ends itself after 3 min (a HamDRM search loop once never returned at 384 ksps, #776)
-    set_tests_properties(hfdig_ft8 PROPERTIES TIMEOUT 300)
+  if(TEST hfdig_ft8)   # takes about 30 s, 3 min on a busy test machine; ends itself after 8 (a HamDRM search loop once never returned at 384 ksps, #776)
+    set_tests_properties(hfdig_ft8 PROPERTIES TIMEOUT 600)
   endif()
   foreach(t test_sensors_families test_sensors_vectors test_sensors_views test_sensors_dev22 test_sensors_iq_sweep)   # read the repository's test tables
     if(TARGET ${t})
@@ -4461,9 +4762,9 @@ if(DECT2_BUILD_TESTS)
       target_compile_definitions(${t} PRIVATE "FAKE_MBELIB_PATH=\"$<TARGET_FILE:fake_mbelib>\"")
     endif()
   endforeach()
-  # fake HDC-patched FAAD2 libraries (a good one and three that must be refused) for the HD Radio sound tests; the real one is the user's own build (docs/CODECS.md)
+  # fake HDC-patched FAAD2 libraries (a good one, three that must be refused and an older good one) for the HD Radio sound tests; the real one is the user's own build (docs/CODECS.md)
   set(_hdc_fakes "")
-  foreach(v 0 1 2 3)
+  foreach(v 0 1 2 3 4)
     add_library(fake_faad_hdc${v} MODULE tests/hdr/fake_faad_hdc.c)
     set_target_properties(fake_faad_hdc${v} PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
     target_compile_definitions(fake_faad_hdc${v} PRIVATE FAKE_VARIANT=${v})
@@ -4480,11 +4781,14 @@ if(DECT2_BUILD_TESTS)
     target_compile_definitions(test_hdr_hdc_enc PRIVATE "FAKE_HDC_ENC_GOOD=\"$<TARGET_FILE:fake_hdc_enc0>\"" "FAKE_HDC_ENC_PLAIN=\"$<TARGET_FILE:fake_hdc_enc1>\""
                                "FAKE_HDC_GOOD=\"$<TARGET_FILE:fake_faad_hdc0>\"")
   endif()
+  if(TARGET test_hdr_hdc)
+    add_test(NAME hdr_hdc_rightfirst COMMAND test_hdr_hdc rightfirst)   # a library from before 2026-12-18
+  endif()
   foreach(t test_hdr_hdc test_hdr_hdc_rx)
     if(TARGET ${t})
       add_dependencies(${t} ${_hdc_fakes})
       target_compile_definitions(${t} PRIVATE "FAKE_HDC_GOOD=\"$<TARGET_FILE:fake_faad_hdc0>\"" "FAKE_HDC_BADVER=\"$<TARGET_FILE:fake_faad_hdc1>\""
-                                 "FAKE_HDC_NOINIT=\"$<TARGET_FILE:fake_faad_hdc2>\"" "FAKE_HDC_BADLAYOUT=\"$<TARGET_FILE:fake_faad_hdc3>\"")
+                                 "FAKE_HDC_NOINIT=\"$<TARGET_FILE:fake_faad_hdc2>\"" "FAKE_HDC_BADLAYOUT=\"$<TARGET_FILE:fake_faad_hdc3>\"" "FAKE_HDC_RIGHTFIRST=\"$<TARGET_FILE:fake_faad_hdc4>\"")
     endif()
   endforeach()
   # fake DRA+ add-on libraries (a good one and two that must be refused) for the CDR sound tests; the real one is the user's own build (docs/CODECS.md)
@@ -4502,6 +4806,24 @@ if(DECT2_BUILD_TESTS)
                                  "FAKE_DRA_NOCREATE=\"$<TARGET_FILE:fake_onair_dra2>\"")
     endif()
   endforeach()
+  # fake DRA+ encoder add-on libraries (good, no function, no encoder, fails midway, bad unit) for the CDR encoder hook test; the real one is the user's own build
+  set(_draenc_fakes "")
+  foreach(v 0 1 2 3 4)
+    add_library(fake_onair_draenc${v} MODULE tests/cdr/fake_onair_draenc.c)
+    set_target_properties(fake_onair_draenc${v} PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
+    target_compile_definitions(fake_onair_draenc${v} PRIVATE FAKE_VARIANT=${v})
+    list(APPEND _draenc_fakes fake_onair_draenc${v})
+  endforeach()
+  if(TARGET test_cdr_dra_enc)
+    add_dependencies(test_cdr_dra_enc ${_draenc_fakes})
+    target_compile_definitions(test_cdr_dra_enc PRIVATE "FAKE_DRAENC_GOOD=\"$<TARGET_FILE:fake_onair_draenc0>\"" "FAKE_DRAENC_NOFUNC=\"$<TARGET_FILE:fake_onair_draenc1>\""
+                               "FAKE_DRAENC_NOCREATE=\"$<TARGET_FILE:fake_onair_draenc2>\"" "FAKE_DRAENC_FAILING=\"$<TARGET_FILE:fake_onair_draenc3>\""
+                               "FAKE_DRAENC_BADLEN=\"$<TARGET_FILE:fake_onair_draenc4>\"")
+  endif()
+  if(TARGET test_tx_cdr)
+    add_dependencies(test_tx_cdr fake_onair_draenc0)
+    target_compile_definitions(test_tx_cdr PRIVATE "FAKE_DRAENC_GOOD=\"$<TARGET_FILE:fake_onair_draenc0>\"")
+  endif()
   # DTMB / TV sound in DRA: PES -> frames -> the (fake) add-on, with the TS parser and FFmpeg's demuxer on a synthetic stream
   add_executable(test_tv_dra tests/tv/test_tv_dra.cpp)
   target_link_libraries(test_tv_dra PRIVATE dect2core)
@@ -4544,6 +4866,13 @@ if(DECT2_BUILD_TESTS)
       set_tests_properties(${t} PROPERTIES PROCESSORS 2)
     endif()
   endforeach()
+  # Tests that keep four cores busy for minutes. Counted as one core, three more tests ran beside each on the 4-core runners, and on Windows
+  # Server (long time slices) the ones that pass work between threads crawled: common_threads 164 s instead of 2 s, no spectrum for 5 s (run 52378595990)
+  foreach(t atv_holdlock hfdig_sens40b)
+    if(TEST ${t})
+      set_tests_properties(${t} PROPERTIES PROCESSORS 4)
+    endif()
+  endforeach()
   # GLONASS in two halves (GNSS_PART, test_gnss_glonass.cpp): all six cases in one test passed 2400 s on a busy runner
   if(TEST gnss_glonass)
     set_tests_properties(gnss_glonass PROPERTIES ENVIRONMENT GNSS_PART=0)
@@ -4566,7 +4895,7 @@ if(DECT2_BUILD_TESTS)
   # socket/thread timing tests and CPU speed limits: label "timing"; CI runs these apart from the -j 4 run, a failed one twice (ci.yml)
   foreach(t voice_inversion atsc3_synth_basic scan_synth dvbs_engine isdbt_rx radio_mode_glue atv_switch tx wifi_engine multitone_engine native_netradio native_sdrpp feeds feed_targets rooms_net discord_rpc remote_api plugin ais_engine marine_engine inmc_engine scan_soapy dvbc_engine qo100_dvbs_second asterix_engine tx_quality_b tx_quality_a_rt
           halow_engine wisun_engine iono_engine dtmb_engine mesh_rates kaft_engine ebicab_engine rpr_engine cats_engine mobitex_engine p3i_engine thuraya_engine sidewalk_engine dvbnip_engine lrfhss_engine auracast_engine whart_engine protolab time_ntp native_tci native_kiwisdr iridium_engine native_openwebrx native_iqstream muse_engine
-          time_machine pskdsp_engine atsc3_rxqueue ism_stall inmsat_engine winlink_extmodem sferics_ltpos audio_engine)   # wall-clock deadlines: failed next to the longest tests when ctest started those first (run 42886049629)
+          time_machine pskdsp_engine atsc3_rxqueue ism_stall inmsat_engine winlink_extmodem sferics_ltpos audio_engine fastscan)   # wall-clock deadlines: failed next to the longest tests when ctest started those first (run 42886049629; fastscan: a radio in real time, run 53058670117)
     if(TEST ${t})
       set_property(TEST ${t} APPEND PROPERTY LABELS timing)
     endif()
@@ -4777,12 +5106,23 @@ if(DECT2_BUILD_TESTS)
   # CPU-budget checks that a loaded runner fails (sonde_all_rf: 2.7x real time against a limit of 3 next to a test of 777 s on Windows,
   # run 46026040650; hfdl_speed: 0.33/0.48/0.68 x real time alone, 1.36 at 16 Msps beside other tests, run 46178054008): the timing
   # tier, two at a time, a failure tried once more. specan_stepped and spectran play a radio in real time: beside three other tests on
-  # Windows a retune took 184-195 ms and the sweeps ran out of time (run 51187658973), alone all pass
-  foreach(_t sonde_all_rf hfdl_speed specan_stepped spectran)
+  # Windows a retune took 184-195 ms and the sweeps ran out of time (run 51187658973), alone all pass. specx_idmatrix_quick and adsb_rx time
+  # their work by the clock: 408-502 ms and 2.9x real time beside three tests (runs 52396680540, 52410510593), 202 ms and 3.8x beside fewer.
+  # webapp: beside three heavy tests on Windows ordinary threads wake up to 1.3 s late, those of the sample path 2 ms (run 52424659224), and a
+  # status request ran past its 4 s (run 52410510593); beside lighter ones all 410 modes answer. protolab_sweep: one analysis took 23.9 s of
+  # its 20 s beside other tests (run 52424663022)
+  # thuraya_cost: the receiver's processor time as a ratio inside one run
+  # ism_cpu: the same; 7.2 against a limit of 6 beside three other tests on Windows (run 53082459775), alone below it ten times (run 53092344736)
+  # diversity_source, scan_band: play a radio in real time; beside other tests on macOS the scan skipped 7.9 million samples and never ended (runs
+  # 53044892114 and 53052078779, there one time in five)
+  foreach(_t sonde_all_rf hfdl_speed thuraya_cost ism_cpu diversity_source scan_band specan_stepped spectran specx_idmatrix_quick adsb_rx webapp protolab_sweep)
     if(TEST ${_t})
       set_property(TEST ${_t} APPEND PROPERTY LABELS timing)
     endif()
   endforeach()
+  if(TEST hfdl_speed)   # 64 Msps takes one core .35 of the time alone, 1.04 beside three other tests (run 52933292116); a named run does not go by tiers
+    set_property(TEST hfdl_speed PROPERTY RUN_SERIAL TRUE)
+  endif()
   if(TEST dtmb_matrix)   # every DTMB profile / PN / interleaver / carrier combination (#725): ~20 min, slow tier
     set_tests_properties(dtmb_matrix PROPERTIES LABELS slow TIMEOUT 2400)
   endif()
@@ -4959,6 +5299,8 @@ if(DECT2_BUILD_TESTS)
       iridium_engine ais_engine pskdsp_engine
       inmc_engine     # its lock must come within 14 s of signal: played flat out it gets a report only every 4 s of signal (failed at 15.0 s, run 51221713410)
       eczas_engine    # its test signal carries the computer's clock; the test turns pacing off itself (noPace) for the recordings after it
+      kaal_synth      # it wants more than 20 reports: played flat out its 20 s of signal are over in 1.5 s, with 13 to 18 of them (run 52435613225)
+      only_tuned      # played flat out, a small machine finishes no GSM-R capture in the time the test listens (runs 52741709234, 52741713167)
       marine_engine dvbc_engine)   # played faster, the macOS runners fall behind and drop reports and packets (they pass at real time, as in 5.3)
   get_property(_onair_tests DIRECTORY PROPERTY TESTS)
   foreach(_t ${_onair_tests})

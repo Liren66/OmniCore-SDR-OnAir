@@ -197,6 +197,7 @@ void applySource(const Block& b, App& r) {
     c.family = dect2::liveFamily(std::atoi(mk.substr(0, sl).c_str()));
     c.subId = sl == std::string::npos ? std::string() : mk.substr(sl + 1);
     c.freqMhz = b.getD("mhz", c.freqMhz); c.sampleRateHz = b.getD("rate", 0);
+    c.haveCanvas = false;
     c.lnaDb = b.getI("lna", c.lnaDb); c.vgaDb = b.getI("vga", c.vgaDb); c.ampOn = b.getI("amp", 0) != 0;
     std::string why;
     RxPrefs rp(r.rxId);
@@ -909,6 +910,29 @@ void setOn(bool v) {
 }
 
 bool active(const App& a) { return on() && !a.touchUi; }
+
+std::string layoutText() {
+    if (!on()) return "";
+    load();
+    return serialise(cur());
+}
+
+void applyLayout(const std::string& text) {
+    Workspace w;
+    if (text.empty()) { setOn(false); return; }
+    if (!parse(text, w)) return;
+    setOn(true);
+    S.later.push_back([w] {   // at the start of the next frame, as a switch by hand
+        load();
+        closeHosted();
+        int at = -1;
+        for (int i = 0; i < (int)S.all.size(); i++) if (S.all[i].name == w.name) at = i;
+        if (at < 0) { S.all.push_back(w); at = (int)S.all.size() - 1; } else S.all[at] = w;
+        S.cur = at;
+        freshState();
+        markDirty();
+    });
+}
 
 void devStart(const std::string& arg) { S.devArg = arg; S.prefsRead = true; S.on = true; }   // for this run only: not saved
 

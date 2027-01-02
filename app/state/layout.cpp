@@ -6,6 +6,7 @@
 #include "layout.h"
 #include "../app.h"
 #include "../platform/platform.h"
+#include "../ui/table_widths.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include <filesystem>
@@ -14,15 +15,25 @@
 namespace {
 std::string gCur;   // the ini file in use; empty before the first frame
 std::string dirPath() { return plat::dataDir() + "/layouts"; }
+
+// The dragged column widths of the tables (app/ui/table_widths.h): one setting for all modes, written only after a drag
+void tableWidthsTick(const std::string& mode) {
+    static bool loaded = false;
+    if (!loaded) { loaded = true; tablew::restore(plat::basePrefs().getS("tableWidths", "")); }
+    tablew::setMode(mode);
+    if (tablew::takeChanged()) plat::basePrefs().setS("tableWidths", tablew::save());
+}
 }  // namespace
 
 void layoutTick(App& a, bool enabled) {
     dockRegisterIni();   // the dock layout (ui2_dock.cpp) is kept in the same file
     ImGuiIO& io = ImGui::GetIO();
-    if (!enabled) { io.IniFilename = nullptr; gCur.clear(); return; }
     std::string subId;
     if (const auto* sm = curSub(a)) subId = sm->id;
-    const std::string path = dirPath() + "/" + layoutFileName(a.family, subId);
+    const std::string file = layoutFileName(a.family, subId);
+    tableWidthsTick(file);
+    if (!enabled) { io.IniFilename = nullptr; gCur.clear(); return; }
+    const std::string path = dirPath() + "/" + file;
     if (path == gCur) return;
     std::error_code ec;
     std::filesystem::create_directories(dirPath(), ec);
@@ -38,6 +49,7 @@ void layoutSaveNow() {
 }
 
 void layoutReset() {
+    tablew::reset();
     std::error_code ec;
     dect2::saveRemoveAll(dirPath(), ec);
     ImGui::ClearIniSettings();

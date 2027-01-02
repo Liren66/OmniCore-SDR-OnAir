@@ -3,6 +3,7 @@
 
 // APRS / Packet screens: the stations heard (table and map, the ADS-B map underneath, as for AIS), the log of raw packets, the state lamps.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "winlink/winlink_ui.h"
 #include "adsb/records_ui.h"
 #include "ui/kit/export.h"
@@ -169,7 +170,7 @@ void stationTable(App& a, bool compact) {
     if (wide && !compact) ImGui::TableSetupColumn(tr("Frequency MHz"));
     ImGui::TableSetupColumn(tr("Last heard"));
     if (!compact) { ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Comment"), ImGuiTableColumnFlags_WidthStretch); }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const PacketStation& s : t.stations) {      // newest first, as the receiver orders them
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -202,7 +203,7 @@ void digiTable(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Digipeater")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Stations")); ImGui::TableSetupColumn(tr("Range km"));
     ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Repeats")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const dect2::PacketDigi& d : t.digis) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(d.call.c_str());
@@ -374,7 +375,7 @@ void packetLog(App& a) {
         ImGui::TableSetupColumn(tr("Time"));
         ImGui::TableSetupColumn(tr("From > To,Path"));
         ImGui::TableSetupColumn(tr("Info"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGui::PushFont(a.mono, 0);
         for (const auto& f : t.frames) {
             ImGui::TableNextRow();
@@ -516,7 +517,7 @@ void channelUse(App& a) {
     if (u.stations.empty() || !ImGui::BeginTable("##pk_cu", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Median gap s")); ImGui::TableSetupColumn(tr("Shortest s"));
     ImGui::TableSetupColumn(tr("Airtime %")); ImGui::TableSetupColumn(tr("Same text")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < u.stations.size() && i < 12; i++) {
         const auto& s = u.stations[i];
         ImGui::TableNextRow();
@@ -586,10 +587,8 @@ void receiver(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const dect2::PacketTelemetry& t = a.rx.packet;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     for (const dect2::AfskHint& h : dect2::afskAdvice(t.levelDb, t.peakDbfs, t.twistDb, S.audioIn)) {   // one lamp on the level row: CLIP or LOW (the 1200/2200 tone balance is no longer advised)
         if (h.kind == dect2::AfskHintKind::Clipping) { lamp("CLIP", 3); flowNext(10 * gUi); break; }
         if (h.kind == dect2::AfskHintKind::TooLow) { lamp("LOW", 2); flowNext(10 * gUi); break; }

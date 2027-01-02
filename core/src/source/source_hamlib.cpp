@@ -7,6 +7,7 @@
 #ifdef DECT2_HAVE_HAMLIB
 
 #include "dect2/audio/audioin.h"
+#include "dect2/audio/audioout.h"
 #include "dect2/common/diag.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/ham/ham.h"
@@ -118,7 +119,6 @@ bool hamlibLibLoad(std::string& err) {
     gLibErr.clear();
     return true;
 }
-std::string hamlibLibPath() { std::lock_guard<std::mutex> lk(gLibMu); return gLibOk ? gLib.path : std::string(); }
 #endif
 
 bool hamlibLibraryReady(std::string* why) {
@@ -563,6 +563,13 @@ public:
         if (!parseHamlibSerial(dev_.serial, c.model, c.path, c.baud)) { err = "bad Hamlib rig id"; return false; }
         // outside the amateur bands: a warning, not a refusal (the operator decides; the rig itself refuses what it cannot transmit)
         if (!ham::hamBandAt(txRadioHz(t))) fprintf(stderr, "warning: %.3f MHz is not an amateur band. You are responsible for being allowed to transmit here.\n", txRadioHz(t) / 1e6);
+        std::string outName;
+        if (t.rigAudio) {   // found before the rig is touched: a rig keyed with nothing modulating it, or the picture on the speakers, helps nobody
+            std::string paired;
+            for (const HamlibRig& r : hamlibRigs())
+                if (r.model == c.model && r.path == c.path) { paired = r.audioOutId; break; }
+            if (!hamlibTxSoundCard(paired, dev_.nativeArgs, listAudioInputs(), AudioOut::devices(), outName, err)) return false;
+        }
         if (!rig_.open(c, err)) return false;
         TuneSettings ts;
         ts.centerHz = t.centerHz;
@@ -570,16 +577,64 @@ public:
         if (!rig_.setFreq(txRadioHz(t), err)) { close(); return false; }
         std::string e2;
         rig_.setMode(hamModeOf(ts), 0, e2);
+        rate_ = t.sampleRate > 0 ? t.sampleRate : 48000;
+        if (t.rigAudio) {   // the signal's real part goes to the sound card that feeds the rig's audio input
+            out_ = std::make_unique<AudioOut>();
+            out_->setDevice(outName);
+            if (!out_->start((int)std::lround(rate_), 2)) {
+                err = "the rig's sound card " + outName + " could not be opened at " + std::to_string((int)std::lround(rate_)) + " Hz";
+                out_.reset();
+                close();
+                return false;
+            }
+            out_->setStartThreshold((int)(rate_ * 0.05));
+            fprintf(stderr, "Hamlib transmit: audio to %s at %.0f Hz\n", outName.c_str(), rate_);
+        }
+        // Silence runs through the sound card before the rig is keyed and for a moment after: the card's start and the rig's change to
+        // transmit each make a click, which an SSB transmitter sends as a burst over its whole passband.
+        const auto silence = [&](double sec) {
+            if (!out_) return;
+            const std::vector<float> z((size_t)(rate_ * sec) * 2, 0.f);
+            out_->write(z.data(), (int)(z.size() / 2));
+        };
+        silence(0.2);
+        if (out_) std::this_thread::sleep_for(std::chrono::milliseconds(150));
         if (!rig_.setPtt(true, err)) { close(); return false; }
         keyed_ = true;
-        rate_ = t.sampleRate > 0 ? t.sampleRate : 48000;
+        silence(0.25);
         t0_ = Clock::now();
         sent_ = 0;
         return true;
     }
 
-    bool write(const cf32*, size_t n, std::string& err) override {
+    bool write(const cf32* x, size_t n, std::string& err) override {
         if (n == 0) return true;
+        if (out_) {   // the sound card's own clock is the pace
+            buf_.resize(n * 2);
+            for (size_t i = 0; i < n; i++) buf_[2 * i] = buf_[2 * i + 1] = std::max(-1.f, std::min(1.f, x[i].real()));
+            size_t done = 0;
+            // A sound card that stops taking audio (a virtual card whose program lost the rig, a card unplugged) must not hold this
+            // thread, and with it the STOP button, for ever: after two seconds without a frame played the transmission ends with an error.
+            int lastBuffered = -1;
+            auto moved = Clock::now();
+            while (done < n) {
+                const int buffered = out_->bufferedFrames();
+                const int room = (int)(rate_ * 0.4) - buffered;
+                if (buffered != lastBuffered) { lastBuffered = buffered; moved = Clock::now(); }
+                if (room <= 0) {
+                    if (Clock::now() - moved > std::chrono::seconds(2)) {
+                        err = "the rig's sound card stopped taking audio: is the program that carries the audio to the rig still connected?";
+                        return false;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(4));
+                    continue;
+                }
+                const int m = (int)std::min<size_t>(n - done, (size_t)room);
+                out_->write(buf_.data() + 2 * done, m);
+                done += (size_t)m;
+            }
+            return true;
+        }
         sent_ += (uint64_t)n;
         const auto due = t0_ + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(sent_ / rate_));
         std::this_thread::sleep_until(due);
@@ -599,6 +654,11 @@ public:
     }
 
     void close() override {
+        if (out_) {   // what is still in the sound card's buffer is sent before the rig is unkeyed
+            for (int i = 0; i < 100 && keyed_ && out_->bufferedFrames() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            out_->stop();
+            out_.reset();
+        }
         if (keyed_) {   // only a sink that keyed the rig unkeys it
             std::string e;
             rig_.setPtt(false, e);
@@ -619,6 +679,8 @@ private:
     double rate_ = 48000;
     Clock::time_point t0_;
     uint64_t sent_ = 0;
+    std::unique_ptr<AudioOut> out_;
+    std::vector<float> buf_;
 };
 
 } // namespace

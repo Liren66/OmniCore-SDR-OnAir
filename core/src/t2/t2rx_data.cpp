@@ -6,6 +6,7 @@
 #include "dect2/common/diag.h"
 #include "dect2/t2/t2profile.h"
 #include "dect2/t2/t2fec.h"
+#include <span>
 #include "dect2/dsp/simd.h"
 
 namespace dect2 {
@@ -165,6 +166,37 @@ void T2Receiver::Impl::pollPlp() {
     }
 }
 
+namespace {
+// exp(-j (alpha + beta (k - middle))) for the carriers of a symbol: one sine and cosine per 256 carriers and a table of the steps between.
+class CarrierTurn {
+public:
+    explicit CarrierTurn(int K) : K_(K), z0_((size_t)(K + kB - 1) / kB) {}
+    void set(double alpha, double beta) {
+        const std::complex<double> st = std::polar(1.0, -beta);
+        std::complex<double> z(1, 0);
+        for (int j = 0; j < kB; j++) { re_[j] = (float)z.real(); im_[j] = (float)z.imag(); z *= st; }
+        for (size_t b = 0; b < z0_.size(); b++) z0_[b] = cf32(std::polar(1.0, -(alpha + beta * ((double)b * kB - (K_ - 1) / 2.0))));
+    }
+    cf32 at(int k) const { return z0_[(size_t)k / kB] * cf32(re_[k % kB], im_[k % kB]); }
+    void apply(cf32* row) const {
+        for (int k0 = 0; k0 < K_; k0 += kB) {
+            const float zr = z0_[(size_t)k0 / kB].real(), zi = z0_[(size_t)k0 / kB].imag();
+            float* x = reinterpret_cast<float*>(row + k0);
+            const int n = std::min(kB, K_ - k0);
+            for (int j = 0; j < n; j++) {
+                const float r = zr * re_[j] - zi * im_[j], i = zr * im_[j] + zi * re_[j], a = x[2 * j], b = x[2 * j + 1];
+                x[2 * j] = a * r - b * i; x[2 * j + 1] = a * i + b * r;
+            }
+        }
+    }
+private:
+    static constexpr int kB = 256;
+    int K_;
+    std::vector<cf32> z0_;
+    float re_[kB] = {}, im_[kB] = {};
+};
+}  // namespace
+
 void T2Receiver::Impl::runDataStage() {
     StageClock sc(5);
     const FftMode* fm = fftModeFromS2(fftCode);
@@ -176,15 +208,21 @@ void T2Receiver::Impl::runDataStage() {
     pc.fftCode = fftCode; pc.ext = l1pre.bwtExt != 0; pc.pp = l1pre.pilotPattern; pc.tr = (l1pre.papr & 2) != 0; pc.giIdx = giIdx;
     {
         const PilotConfig& c0 = dsCache.pc;
-        if (!dsCache.pm || dsCache.L != L || c0.fftCode != pc.fftCode || c0.ext != pc.ext || c0.pp != pc.pp || c0.tr != pc.tr || c0.giIdx != pc.giIdx) {
+        if (!dsCache.pm || dsCache.L != L || c0.fftCode != pc.fftCode || c0.ext != pc.ext || c0.pp != pc.pp || c0.tr != pc.tr || c0.giIdx != pc.giIdx || c0.miso != pc.miso) {
             dsCache.pm.reset(new PilotMap(pc));
             dsCache.pc = pc; dsCache.L = L;
             dsCache.types.assign(L, {});
             dsCache.dataIdx.assign(L, {});
+            dsCache.pilots.assign((size_t)L, {});
             if (dsCache.pm->valid()) for (int l = 0; l < L; l++) {
                 dsCache.pm->symbolTypes(l, L, dsCache.types[l]);
                 auto& di = dsCache.dataIdx[(size_t)l];
-                for (int kk = 0; kk < (int)dsCache.types[l].size(); kk++) if (dsCache.types[l][kk] == kCellData) di.push_back(kk);
+                auto& pi = dsCache.pilots[(size_t)l];
+                for (int kk = 0; kk < (int)dsCache.types[l].size(); kk++) {
+                    const uint8_t t = dsCache.types[l][kk];
+                    if (t == kCellData) di.push_back(kk);
+                    else if (t == kCellP2Pilot || t == kCellScattered || t == kCellContinual) pi.push_back({kk, dsCache.pm->pilot(l, kk, t).real(), t});
+                }
             }
         }
     }
@@ -192,20 +230,10 @@ void T2Receiver::Impl::runDataStage() {
     if (!pm.valid()) { dataValid = false; return; }
     const int K = pm.carriers(), off = (kMax - K) / 2, dx = pm.dx(), dy = pm.dy();
     const int M = (K - 1) / dx + 1;
-    struct Obs { int l; cf32 v; uint8_t type; };
-    std::vector<std::vector<Obs>> obs(M);
+    struct Obs { int l = 0; cf32 v; uint8_t type = 0; };
+    std::vector<std::vector<cf32>> pilotVal((size_t)L);   // per symbol: its pilots over what was sent, in the order of dsCache.pilots
     const std::vector<std::vector<uint8_t>>& types = dsCache.types;
     auto erased = [&](int l) { return l < (int)symErased.size() && symErased[(size_t)l]; };
-    for (int l = 0; l < L; l++) {
-        if (erased(l)) continue;
-        for (int n = 0; n < M; n++) {
-            int k = dx * n;
-            uint8_t t = types[l][k];
-            if (t != kCellP2Pilot && t != kCellScattered && t != kCellContinual) continue;
-            cf32 pv = pm.pilot(l, k, t);
-            obs[n].push_back({l, frameCells[l][off + k] / pv.real(), t});
-        }
-    }
     if (getenv("DECT2_DEBUG")) {
         // which pilot configuration explains the received cells? coherence of consecutive symbols on that config's continual pilots
         for (int e2 = 0; e2 < 2; e2++) for (int ppc = 0; ppc < 8; ppc++) {
@@ -245,70 +273,127 @@ void T2Receiver::Impl::runDataStage() {
     // The symbol grid has integer-sample resolution, so the sub-sample timing error shows up as a phase slope
     // across the carriers (up to ~1 rad at the band edge for 32K); it is estimated and removed here.
     {
+        // All of it works on the pilots alone, a few percent of the cells: a symbol's cells are turned once, by the sum of its corrections.
         double cumA = 0, cumB = 0;
         std::vector<int> cont;
         std::vector<cd> prod;
-        // raw (uncorrected) cells of the previous symbol, kept at its pilot carriers only (the only ones that are compared)
-        std::vector<cf32> prevRaw(K), curRaw(K);
+        const double mid = (K - 1) / 2.0;
+        std::vector<double> turnA((size_t)L, 0.0), turnB((size_t)L, 0.0);   // the whole correction of each symbol: phase at the middle, slope
         auto isPilot = [](uint8_t t) { return t == kCellContinual || t == kCellScattered; };
-        for (int kk = 0; kk < K; kk++) if (isPilot(types[nP2][kk])) prevRaw[kk] = frameCells[nP2][off + kk];
+        CarrierTurn turn(K);
+        const auto& pilots = dsCache.pilots;
+        for (int l = 0; l < L; l++) {
+            const auto& pi = pilots[(size_t)l];
+            pilotVal[(size_t)l].resize(pi.size());
+            if (erased(l)) continue;
+            const cf32* row = &frameCells[l][off];
+            for (size_t i = 0; i < pi.size(); i++) pilotVal[(size_t)l][i] = row[pi[i].k] / pi[i].amp;
+        }
         int pl = nP2;   // the last symbol compared (symbols lost with dropped samples are stepped over)
         for (int l = nP2 + 1; l < L; l++) {
             if (erased(l)) continue;
-            cont.clear(); prod.clear();
-            for (int kk = 0; kk < K; kk++) if (isPilot(types[l][kk])) curRaw[kk] = frameCells[l][off + kk];
             // Continual pilots on both symbols as a rule. The frame-closing symbol has none: there the carriers where both symbols have a
             // pilot of any kind are used (every dx * dy-th). Skipping it left the closing symbol without the phase and timing that the
             // symbols before it had accumulated (several radians with a few tens of Hz of residual frequency offset): its pilots then
             // spoiled the frame-wide channel fit, and every cell of the frame with it (a real 32K PP4 multiplex: MER 10-15 dB, no PLP).
+            const auto& pa = pilots[(size_t)l]; const auto& pb = pilots[(size_t)pl];
+            const std::vector<cf32>& va = pilotVal[(size_t)l]; const std::vector<cf32>& vb = pilotVal[(size_t)pl];
+            cont.clear();
             for (int pass = 0; pass < 2 && cont.size() < 4; pass++) {
                 cont.clear(); prod.clear();
-                for (int kk = 0; kk < K; kk++) {
-                    const uint8_t ta = types[l][kk], tb = types[pl][kk];
-                    if (pass == 0 ? (ta != kCellContinual || tb != kCellContinual) : (!isPilot(ta) || !isPilot(tb))) continue;
-                    cf32 za = frameCells[l][off + kk] / pm.pilot(l, kk, ta).real();
-                    cf32 zb = prevRaw[kk] / pm.pilot(pl, kk, tb).real();
-                    cd pr = cd(za.real(), za.imag()) * std::conj(cd(zb.real(), zb.imag()));
-                    cont.push_back(kk);
-                    prod.push_back(pr);
+                for (size_t i = 0, j = 0; i < pa.size() && j < pb.size();) {
+                    if (pa[i].k < pb[j].k) { i++; continue; }
+                    if (pa[i].k > pb[j].k) { j++; continue; }
+                    if (pass == 0 ? (pa[i].type == kCellContinual && pb[j].type == kCellContinual) : (isPilot(pa[i].type) && isPilot(pb[j].type))) {
+                        cont.push_back(pa[i].k);
+                        prod.push_back(cd(va[i].real(), va[i].imag()) * std::conj(cd(vb[j].real(), vb[j].imag())));
+                    }
+                    i++; j++;
                 }
             }
-            std::swap(prevRaw, curRaw);
             pl = l;
             if (cont.size() < 4) continue;
             // slope from phase differences of neighbouring pilots
             cd sl = 0;
             double wsum = 0, dsum = 0;
             for (size_t i = 0; i + 1 < cont.size(); i++) {
-                double w = std::min(std::abs(prod[i]), std::abs(prod[i + 1]));
-                sl += prod[i + 1] * std::conj(prod[i]) / std::max(1e-12, std::abs(prod[i]) * std::abs(prod[i + 1])) * w;
+                const double m0 = std::abs(prod[i]), m1 = std::abs(prod[i + 1]), w = std::min(m0, m1);
+                sl += prod[i + 1] * std::conj(prod[i]) / std::max(1e-12, m0 * m1) * w;
                 dsum += w * (cont[i + 1] - cont[i]);
                 wsum += w;
             }
-            double beta = (wsum > 0 && dsum > 0) ? std::arg(sl) / (dsum / wsum) : 0.0;
+            const double beta = (wsum > 0 && dsum > 0) ? std::arg(sl) / (dsum / wsum) : 0.0;
+            turn.set(0.0, beta);
             cd a = 0;
-            for (size_t i = 0; i < cont.size(); i++) a += prod[i] * std::polar(1.0, -beta * (cont[i] - (K - 1) / 2.0));
-            double alpha = std::arg(a);
+            for (size_t i = 0; i < cont.size(); i++) { const cf32 z = turn.at(cont[i]); a += prod[i] * cd(z.real(), z.imag()); }
+            const double alpha = std::arg(a);
             cumA += alpha;
             cumB += beta;
             if (getenv("DECT2_DEBUG") && l < nP2 + 14) fprintf(stderr, "  [dbg] sym %d: alpha %+.3f beta*10k %+.3f (cum %+.2f, %+.2f) pilots %zu\n", l, alpha, beta * 1e4, cumA, cumB * 1e4, cont.size());
-            // rotate by exp(-j (cumA + cumB (kk - (K-1)/2))): a phasor stepped along the carriers, re-anchored every 256 (a sin and cos per cell is slow)
-            const cd stepR(std::cos(-cumB), std::sin(-cumB));
-            cf32* row = &frameCells[l][off];
-            // four blocks side by side (four independent phasor chains instead of one; every cell gets the phasor it got before)
-            int k0 = 0;
-            for (; k0 + 4 * 256 <= K; k0 += 4 * 256) {
-                cd z[4];
-                for (int q = 0; q < 4; q++) { const double ph = -(cumA + cumB * (k0 + 256 * q - (K - 1) / 2.0)); z[q] = cd(std::cos(ph), std::sin(ph)); }
-                for (int j = 0; j < 256; j++)
-                    for (int q = 0; q < 4; q++) { row[k0 + 256 * q + j] *= cf32((float)z[q].real(), (float)z[q].imag()); z[q] *= stepR; }
+            turnA[(size_t)l] = cumA; turnB[(size_t)l] = cumB;
+        }
+        auto turnPilots = [&](int l, double alpha, double beta) {
+            turn.set(alpha, beta);
+            const auto& pi = pilots[(size_t)l];
+            std::vector<cf32>& v = pilotVal[(size_t)l];
+            for (size_t i = 0; i < pi.size(); i++) v[i] *= turn.at(pi[i].k);
+        };
+        for (int l = nP2 + 1; l < L; l++) if (turnA[(size_t)l] != 0 || turnB[(size_t)l] != 0) turnPilots(l, turnA[(size_t)l], turnB[(size_t)l]);
+        // Every step above is measured from the symbol before, so the errors of the steps add up over the frame (a random walk: 2 to 5 dB lost in
+        // 32K with echoes). Measure what is left of each symbol's phase and timing against the mean of all symbols, where nothing adds up.
+        std::vector<cd> ref, refAll;
+        for (int round = 0; round < 6; round++) {
+            double most = 0;   // largest correction of this round: stop when nothing moves any more
+            ref.assign((size_t)K, cd(0, 0)); refAll.assign((size_t)K, cd(0, 0));
+            for (int l = nP2; l < L; l++) {
+                if (erased(l)) continue;
+                const auto& pi = pilots[(size_t)l];
+                const std::vector<cf32>& pv = pilotVal[(size_t)l];
+                for (size_t i = 0; i < pi.size(); i++) {
+                    if (!isPilot(pi[i].type)) continue;
+                    const cd v(pv[i].real(), pv[i].imag());
+                    refAll[(size_t)pi[i].k] += v;
+                    if (pi[i].type == kCellContinual) ref[(size_t)pi[i].k] += v;
+                }
             }
-            for (; k0 < K; k0 += 256) {
-                const double ph = -(cumA + cumB * (k0 - (K - 1) / 2.0));
-                cd z(std::cos(ph), std::sin(ph));
-                const int k1 = std::min(K, k0 + 256);
-                for (int kk = k0; kk < k1; kk++) { row[kk] *= cf32((float)z.real(), (float)z.imag()); z *= stepR; }
+            for (int l = nP2; l < L; l++) {
+                if (erased(l)) continue;
+                const auto& pi = pilots[(size_t)l];
+                const std::vector<cf32>& pv = pilotVal[(size_t)l];
+                cont.clear();
+                for (int pass = 0; pass < 2 && cont.size() < 4; pass++) {   // (the frame-closing symbol has no continual pilots)
+                    cont.clear(); prod.clear();
+                    for (size_t i = 0; i < pi.size(); i++) {
+                        if (pass == 0 ? pi[i].type != kCellContinual : !isPilot(pi[i].type)) continue;
+                        cont.push_back(pi[i].k);
+                        prod.push_back(cd(pv[i].real(), pv[i].imag()) * std::conj(pass == 0 ? ref[(size_t)pi[i].k] : refAll[(size_t)pi[i].k]));
+                    }
+                }
+                if (cont.size() < 4) continue;
+                // both rests are small here: weighted least squares of the phase, a line over the carriers
+                cd a = 0;
+                for (const cd& p : prod) a += p;
+                if (std::abs(a) <= 0) continue;
+                const cd back1 = std::conj(a) / std::abs(a);
+                double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+                for (size_t i = 0; i < cont.size(); i++) {
+                    const cd q = prod[i] * back1;
+                    const double w = std::sqrt(std::norm(q)), x = cont[i] - mid;   // the imaginary part is weight times angle
+                    sw += w; sx += w * x; sy += q.imag(); sxx += w * x * x; sxy += x * q.imag();
+                }
+                const double den = sw * sxx - sx * sx;
+                if (den <= 0) continue;
+                const double beta = (sw * sxy - sx * sy) / den, alpha = std::arg(a) + (sy - beta * sx) / sw;
+                most = std::max(most, std::fabs(alpha) + std::fabs(beta) * K / 2);
+                turnA[(size_t)l] += alpha; turnB[(size_t)l] += beta;
+                turnPilots(l, alpha, beta);
             }
+            if (most < 2e-3) break;
+        }
+        for (int l = nP2; l < L; l++) {
+            if (erased(l) || (turnA[(size_t)l] == 0 && turnB[(size_t)l] == 0)) continue;
+            turn.set(turnA[(size_t)l], turnB[(size_t)l]);
+            turn.apply(&frameCells[l][off]);
         }
         if (getenv("DECT2_DEBUG")) {
             std::vector<uint8_t> ta2, tb2;
@@ -336,31 +421,40 @@ void T2Receiver::Impl::runDataStage() {
             }
             fprintf(stderr, "  [dbg] AFTER correction: scattered(dy) coherence %.3f (%d) phase %.2f\n", mag2 > 0 ? std::abs(tot2) / mag2 : 0.0, n3, std::arg(tot2));
         }
-        // rebuild the pilot observations from the phase-corrected cells
-        for (int n = 0; n < M; n++) obs[n].clear();
-        for (int l = 0; l < L; l++)
-            for (int n = 0; n < M; n++) {
-                if (erased(l)) break;
-                int k = dx * n;
-                uint8_t t = types[l][k];
-                if (t != kCellP2Pilot && t != kCellScattered && t != kCellContinual) continue;
-                obs[n].push_back({l, frameCells[l][off + k] / pm.pilot(l, k, t).real(), t});
-            }
     }
+    // the pilot observations per grid point, in symbol order, from the phase-corrected pilots
+    std::vector<Obs> obsAll;
+    std::vector<int> obsAt((size_t)M + 1, 0);
+    {
+        auto each = [&](auto&& f) {
+            for (int l = 0; l < L; l++) {
+                if (erased(l)) continue;
+                const auto& pi = dsCache.pilots[(size_t)l];
+                for (size_t i = 0; i < pi.size(); i++) if (pi[i].k % dx == 0 && pi[i].k / dx < M) f(l, pi[i], pilotVal[(size_t)l][i]);
+            }
+        };
+        each([&](int, const DsCache::Pilot& p, cf32) { obsAt[(size_t)(p.k / dx) + 1]++; });
+        for (int n = 0; n < M; n++) obsAt[(size_t)n + 1] += obsAt[(size_t)n];
+        obsAll.resize((size_t)obsAt[(size_t)M]);
+        std::vector<int> fill(obsAt.begin(), obsAt.end() - 1);
+        each([&](int l, const DsCache::Pilot& p, cf32 v) { obsAll[(size_t)fill[(size_t)(p.k / dx)]++] = {l, v, p.type}; });
+    }
+    struct { const Obs* v; const int* at; std::span<const Obs> operator[](int n) const { return {v + at[n], (size_t)(at[n + 1] - at[n])}; } } obs{obsAll.data(), obsAt.data()};
     // per-grid-point noise from scattered-pilot second differences
     std::vector<float> varN(M, 0.f), pw(M, 0.f);
     double sumSig = 0, sumNoise = 0;
+    std::vector<const Obs*> scat;
     for (int n = 0; n < M; n++) {
-        std::vector<const Obs*> sc;
-        for (auto& o : obs[n]) if (o.type == kCellScattered) sc.push_back(&o);
+        scat.clear();
+        for (auto& o : obs[n]) if (o.type == kCellScattered) scat.push_back(&o);
         double acc = 0, p = 0;
         int c = 0;
-        for (size_t j = 1; j + 1 < sc.size(); j++) {
-            double w = (double)(sc[j]->l - sc[j - 1]->l) / (double)(sc[j + 1]->l - sc[j - 1]->l);
-            cf32 pred = sc[j - 1]->v + (sc[j + 1]->v - sc[j - 1]->v) * (float)w;
-            double e = std::norm(sc[j]->v - pred) / (1.0 + w * w + (1 - w) * (1 - w));
+        for (size_t j = 1; j + 1 < scat.size(); j++) {
+            double w = (double)(scat[j]->l - scat[j - 1]->l) / (double)(scat[j + 1]->l - scat[j - 1]->l);
+            cf32 pred = scat[j - 1]->v + (scat[j + 1]->v - scat[j - 1]->v) * (float)w;
+            double e = std::norm(scat[j]->v - pred) / (1.0 + w * w + (1 - w) * (1 - w));
             acc += e;
-            p += std::norm(sc[j]->v);
+            p += std::norm(scat[j]->v);
             c++;
         }
         if (c) { varN[n] = (float)(acc / c); pw[n] = (float)(p / c); sumSig += pw[n]; sumNoise += varN[n]; }
@@ -578,7 +672,6 @@ void T2Receiver::Impl::runDataStage() {
     H.resize(K);
     std::vector<cf32> eqv((size_t)K);
     std::vector<float> n0v((size_t)K);
-    std::vector<cf32> ceE; std::vector<float> ceN;
     for (int l = firstData; l < L; l++) {
         if (misoNow()) {   // Alamouti pairs in carrier order (clause 9.1), then the frequency de-interleaver
             for (int n = 0; n < M; n++) grid[n] = fa[n] + fb[n] * ((float)l - flbar[n]);
@@ -634,12 +727,7 @@ void T2Receiver::Impl::runDataStage() {
                 equalise(reinterpret_cast<const float*>(&frameCells[l][off]), reinterpret_cast<const float*>(H.data()), noiseCar.data(), (float)symScale[(size_t)l],
                          reinterpret_cast<float*>(eqv.data()), n0v.data(), K);
                 if (flatN0) { double m = 0; for (int jj = 0; jj < cD; jj++) m += n0v[(size_t)di[(size_t)jj]]; m /= std::max(1, cD); for (int jj = 0; jj < cD; jj++) n0v[(size_t)di[(size_t)jj]] = (float)m; }   // A/B: the mean for all
-                if (carrierErase.enabled()) {   // only the data carriers (pilots have another power); gathered, tracked per carrier, scattered back
-                    ceE.resize((size_t)cD); ceN.resize((size_t)cD);
-                    for (int jj = 0; jj < cD; jj++) { ceE[(size_t)jj] = eqv[(size_t)di[(size_t)jj]]; ceN[(size_t)jj] = n0v[(size_t)di[(size_t)jj]]; }
-                    carrierErase.apply(ceE.data(), ceN.data(), di.data(), cD, K);
-                    for (int jj = 0; jj < cD; jj++) n0v[(size_t)di[(size_t)jj]] = ceN[(size_t)jj];
-                }
+                carrierErase.applyAt(eqv.data(), n0v.data(), di.data(), cD, K);   // only the data carriers (pilots have another power)
                 for (int jj = 0; jj < cD; jj++) { const int kk = di[(size_t)jj]; orig[Hi[(size_t)jj]] = eqv[(size_t)kk]; on0[Hi[(size_t)jj]] = n0v[(size_t)kk]; }
             }
         }

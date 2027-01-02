@@ -77,7 +77,7 @@ void gemvT(const float* x, int rows, int n, const float* t, float* b) { cblas_sg
 
 #else  // ------------------------------------------------------------------ portable versions
 
-// NEON stage passes for the FFT (clang and GCC: each with the contraction its own scalar loop gets, so the bits stay those of the loop)
+// NEON stage passes for the FFT
 #if defined(__ARM_NEON) && defined(__GNUC__) && !defined(DECT2_NO_SIMD)
 #define DECT2_FFT_NEON 1
 #include <arm_neon.h>
@@ -117,20 +117,23 @@ const Plan& planFor(int log2n) {
     return *p;
 }
 
+// A long transform is done block by block first (the stages that stay within a block of 2^12 .. 2^14 values, which the processor's cache holds), then
+// three stages per pass over the whole of it. The order of the butterflies does not change their results.
+inline int fftBlock(int n) {
+    int up = 0;
+    while ((n >> up) > (1 << 14)) up += 3;
+    return n >> up;
+}
+
 #if DECT2_FFT_NEON
 // The stages from half-length 4 on, two or three per pass over the data instead of one: for a block of 8 h values, the 8 values
 // j + m h (m = 0..7) only meet each other in the stages h, 2h and 4h, so they are loaded once (four j at a time), go through the three
-// stages in registers and are stored once. Each butterfly is the one of the scalar loop with the same rounding (clang fuses the first product
-// of tr = wr br - wi bi and ti = wr bi + wi br, GCC the second; checked with both: the same bits, tests/dsp/test_fft_bits.cpp).
+// stages in registers and are stored once. In each butterfly the first product of tr = wr br - wi bi and of ti = wr bi + wi br is fused and the
+// second rounded, with every compiler (and in the AVX2 copy below), so all builds give the same bits; tests/dsp/test_fft_bits.cpp.
 // Fewer loads and stores per butterfly (5 passes instead of 13 for 32768 points).
 static inline void bfly(float32x4_t& ar, float32x4_t& ai, float32x4_t& br, float32x4_t& bi, float32x4_t wr, float32x4_t wi) {
-#if defined(__clang__)   // clang fuses the first product of each sum, GCC the second (checked against the scalar loop of each)
     const float32x4_t tr = vfmaq_f32(vnegq_f32(vmulq_f32(wi, bi)), wr, br);
     const float32x4_t ti = vfmaq_f32(vmulq_f32(wi, br), wr, bi);
-#else
-    const float32x4_t tr = vfmsq_f32(vmulq_f32(wr, br), wi, bi);
-    const float32x4_t ti = vfmaq_f32(vmulq_f32(wr, bi), wi, br);
-#endif
     br = vsubq_f32(ar, tr); bi = vsubq_f32(ai, ti);
     ar = vaddq_f32(ar, tr); ai = vaddq_f32(ai, ti);
 }
@@ -154,8 +157,7 @@ static void stagesPass(float* __restrict re, float* __restrict im, int n, int h,
         }
 }
 
-static void fftStagesNeon(float* re, float* im, int n, const float* wr, const float* wi) {
-    int h = 4;
+static void fftStagesNeon(float* re, float* im, int n, int h, const float* wr, const float* wi) {
     while (h < n) {
         if (8 * h <= n) { stagesPass<3>(re, im, n, h, wr, wi); h *= 8; }
         else if (4 * h <= n) { stagesPass<2>(re, im, n, h, wr, wi); h *= 4; }
@@ -185,6 +187,175 @@ DECT2_SIMD_BODY void stagesPassGeneric(float* __restrict re, float* __restrict i
             }
             for (int m = 0; m < R; m++) { re[i + j + m * h] = xr[m]; im[i + j + m * h] = xi[m]; }
         }
+}
+#endif
+
+#if DECT2_FFT_NEON && defined(__aarch64__)
+#define DECT2_FFT_A64 1
+// 64-bit ARM: the same butterflies with the same rounding as above, but
+//  - the bit reversal and the stages 1, 2 and 4 are one pass from the caller's arrays to the scratch: the 8 rows that meet in these stages lie n / 8
+//    apart in the input, so four columns are worked on at a time and turned round on the way out;
+//  - the next pass goes from the scratch back to the caller's arrays, block by block, so nothing is copied;
+//  - every row has its own variable. GCC keeps an array of rows (stagesPass) in memory and stores and loads it between the stages.
+struct Row { float32x4_t r, i; };
+struct Twd { float32x4_t r, i, ni; };   // cos, sin, -sin
+static inline __attribute__((always_inline)) Row rowLd(const float* re, const float* im) { return {vld1q_f32(re), vld1q_f32(im)}; }
+static inline __attribute__((always_inline)) void rowSt(float* re, float* im, Row x) { vst1q_f32(re, x.r); vst1q_f32(im, x.i); }
+static inline __attribute__((always_inline)) Twd twLd(const float* wr, const float* wi) { const float32x4_t i = vld1q_f32(wi); return {vld1q_f32(wr), i, vnegq_f32(i)}; }
+static inline __attribute__((always_inline)) void sumDiff(Row& a, Row& b, float32x4_t tr, float32x4_t ti) {
+    b.r = vsubq_f32(a.r, tr); b.i = vsubq_f32(a.i, ti);
+    a.r = vaddq_f32(a.r, tr); a.i = vaddq_f32(a.i, ti);
+}
+static inline __attribute__((always_inline)) void bf(Row& a, Row& b, const Twd& w) {
+    sumDiff(a, b, vfmaq_f32(vmulq_f32(w.ni, b.i), w.r, b.r), vfmaq_f32(vmulq_f32(w.i, b.r), w.r, b.i));
+}
+template <int L>   // one twiddle (lane L) for all four columns
+static inline __attribute__((always_inline)) void bfLane(Row& a, Row& b, const Twd& w) {
+    sumDiff(a, b, vfmaq_laneq_f32(vmulq_laneq_f32(b.i, w.ni, L), b.r, w.r, L), vfmaq_laneq_f32(vmulq_laneq_f32(b.r, w.i, L), b.i, w.r, L));
+}
+static inline __attribute__((always_inline)) void turn(float32x4_t& a, float32x4_t& b, float32x4_t& c, float32x4_t& d) {   // 4 x 4 transposition
+    const float64x2_t p = vreinterpretq_f64_f32(vtrn1q_f32(a, b)), q = vreinterpretq_f64_f32(vtrn2q_f32(a, b));
+    const float64x2_t s = vreinterpretq_f64_f32(vtrn1q_f32(c, d)), t = vreinterpretq_f64_f32(vtrn2q_f32(c, d));
+    a = vreinterpretq_f32_f64(vtrn1q_f64(p, s)); b = vreinterpretq_f32_f64(vtrn1q_f64(q, t));
+    c = vreinterpretq_f32_f64(vtrn2q_f64(p, s)); d = vreinterpretq_f32_f64(vtrn2q_f64(q, t));
+}
+
+static inline __attribute__((always_inline)) float32x4_t lows(float32x4_t a, float32x4_t b) { return vcombine_f32(vget_low_f32(a), vget_low_f32(b)); }
+static inline __attribute__((always_inline)) float32x4_t highs(float32x4_t a, float32x4_t b) { return vcombine_f32(vget_high_f32(a), vget_high_f32(b)); }
+static inline __attribute__((always_inline)) Twd twPair(const float* wr, const float* wi) {   // the stage of half-length 2, twice
+    const float32x2_t r = vld1_f32(wr + 1), i = vld1_f32(wi + 1);
+    return {vcombine_f32(r, r), vcombine_f32(i, i), vnegq_f32(vcombine_f32(i, i))};
+}
+static void fft4A64(float* re, float* im, const float* wr, const float* wi) {
+    const Row x = rowLd(re, im);
+    Row a = {lows(x.r, x.r), lows(x.i, x.i)}, b = {highs(x.r, x.r), highs(x.i, x.i)};
+    sumDiff(a, b, b.r, b.i);
+    Row c = {vzip1q_f32(a.r, b.r), vzip1q_f32(a.i, b.i)}, d = {highs(c.r, c.r), highs(c.i, c.i)};
+    bf(c, d, twPair(wr, wi));
+    rowSt(re, im, {lows(c.r, d.r), lows(c.i, d.i)});
+}
+static void fft8A64(float* re, float* im, const float* wr, const float* wi) {
+    Row a = rowLd(re, im), b = rowLd(re + 4, im + 4);
+    sumDiff(a, b, b.r, b.i);
+    Row c = {vzip1q_f32(a.r, b.r), vzip1q_f32(a.i, b.i)}, d = {vzip2q_f32(a.r, b.r), vzip2q_f32(a.i, b.i)};
+    bf(c, d, twPair(wr, wi));
+    a = {lows(c.r, d.r), lows(c.i, d.i)}; b = {highs(c.r, d.r), highs(c.i, d.i)};
+    bf(a, b, twLd(wr + 3, wi + 3));
+    rowSt(re, im, a); rowSt(re + 4, im + 4, b);
+}
+static void fft16A64(float* re, float* im, const float* wr, const float* wi) {
+    const Twd w2 = twLd(wr + 1, wi + 1), w4 = twLd(wr + 3, wi + 3), w8 = twLd(wr + 7, wi + 7), w8b = twLd(wr + 11, wi + 11);
+    Row a = rowLd(re, im), b = rowLd(re + 8, im + 8), c = rowLd(re + 4, im + 4), d = rowLd(re + 12, im + 12);
+    sumDiff(a, b, b.r, b.i); sumDiff(c, d, d.r, d.i);
+    bfLane<0>(a, c, w2); bfLane<1>(b, d, w2);
+    turn(a.r, b.r, c.r, d.r); turn(a.i, b.i, c.i, d.i);   // now the values 0..3, 8..11, 4..7, 12..15
+    bf(a, c, w4); bf(b, d, w4);
+    bf(a, b, w8); bf(c, d, w8b);
+    rowSt(re, im, a); rowSt(re + 4, im + 4, c); rowSt(re + 8, im + 8, b); rowSt(re + 12, im + 12, d);
+}
+
+// the columns c .. c + 3 of the input's 8 rows to 8 values each at o, o + n / 2, o + n / 4, o + 3 n / 4 of the output
+static inline __attribute__((always_inline)) void firstCols(const float* sr, const float* si, float* dr, float* di, size_t n, size_t c, size_t o, const Twd& w2, const Twd& w4) {
+    const size_t e = n / 8, q = n / 4;
+    sr += c; si += c; dr += o; di += o;
+    Row x0 = rowLd(sr, si), x1 = rowLd(sr + 4 * e, si + 4 * e), x2 = rowLd(sr + 2 * e, si + 2 * e), x3 = rowLd(sr + 6 * e, si + 6 * e);
+    Row x4 = rowLd(sr + e, si + e), x5 = rowLd(sr + 5 * e, si + 5 * e), x6 = rowLd(sr + 3 * e, si + 3 * e), x7 = rowLd(sr + 7 * e, si + 7 * e);
+    sumDiff(x0, x1, x1.r, x1.i); sumDiff(x2, x3, x3.r, x3.i); sumDiff(x4, x5, x5.r, x5.i); sumDiff(x6, x7, x7.r, x7.i);
+    bfLane<0>(x0, x2, w2); bfLane<1>(x1, x3, w2); bfLane<0>(x4, x6, w2); bfLane<1>(x5, x7, w2);
+    bfLane<0>(x0, x4, w4); bfLane<1>(x1, x5, w4); bfLane<2>(x2, x6, w4); bfLane<3>(x3, x7, w4);
+    turn(x0.r, x1.r, x2.r, x3.r); turn(x0.i, x1.i, x2.i, x3.i); turn(x4.r, x5.r, x6.r, x7.r); turn(x4.i, x5.i, x6.i, x7.i);
+    rowSt(dr, di, x0); rowSt(dr + 4, di + 4, x4);
+    rowSt(dr + 2 * q, di + 2 * q, x1); rowSt(dr + 2 * q + 4, di + 2 * q + 4, x5);
+    rowSt(dr + q, di + q, x2); rowSt(dr + q + 4, di + q + 4, x6);
+    rowSt(dr + 3 * q, di + 3 * q, x3); rowSt(dr + 3 * q + 4, di + 3 * q + 4, x7);
+}
+static void firstPassA64(const float* sr, const float* si, float* dr, float* di, const Plan& pl, int log2n) {
+    const size_t n = (size_t)pl.n;
+    const float *wr = pl.wr.data(), *wi = pl.wi.data();
+    const Twd w2 = twLd(wr + 1, wi + 1), w4 = twLd(wr + 3, wi + 3);
+    const uint32_t* rv = pl.rev.data();
+    if (log2n < 10) {
+        for (size_t c = 0; c < n / 8; c += 4) firstCols(sr, si, dr, di, n, c, (size_t)rv[8 * c] * 8, w2, w4);   // rv[8 c]: c reversed within log2n - 3 bits
+        return;
+    }
+    // columns in tiles of 16 neighbours (a cache line of every row) times the 4 that fill the same lines of the output
+    const size_t top = n / 32;
+    for (size_t m = 0; m < top; m += 16)
+        for (size_t t = 0; t < n / 8; t += top)
+            for (size_t c = t + m; c < t + m + 16; c += 4) firstCols(sr, si, dr, di, n, c, (size_t)rv[8 * c] * 8, w2, w4);
+}
+
+// Three stages from half-length h on for the columns j .. j + 3 of one group: 8 rows, ss apart in the source and ds apart in the destination; p, q: the
+// twiddles of these columns, the tables of the stages h, 2h and 4h (one, two and four rows) h apart
+static inline __attribute__((always_inline)) void cols3(const float* a, const float* b, size_t ss, float* u, float* v, size_t ds, const float* p, const float* q, size_t h) {
+    Row x0 = rowLd(a, b), x1 = rowLd(a + ss, b + ss), x2 = rowLd(a + 2 * ss, b + 2 * ss), x3 = rowLd(a + 3 * ss, b + 3 * ss);
+    Row x4 = rowLd(a + 4 * ss, b + 4 * ss), x5 = rowLd(a + 5 * ss, b + 5 * ss), x6 = rowLd(a + 6 * ss, b + 6 * ss), x7 = rowLd(a + 7 * ss, b + 7 * ss);
+    { const Twd w = twLd(p, q); bf(x0, x1, w); bf(x2, x3, w); bf(x4, x5, w); bf(x6, x7, w); }
+    { const Twd w = twLd(p + h, q + h); bf(x0, x2, w); bf(x4, x6, w); }
+    { const Twd w = twLd(p + 2 * h, q + 2 * h); bf(x1, x3, w); bf(x5, x7, w); }
+    bf(x0, x4, twLd(p + 3 * h, q + 3 * h)); bf(x1, x5, twLd(p + 4 * h, q + 4 * h));
+    bf(x2, x6, twLd(p + 5 * h, q + 5 * h)); bf(x3, x7, twLd(p + 6 * h, q + 6 * h));
+    rowSt(u, v, x0); rowSt(u + ds, v + ds, x1); rowSt(u + 2 * ds, v + 2 * ds, x2); rowSt(u + 3 * ds, v + 3 * ds, x3);
+    rowSt(u + 4 * ds, v + 4 * ds, x4); rowSt(u + 5 * ds, v + 5 * ds, x5); rowSt(u + 6 * ds, v + 6 * ds, x6); rowSt(u + 7 * ds, v + 7 * ds, x7);
+}
+// Passes from s to d (the same arrays, or arrays that do not overlap)
+static void pass3A64(const float* sr, const float* si, float* dr, float* di, size_t n, size_t h, const float* wr, const float* wi) {
+    for (size_t i = 0; i < n; i += 8 * h)
+        for (size_t j = 0; j < h; j += 4) cols3(sr + i + j, si + i + j, h, dr + i + j, di + i + j, h, wr + h - 1 + j, wi + h - 1 + j, h);
+}
+// The same in place for long rows. Rows a large power of two apart fall into the same few sets of the first-level cache and push each other out before
+// a line is used up, so a few lines of every row go through a buffer, one row after the other.
+static void pass3BufA64(float* re, float* im, size_t n, size_t h, const float* wr, const float* wi) {
+    constexpr size_t W = 32;
+    alignas(64) float br[8 * W], bi[8 * W];
+    for (size_t i = 0; i < n; i += 8 * h)
+        for (size_t j = 0; j < h; j += W) {
+            float *x = re + i + j, *y = im + i + j;
+            for (size_t m = 0; m < 8; m++) std::memcpy(br + m * W, x + m * h, sizeof(float) * W);
+            for (size_t m = 0; m < 8; m++) std::memcpy(bi + m * W, y + m * h, sizeof(float) * W);
+            for (size_t k = 0; k < W; k += 4) cols3(br + k, bi + k, W, br + k, bi + k, W, wr + h - 1 + j + k, wi + h - 1 + j + k, h);
+            for (size_t m = 0; m < 8; m++) std::memcpy(x + m * h, br + m * W, sizeof(float) * W);
+            for (size_t m = 0; m < 8; m++) std::memcpy(y + m * h, bi + m * W, sizeof(float) * W);
+        }
+}
+static void pass2A64(const float* sr, const float* si, float* dr, float* di, size_t n, size_t h, const float* wr, const float* wi) {
+    for (size_t i = 0; i < n; i += 4 * h, sr += 4 * h, si += 4 * h, dr += 4 * h, di += 4 * h)
+        for (size_t j = 0; j < h; j += 4) {
+            const float *a = sr + j, *b = si + j, *p = wr + h - 1 + j, *q = wi + h - 1 + j;
+            Row x0 = rowLd(a, b), x1 = rowLd(a + h, b + h), x2 = rowLd(a + 2 * h, b + 2 * h), x3 = rowLd(a + 3 * h, b + 3 * h);
+            { const Twd w = twLd(p, q); bf(x0, x1, w); bf(x2, x3, w); }
+            bf(x0, x2, twLd(p + h, q + h)); bf(x1, x3, twLd(p + 2 * h, q + 2 * h));
+            float *u = dr + j, *v = di + j;
+            rowSt(u, v, x0); rowSt(u + h, v + h, x1); rowSt(u + 2 * h, v + 2 * h, x2); rowSt(u + 3 * h, v + 3 * h, x3);
+        }
+}
+static void forwardA64(float* re, float* im, int log2n) {   // log2n >= 2
+    const Plan& pl = planFor(log2n);
+    const float *wr = pl.wr.data(), *wi = pl.wi.data();
+    if (log2n == 2) { fft4A64(re, im, wr, wi); return; }
+    if (log2n == 3) { fft8A64(re, im, wr, wi); return; }
+    if (log2n == 4) { fft16A64(re, im, wr, wi); return; }
+    const size_t n = (size_t)pl.n;
+    thread_local std::vector<float> scratch;
+    constexpr size_t PAD = 1040;   // the two halves of the scratch must not fall into the same sets of the cache
+    if (scratch.size() < 2 * n + PAD) scratch.resize(2 * n + PAD);
+    float *cr = scratch.data(), *ci = cr + n + PAD;
+    firstPassA64(re, im, cr, ci, pl, log2n);
+    // blocks of 2^5 .. 2^12 values up to their own length, then three stages per pass over the whole. After the first pass a block has two to nine
+    // stages left: passes of three, and of two where three would leave one
+    int lb = log2n;
+    while (lb > 12) lb -= 3;
+    const size_t B = (size_t)1 << lb;
+    for (size_t o = 0; o < n; o += B) {
+        const float *sr = cr + o, *si = ci + o;
+        size_t h = 8;
+        for (int left = lb - 3; left > 0;) {
+            const int s = left == 2 || left == 4 ? 2 : 3;
+            if (s == 3) pass3A64(sr, si, re + o, im + o, B, h, wr, wi); else pass2A64(sr, si, re + o, im + o, B, h, wr, wi);
+            sr = re + o; si = im + o; h <<= s; left -= s;
+        }
+    }
+    for (size_t h = B; h < n; h *= 8) pass3BufA64(re, im, n, h, wr, wi);
 }
 #endif
 
@@ -242,54 +413,103 @@ DECT2_SIMD_BODY void forwardBody(float* __restrict re, float* __restrict im, int
 }
 
 #if defined(DECT2_X86_DISPATCH)
-// AVX2 (clang builds): eight j at a time, from half-length 8 on (the stages 2 and 4 stay the one-stage loop). The butterfly with the
-// contraction clang gives the one-stage loop in its AVX2 copy (the first product of each sum fused; tests/dsp/test_fft_bits.cpp compares
-// against that loop compiled the same way, run under Rosetta with AVX2 forced on).
-DECT2_AVX2_TARGET static inline void bfly8(__m256& ar, __m256& ai, __m256& br, __m256& bi, __m256 wr, __m256 wi) {
+// AVX2: eight j at a time from half-length 8 on, the stages 2 and 4 with four. In every butterfly the first product of each sum is fused and the second
+// rounded, whatever the compiler (written out here: GCC and clang contract a plain loop differently), so all x86 builds give the same bits;
+// tests/dsp/test_fft_bits.cpp compares them with the same butterflies one at a time and measures the rounding error.
+DECT2_AVX2_TARGET static inline void bfly8(__m256& ar, __m256& ai, __m256& br, __m256& bi, const float* wrp, const float* wip) {
+    const __m256 wr = _mm256_loadu_ps(wrp), wi = _mm256_loadu_ps(wip);
     const __m256 tr = _mm256_fmsub_ps(wr, br, _mm256_mul_ps(wi, bi));
     const __m256 ti = _mm256_fmadd_ps(wr, bi, _mm256_mul_ps(wi, br));
     br = _mm256_sub_ps(ar, tr); bi = _mm256_sub_ps(ai, ti);
     ar = _mm256_add_ps(ar, tr); ai = _mm256_add_ps(ai, ti);
 }
-template <int S>
-DECT2_AVX2_TARGET static void stagesPassAvx2(float* __restrict re, float* __restrict im, int n, int h, const float* wr, const float* wi) {
-    constexpr int R = 1 << S;
-    for (int i = 0; i < n; i += R * h)
+DECT2_AVX2_TARGET static inline void bfly4(__m128& ar, __m128& ai, __m128& br, __m128& bi, __m128 wr, __m128 wi) {
+    const __m128 tr = _mm_fmsub_ps(wr, br, _mm_mul_ps(wi, bi));
+    const __m128 ti = _mm_fmadd_ps(wr, bi, _mm_mul_ps(wi, br));
+    br = _mm_sub_ps(ar, tr); bi = _mm_sub_ps(ai, ti);
+    ar = _mm_add_ps(ar, tr); ai = _mm_add_ps(ai, ti);
+}
+DECT2_AVX2_TARGET static void stages24Avx2(float* __restrict re, float* __restrict im, int n, const float* wr, const float* wi) {
+    const __m128 w2r = _mm_setr_ps(wr[1], wr[2], wr[1], wr[2]), w2i = _mm_setr_ps(wi[1], wi[2], wi[1], wi[2]);
+    const __m128 w4r = _mm_loadu_ps(wr + 3), w4i = _mm_loadu_ps(wi + 3);
+    if (n == 4) {
+        __m128 r = _mm_loadu_ps(re), i = _mm_loadu_ps(im);
+        __m128 ar = _mm_movelh_ps(r, r), ai = _mm_movelh_ps(i, i), br = _mm_movehl_ps(r, r), bi = _mm_movehl_ps(i, i);
+        bfly4(ar, ai, br, bi, w2r, w2i);
+        _mm_storeu_ps(re, _mm_movelh_ps(ar, br)); _mm_storeu_ps(im, _mm_movelh_ps(ai, bi));
+        return;
+    }
+    for (int i = 0; i < n; i += 8) {
+        const __m128 r0 = _mm_loadu_ps(re + i), r1 = _mm_loadu_ps(re + i + 4), i0 = _mm_loadu_ps(im + i), i1 = _mm_loadu_ps(im + i + 4);
+        __m128 ar = _mm_movelh_ps(r0, r1), br = _mm_movehl_ps(r1, r0), ai = _mm_movelh_ps(i0, i1), bi = _mm_movehl_ps(i1, i0);
+        bfly4(ar, ai, br, bi, w2r, w2i);
+        __m128 cr = _mm_movelh_ps(ar, br), ci = _mm_movelh_ps(ai, bi), dr = _mm_movehl_ps(br, ar), di = _mm_movehl_ps(bi, ai);
+        bfly4(cr, ci, dr, di, w4r, w4i);
+        _mm_storeu_ps(re + i, cr); _mm_storeu_ps(re + i + 4, dr); _mm_storeu_ps(im + i, ci); _mm_storeu_ps(im + i + 4, di);
+    }
+}
+#define DECT2_LD(m) __m256 r##m = _mm256_loadu_ps(x + (m) * (size_t)h), i##m = _mm256_loadu_ps(y + (m) * (size_t)h)
+#define DECT2_ST(m) _mm256_storeu_ps(x + (m) * (size_t)h, r##m); _mm256_storeu_ps(y + (m) * (size_t)h, i##m)
+#define DECT2_BF(a, b, k) bfly8(r##a, i##a, r##b, i##b, wr + (k), wi + (k))
+DECT2_AVX2_TARGET static void pass8Avx2(float* __restrict re, float* __restrict im, int n, int h, const float* wr, const float* wi) {
+    for (int i = 0; i < n; i += 8 * h)
         for (int j = 0; j < h; j += 8) {
-            __m256 xr[R], xi[R];
-            for (int m = 0; m < R; m++) { xr[m] = _mm256_loadu_ps(re + i + j + m * h); xi[m] = _mm256_loadu_ps(im + i + j + m * h); }
-            for (int s = 0; s < S; s++) {
-                const int H = h << s, d = 1 << s;
-                for (int m = 0; m < R; m++) {
-                    if (m & d) continue;
-                    const int k = H - 1 + j + (m & (d - 1)) * h;
-                    bfly8(xr[m], xi[m], xr[m + d], xi[m + d], _mm256_loadu_ps(wr + k), _mm256_loadu_ps(wi + k));
-                }
-            }
-            for (int m = 0; m < R; m++) { _mm256_storeu_ps(re + i + j + m * h, xr[m]); _mm256_storeu_ps(im + i + j + m * h, xi[m]); }
+            float *x = re + i + j, *y = im + i + j;
+            const int k1 = h - 1 + j, k2 = 2 * h - 1 + j, k4 = 4 * h - 1 + j;
+            DECT2_LD(0); DECT2_LD(1); DECT2_LD(2); DECT2_LD(3); DECT2_LD(4); DECT2_LD(5); DECT2_LD(6); DECT2_LD(7);
+            DECT2_BF(0, 1, k1); DECT2_BF(2, 3, k1); DECT2_BF(4, 5, k1); DECT2_BF(6, 7, k1);
+            DECT2_BF(0, 2, k2); DECT2_BF(1, 3, k2 + h); DECT2_BF(4, 6, k2); DECT2_BF(5, 7, k2 + h);
+            DECT2_BF(0, 4, k4); DECT2_BF(1, 5, k4 + h); DECT2_BF(2, 6, k4 + 2 * h); DECT2_BF(3, 7, k4 + 3 * h);
+            DECT2_ST(0); DECT2_ST(1); DECT2_ST(2); DECT2_ST(3); DECT2_ST(4); DECT2_ST(5); DECT2_ST(6); DECT2_ST(7);
         }
 }
-DECT2_AVX2_TARGET static void forwardAvx2(float* __restrict re, float* __restrict im, int log2n) {
-#if !defined(__clang__)
-    // GCC: its AVX2 copy of the one-stage loop rounds differently from the explicit passes (seen on the x86 CI with the second product
-    // fused, the form GCC uses on arm64), so GCC builds keep that loop for every stage here (the faster bit reversal still applies)
-    forwardBody(re, im, log2n, 1 << 30);
-    return;
-#endif
-    forwardBody(re, im, log2n, 8);
-    const Plan& pl = planFor(log2n);
-    const int n = pl.n;
-    const float* wr = pl.wr.data();
-    const float* wi = pl.wi.data();
-    for (int h = 8; h < n;) {
-        if (8 * h <= n) { stagesPassAvx2<3>(re, im, n, h, wr, wi); h *= 8; }
-        else if (4 * h <= n) { stagesPassAvx2<2>(re, im, n, h, wr, wi); h *= 4; }
-        else { stagesPassAvx2<1>(re, im, n, h, wr, wi); h *= 2; }
+DECT2_AVX2_TARGET static void pass4Avx2(float* __restrict re, float* __restrict im, int n, int h, const float* wr, const float* wi) {
+    for (int i = 0; i < n; i += 4 * h)
+        for (int j = 0; j < h; j += 8) {
+            float *x = re + i + j, *y = im + i + j;
+            DECT2_LD(0); DECT2_LD(1); DECT2_LD(2); DECT2_LD(3);
+            DECT2_BF(0, 1, h - 1 + j); DECT2_BF(2, 3, h - 1 + j);
+            DECT2_BF(0, 2, 2 * h - 1 + j); DECT2_BF(1, 3, 3 * h - 1 + j);
+            DECT2_ST(0); DECT2_ST(1); DECT2_ST(2); DECT2_ST(3);
+        }
+}
+DECT2_AVX2_TARGET static void pass2Avx2(float* __restrict re, float* __restrict im, int n, int h, const float* wr, const float* wi) {
+    for (int i = 0; i < n; i += 2 * h)
+        for (int j = 0; j < h; j += 8) {
+            float *x = re + i + j, *y = im + i + j;
+            DECT2_LD(0); DECT2_LD(1);
+            DECT2_BF(0, 1, h - 1 + j);
+            DECT2_ST(0); DECT2_ST(1);
+        }
+}
+#undef DECT2_LD
+#undef DECT2_ST
+#undef DECT2_BF
+DECT2_AVX2_TARGET static void stagesAvx2(float* __restrict re, float* __restrict im, int n, int h, const float* wr, const float* wi) {
+    while (h < n) {
+        if (8 * h <= n) { pass8Avx2(re, im, n, h, wr, wi); h *= 8; }
+        else if (4 * h <= n) { pass4Avx2(re, im, n, h, wr, wi); h *= 4; }
+        else { pass2Avx2(re, im, n, h, wr, wi); h *= 2; }
     }
+}
+DECT2_AVX2_TARGET static void forwardAvx2(float* __restrict re, float* __restrict im, int log2n) {
+    forwardBody(re, im, log2n, 2);   // the bit reversal and the first stage
+    const Plan& pl = planFor(log2n);
+    const int n = pl.n, B = fftBlock(n);
+    if (n < 4) return;
+    const float *wr = pl.wr.data(), *wi = pl.wi.data();
+    for (int o = 0; o < n; o += B) {
+        stages24Avx2(re + o, im + o, B, wr, wi);
+        stagesAvx2(re + o, im + o, B, 8, wr, wi);
+    }
+    stagesAvx2(re, im, n, B < 8 ? 8 : B, wr, wi);
 }
 #endif
 
 void forward(float* __restrict re, float* __restrict im, int log2n) {
+#if defined(DECT2_FFT_A64)
+    if (log2n >= 2) { forwardA64(re, im, log2n); return; }
+#endif
 #if defined(DECT2_X86_DISPATCH)
     if (cpuHasAvx2()) { forwardAvx2(re, im, log2n); return; }
 #endif
@@ -304,16 +524,23 @@ void forward(float* __restrict re, float* __restrict im, int log2n) {
     const int n = pl.n;
     if (n <= 4) return;
 #if DECT2_FFT_NEON
-    fftStagesNeon(re, im, n, pl.wr.data(), pl.wi.data());
+    const int B = fftBlock(n);
+    for (int o = 0; o < n; o += B) fftStagesNeon(re + o, im + o, B, 4, pl.wr.data(), pl.wi.data());
+    fftStagesNeon(re, im, n, B, pl.wr.data(), pl.wi.data());
 #else
     // the baseline x86 copy and other targets: no fused multiply-add (or clang, checked), so the passes give the loop's bits
     const float* wr = pl.wr.data();
     const float* wi = pl.wi.data();
-    for (int h = 4; h < n;) {
-        if (8 * h <= n) { stagesPassGeneric<3>(re, im, n, h, wr, wi); h *= 8; }
-        else if (4 * h <= n) { stagesPassGeneric<2>(re, im, n, h, wr, wi); h *= 4; }
-        else { stagesPassGeneric<1>(re, im, n, h, wr, wi); h *= 2; }
-    }
+    auto stages = [&](float* r, float* i, int m, int h) {
+        while (h < m) {
+            if (8 * h <= m) { stagesPassGeneric<3>(r, i, m, h, wr, wi); h *= 8; }
+            else if (4 * h <= m) { stagesPassGeneric<2>(r, i, m, h, wr, wi); h *= 4; }
+            else { stagesPassGeneric<1>(r, i, m, h, wr, wi); h *= 2; }
+        }
+    };
+    const int B = fftBlock(n);
+    for (int o = 0; o < n; o += B) stages(re + o, im + o, B, 4);
+    stages(re, im, n, B);
 #endif
 }
 } // namespace

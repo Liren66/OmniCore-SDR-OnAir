@@ -34,18 +34,41 @@ struct Cand { uint32_t data; int cost; int flips; };
 // the best three code words by cost
 void best3(uint32_t rx, const uint8_t* rel, int n, Cand out[3]) {
     const uint32_t* w = n == 24 ? book().w24 : book().w23;
+    // the cost of every pattern of 8 wrong bits, once for each byte of the word: three look-ups a code word
+    uint16_t t[3][256];
+    for (int k = 0; k < 3; k++) {
+        t[k][0] = 0;
+        for (int b = 0; b < 8; b++) {
+            const int at = 8 * k + b, r = at < n ? rel[at] : 0;
+            for (int i = 0; i < 1 << b; i++) t[k][(1 << b) + i] = (uint16_t)(t[k][i] + r);
+        }
+    }
     for (int i = 0; i < 3; i++) out[i] = {0, 1 << 30, 0};
     for (uint32_t d = 0; d < 4096; d++) {
-        uint32_t diff = w[d] ^ rx;
-        int c = 0;
-        while (diff) { c += rel[__builtin_ctz(diff)]; diff &= diff - 1; }
+        const uint32_t diff = w[d] ^ rx;
+        const int c = t[0][diff & 255] + t[1][diff >> 8 & 255] + t[2][diff >> 16 & 255];
         if (c >= out[2].cost) continue;
-        Cand cur{d, c, __builtin_popcount(w[d] ^ rx)};
+        const Cand cur{d, c, __builtin_popcount(diff)};
         if (c < out[0].cost) { out[2] = out[1]; out[1] = out[0]; out[0] = cur; }
         else if (c < out[1].cost) { out[2] = out[1]; out[1] = cur; }
         else out[2] = cur;
     }
 }
+
+// The errors of a hard word: the (23,12) code is perfect, every remainder belongs to exactly one pattern of up to 3 wrong bits.
+struct Patterns {
+    uint32_t e[2048];
+    static uint32_t remainder(uint32_t w) { return book().w23[w >> 11 & 0xFFF] ^ (w & 0x7FFFFF); }   // of the systematic word: only the 11 parity bits can differ
+    Patterns() {
+        for (uint32_t& v : e) v = 0;
+        for (int a = 0; a < 23; a++)
+            for (int b = a; b < 23; b++)
+                for (int c = b; c < 23; c++) {
+                    const uint32_t p = 1u << a | 1u << b | 1u << c;
+                    e[remainder(p)] = p;
+                }
+    }
+};
 
 // the whitening of C1 from the 12 data bits of C0 (the AMBE modulation sequence): bit j of the result is the mask of fr[1][j]
 uint32_t c1Mask(uint32_t c0data) {
@@ -75,6 +98,16 @@ Decoded golaySoft(uint32_t rx, const uint8_t* rel, int n) {
     d.cost = c[0].cost; d.flips = c[0].flips;
     d.margin = c[1].cost - c[0].cost;
     return d;
+}
+
+int hardErrors(const char fr[4][24]) {
+    static const Patterns pat;
+    uint32_t rx0 = 0, rx1 = 0;
+    for (int j = 0; j < 24; j++) rx0 |= (uint32_t)(fr[0][j] & 1) << j;
+    for (int j = 0; j < 23; j++) rx1 |= (uint32_t)(fr[1][j] & 1) << j;
+    const uint32_t w = (rx0 >> 1) ^ pat.e[Patterns::remainder(rx0 >> 1)];   // bit 0 is the parity of the other 23
+    const uint32_t x = rx1 ^ c1Mask(w >> 11);
+    return __builtin_popcount(rx0 ^ (w << 1 | (uint32_t)__builtin_parity(w))) + __builtin_popcount(pat.e[Patterns::remainder(x)]);
 }
 
 FrameInfo AmbeProtector::process(const char fr[4][24], const uint8_t rel[4][24], char out[4][24]) {

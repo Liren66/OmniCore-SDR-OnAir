@@ -670,6 +670,16 @@ static void testManualStages() {
         CHECK(anyManualStage(p, t), "any manual stage");
         resetManualStages(p, t);
         CHECK(!anyManualStage(p, t) && t.radio["gain.mixer"] == "-1" && t.radio["gain.lna"] == "-1", "reset to overall gain");
+        // #614: with every stage set by hand the overall gain did nothing, whoever moved it
+        t.gainDb = 15;
+        for (int i : ms) setManualStage(p, i, 5, t);
+        TuneSettings part = t;
+        part.radio["gain.vga"] = "-1";
+        CHECK(!overallTakesOver(p, part) && anyManualStage(p, part), "a stage left to follow: the others stay as set");
+        TuneSettings au = t;
+        CHECK(overallTakesOver(p, t) && !anyManualStage(p, t), "all three by hand: the overall gain takes over");
+        applyPlan(p, planStages(p, 20, Policy::Linearity, 0xffffffffu, {}, false), au);
+        CHECK(!anyManualStage(p, au) && au.gainDb == 20, "Auto gain takes over too (%.0f dB)", au.gainDb);
         CHECK(p.settableCount() == 1, "the Auto planner still sees one overall gain (%d)", p.settableCount());
         CHECK(!setManualStage(p, 0, 3, t), "the overall stage has no manual key");
     }
@@ -688,6 +698,7 @@ static void testManualStages() {
         CHECK(setManualStage(p, s5, 10, t) && t.radio["gain.if5"] == "9", "IF5 snaps to the 3 dB grid (%s)", t.radio["gain.if5"].c_str());
         CHECK(setManualStage(p, s4, 1.2, t) && t.radio["gain.if4"] == "1", "IF4 0..2");
         CHECK(p.settableCount() == 1, "tuner gain is the one automatic stage");
+        CHECK(!overallTakesOver(p, t) && anyManualStage(p, t), "E4000: the IF stages are beside the tuner gain and stay as set");
     }
     // USRP: gain elements named by UHD (source_usrp.cpp: "gain.<element>"); a B200 with one element has no manual stage
     {

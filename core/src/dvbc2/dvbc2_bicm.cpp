@@ -8,9 +8,12 @@
 #include "dect2/dvbc2/dvbc2.h"
 #include "dect2/t2/t2fec_tables.h"
 #include "dect2/dsp/ldpc.h"
+#include "dect2/common/stage_prof.h"
 #include "../dvbs/dvbs_ldpc_tables.h"
+#include "../dvbs/dvbs_s2hard.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -65,28 +68,67 @@ cf32 cellPoint(int mod, unsigned label) {
 }
 
 namespace {
-// max-log LLRs (label order, positive = bit 0) of the 1024 / 4096-QAM cells, per axis over its 32 / 64 levels
-void demapLarge(int mod, const cf32* cells, const float* n0, int nCells, float* llr) {
-    const int n = bitsPerAxis(mod), L = 1 << n, M = 2 * n;
-    const float norm = 1.f / std::sqrt(mod == 4 ? 682.f : 2730.f);
-    std::vector<float> lev((size_t)L);
-    for (int i = 0; i < L; i++) lev[(size_t)i] = axisLevel(n, (unsigned)i) * norm;
-    float d[64];
-    for (int c = 0; c < nCells; c++) {
-        const float w = 1.f / std::max(1e-9f, 2 * n0[c]);
-        for (int axis = 0; axis < 2; axis++) {
-            const float y = axis ? cells[c].imag() : cells[c].real();
-            for (int i = 0; i < L; i++) { const float e = y - lev[(size_t)i]; d[i] = e * e; }
-            for (int b = 0; b < n; b++) {
-                float m0 = 1e30f, m1 = 1e30f;
-                const int sh = n - 1 - b;
-                for (int i = 0; i < L; i++) { if (i >> sh & 1) m1 = std::min(m1, d[i]); else m0 = std::min(m0, d[i]); }
-                llr[(size_t)c * M + (size_t)(2 * b + axis)] = w * (m1 - m0);
+// Max-log LLRs (positive = bit 0) of a block, each written to its place `map` in the code word. An axis has 2^N equally spaced levels, and the
+// difference of the squared distances to the nearest levels with a bit 1 and with it 0 is a straight line between any two neighbouring decision
+// thresholds: one line per level and bit, all bits of an axis from one table row.
+typedef float V4 __attribute__((vector_size(16)));
+struct AxisLines {
+    float a[64][8] = {}, b[64][8] = {};   // [level][bit]: LLR = (a y + b) / (2 n0)
+    float inv = 1;                         // 1 / the distance between two levels
+    explicit AxisLines(int mod) {
+        const int n = bitsPerAxis(mod), L = 1 << n;
+        const float norm = std::fabs(cellPoint(mod, 0).real() / axisLevel(n, 0));
+        inv = 0.5f / norm;
+        for (int i = 0; i < L; i++) {
+            const int at = 2 * i + 1 - L;   // the level this row is about
+            for (int bit = 0; bit < n; bit++) {
+                int best[2] = {4 * L, 4 * L};
+                for (int l = 0; l < L; l++) {
+                    const int v = (int)axisLevel(n, (unsigned)l), c = l >> (n - 1 - bit) & 1;
+                    if (std::abs(v - at) < std::abs(best[c] - at)) best[c] = v;
+                }
+                a[i][bit] = 2 * norm * (float)(best[0] - best[1]);
+                b[i][bit] = norm * norm * (float)(best[1] * best[1] - best[0] * best[0]);
             }
         }
     }
+};
+template <int N> void demapBlock(const AxisLines& t, const cf32* cells, const float* n0, int nCells, const int* map, float* llr) {
+    constexpr int L = 1 << N;
+    for (int c = 0; c < nCells; c++, map += 2 * N) {
+        const float w = 1.f / std::max(1e-9f, 2 * n0[c]);
+        float o[2][8];
+        for (int axis = 0; axis < 2; axis++) {
+            const float y = axis ? cells[c].imag() : cells[c].real();
+            const float u = y * t.inv + (float)(L / 2);
+            const int i = u > 0 ? (int)std::min(u, (float)(L - 1)) : 0;
+            const V4 wa = V4{} + w * y, wb = V4{} + w;
+            for (int k = 0; k < (N > 4 ? 8 : 4); k += 4) {
+                V4 a, b;
+                std::memcpy(&a, &t.a[i][k], 16); std::memcpy(&b, &t.b[i][k], 16);
+                const V4 r = a * wa + b * wb;
+                std::memcpy(o[axis] + k, &r, 16);
+            }
+        }
+        for (int b = 0; b < N; b++) { llr[map[2 * b]] = o[0][b]; llr[map[2 * b + 1]] = o[1][b]; }
+    }
 }
 } // namespace
+
+void demapToCodeword(const Fec& f, const cf32* cells, const float* n0, float* llr) {
+    static const AxisLines lines[5] = {AxisLines(1), AxisLines(2), AxisLines(3), AxisLines(4), AxisLines(5)};
+    const Dims d = dims(f);
+    if (!d.ok) return;
+    const AxisLines& t = lines[f.mod - 1];
+    const int* map = bitMap(f).data();
+    switch (f.mod) {
+    case 1: return demapBlock<2>(t, cells, n0, d.cells, map, llr);
+    case 2: return demapBlock<3>(t, cells, n0, d.cells, map, llr);
+    case 3: return demapBlock<4>(t, cells, n0, d.cells, map, llr);
+    case 4: return demapBlock<5>(t, cells, n0, d.cells, map, llr);
+    default: return demapBlock<6>(t, cells, n0, d.cells, map, llr);
+    }
+}
 
 Dims dims(const Fec& f) {
     Dims d;
@@ -132,7 +174,8 @@ const LdpcCode& ldpcCode(const Fec& f) {
     static std::mutex mu;
     static std::map<int, std::unique_ptr<LdpcCode>> cache;
     if (f.cod >= 1 && f.cod <= 4) {   // DVB-T2's tables: PLP_COD 2 .. 5 there
-        PlpFec t; t.shortFrame = !f.fecType; t.rate = f.cod + 1; t.mod = f.mod;
+        PlpFec t; t.shortFrame = !f.fecType; t.rate = f.cod + 1;
+        t.mod = 1;   // the code does not depend on it, and DVB-T2 has no 1024- and 4096-QAM: it would give (and keep) an empty code
         return ldpcFor(t);
     }
     std::lock_guard<std::mutex> lk(mu);
@@ -235,18 +278,33 @@ BlockResult decodeBlock(const Fec& f, const cf32* cells, const float* n0, std::v
     const Dims d = dims(f);
     bb.clear();
     if (!d.ok) return r;
-    PlpFec t; t.mod = f.mod; t.rotation = false;
-    std::vector<float> lab((size_t)d.nLdpc);
-    if (f.mod >= 4) demapLarge(f.mod, cells, n0, d.cells, lab.data());
-    else qamDemapBlock(t, cells, n0, d.cells, lab.data());   // label order
-    const auto& map = bitMap(f);
+    DECT2_STAGE_VAR(demap, "dvbc2.demap");
     std::vector<float> llr((size_t)d.nLdpc);
-    for (int p = 0; p < d.nLdpc; p++) llr[(size_t)map[(size_t)p]] = lab[(size_t)p];
+    demapToCodeword(f, cells, n0, llr.data());
+    demap.stop();
     std::vector<uint8_t> hard;
     const LdpcCode& code = ldpcCode(f);
-    t2LdpcDecode(code, llr, maxIter, hard, &r.ldpcIters);
+    DECT2_STAGE_VAR(ldpc, "dvbc2.ldpc");
+    // The LLRs of the most significant bits run to hundreds of times those of the least significant ones, where the errors are. The 8-bit decoder
+    // scales by the mean magnitude, which would round the latter to nothing. For it no bit counts more than four times what a cell on a level says
+    // about its nearest neighbour. (Not a fixed LLR: the noise is known only roughly after a start.)
+    double w = 0;
+    for (int c = 0; c < d.cells; c++) w += 1 / std::max(1e-9f, 2 * n0[c]);
+    const float step = 2 * cellPoint(f.mod, 0).real() / axisLevel(bitsPerAxis(f.mod), 0), top = 4 * step * step * (float)(w / d.cells);
+    std::vector<float> even(llr.size());
+    for (size_t i = 0; i < llr.size(); i++) even[i] = std::min(top, std::max(-top, llr[i]));
+    // a block that stays open is for the float decoder, which gains the last 0.1 dB at the threshold
+    int it8 = 0;
+    if (!code.decodeFast8(even, std::min(maxIter, 30), hard, &it8, 0.78f, false, false)) t2LdpcDecode(code, llr, maxIter, hard, &r.ldpcIters);
+    r.ldpcIters += it8;
+    ldpc.stop();
+    DECT2_STAGE("dvbc2.bch");
     std::vector<uint8_t> word(hard.begin(), hard.begin() + d.kLdpc);
-    int corr = bchCode(f).decode(word);
+    // nearly every word is clean, which takes a remainder on packed bits to see: the BCH codes are those of DVB-S2 at the same code rate
+    thread_local dvbs::S2HardFrame packed;
+    packed.pack(word.data(), d.kLdpc);
+    const int s2Rate = f.cod < 5 ? f.cod + 4 : f.fecType ? 10 : 9;   // 2/3 .. 5/6, 8/9, 9/10
+    int corr = packed.bchClean(s2Rate, !f.fecType) ? 0 : bchCode(f).decode(word);
     if (corr < 0) {   // second chance with more iterations and another normalisation
         int it2 = 0;
         std::vector<uint8_t> h2;
@@ -258,8 +316,8 @@ BlockResult decodeBlock(const Fec& f, const cf32* cells, const float* n0, std::v
     if (corr < 0) return r;
     r.ok = true;
     r.bchCorrected = corr;
-    long errs = 0;
-    for (int p = 0; p < d.nLdpc; p++) errs += (llr[(size_t)p] < 0) != (hard[(size_t)p] != 0);
+    int errs = 0;
+    for (size_t p = 0; p < llr.size(); p++) errs += (int)(llr[p] < 0) ^ (int)hard[p];
     r.preBer = (double)errs / d.nLdpc;
     bb.assign(word.begin(), word.begin() + d.kBch);
     const uint8_t* rnd = bbRandomiser();

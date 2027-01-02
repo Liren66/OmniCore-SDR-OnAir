@@ -19,23 +19,21 @@ bool AtvVideo::Impl::measureBurst(double tL, const Lock& L, std::complex<double>
     // the same measurement on the back porch after the burst (nothing there but noise): the size of the noise in the burst measurement
     const double a2 = tL + (bsUs + 2.7) * spu, e2 = tL + (bsUs + 3.9) * spu;
     const uint64_t na2 = (uint64_t)std::ceil(a2), nb2i = (uint64_t)std::floor(e2);
+    const std::complex<double> turn = std::polar(1.0, -2 * kPi * L.fsc / fv);
     auto project = [&](uint64_t n0, uint64_t n1) {
-        std::complex<double> mean = 0;
-        double wsum = 0;
+        const HannWin& W = hannWin((size_t)(n1 - n0 + 1));
+        double mi = 0, mq = 0;
+        for (uint64_t n = n0; n <= n1; n++) { const double w = W.w[(size_t)(n - n0)]; mi += w * ri[n & kMask]; mq += w * rq[n & kMask]; }
+        mi /= W.sum; mq /= W.sum;
+        const std::complex<double> p0 = std::polar(1.0, -(L.ph + 2 * kPi * L.fsc * ((double)n0 - L.tRef) / fv));
+        double pr = p0.real(), pi = p0.imag(), si = 0, sq = 0;
         for (uint64_t n = n0; n <= n1; n++) {
-            const double w = 0.5 - 0.5 * std::cos(2 * kPi * (double)(n - n0 + 0.5) / (double)(n1 - n0 + 1));
-            mean += w * std::complex<double>(ri[n & kMask], rq[n & kMask]);
-            wsum += w;
+            const double w = W.w[(size_t)(n - n0)], a = w * (ri[n & kMask] - mi), c = w * (rq[n & kMask] - mq);
+            si += a * pr - c * pi; sq += a * pi + c * pr;
+            const double t = pr * turn.real() - pi * turn.imag();
+            pi = pr * turn.imag() + pi * turn.real(); pr = t;
         }
-        mean /= wsum;
-        std::complex<double> sum = 0;
-        for (uint64_t n = n0; n <= n1; n++) {
-            const double w = 0.5 - 0.5 * std::cos(2 * kPi * (double)(n - n0 + 0.5) / (double)(n1 - n0 + 1));
-            const std::complex<double> y = std::complex<double>(ri[n & kMask], rq[n & kMask]) - mean;
-            const double ph = L.ph + 2 * kPi * L.fsc * ((double)n - L.tRef) / fv;
-            sum += w * y * std::polar(1.0, -ph);
-        }
-        return sum / wsum;
+        return std::complex<double>(si / W.sum, sq / W.sum);
     };
     // p = (B - r) / G, so the complex amplitude flips sign. The burst sits on the carrier at blanking level, a constant in the complex
     // baseband: project() takes that away first.
@@ -53,12 +51,10 @@ bool AtvVideo::Impl::burstShift(double tL, double& dv) const {
     const uint64_t na = (uint64_t)std::ceil(tL + (bsUs + 0.45) * spu), nb = (uint64_t)std::floor(tL + (bsUs + 1.95) * spu);
     const double g = lineGain();
     if (nb <= na + 6 || g <= 0) return false;
-    double s = 0, ws = 0;
-    for (uint64_t n = na; n <= nb; n++) {
-        const double w = 0.5 - 0.5 * std::cos(2 * kPi * (double)(n - na + 0.5) / (double)(nb - na + 1));
-        s += w * rvAt(n); ws += w;
-    }
-    dv = (Bline - s / ws) / g;
+    const HannWin& W = hannWin((size_t)(nb - na + 1));
+    double s = 0;
+    for (uint64_t n = na; n <= nb; n++) s += W.w[(size_t)(n - na)] * rvAt(n);
+    dv = (Bline - s / W.sum) / g;
     return true;
 }
 
@@ -80,15 +76,16 @@ bool AtvVideo::Impl::stepLock(Lock& L, double tL, bool pal, double nominal, doub
     // line's burst does: this is what decides whether there is colour.
     {
         const int pr = (int)(curNo & 1);
-        const double a = wq / 150.0;
+        const double sz = L.amp * nominal, wS = std::min(1.0, std::max(0.6, sz * sz / std::max(1e-12, sz * sz + L.nz)));   // not this line's own size: noise that adds to the burst would weigh more
+        const double a = wS / 150.0;
         L.fe[pr] += (b - L.fe[pr]) * a;
         const std::complex<double> m = pal ? 0.5 * (L.fe[0] - std::conj(L.fe[1])) : 0.5 * (L.fe[0] + L.fe[1]);
-        const double var = std::max(1e-12, L.nz * 0.5 * (1.0 / 150.0) / 2.0 * (0.5 + 0.5 * wq));
+        const double var = std::max(1e-12, L.nz * 0.5 * (1.0 / 150.0) / 2.0 * (0.5 + 0.5 * wS));
         const double p2 = std::norm(m);
         L.fz = p2 / var;
         L.famp = std::sqrt(std::max(0.0, p2 - var)) / nominal;
     }
-    if (amp < 0.3 * nominal) return true;               // no burst on this line (or too weak to steer by)
+    if (amp < 0.3 * nominal && (amp < 0.08 * nominal || amp * amp < 6 * L.nz)) return true;               // no burst on this line (or too weak to steer by)
     if (pal) { const int pr = (int)(curNo & 1); L.vacc[pr] += (b.real() - L.vacc[pr]) * 0.2; }
     double err = 0;
     bool have = false;
@@ -115,9 +112,10 @@ bool AtvVideo::Impl::stepLock(Lock& L, double tL, bool pal, double nominal, doub
 }
 
 void AtvVideo::Impl::burstAndColour(double tL, bool picture) {
+    DECT2_STAGE("atv.burst");
     (void)picture;
     const AtvFormat& F = fmt;
-    if (colourKind < 0) {                      // still deciding what the colour is: every candidate gets a loop of its own
+    if (colourKind < 0 || monoAuto) {                      // still deciding what the colour is: every candidate gets a loop of its own
         if (cands.empty()) {
             // 625 lines: PAL at 4.43 and 3.58 MHz (PAL-N), and NTSC at the same two (NTSC 4.43, NTSC-N; not with positive modulation);
             // 525 lines: NTSC and PAL-M,
@@ -145,7 +143,7 @@ void AtvVideo::Impl::burstAndColour(double tL, bool picture) {
             // a candidate that is neither a good tone nor locking is not worth the time: the loops are cheap, so all run
             stepLock(cands[k], tL, pal, nom, fast ? 0.5 : 0.1, fast ? 0.04 : 0.004);
         }
-        if (++candLines >= 160) decideColour();
+        if (++candLines >= (monoAuto ? 700 : 160)) decideColour();
         return;
     }
     if (colourKind == kAtvSecam) return;                  // secamLine() does it
@@ -170,8 +168,9 @@ void AtvVideo::Impl::burstAndColour(double tL, bool picture) {
     const double strong = mainLock.amp * mainLock.amp > 20.0 * mainLock.nz / (F.burstAmp * F.burstAmp) ? 1.0 : 0.0;
     if (mainLock.fz < 9.0 || (strong > 0 && mainLock.err2 > 1.0)) { if (++killCount > 24) killer = true; }
     else if (mainLock.fz > 25.0 && (strong == 0 || mainLock.err2 < 0.5)) { killCount = 0; killer = false; }
-    if (mainLock.fz >= 9.0 && mainLock.famp > burstEma) burstEma = mainLock.famp;
+    if (mainLock.lines > 600 && mainLock.fz >= 9.0) burstEma = mainLock.famp;
     if (F.pal) vsign = mainLock.vacc[curNo & 1] >= 0 ? 1 : -1;            // V as is on the lines whose burst is at 45 degrees; the sign alternates line by line
+    if (!killer) killLines = 0; else if (prm.forceColour < 0 && ++killLines > 15000) { restartColour(); return; }
     chromaErr = std::sqrt(mainLock.err2);
     colourLocked = mainLock.lines > 30 && !killer;
 }
@@ -180,12 +179,15 @@ void AtvVideo::Impl::decideColour() {
     const int lines = fmt.lines;
     int best = -1;
     double bestErr = 1e9;
+    double top = 0;
+    for (const Lock& c : cands) if (c.lines >= 50) top = std::max(top, c.amp);
     for (size_t k = 0; k < cands.size(); k++) {
         const Lock& c = cands[k];
+        if (c.amp < 0.6 * top) continue;          // the other subcarrier's burst leaking into this loop
         // A burst that is too noisy for one line to show (weak signal) is judged on the average of the lines instead: it must stand out of the
         // noise by a wide margin (power ratio 40) and be about the size of the standard's burst. For PAL that average is folded about the U axis,
         // so an NTSC burst does not pass as PAL.
-        const bool weakOk = c.lines >= 50 && c.fz > 40.0 && c.famp > 0.5 && c.famp < 1.6
+        const bool weakOk = c.lines >= 50 && c.fz > 40.0 && c.famp > 0.12 && c.famp < 6.0
                             && (candKind[k] == kAtvPal || std::abs(c.fe[0] - c.fe[1]) < 0.4 * std::abs(c.fe[0] + c.fe[1]));      // NTSC: both line parities alike
         if (!weakOk && (c.amp < 0.5 || c.lines < 50 || c.err2 > 0.4)) continue;      // 0.4 rad^2: about 36 degrees rms; a loop that follows noise has more than 3
         // A PAL loop also locks to an NTSC burst (the sum of two bursts at the same phase points anywhere it is turned to): PAL needs the
@@ -197,6 +199,12 @@ void AtvVideo::Impl::decideColour() {
         const double rank = weakOk ? 1.0 / (1.0 + c.fz) : c.err2;          // the loop with the clearest burst
         if (rank < bestErr) { bestErr = rank; best = (int)k; }
     }
+    if (fmVideo && !emphUndone) {
+        // the burst is far larger than the settled sync tip; where the spikes of the sync pulses set the levels instead, they show it themselves
+        if (syncShoot > 1.55) preEmph = true;
+        for (const Lock& c : cands) if (c.lines >= 50 && c.fz > 40.0 && c.amp > 2.5) preEmph = true;
+        if (preEmph) return;
+    }
     int kind = kAtvMono;
     if (best >= 0) kind = candKind[(size_t)best];
     // SECAM: the subcarrier at the rest frequency of the line on the back porch, alternating line by line, or the identification lines of the
@@ -206,9 +214,11 @@ void AtvVideo::Impl::decideColour() {
         const bool viaLines = sLead >= 30 && sPairs >= 20 && sAlt >= 0.85 * sPairs;
         const bool viaField = sBottle >= 6;
         secamFound = viaLines || viaField;
-        if (!secamFound && candLines < 700) return;
+        if (!secamFound && candLines < 700 && !monoAuto) return;
         if (secamFound) { kind = kAtvSecam; secamHow = viaLines ? (viaField ? 3 : 1) : 2; }
     }
+    if (monoAuto && kind == kAtvMono) { cands.clear(); candLines = 0; if (sPairs > 400) { sLead = sPairs = sAlt = sBottle = 0; } return; }
+    monoAuto = kind == kAtvMono && prm.forceColour < 0;
     // PAL-M is the second candidate of the 525-line systems; PAL-N and NTSC-N use the 3.58 MHz subcarrier on 625 lines
     const bool f443 = best >= 0 && lines == 525 && cands[(size_t)best].fsc0 > 4e6;
     sub443 = f443;
@@ -256,6 +266,7 @@ void AtvVideo::Impl::secamBottle(double tL, double g, long L) {
 
 // Everything SECAM that one line needs: field identification lines, the lead-in during the colour search, and the colour of a picture line.
 void AtvVideo::Impl::secamLine(double tL, bool havePicture) {
+    DECT2_STAGE("atv.secam");
     const AtvFormat& F = fmt;
     const double g = lineGain();
     if (!secamReady || g <= 0) return;
@@ -265,7 +276,7 @@ void AtvVideo::Impl::secamLine(double tL, bool havePicture) {
     const long L = (H >> 1) + 1;                                // the line number of the standard
     if (F.lines == 625 && ((vsyncField == 0 && L >= 7 && L <= 15) || (vsyncField == 1 && L >= 320 && L <= 328))) { secamBottle(tL, g, L); return; }
     if (!havePicture) return;
-    if (colourKind < 0) {                                       // colour search: does the lead-in alternate between the two rest frequencies?
+    if (colourKind < 0 || monoAuto) {                                       // colour search: does the lead-in alternate between the two rest frequencies?
         const int64_t sa = secamSpan(tL + 1 * spu, tL + 14 * spu);
         secam.baseband(zsi.data(), zsq.data(), zsi.size(), secBB);
         double amp;

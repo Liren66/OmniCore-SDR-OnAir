@@ -65,16 +65,25 @@ export async function resolvesPublic(host, fetchFn = fetch) {
 export async function probeReachable(url, fetchFn = fetch) {
   const u = validateUrl(url);
   if (!u.ok) return false;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 4000);
   try {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 4000);
-    const r = await fetchFn(u.url + "web/v1/info", { redirect: "manual", signal: ctl.signal, headers: { accept: "application/json", "user-agent": "OnAir-Directory-Check/1" } });
-    clearTimeout(t);
-    if (r.status !== 200) return false;
-    const text = (await r.text()).slice(0, 8192);
-    const j = JSON.parse(text);
+    const response = await fetchFn(u.url + "web/v1/info", { redirect: "manual", signal: ctl.signal, headers: { accept: "application/json", "user-agent": "OnAir-Directory-Check/1" } });
+    if (response.status !== 200 || !response.body) return false;
+    const reader = response.body.getReader();
+    const buffer = new Uint8Array(8192);
+    let used = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.length > buffer.length - used) return false;
+      buffer.set(value, used);
+      used += value.length;
+    }
+    const j = JSON.parse(new TextDecoder().decode(buffer.subarray(0, used)));
     return typeof j.name === "string" && typeof j.proto === "number";
   } catch { return false; }
+  finally { clearTimeout(timer); ctl.abort(); }
 }
 
 // ---- block list ---------------------------------------------------------------------------------------------------------------------------

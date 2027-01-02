@@ -65,7 +65,7 @@ void stationGpsTick(App& a) {
         else if (c.src == 2) c.gps.start(dect2::ChaseGps::Gpsd, c.host, c.port);
         else c.gps.stop();
     }
-    if (!p.getB("stationFollowGps", false)) return;
+    if (!p.getB("stationFollowGps", false) || stationloc::radioIsElsewhere()) return;
     dect2::ChaseFix f;
     if (!c.gps.fix(f)) return;
     double lat = 0, lon = 0;

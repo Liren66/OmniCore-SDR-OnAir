@@ -165,7 +165,7 @@ extern const ModeUi kPactor2Ui, kPactor3Ui, kPactor4Ui;
 extern const ModeUi kRprUi, kCatsUi, kSidewalkUi;
 extern const ModeUi kRprUi, kCatsUi, kDvbNipUi;
 extern const ModeUi kRprUi, kCatsUi, kLrfhssUi, kAuracastUi;
-extern const ModeUi kRprUi, kCatsUi, kSidewalkUi, kCrossfireUi, kP3iUi, kThurayaUi, kDtrUi;
+extern const ModeUi kRprUi, kCatsUi, kSidewalkUi, kCrossfireUi, kP3iUi, kThurayaUi, kDtrUi, kHdzeroUi, kSigReaderUi;
 extern const ModeUi kMobitexUi;
 extern const ModeUi kWhartUi;
 extern const ModeUi kRprUi;
@@ -407,6 +407,8 @@ const ModeUi* modeUi(int family) {
     case 909: return &kP3iUi;
     case 911: return &kThurayaUi;
     case 912: return &kDtrUi;
+    case 914: return &kHdzeroUi;
+    case 915: return &kSigReaderUi;
     case 904: return &kDvbNipUi;
     case 903: return &kLrfhssUi;
     case 902: return &kAuracastUi;
@@ -422,21 +424,6 @@ const ModeUi* modeUi(int family) {
         if (isCustomFamily(family) || family == kCustomFamilyBase - 1) return &kModeBuilderUi;   // Mode Builder and the custom modes (modebuilder_ui.cpp)
         return family >= 999 ? &kPluginUi : nullptr;   // the Plugins row and every plugin mode (plugin/plugin_app.cpp)
     }
-}
-
-// the title of the list on the right: STATIONS for FM and DAB, the mode's own, or SERVICES
-const char* listTitle(const App& a, bool upper) {
-    if (const ModeUi* mu = modeUi(a.family)) {
-        if (upper) return mu->sideTitle;
-        static char b[8][32];
-        static int k = 0;
-        char* o = b[k++ & 7];
-        snprintf(o, 32, "%s", mu->sideTitle);
-        for (int i = 1; o[i]; i++) o[i] = (char)tolower((unsigned char)o[i]);
-        return o;
-    }
-    const bool stations = a.fmMode || a.dabMode;
-    return upper ? (stations ? "STATIONS" : "SERVICES") : (stations ? "Stations" : "Services");
 }
 
 // ---------------------------------------------------------------- second mode
@@ -515,8 +502,9 @@ static std::set<int>& wideFamilies() {
     return s;
 }
 bool modeSupportsWideChannels(int family) { return family == 27 || family == 35; }   // VDL2, HFDL: the receiver decodes every channel in the capture (setWholeSpan)
+// Whole span at the frequency of now: the HD Radio receivers of the span are for FM stations, an AM station is decoded by the single one (#1063)
+bool wideHere(const App& a) { return modeSupportsWide(a.family) && !(a.family == 22 && dect2::hdrIsAmBand(a.freqMhz)); }
 bool modeSupportsWide(int family) { return modeSupportsWideHf(family) || modeSupportsWideChannels(family) || wideFamilies().count(family) > 0; }
-void registerWideMode(int family) { wideFamilies().insert(family); }
 
 bool wideFamOn(const App& a, int f) {
     if (f < 0 || f >= 192) return false;
@@ -532,9 +520,12 @@ void setWideFam(App& a, int f, bool on) {
     if (on) m |= 1ull << (f & 63); else m &= ~(1ull << (f & 63));
 }
 
+bool onlyTunedHere(const App& a) { return a.engine.onlyTuned() && !a.engine.remote() && Engine::onlyTunedSupported(engineStd(a)); }
+
 bool wideActive(const App& a) {
+    if (onlyTunedHere(a)) return false;
     if (a.engine.remote()) return false;   // an OnAir server decodes the tuned channel only: no carriers, no Frequency column of "-"
-    return (a.wideDecode || a.wideFollow) && modeSupportsWide(a.family) && a.engine.running() &&
+    return (a.wideDecode || a.wideFollow) && wideHere(a) && a.engine.running() &&
            Engine::wideSupported(a.family + 1) && a.rx.standard == a.family + 1;
 }
 
@@ -546,7 +537,7 @@ void wideSync(App& a) {
         a.wideSel = 0; lastSel = -1;
         if (a.wideFollow) { a.wideFollow = false; a.engine.setWideFollow(false, {}); }   // the follower belongs to the mode that was left
     }
-    const bool on = (a.wideDecode || a.wideFollow) && modeSupportsWide(a.family) && Engine::wideSupported(a.family + 1);
+    const bool on = (a.wideDecode || a.wideFollow) && wideHere(a) && !onlyTunedHere(a) && Engine::wideSupported(a.family + 1);
     if (a.wideTuningDirty) { a.engine.setWideTuning(a.wideTuning); a.wideTuningDirty = false; }
     if (on != lastOn) { a.engine.setWideVoice(on); lastOn = on; a.wideSel = 0; lastSel = -1; }
     if (!on) return;
@@ -641,8 +632,8 @@ void wideCarriersTable(App& a, float h) {
     static std::map<int, std::string> recording;   // carrier id -> file
     const dect2::WideStatus& st = a.rx.wideStatus;
     // the header line: the floor, the load, the cap; the settings
-    ImGui::TextDisabled("%s", tr("Carriers in the span (click: listen and show; double click or Tune: tune to it)"));
-    ImGui::SameLine();
+    ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("Carriers in the span (click: listen and show; double click or Tune: tune to it)")); ImGui::PopTextWrapPos();
+    sameLineIf(ImGui::CalcTextSize(tr("Settings##wide"), nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x);
     if (ImGui::SmallButton(tr("Settings##wide"))) ImGui::OpenPopup("##widecfg");
     wideSettingsPopup(a);
     ImGui::TextDisabled(tr("noise %.1f dB, %zu carriers, CPU %.0f %% of real time, at most %d"), st.noiseDb, a.rx.wide.size(), st.load * 100, st.cap);
@@ -653,15 +644,17 @@ void wideCarriersTable(App& a, float h) {
     ImGui::SetNextItemWidth(140 * gUi); ImGui::InputTextWithHint("##widefilt", tr("filter"), filter, sizeof filter);
     ImGui::SameLine(); ImGui::Checkbox(tr("locked only"), &onlyLocked);
     ImGui::SameLine(); ImGui::Checkbox(tr("on air only"), &onlyOnAir);
-    const int flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate;
-    if (!ImGui::BeginTable("##widecars", 9, flags, ImVec2(0, h > 0 ? h : 160 * gUi))) return;
+    const float need = 600 * gUi;   // a pane narrower than the columns scrolls sideways, so the Listen buttons at the end can be reached
+    const bool narrow = ImGui::GetContentRegionAvail().x < need;
+    const int flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate | (narrow ? ImGuiTableFlags_ScrollX : 0);
+    if (!ImGui::BeginTable("##widecars", 9, flags, ImVec2(0, h > 0 ? h : 160 * gUi), narrow ? need : 0.f)) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Carrier MHz"), ImGuiTableColumnFlags_DefaultSort);
     ImGui::TableSetupColumn(tr("Level dB")); ImGui::TableSetupColumn(tr("SNR dB")); ImGui::TableSetupColumn(tr("Width kHz"));
     ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Seen")); ImGui::TableSetupColumn(tr("Age"));
     ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_NoSort);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::vector<const WideCarrier*> rows;
     const std::string f = filter;
     for (const WideCarrier& c : a.rx.wide) {

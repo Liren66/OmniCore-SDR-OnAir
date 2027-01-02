@@ -63,6 +63,7 @@ public:
     // Sets the span rate; gridOriginHz: the tuned channel's offset from the span centre (a reported row snaps to a known channel; else, if the tuned channel is known, to the raster through it; else to the absolute raster)
     void configure(int stdMode, double spanRate, double gridOriginHz);
     void reset();
+    void finishCalls();   // the radio stops (not while feed() runs): DMR calls still going end and are logged
     void clearResults();
     void feed(int stdMode, const cf32* x, size_t n);
     // fills t (standard, seq, state, the mode's telemetry, t.wide, t.wideStatus) when something changed since lastSeq
@@ -79,7 +80,7 @@ public:
     // The radio's centre frequency: carriers still inside the span after a retune keep running; those that have gone keep their absolute
     // frequency in the logs (any thread)
     void setCenterHz(double hz);
-    void setPagerOptions(int protocols, int pocsagBauds, bool selcall = false);   // the single receiver's POCSAG / FLEX, baud and five-tone selcall (CCIR / ZVEI ...) selection, for the carrier receivers
+    void setPagerOptions(int protocols, int pocsagBauds, bool selcall = false, uint32_t selcallStandards = 0xFFFFFFFFu);   // the single receiver's POCSAG / FLEX, baud and five-tone selcall (CCIR / ZVEI ...) selection and its standards, for the carrier receivers
     void setNarrowChannels(bool pager, bool packet);        // 12.5 kHz channel filter in the pager / packet carrier receivers (25 kHz carrier spacing stays)
     void setPacketOptions(int fixBits, int emphasis);       // the packet receiver's "fix bits" and audio emphasis, for every carrier receiver
     void setTuning(const WideTuning& t);                    // every bank

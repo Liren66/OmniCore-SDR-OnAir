@@ -20,6 +20,9 @@
 
 #ifndef _WIN32
 #include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
 #include "dect2/common/timecompat.h"
 #endif
 
@@ -27,7 +30,6 @@ namespace dect2 {
 
 namespace {
 using Clock = std::chrono::steady_clock;
-double nowSec() { return dect2::steadyNowSec(); }
 
 bool wouldBlock() {
 #ifdef _WIN32
@@ -307,7 +309,7 @@ struct Feeds::Impl {
                 batch.swap(q);
                 if (cfgDirty) { live = cfg; cfgDirty = false; dirty = true; }
             }
-            const double now = nowSec();
+            const double now = steadyNowSec();
             if (dirty) apply(now);
             serviceServers(now);
             serviceIs(now);

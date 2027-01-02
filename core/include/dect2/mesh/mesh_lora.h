@@ -91,7 +91,6 @@ public:
     void push(uint16_t bin);
     void pushSoft(const SoftSym& s);                           // the bin is s.bin[0]; the rest feeds the soft decoding of every codeword
     int pushed() const { return n_; }
-    bool headerDone() const { return n_ >= 8; }
     const Header& header() const { return hdr_; }
     int needed() const { return need_; }                       // total data symbols of the frame (8 before the header is known)
     bool done() const { return hdr_.ok && n_ >= need_; }
@@ -174,8 +173,9 @@ class ChanBuf;
 class Demod {
 public:
     // shared: a stream made by the owner of the channel and extended/trimmed by it (several spreading factors on one channel); otherwise
-    // the demodulator keeps its own
-    Demod(const Params& p, double fsChan, int searchFftPerSymbol = 1, std::shared_ptr<ChipStream> shared = nullptr);
+    // the demodulator keeps its own. conjugate: inverted IQ, the samples (buffer and stream) are read as their complex conjugates, so both
+    // directions of a channel share one buffer and one stream
+    Demod(const Params& p, double fsChan, int searchFftPerSymbol = 1, std::shared_ptr<ChipStream> shared = nullptr, bool conjugate = false);
     ~Demod();
     static inline bool softOn = true;           // soft-decision decoding of the Hamming codewords (switch for comparisons)
     static inline int searchStride = 1;          // 2: only every second window searches for a preamble (half the search cost; costs reliability: off)

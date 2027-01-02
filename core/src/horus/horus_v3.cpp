@@ -4,6 +4,7 @@
 // Horus Binary v3, see horus_v3.h. UPER (X.691) rules used by the schema: constrained integers in ceil(log2(range)) bits,
 // permitted-alphabet IA5String, SEQUENCE OF with a size constraint, an extension marker on Telemetry (the one addition, "via", is skipped).
 #include "dect2/horus/horus_v3.h"
+#include "dect2/common/str.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -27,7 +28,11 @@ struct Bits {
     }
 };
 int bitsFor(int64_t range) { int b = 0; while (((int64_t)1 << b) < range) b++; return b; }
-int64_t cint(Bits& r, int64_t lo, int64_t hi) { return lo + (int64_t)r.get(bitsFor(hi - lo + 1)); }
+int64_t cint(Bits& r, int64_t lo, int64_t hi) {
+    const uint32_t u = r.get(bitsFor(hi - lo + 1));
+    if ((uint64_t)u > (uint64_t)(hi - lo)) { r.bad = true; return lo; }
+    return lo + (int64_t)u;
+}
 // unconstrained length determinant (< 16384)
 int lenDet(Bits& r) {
     if (!r.get(1)) return (int)r.get(7);
@@ -86,7 +91,6 @@ constexpr const char* kNameAlpha = "abcdefghijklmnopqrstuvwxyz0123456789-";
 constexpr const char* kStrAlpha = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_ +/=-.";
 
 std::string num(double v) { char b[40]; snprintf(b, sizeof b, "%.10g", v); return b; }
-std::string hexOf(const std::vector<uint8_t>& v) { std::string s; char b[3]; for (uint8_t x : v) { snprintf(b, sizeof b, "%02X", x); s += b; } return s; }
 
 void sensors(Bits& r, Packet& k) {
     const int cnt = (int)cint(r, 1, 4);
@@ -160,7 +164,7 @@ bool decodeV3Uper(const uint8_t* p, int n, Packet& out) {
         const int m = (int)cint(r, 0, 255);
         std::vector<uint8_t> d((size_t)m);
         for (auto& b : d) b = (uint8_t)r.get(8);
-        k.custom.push_back({"custom_data", hexOf(d)});
+        k.custom.push_back({"custom_data", str::toHex(d)});
     }
     if (ext && !r.bad) {   // extension additions: only "via" is defined; read its value, skip the rest
         if (r.get(1)) r.bad = true;
@@ -170,12 +174,18 @@ bool decodeV3Uper(const uint8_t* p, int n, Packet& out) {
             for (int i = 0; i < na; i++) has.push_back(r.get(1));
             for (int i = 0; i < na && !r.bad; i++) if (has[(size_t)i]) {
                 const int m = lenDet(r), at = r.pos;
-                if (i == 0 && m >= 1) k.custom.push_back({"via", std::to_string(r.get(3))});
+                if (m < 0 || at + m * 8 > r.n) { r.bad = true; break; }
+                if (i == 0) {
+                    if (m != 1) return false;
+                    k.custom.push_back({"via", std::to_string(r.get(3))});
+                    if (r.get(5) != 0) return false;   // padding inside this open type
+                }
                 r.pos = at + m * 8;
             }
         }
     }
     if (r.bad) return false;
+    while (r.pos < r.n) if (r.get(1)) return false;   // UPER trailing padding in fixed-size Horus v3 frames is zero (#835)
     out = std::move(k);
     return true;
 }

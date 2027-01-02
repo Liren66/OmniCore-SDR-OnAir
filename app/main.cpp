@@ -4,8 +4,10 @@
 // OnAir: the program entry. main() sets up the window, the graphics back end and the App, then runs the frame loop;
 // the per-frame steps and the shutdown are small functions above it. The window and fonts are in main_window.cpp,
 // start-up and the developer flags in main_start.cpp, the main layout in ui/draw_ui.cpp and ui/main_tabs.cpp.
+#include "dmr/dmr_csv_pump.h"
 #include "ui/text_overlap.h"
 #include "ui/kit/anim.h"
+#include "ui/hot_reload.h"
 #ifdef __linux__
 #include <unistd.h>
 #endif
@@ -47,6 +49,7 @@
 #include "ui/input_map.h"
 #include "ui/a11y_tree.h"
 #include "ui/ui_drive.h"
+#include "tv/hbbtv_ui.h"
 #include "web/ui_web.h"
 #include "web/store_web.h"
 #include "ext/extension.h"
@@ -108,7 +111,7 @@ static PaceInfo paceFrame(GLFWwindow* window, App& app, const DevOpts& o, double
     ps.shot = o.shotPath != nullptr || uidrive::active();
     ps.shown = glfwGetWindowAttrib(window, GLFW_VISIBLE) && !glfwGetWindowAttrib(window, GLFW_ICONIFIED);
     ps.occluded = ps.shown && ::power::windowOccluded(window);
-    ps.popOut = popOutShown();
+    ps.popOut = popOutShown() || ownWindowShown();   // a panel on another screen keeps its pace when the main window is covered
     ps.noOsWindows = gNoOsWindows;
     ps.reduceCpuHidden = app.reduceCpuHidden;
     ps.focused = glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;
@@ -119,6 +122,7 @@ static PaceInfo paceFrame(GLFWwindow* window, App& app, const DevOpts& o, double
     ps.picture = ps.running && (app.rx.standard == 9 || app.rx.standard == 102) && analogHasPicture(app);
     ps.liveWaterfall = ps.running && !app.wf.paused;   // a shown window with a live waterfall keeps 30 frames a second, focused or not (#246)
     ps.fastWaterfall = app.wf.fast();
+    ps.livePlot = livePlotShown() && !rcaps::lowPowerDraw();   // Low-power drawing keeps its lower rate
     ps.animating = anim::busy();   // a section slides or a window fades: smooth frames until it settles
     ps.batterySaver = app.powerLowMode != 0;                                // View > Power > Low power mode (one setting for both)
     ps.onBattery = ps.batterySaver && dect2::power::lowPower();             // manual on, or automatic with the battery or serious heat
@@ -156,8 +160,10 @@ static bool minimisedFrame(GLFWwindow* window, App& app, const DevOpts& o, int& 
 #endif
     glfwGetFramebufferSize(window, &w, &h);
     // Remote Desktop disconnected or screen locked: no window is drawn (any GL call can crash the driver) until the desktop is back (#783)
+    hotreload::tick();   // development: changed interface code goes into the running program (ui_live.sh)
     if (!o.shotPath && !uidrive::active() && ::power::sessionAway()) { receiversBackground(app); glfwWaitEventsTimeout(0.25); return true; }
     if (gGfx) gGfx->recover();   // back from a Remote Desktop disconnect: the context and its pictures are made again (#783)
+    if (::power::displayMoved()) { receiversBackground(app); glfwWaitEventsTimeout(0.25); return true; }   // no working context yet: recover() tries again
     const bool skipDraw = !o.shotPath && !uidrive::active() && !gNoOsWindows && app.reduceCpuHidden && !glfwGetWindowAttrib(window, GLFW_VISIBLE);
                 if (skipDraw || w == 0 || h == 0 || glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
                     // minimised: nothing to draw in the main window, but the pop-out video window stays and keeps playing
@@ -327,6 +333,7 @@ static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) 
 #endif
     dect2::exitstop::runAll();   // scans, downloads and checks that panels started end before anything they use goes away
     webshare::stopAll();   // the OnAir Web easy setup's server and tunnel end with the app
+    keepMainWindowPlace(true);
     savePrefsFlush();
     plat::prefs().flush();   // anything set since the last write (a retry of a refused write, a key set without a save)
     layoutSaveNow();
@@ -342,6 +349,7 @@ static void shutdownApp(App& app, gfx::Backend* gfxBackend, GLFWwindow* window) 
     receiversShutdown(app);
     tvRecShutdown(app);   // the recordings that run are finished and closed before the receiver stops
     app.engine.stop();
+    dmrCsvPump(app);   // the calls that ended with the radio
     app.engine.flushResults();
     tetraShutdown();   // #800: the codec plug-in closes before the program is torn down, not in a static destructor
     appResultsSave(app, true);
@@ -406,10 +414,12 @@ static void frame(void* p) {
     }
     appResultsSave(app);   // every 30 s: the lists the screens keep themselves (the engine saves its own on a thread)
     layoutTick(app, !app.touchUi && !o.shotPath);   // per-mode window positions (desktop; not in --shot runs)
+    keepMainWindowPlace(false);
     workspaceSessionTick(app);   // every few seconds: the last-session file (crash restore)
 #ifndef __EMSCRIPTEN__
     discordTick(app);
 #endif
+    audioLayoutTick(app);   // a sound card with a receiver's sound: read as audio, not as I/Q (#1059)
     savePrefsTick();   // a deferred tuning save (savePrefsSoon), once the tuning has been still
     ext::tick(app);
     {
@@ -445,6 +455,7 @@ static void frame(void* p) {
         }
         applyDisplayScale(window, app, baseStyle);
         ImGui::NewFrame();
+        hbbtv::keysFrame();   // first: the keys of an open TV app reach nothing else
         anim::setStill(o.shotPath != nullptr || uidrive::active());   // the pictures of --shot and the click-through never move (ui/kit/anim.h)
         anim::frameBegin();
         textSizeKeys(app);
@@ -467,6 +478,7 @@ static void frame(void* p) {
         ownWindowFrame(app);   // the Memory window on another screen: its own context, switched in and out
         keepWindowsReachable();
         incognitoBadge();
+        hbbtv::frameEnd();   // the channel's app over the picture, once every window of the frame is known
         ImGui::Render();
         a11y::treeFrame(window);   // #667: the screen reader tree of this frame (ui/a11y_tree.h)
         uidrive::frameEnd(app, window);
@@ -591,7 +603,7 @@ static int appMain(int argc, char** argv) {
 
     ImGui_ImplGlfw_InitForOther(window, true);
     webUiInit(window);   // the browser build: canvas, clipboard, keys (empty elsewhere)
-    glfwSetDropCallback(window, [](GLFWwindow*, int n, const char** paths) { if (n > 0 && !sstvEditorQueueDrop(n, paths) && !vgQueueDrop(n, paths)) wbQueueDrop(paths[0]); });   // a recording dropped on the window: the Signal workbench opens it
+    glfwSetDropCallback(window, [](GLFWwindow*, int n, const char** paths) { if (n > 0 && !sstvEditorQueueDrop(n, paths) && !paintEditorQueueDrop(n, paths) && !vgQueueDrop(n, paths)) wbQueueDrop(paths[0]); });   // a recording dropped on the window: the Signal workbench opens it
 #ifndef __EMSCRIPTEN__
     watchMonitors();
 #endif

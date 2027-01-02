@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "description": "OnAir relay on Cloudflare Workers + Durable Objects (docs/CF-RELAY-3.8.md)",
-  "scripts": { "dev": "wrangler dev", "test": "node --test test/" },
+  "scripts": { "dev": "wrangler dev", "test": "node --test" },
   "devDependencies": { "wrangler": "^4.86.0" }
 }

@@ -10,6 +10,7 @@
 #include "dect2/common/text_charset.h"
 #include "dect2/common/timecompat.h"
 #include "dect2/common/u8file.h"
+#include "dect2/common/str.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -41,11 +42,6 @@ std::string trim(const std::string& s) {
     while (a < b && (unsigned char)s[a] <= ' ') a++;
     while (b > a && (unsigned char)s[b - 1] <= ' ') b--;
     return s.substr(a, b - a);
-}
-
-std::string lower(std::string s) {
-    for (char& c : s) c = (char)std::tolower((unsigned char)c);
-    return s;
 }
 
 bool toInt(const std::string& s0, int& v) {
@@ -83,7 +79,7 @@ std::string field(const std::vector<std::string>& r, int c) { return c >= 0 && (
 
 // The language a column name, a file name or a text says
 std::string langOfName(const std::string& n) {
-    const std::string s = lower(n);
+    const std::string s = str::lower(n);
     // whole tokens of the name ("text_de", "EL-DEU", "events english")
     std::vector<std::string> tok;
     std::string cur;
@@ -107,7 +103,7 @@ std::string langOfText(const std::vector<std::string>& samples) {
     static const char* const kEn[] = {"traffic", "closed", "accident", "queue", "roadworks", "slow", "road", "lane", "fog", "delays", " and ", " the ", " of ", " on "};
     int de = 0, en = 0;
     for (const std::string& s0 : samples) {
-        const std::string s = " " + lower(s0) + " ";
+        const std::string s = " " + str::lower(s0) + " ";
         for (const char* k : kDe) if (s.find(k) != std::string::npos) de++;
         for (const char* k : kEn) if (s.find(k) != std::string::npos) en++;
     }
@@ -269,7 +265,7 @@ ImportReport Database::importText(const std::string& raw, const std::string& nam
     std::vector<std::string> norm;
     for (const std::string& h : c.cols) norm.push_back(normCol(h));
     auto has = [&](const char* n) { return std::find(norm.begin(), norm.end(), n) != norm.end(); };
-    std::string base = lower(nameHint);
+    std::string base = str::lower(nameHint);
     const size_t dot = base.find_last_of('.');
     if (dot != std::string::npos) base = base.substr(0, dot);
     base = normCol(base);
@@ -383,6 +379,34 @@ ImportReport Database::importEvents(const Csv& c, const std::string& nameHint) {
     return r;
 }
 
+bool parseCoord(const std::string& text, double limitDeg, double& deg) {
+    std::string t;
+    for (char ch : text) if (ch != ' ' && ch != '"') t += ch == ',' ? '.' : ch;
+    if (t.empty()) return false;
+    const bool neg = t[0] == '-';
+    size_t i = t[0] == '-' || t[0] == '+' ? 1 : 0;
+    double v = 0, scale = 1;
+    bool dot = false, digit = false;
+    for (; i < t.size(); i++) {   // by hand: strtod follows the locale
+        if (t[i] == '.' && !dot) { dot = true; continue; }
+        if (t[i] < '0' || t[i] > '9') return false;
+        digit = true;
+        v = v * 10 + (t[i] - '0');
+        if (dot) scale *= 10;
+    }
+    if (!digit) return false;
+    v = dot ? v / scale : v / 1e5;
+    if (v > limitDeg) return false;
+    deg = neg ? -v : v;
+    return true;
+}
+
+static void setPos(Location& l, const std::string& lat, const std::string& lon) {
+    double la, lo;
+    if (!parseCoord(lat, 90, la) || !parseCoord(lon, 180, lo) || (la == 0 && lo == 0)) return;
+    l.lat = la; l.lon = lo; l.hasPos = true;
+}
+
 ImportReport Database::importLcl(const Csv& c) {
     ImportReport r;
     r.delim = c.delim;
@@ -399,6 +423,8 @@ ImportReport Database::importLcl(const Csv& c) {
     const int neg = findCol(norm, {"negativeoffset", "negoffset", "negoff", "negofflcd", "negative"});
     const int pos = findCol(norm, {"positiveoffset", "posoffset", "posoff", "posofflcd", "positive"});
     const int ex = findCol(norm, {"exitnumber", "junctionnumber", "exit", "junction", "anschlussnummer", "anschlussstellennummer"});
+    const int laC = findCol(norm, {"latitude", "lat", "wgs84lat", "latwgs84", "ycoord", "ykoord", "ycoordinate", "wgs84y", "ywgs84", "breite", "latitudine", "y"});
+    const int loC = findCol(norm, {"longitude", "lon", "lng", "long", "wgs84lon", "lonwgs84", "xcoord", "xkoord", "xcoordinate", "wgs84x", "xwgs84", "laenge", "longitudine", "x"});
     const int cidc = findCol(norm, {"cid", "countryid"}), tabc = findCol(norm, {"tabcd", "tablecode", "ltn", "tablenumber"});
     int rows = 0;
     for (const auto& row : c.rows) {
@@ -421,6 +447,7 @@ ImportReport Database::importLcl(const Csv& c) {
         if (!l.linear) l.linear = intOr0(field(row, roa));
         l.negOff = intOr0(field(row, neg));
         l.posOff = intOr0(field(row, pos));
+        if (laC >= 0 && loC >= 0) setPos(l, field(row, laC), field(row, loC));
         if (tabc >= 0 && r.tabcd < 0) toInt(field(row, tabc), r.tabcd);
         if (cidc >= 0 && r.cid < 0) toInt(field(row, cidc), r.cid);
         rows++;
@@ -462,6 +489,7 @@ ImportReport Database::importTisa(const Csv& c, const std::string& kind) {
     } else {
         const int jn = col("junctionnumber"), rnid = col("rnid"), n1 = col("n1id"), n2 = col("n2id"), nid = col("nid"), rnum = col("roadnumber");
         const int pol = col("pollcd"), seg = col("seglcd"), roa = col("roalcd");
+        const int xc = col("xcoord"), yc = col("ycoord");
         for (const auto& row : c.rows) {
             int code;
             if (!toInt(field(row, lcd), code) || code <= 0) continue;
@@ -474,6 +502,7 @@ ImportReport Database::importTisa(const Csv& c, const std::string& kind) {
             l.area = intOr0(field(row, pol));
             l.linear = intOr0(field(row, seg));
             if (!l.linear) l.linear = intOr0(field(row, roa));
+            if (xc >= 0 && yc >= 0) setPos(l, field(row, yc), field(row, xc));
             NameRef& nr = nameRefs_[code];
             nr.n1 = intOr0(field(row, n1 >= 0 ? n1 : nid));
             nr.n2 = intOr0(field(row, n2));
@@ -548,6 +577,43 @@ void Database::roadOf(const Location& l, std::string& number, std::string& name,
         if (end1.empty() && end2.empty()) { end1 = q->firstName; end2 = q->secondName; }
         p = q;
     }
+}
+
+bool Database::hasPositions() const {
+    for (const auto& kv : locs_) if (kv.second.hasPos) return true;
+    return false;
+}
+
+static Category categoryOfEvent(int e) {
+    auto in = [e](int a, int b) { return e >= a && e <= b; };
+    for (int c : {127, 333, 466, 467, 624, 631, 634, 800}) if (e == c) return Category::Other;   // it is over: cleared, reopened
+    if (in(24, 28) || e == 240 || in(401, 499) || e == 664 || e == 665 || e == 735 || e == 925 || e == 926 || e == 938 || e == 1020) return Category::Closed;
+    if (in(201, 397)) return Category::Accident;
+    if (e == 41 || e == 42 || in(500, 663)) return Category::Lane;
+    if (e == 80 || e == 91 || in(101, 200) || in(1601, 1680)) return Category::Queue;
+    if (e == 51 || e == 52 || in(701, 899)) return Category::Roadworks;
+    return Category::Other;
+}
+
+Category categoryOf(const TmcMessage& m) {
+    Category c = categoryOfEvent(m.event);
+    for (const auto& d : m.details) {
+        if (d.label != 9) continue;
+        const Category x = categoryOfEvent(d.value);
+        if (x == Category::Closed || c == Category::Other) c = x;
+        if (c == Category::Closed) break;
+    }
+    return c;
+}
+
+std::vector<Place> stretchOf(const TmcMessage& m, const Database& db) {
+    std::vector<Place> v;
+    int code = m.location;
+    for (int i = 0; i <= m.extent && code; i++) {
+        if (const Location* l = db.location(code)) if (l->hasPos) v.push_back({code, l->lat, l->lon});
+        code = db.follow(code, 1, m.negative);   // the extent reaches upstream (ISO 14819-1), as in describe()
+    }
+    return v;
 }
 
 int Database::follow(int code, int steps, bool positive) const {
@@ -754,12 +820,12 @@ ImportReport loadFolder(Database& db, const std::string& folder) {
     std::vector<std::filesystem::path> files;
     for (const auto& e : std::filesystem::directory_iterator(u8file(folder), ec)) {
         if (!e.is_regular_file(ec)) continue;
-        std::string ext = lower(e.path().extension().string());
+        std::string ext = str::lower(e.path().extension().string());
         if (ext == ".csv" || ext == ".txt" || ext == ".dat" || ext == ".tsv") files.push_back(e.path());
     }
     // names last: the TISA name ids are resolved against every location read before
     std::sort(files.begin(), files.end(), [](const std::filesystem::path& a, const std::filesystem::path& b) {
-        const bool na = lower(a.filename().string()).find("name") != std::string::npos, nb = lower(b.filename().string()).find("name") != std::string::npos;
+        const bool na = str::lower(a.filename().string()).find("name") != std::string::npos, nb = str::lower(b.filename().string()).find("name") != std::string::npos;
         return na != nb ? nb : a < b;
     });
     for (const auto& f : files) {

@@ -5,6 +5,7 @@
 // antenna rotation period from the main-beam bursts, level, last heard), the aircraft they address (how often, the Comm-B registers asked
 // for, by whom; callsigns from ADS-B when that mode ran earlier in the session), the ACAS / TCAS activity, and the message log.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/adsb/adsb_tel.h"
 #include "dect2/uplink/uplink_group.h"
 #include "dect2/uplink/uplink_rx.h"
@@ -52,10 +53,10 @@ std::string name(uint32_t addr) {
 void counters(App& a) {
     const dect2::UplinkTelemetry& t = a.rx.uplink;
     ImGui::PushFont(a.mono, 0);
-    ImGui::Text(tr("Mode A %llu  C %llu  sidelobe %llu   intermode A/C/S %llu  A/C %llu   Mode S %llu  P5 %llu"), (unsigned long long)t.modeA, (unsigned long long)t.modeC,
-                (unsigned long long)t.modeAcSidelobe, (unsigned long long)t.intermodeAcs, (unsigned long long)t.intermodeAc, (unsigned long long)t.modeS, (unsigned long long)t.modeSSidelobe);
-    ImGui::Text("UF0 %llu  UF4 %llu  UF5 %llu  UF11 %llu  UF16 %llu  UF20 %llu  UF21 %llu  UF24 %llu", (unsigned long long)t.uf[0], (unsigned long long)t.uf[4], (unsigned long long)t.uf[5],
-                (unsigned long long)t.uf[11], (unsigned long long)t.uf[16], (unsigned long long)t.uf[20], (unsigned long long)t.uf[21], (unsigned long long)t.uf[24]);
+    { ImGui::PushTextWrapPos(0); ImGui::Text(tr("Mode A %llu  C %llu  sidelobe %llu   intermode A/C/S %llu  A/C %llu   Mode S %llu  P5 %llu"), (unsigned long long)t.modeA, (unsigned long long)t.modeC,
+                (unsigned long long)t.modeAcSidelobe, (unsigned long long)t.intermodeAcs, (unsigned long long)t.intermodeAc, (unsigned long long)t.modeS, (unsigned long long)t.modeSSidelobe); ImGui::PopTextWrapPos(); }
+    { ImGui::PushTextWrapPos(0); ImGui::Text("UF0 %llu  UF4 %llu  UF5 %llu  UF11 %llu  UF16 %llu  UF20 %llu  UF21 %llu  UF24 %llu", (unsigned long long)t.uf[0], (unsigned long long)t.uf[4], (unsigned long long)t.uf[5],
+                (unsigned long long)t.uf[11], (unsigned long long)t.uf[16], (unsigned long long)t.uf[20], (unsigned long long)t.uf[21], (unsigned long long)t.uf[24]); ImGui::PopTextWrapPos(); }
     ImGui::PopFont();
 }
 
@@ -67,7 +68,7 @@ void interrogatorsView(App& a) {
     if (!ImGui::BeginTable("##upi", 9, kTf, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* c : {"Code", "Group", "Heard", "Rate", "Rotation", "Level", "Last", "All-call / roll-call", "Mode A / C, sidelobe"}) ImGui::TableSetupColumn(c);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& i : t.interrogators) {
         ImGui::TableNextRow();
         ImGui::PushFont(a.mono, 0);
@@ -91,7 +92,7 @@ void aircraftView(App& a) {
     if (!ImGui::BeginTable("##upa", 6, kTf, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     for (const char* c : {"Address", "Interrogations", "Formats", "Registers", "By", "Last"}) ImGui::TableSetupColumn(c);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& x : t.aircraft) {
         ImGui::TableNextRow();
         ImGui::PushFont(a.mono, 0);
@@ -120,7 +121,7 @@ void tcasView(App& a) {
     if (!ImGui::BeginTable("##upt", 3, kTf, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Format")); ImGui::TableSetupColumn(tr("What"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = t.tcas.rbegin(); it != t.tcas.rend(); ++it) {
         ImGui::TableNextRow();
         ImGui::PushFont(a.mono, 0);
@@ -139,7 +140,7 @@ void logView(App& a) {
     if (!ImGui::BeginTable("##upl", 4, kTf, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Interrogation"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = t.log.rbegin(); it != t.log.rend(); ++it) {
         ImGui::TableNextRow();
         ImGui::PushFont(a.mono, 0);
@@ -193,17 +194,12 @@ void receiver(App& a) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
+    const bool on = live(a);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Pulses", !on ? 0 : a.rx.uplink.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     lamp("Decoded", !on ? 0 : a.rx.uplink.state == 2 ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::uplinkSummary(a.rx.uplink).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::uplinkSummary(a.rx.uplink); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

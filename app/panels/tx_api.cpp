@@ -30,7 +30,7 @@ char* buf(TxUi& s, dect2::TxPField f, size_t& cap) {
     case dect2::TxPField::Text: cap = sizeof s.text; return s.text;
     case dect2::TxPField::Dest: cap = sizeof s.dest; return s.dest;
     case dect2::TxPField::Path: cap = sizeof s.path; return s.path;
-    case dect2::TxPField::File: cap = sizeof s.file; return s.file;
+    case dect2::TxPField::File: if (s.modeId == "paint") { cap = sizeof s.paintFile; return s.paintFile; } cap = sizeof s.file; return s.file;
     case dect2::TxPField::Name: cap = sizeof s.name; return s.name;
     case dect2::TxPField::Logo: cap = sizeof s.logo; return s.logo;
     case dect2::TxPField::Network: cap = sizeof s.network; return s.network;
@@ -84,7 +84,6 @@ double param(const std::string& key, double def) {
     const auto it = ui().pv.find(key);
     return it == ui().pv.end() ? def : it->second;
 }
-void setFrequencyMhz(double mhz) { ui().freqMhz = mhz; ui().linkRx = false; }
 double frequencyMhz() { return ui().freqMhz; }
 
 TxState state() {
@@ -112,31 +111,9 @@ bool transmit(App& a) {
 }
 void stop(App& a, const char* why) { stopTx(a, ui(), why ? why : "by the user"); txArm(ui(), false); }
 
-void drawFlow(App& a) {
-    const Ctx c = ctx(a);
-    TxUi& s = ui();
-    // the start the flow asked for (the Transmit panel does the same when it is drawn: whichever runs first starts it, once)
-    if (s.pendingStart && !s.session.running() && c.mode && canStart(a, s, c.radio, c.conflict, c.mode)) {
-        s.pendingStart = false;
-        if (scheduleConfigured(s)) scheduleArm(s); else startTx(a, s, c.radio, c.mode, false);
-    }
-    drawStatusHeader(a, s, c.radio, c.conflict, c.mode);
-}
-void drawWhatToSend(App& a) {
-    const Ctx c = ctx(a);
-    if (!c.mode) { ImGui::TextDisabled("%s", tr("Choose a signal first.")); return; }
-    TxUi& s = ui();
-    ImGui::BeginDisabled(s.session.running());
-    payloadPanel(s, *c.mode, s.session.running());
-    ImGui::EndDisabled();
-}
 void drawAdvanced(App& a) {
     const Ctx c = ctx(a);
     if (c.mode) advancedPanel(ui(), *c.mode, ui().session.running());
-}
-void drawPreview(App& a) {
-    const Ctx c = ctx(a);
-    stepSend(a, ui(), c.radio, c.conflict, c.mode, ui().session.running());
 }
 
 } // namespace txapi

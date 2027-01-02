@@ -27,6 +27,7 @@ extern bool gIdentifyDev;        // ui/draw_ui.cpp: --identify
 extern bool gWayland;            // main_window.cpp: running on a native Wayland display (Linux)
 
 extern int gWorkAreaW, gWorkAreaH;                                    // main_window.cpp: the primary monitor's usable size in points (0: unknown)
+void keepMainWindowPlace(bool atExit);                         // main_window.cpp: remembers the window's size and place (looks every two seconds)
 GLFWwindow* createMainWindow(int argc, char** argv);            // main_window.cpp: null when there is no window
 void loadFonts(App& app, ImGuiIO& io);                           // main_window.cpp
 void startApp(App& app, int argc, char** argv);                               // main_start.cpp: startup guard, first-run dialogs, radios, last results

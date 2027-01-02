@@ -27,6 +27,18 @@ static std::string slurp(const std::string& p) { std::ifstream f(p, std::ios::bi
 static void put(const std::string& p, const std::string& s) { fs::create_directories(fs::path(p).parent_path()); std::ofstream(p, std::ios::binary) << s; }
 
 int main() {
+    {   // what closing the program installs (#1054)
+        Updater::Status s;
+        CHECK(!Updater::installsOnExit(s), "on exit: nothing downloaded, nothing installed");
+        s.phase = Updater::Phase::Ready;
+        CHECK(Updater::installsOnExit(s), "on exit: a downloaded and checked update is installed");
+        s.release.fromMirror = true;
+        CHECK(!Updater::installsOnExit(s), "on exit: not one that only the mirror vouches for");
+        s.release.officialVerified = true;
+        CHECK(Updater::installsOnExit(s), "on exit: a mirror download that GitHub confirmed");
+        s.manualInstall = true;
+        CHECK(!Updater::installsOnExit(s), "on exit: a .deb is installed by the user");
+    }
     CHECK(compareVersions("0.1.3", "0.1.2") > 0 && compareVersions("v0.2.0", "0.1.9") > 0 && compareVersions("0.1.3", "v0.1.3") == 0 && compareVersions("0.1", "0.1.0") == 0 && compareVersions("1.0.0-rc1", "0.9.9") > 0 && compareVersions("0.10.0", "0.9.0") > 0, "version comparison");
     // 3.0 follows 0.2.9 (numeric, not text: "3.0" > "0.2.9" and "0.10" > "0.9"), then 3.1, 3.2 ... 3.10
     CHECK(compareVersions("3.0", "0.2.9") > 0 && compareVersions("v3.0.0", "0.2.9") > 0 && compareVersions("3.0", "3.0.0") == 0 && compareVersions("3.1", "3.0") > 0 &&
@@ -35,6 +47,9 @@ int main() {
     CHECK(compareVersions("0.2.6-beta.2", "0.2.6-beta.1") > 0 && compareVersions("0.2.6", "0.2.6-beta.9") > 0 && compareVersions("0.2.6-beta.1", "0.2.5") > 0 && compareVersions("0.2.6-beta", "0.2.6-beta.0") == 0, "a beta is newer than the last release and older than the finished version");
     CHECK(startupCheckAction(true, 3, 0, false, 0) == 1 && startupCheckAction(true, 1, 0, false, 0) == 0 && startupCheckAction(false, 99, 0, false, 0) == 0, "start-up check runs every start unless switched off");
     CHECK(startupCheckAction(true, 99, 1, true, 30) == 2 && startupCheckAction(true, 99, 1, true, 5) == 0 && startupCheckAction(true, 99, 1, false, 99) == 0 && startupCheckAction(true, 99, 2, true, 99) == 0, "one retry after a failed start-up check");
+    CHECK(updateWindowDue("5.8", "", "", false) && updateWindowDue("5.8", "5.7", "5.7", false), "the update window opens by itself for a new version");
+    CHECK(!updateWindowDue("5.8", "5.8", "", false) && !updateWindowDue("5.8", "5.9", "", false), "the update window opens once for a version");
+    CHECK(!updateWindowDue("5.8", "", "5.8", false) && !updateWindowDue("5.8", "", "", true) && !updateWindowDue("", "", "", false), "not for a skipped version, over another window or without a version");
     CHECK(sha256Bytes("", 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256 of nothing");
     CHECK(sha256Bytes("abc", 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 of abc");
     const std::string million(1000000, 'a');
@@ -52,6 +67,10 @@ int main() {
       {"tag_name":"v0.1.3","name":"OnAir 0.1.3","draft":false,"prerelease":false,"assets":[]},
       {"tag_name":"v0.9.0","name":"draft","draft":true,"prerelease":false,"assets":[]}])";
     {
+        for (const char* prefix : {"../", "/tmp/", "sub/", "C:", R"(dir\\)", R"(bad\u0000)"}) {
+            const std::string unsafe = std::string(R"([{"tag_name":"v2","assets":[{"name":")") + prefix + R"(macos-arm64.dmg"}]}])";
+            CHECK(pickRelease(unsafe, "1", false, InstallKind::MacApp, "arm64").assetName.empty(), "reject a path as an asset name: %s", prefix);
+        }
         auto r = pickRelease(json, "0.1.3", true, InstallKind::MacApp, "arm64");
         CHECK(r.valid && r.version == "0.1.4" && r.assetName == "OnAir-0.1.4-macos-arm64.dmg" && r.sha256 == "aa" && r.size == 10 && r.prerelease, "mac arm64 package");
         CHECK(r.notes == "New: a \xc3\xa9 test\nline two" && r.pageUrl == "https://example.org/r/0.1.4", "notes and page decoded");
@@ -83,6 +102,7 @@ int main() {
         CHECK(has(sc, "set \"RESULT=" + res + "\"\r\n") && has(sc, "set \"PID=4242\"") && has(sc, "set \"VER=0.2.0\""), "script: result file, pid and version");
         CHECK(!has(sc, "powershell") && !has(sc, "Start-Process") && !has(sc, "-Verb"), "script: no PowerShell string holds a path");
         CHECK(has(sc, "start \"\" /wait \"%SETUP%\" /S") && has(sc, "set \"CODE=%ERRORLEVEL%\""), "script: runs the setup silently, waits and keeps its exit code");
+        CHECK(sc.find("GEQ 120 goto busy") != std::string::npos && sc.find(":busy") < sc.find(":run\r\n") && has(sc, "set \"CODE=-3\"\r\nset \"RESTART=0\"\r\ngoto record"), "script: the setup does not run while OnAir is open");
         CHECK(has(sc, "echo version=%VER%") && has(sc, "echo setup_exit=%CODE%") && has(sc, "echo time="), "script: writes the result file");
         CHECK(has(sc, "start \"\" explorer.exe \"%EXE%\""), "script: the program is started again through explorer, without administrator rights");
         CHECK(sc.find("start \"\" explorer.exe") > sc.find("setup_exit=") && sc.find("/wait") < sc.find("setup_exit="), "script: order is setup, result, restart");
@@ -106,6 +126,8 @@ int main() {
 #ifndef _WIN32
     // ---- the whole path against files
     const fs::path base = fs::temp_directory_path() / ("onair-updater-test-" + std::to_string(getpid()));
+    fs::create_directories(base);
+    setenv("TMPDIR", base.string().c_str(), 1);   // the result file too: an installed OnAir reads the one in the real folder
     fs::remove_all(base);
     const std::string inst = (base / "install" / "onair-0.0.1-linux-x86_64-portable").string();
     put(inst + "/bin/onair", "OLD BINARY\n");
@@ -174,13 +196,30 @@ int main() {
         if (child == 0) { sleep(2); _exit(0); }
         u.setWaitPid((int)child);
         std::string err;
+        ::remove(updateResultPath().c_str());
+        CHECK(Updater::installsOnExit(u.status()), "closing the program installs it");
         CHECK(u.apply(false, &err), "apply: %s", err.c_str());
+        // #1124: the button starts the helper, and closing the program must not start a second one over the same files
+        CHECK(!Updater::installsOnExit(u.status()), "closing the program after the button starts no second helper");
+        CHECK(u.apply(true, &err), "a second apply is no error");
         sleep(1);
         CHECK(slurp(inst + "/bin/onair") == "OLD BINARY\n", "the helper waits for the program to end");
         int stt = 0;
         waitpid(child, &stt, 0);
         for (int i = 0; i < 100 && slurp(inst + "/bin/onair") != "#!/bin/sh\necho new\n"; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         CHECK(slurp(inst + "/bin/onair") == "#!/bin/sh\necho new\n" && fs::exists(inst + "/lib/libnew.so") && !fs::exists(inst + "/lib/libold.so"), "the installation was replaced");
+        for (int i = 0; i < 100 && !has(slurp(updateResultPath()), "time="); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const std::string rec = slurp(updateResultPath());
+        CHECK(has(rec, "version=9.9.9\nsetup_exit=0\n"), "the helper records the result: %s", rec.c_str());
+        {   // the new version says it is installed; when the old one starts again, the update did not take, whatever the setup program said
+            Updater fresh("9.9.9");
+            fresh.loadResult();
+            CHECK(fresh.status().lastResult.found && fresh.status().lastResult.ok, "installed: the result is good");
+            put(updateResultPath(), rec);
+            Updater old("0.0.1");
+            old.loadResult();
+            CHECK(old.status().lastResult.found && !old.status().lastResult.ok && old.status().lastResult.setupExit == kUpdateNotReplaced, "still the old version: reported as failed");
+        }
     }
     // a .deb: downloaded and checked, then the user is told the exact command; nothing is run (no pkexec, no dpkg) and the program is not replaced
     {
@@ -200,7 +239,7 @@ int main() {
         u.download();
         CHECK(waitFor(u, Updater::Phase::Ready, 20) == Updater::Phase::Ready, "deb: downloaded and checked: %s", u.status().error.c_str());
         const std::string cmd = u.status().manualCommand;
-        CHECK(cmd.compare(0, 19, "sudo apt install '/") == 0 && has(cmd, wantDeb + "'"), "deb: the command: %s", cmd.c_str());
+        CHECK(cmd.compare(0, 19, "sudo apt install '/") == 0 && has(cmd, "/onair.deb'") && !has(cmd, wantDeb), "deb: the command: %s", cmd.c_str());
         std::string err;
         CHECK(!u.apply(true, &err) && has(err, "sudo apt install"), "deb: apply runs nothing and names the command: %s", err.c_str());
         CHECK(debInstallCommand("/tmp/it's a.deb") == "sudo apt install '/tmp/it'\\''s a.deb'", "deb: quoting: %s", debInstallCommand("/tmp/it's a.deb").c_str());

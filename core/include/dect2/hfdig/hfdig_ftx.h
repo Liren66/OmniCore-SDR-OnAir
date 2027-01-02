@@ -51,6 +51,10 @@ struct FtxDecode {
     int how = 0;             // FT8 / FT4 / FT2: 0 decoded from this slot alone, 1 by adding the soft bits of the same signal in earlier slots, 2 with the calls of
                              // a conversation heard on the band taken as known (a-priori)
     bool early = false;      // decoded from the first part of the slot (the end of the signal still to come); replaced by the full decode of the slot
+    bool dialAmbiguous = false;    // multiple dials or sidebands within a slot, never fall back to the live dial
+    bool audioInverted = false;    // lower sideband capture, subtract the audio frequency from the dial
+    float rfOffsetHz() const { return audioInverted ? -hz : hz; }
+    bool canSpot() const { return !dialAmbiguous && !early && !call.empty(); }
 };
 
 struct HfdigFtxTelemetry {
@@ -96,7 +100,6 @@ public:
     // Auto (JT65, JT4, Q65, FST4, FST4W, MSK144): a decoder for every sub-mode and period the mode has listens at once and the CRC says which one was right.
     // More CPU than one fixed setting (a Q65 band is 25 decoders), so only for the mode on screen.
     void setAutoOption(int mode, bool on);
-    bool autoOption(int mode) const;
     void setEarlyDecode(bool on);                    // FT8 / FT4: a first decode a few seconds before the slot ends (default on; a one-slot-at-a-time decoder only)
     bool earlyDecode() const;
     void setMirrored(bool on);                       // also look for upside-down signals (default on)
@@ -115,6 +118,7 @@ public:
 
     // whole-span decoding (hfdig_wide.cpp): one decoder per dial slot; the decodes of the slot decoders go to the main one
     void setDialHz(double hz);                       // stamped on every decode (FtxDecode::dialHz)
+    void setAudioInverted(bool inv);                 // true when the caller conjugated/mirrored an LSB capture so RF = dial - audioHz
     void setSpotShiftHz(double hz);                  // added to the audio frequency of a PSK Reporter spot (the slot's dial minus the radio's)
     void setForwardTo(HfdigFtx* main);               // every decoded slot is also added to main (addForeign), which is the one that lists it
     void addForeign(const std::vector<FtxDecode>& d, int mode, double slotUtc, float decodeMs);

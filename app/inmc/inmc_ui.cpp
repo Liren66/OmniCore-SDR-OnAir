@@ -4,6 +4,7 @@
 // Inmarsat-C screens: the message list with a reading pane, the channel status with the packet counters, and the system information of the
 // station (bulletin board).
 #include "app.h"
+#include "ui/ui_common.h"
 #include "ease/ease_ui.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cfloat>
 #include <cstring>
+#include <vector>
 
 namespace {
 
@@ -154,7 +156,7 @@ void messageView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Priority")); ImGui::TableSetupColumn(tr("Service")); ImGui::TableSetupColumn(tr("Area")); ImGui::TableSetupColumn(tr("Ch"));
         ImGui::TableSetupColumn(tr("No.")); ImGui::TableSetupColumn(tr("Pkts")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int shown = 0;
         if (on) {
             for (const auto& m : t.messages) {
@@ -199,6 +201,61 @@ int areaOf(const dect2::InmcMessage& m) {
     return sp == std::string::npos ? 0 : dect2::inmc::areaNumberFromText(m.navarea.substr(sp + 1));
 }
 
+// The positions, circles, rectangles and polygons read from the message texts, the selected message on top. Returns the message of the
+// smallest shape under the click (0 = none).
+uint64_t drawAreas(ImDrawList* dl, const dect2::InmcTelemetry& t, ImVec2 click, bool clicked) {
+    const float ws = 8 * (adsbmap::project(0, S.map.lon + 45).x - adsbmap::project(0, S.map.lon).x);   // the width of the whole world
+    uint64_t hit = 0;
+    float hitSize = FLT_MAX;
+    std::vector<ImVec2> p;
+    for (int pass = 0; pass < 2; pass++)
+        for (auto it = t.messages.rbegin(); it != t.messages.rend(); ++it) {   // oldest first: the newest is drawn over it
+            const bool sel = keyOf(*it) == S.selected;
+            if (sel != (pass == 1) || !passes(*it)) continue;
+            const ImVec4 c = prioColour(it->priority);
+            const ImU32 line = ImGui::ColorConvertFloat4ToU32(c), fill = ImGui::GetColorU32(line, sel ? 0.30f : 0.12f);
+            const float width = (sel ? 3.f : 1.5f) * gUi;
+            for (const dect2::InmcArea& a : it->areas) {
+                if (a.points.empty()) continue;
+                p.clear();
+                const auto add = [&](double lat, double lon) {
+                    ImVec2 q = adsbmap::project(std::clamp(lat, -85.0, 85.0), lon);
+                    if (!p.empty() && ws > 0) q.x -= ws * std::round((q.x - p.back().x) / ws);   // an edge over the far side stays short
+                    p.push_back(q);
+                };
+                const dect2::InmcPoint& o = a.points[0];
+                if (a.kind == 1) {
+                    add(o.lat, o.lon);
+                    const float r = (sel ? 7.f : 4.5f) * gUi;
+                    dl->AddCircleFilled(p[0], r, line);
+                    dl->AddCircle(p[0], r, IM_COL32(0, 0, 0, 200), 0, 1.f);
+                    if (clicked && std::hypot(p[0].x - click.x, p[0].y - click.y) < 10 * gUi) { hit = keyOf(*it); hitSize = 0; }
+                    continue;
+                }
+                if (a.kind == 2) {
+                    for (int k = 0; k < 48; k++) { double la, lo; adsbmap::aheadNm(o.lat, o.lon, k * 7.5, a.radiusNm, la, lo); add(la, lo); }
+                } else if (a.kind == 3) {   // in steps: a side may be wider than half the world
+                    for (int k = 0; k < 8; k++) add(o.lat, o.lon + a.eastDeg * k / 8);
+                    for (int k = 8; k >= 0; k--) add(o.lat + a.northDeg, o.lon + a.eastDeg * k / 8);
+                } else {
+                    for (const auto& q : a.points) add(q.lat, q.lon);
+                }
+                ImVec2 lo = p[0], hi = p[0];
+                bool in = false;
+                for (size_t i = 0, j = p.size() - 1; i < p.size(); j = i++) {
+                    lo = ImVec2(std::min(lo.x, p[i].x), std::min(lo.y, p[i].y));
+                    hi = ImVec2(std::max(hi.x, p[i].x), std::max(hi.y, p[i].y));
+                    if ((p[i].y > click.y) != (p[j].y > click.y) && click.x < p[j].x + (p[i].x - p[j].x) * (click.y - p[j].y) / (p[i].y - p[j].y)) in = !in;
+                }
+                if (a.kind != 4) dl->AddConvexPolyFilled(p.data(), (int)p.size(), fill);   // a polygon may be concave: outline only
+                dl->AddPolyline(p.data(), (int)p.size(), line, ImDrawFlags_Closed, width);
+                const float size = (hi.x - lo.x) * (hi.y - lo.y);
+                if (clicked && in && size < hitSize) { hit = keyOf(*it); hitSize = size; }
+            }
+        }
+    return hit;
+}
+
 // The messages on a map of the warning areas: a ring per area, coloured by the highest priority heard there (safety, urgency, distress); a click
 // selects the newest message of that area, which the reading pane under the map shows in full.
 void mapView(App& a) {
@@ -229,6 +286,7 @@ void mapView(App& a) {
     int hit = 0; float best = 18 * gUi;
     const dect2::InmcMessage* selMsg = on ? findMsg(t, S.selected) : nullptr;
     const int selArea = selMsg ? areaOf(*selMsg) : 0;
+    const uint64_t shape = on ? drawAreas(dl, t, click, clicked) : 0;
     for (int ar = 1; ar <= 21; ar++) {
         const Slot& sl = slot[ar];
         if (!sl.n) continue;
@@ -237,7 +295,7 @@ void mapView(App& a) {
         const bool sel = selArea == ar;
         const ImVec4 c = prioColour(sl.prio);
         const float r = (sl.prio >= 3 ? 11.f : 8.f) * gUi;
-        dl->AddCircleFilled(q, r, ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 0.35f)));
+        dl->AddCircleFilled(q, r, ImGui::GetColorU32(ImGui::ColorConvertFloat4ToU32(c), 0.35f));
         dl->AddCircle(q, r, ImGui::ColorConvertFloat4ToU32(c), 24, sel ? 3.f : 1.8f);
         char lb[24]; snprintf(lb, sizeof lb, "%s %d", dect2::inmc::romanNumeral(ar).c_str(), sl.n);
         const ImVec2 ts = ImGui::CalcTextSize(lb);
@@ -246,9 +304,11 @@ void mapView(App& a) {
         if (clicked && d < best) { best = d; hit = ar; }
     }
     if (hit) S.selected = slot[hit].newest;
+    else if (shape) S.selected = shape;
     dl->PopClipRect();
     if (!on) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", a.engine.running() ? "starting" : "start the receiver to see messages on the map"); ImGui::PopTextWrapPos(); }
-    else ImGui::TextDisabled(tr("One ring per NAVAREA / METAREA, at the middle of its sea area (approximate). Red: distress, amber: urgency, blue: safety. Click a ring to read its newest message."));
+    else { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("One ring per NAVAREA / METAREA, at the middle of its sea area (approximate). Red: distress, amber: urgency, blue: safety. Click a ring to read its newest message.")); ImGui::PopTextWrapPos(); }
+    if (on) { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("Dots and outlines: the positions and areas read from the message texts. Click one to read its message.")); ImGui::PopTextWrapPos(); }
     ImGui::BeginChild("##inmmapdet", ImVec2(0, 0));
     readingPane(a, on ? findMsg(t, S.selected) : nullptr);
     ImGui::EndChild();
@@ -273,7 +333,7 @@ void channelView(App& a) {
     if (t.channels.size() > 1 && ImGui::BeginTable("##inmch", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, std::min(avail * 0.4f, (float)(t.channels.size() + 1) * ImGui::GetTextLineHeightWithSpacing())))) {
         ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn("Eb/N0");
         ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Msgs")); ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.channels) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", c.index);
@@ -291,7 +351,7 @@ void channelView(App& a) {
     if (ImGui::BeginTable("##inmpk", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Descriptor")); ImGui::TableSetupColumn(tr("Meaning"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Good")); ImGui::TableSetupColumn(tr("Failed"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int d = 0; d < 256; d++) {
             if (!t.pktOk[d] && !t.pktBad[d]) continue;
             ImGui::TableNextRow();
@@ -374,7 +434,7 @@ void list(App& a) {
     if (!ImGui::BeginTable("##inml", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Prio")); ImGui::TableSetupColumn(tr("Service"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& m : t.messages) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(m.rxTime.substr(0, 8).c_str());
@@ -398,10 +458,8 @@ void receiver(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const dect2::InmcTelemetry& t = a.rx.inmc;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Carrier", !on ? 0 : t.carrierLock ? 1 : 0); flowNext(12 * gUi);
     lamp("Frames", !on ? 0 : t.frameLock ? 1 : t.framesFound > 0 ? 2 : 0); flowNext(12 * gUi);
     lamp("Messages", !on ? 0 : t.dataValid ? 1 : 0); flowNext(10 * gUi);

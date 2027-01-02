@@ -58,9 +58,25 @@ void groupBranches(const Layout& L, int g, const cf32* frame, Branch* out);   //
 // TC8PSK: the uncoded bit of each symbol once the coded path is known (states from viterbi())
 void tc8Uncoded(const Layout& L, int g, const cf32* frame, const uint8_t* states, const uint8_t* bits, int stepFrom, int stepTo, uint8_t* w);
 
+// The same in 16 bit integers, for the main signal (the functions above are for the header, and the reference the tests compare with).
+// Cost of the four outputs of a trellis step, c[(x << 1) | y] >= 0, smaller is better: 64 to one unit of the scale above
+struct Cost { int16_t c[4]; };
+constexpr int kCostMax = 2046;
+// The steps [from, to) of group g (relative to its first step). TC8PSK: sign[i] bit (x << 1) | y tells which of the two points of that
+// coded pair is nearer to the symbol; 0 for the other modulations.
+void groupCosts(const Layout& L, int g, const cf32* frame, int from, int to, Cost* out, uint8_t* sign);
+void headerCosts(const cf32* frame, int nbits, Cost* out, uint8_t* sign);
+// Viterbi over n steps with the start / end state known or -1. out[i] = the input bit of step i, plus twice the uncoded bit (from sign).
+void viterbi16(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out);
+// The same without looking first for the stretches that need no decoder
+void viterbi16All(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out);
+// The same in bytes, about twice as fast. False: the path left the range of a byte somewhere, `out` is not the answer (viterbi16All has it)
+bool viterbi8(const Cost* c, const uint8_t* sign, int n, int startState, int endState, uint8_t* out);
+
 // ---- super-frame side
 // energy dispersal of byte b (1..203) of slot s in frame f: the PRBS byte to add
-uint8_t prbsByte(int f, int s, int b);
+const uint8_t* prbsRow(int f, int s);      // of bytes 1..203 of that slot, in order
+inline uint8_t prbsByte(int f, int s, int b) { return prbsRow(f, s)[b - 1]; }
 const std::vector<uint8_t>& tmccPrbs();    // 512 bits
 // interleaving of one slot across the 8 frames: byte j of frame f goes to byte k of frame F
 inline void interleavePos(int f, int j, int& F, int& k) { const int n = j * kFramesPerSuper + f; F = n / kSlotBytes; k = n % kSlotBytes; }

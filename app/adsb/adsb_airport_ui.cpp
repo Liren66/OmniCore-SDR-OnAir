@@ -3,6 +3,7 @@
 
 // ADS-B arrivals and departures of one airport: the airport (nearest larger one by default, or a code), the board, every second.
 // Core: dect2/adsb/adsb_airport_board.h; airports from dect2/airports/airports.h.
+#include "../ui/table_widths.h"
 #include "adsb_internal.h"
 #include "dect2/adsb/adsb_airport_board.h"
 #include "dect2/airports/airports.h"
@@ -63,7 +64,7 @@ void airportView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(""); ImGui::TableSetupColumn(tr("Callsign")); ImGui::TableSetupColumn(tr("Reg"));
     ImGui::TableSetupColumn(tr("Runway")); ImGui::TableSetupColumn("ICAO", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = v.rbegin(); it != v.rend(); ++it) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); { const time_t t = (time_t)it->utc; struct tm l = *localtime(&t); char b[16]; std::strftime(b, sizeof b, "%H:%M", &l); ImGui::TextUnformatted(tr(b)); }

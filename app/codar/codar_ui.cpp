@@ -6,6 +6,7 @@
 // Receive only: broadcast radar signals; nothing is decrypted or transmitted. The ID text is always labelled unverified.
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/codar/codar_rx.h"
 #include "dect2/codar/codar_tel.h"
 #include "codar/codar_timeline.h"
@@ -13,7 +14,6 @@
 #include "radar/radar_timeline_ui.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <map>
@@ -48,13 +48,6 @@ std::string clock(int64_t t) {
     return dect2::timefmt::clock(t);
 }
 
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
-}
-
 void receiveNote() {
     ImGui::PushTextWrapPos(0);
     ImGui::TextDisabled(tr("Receive only: these are broadcast radar signals (CODAR SeaSonde, WERA and similar coastal HF radars that measure ocean surface currents); nothing is "
@@ -84,7 +77,7 @@ void radarsView(App& a) {
         ImGui::TableSetupColumn("#"); ImGui::TableSetupColumn(tr("Centre")); ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Rate"));
         ImGui::TableSetupColumn(tr("Dir")); ImGui::TableSetupColumn(tr("Repeat")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Sweeps"));
         ImGui::TableSetupColumn(tr("First heard")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("ID (unverified)"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& s : t.stations) {
             ImGui::TableNextRow();
             ImGui::PushID(s.id);
@@ -204,7 +197,7 @@ void heardView(App& a) {
     if (!ImGui::BeginTable("##cdev", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(dect2::timefmt::headTime()); ImGui::TableSetupColumn(tr("Radar")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : t.events) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(e.wall).c_str());
@@ -266,6 +259,7 @@ void tuner(App& a, bool& retune) {
         ImGui::SetNextItemWidth(std::min(80 * gUi, ImGui::GetContentRegionAvail().x));
         if (ImGui::SliderInt("##cddw", &S.dwellSec, 5, 300, "%d s")) { plat::prefs().setI("cdDwell", S.dwellSec); plat::prefs().flush(); }
     }
+    flowEnd();
 }
 
 void tab(App& a) {
@@ -308,16 +302,11 @@ void receiver(App& a) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
+    const bool on = live(a);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Sweeps", !on ? 0 : a.rx.codar.state >= 1 ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::codarSummary(a.rx.codar).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::codarSummary(a.rx.codar); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

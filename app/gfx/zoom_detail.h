@@ -38,7 +38,7 @@ struct ZoomDetail {
     double cMhz = NAN;   // the capture centre the plan's offset is from
     uint64_t lastSeq = 0;
     double frameT = -1;
-    std::vector<float> view, smooth, pw, peak, rowAvg, rowPw, acc;
+    std::vector<float> view, rowIn, smooth, pw, peak, rowAvg, rowPw, acc;
     bool accEmpty = true;
 
     // the history (H rows parallel to the main ring, W columns over [loMhz(), hiMhz()))
@@ -71,6 +71,7 @@ struct ZoomDetail {
     // alpha / rowAlpha: the trace's and the rows' averages (1: none); holdFall: dB the max hold falls (0 with holdDecay off: it holds).
     void take(const dect2::ZoomFrame& f, double captureMhz, float perHzOff, double now, float alpha, float rowAlpha, float holdFall, int rowsH) {
         if (!f.plan.on || f.dbfs.size() != f.plan.bins || f.plan.bins < 2) return;
+        const bool missed = lastSeq > 0 && f.seq > lastSeq + 1;
         lastSeq = f.seq;
         const size_t n = f.dbfs.size();
         if (rowsH > 0 && rowsH != H) { H = rowsH; ok.assign((size_t)H, 0); lv.clear(); W = 0; gen++; }
@@ -97,8 +98,10 @@ struct ZoomDetail {
         spipe::powerEma(pw, view.data(), smooth.data(), n, alpha);
         if (peak.size() != n) peak = view;
         else for (size_t i = 0; i < n; i++) peak[i] = std::max(peak[i] - holdFall, view[i]);
-        if (rowAvg.size() != n) { rowAvg = view; rowPw.clear(); }
-        spipe::powerEma(rowPw, view.data(), rowAvg.data(), n, rowAlpha);
+        rowIn.resize(n);   // the waterfall's row: merged with the short transforms (dsp/sharp_row.h) when the frame has them
+        dect2::sharp::apply(f.sharp, view.data(), n, rowIn.data(), perHzOff, !missed);
+        if (rowAvg.size() != n) { rowAvg = rowIn; rowPw.clear(); }
+        spipe::powerEma(rowPw, rowIn.data(), rowAvg.data(), n, rowAlpha);
         if (accEmpty || acc.size() != n) { acc = rowAvg; accEmpty = false; }
         else for (size_t i = 0; i < n; i++) acc[i] = std::max(acc[i], rowAvg[i]);   // the highest since the last row (slow rows miss nothing)
         frameT = now;

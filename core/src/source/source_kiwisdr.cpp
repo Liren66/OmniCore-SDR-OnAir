@@ -275,8 +275,6 @@ private:
 
 }  // namespace
 
-bool kiwiParseMsgForTest(const unsigned char* p, size_t n, std::vector<std::pair<std::string, std::string>>& kv) { return kiwi::parseMsg(p, n, kv); }
-
 bool kiwiProbe(const std::string& host, int port, int timeoutMs, std::string& err) {
     WsClient ws;
     KiwiInfo info;
@@ -382,6 +380,7 @@ protected:
         closeWs(ws_);
         noteStatus(addr_, [](KiwiStatus& st) { st.connected = false; });
     }
+    bool overNetwork() const override { return true; }
     bool restartForRate() const override { return false; }
     bool wideSpectrum(size_t bins, WideLine& out) override {
         if (!wfOn_ || rate_ <= 0) return false;

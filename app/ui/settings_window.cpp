@@ -88,7 +88,7 @@ const std::map<std::string, Bind>& binds() {
         NB("uiTextScale", a.uiTextScale); NB("uiTextScaleApp", a.uiTextScale);
         NB("touchUi", a.touchUi); NB("touchScale", a.touchScale); NB("touchSize", a.touchSize); NB("perfOverlay", a.perfOverlay);
         NB("wfMap3", a.wf.map); NB("wfAutoFloor", a.wf.autoTrack); NB("wfGamma", a.wf.gamma); NB("wfBright", a.wf.brightness); NB("wfSat", a.wf.sat);
-        NB("wfContrast", a.wf.contrast); NB("wfClock", a.wf.clockLabels); NB("wfAvg", a.wf.rowAverage); NB("audioBoostDb", a.audioBoostDb); NB("wfRowTau", a.wf.rowTau); NB("wfLowPass", a.wfLowPass);
+        NB("wfContrast", a.wf.contrast); NB("wfClock", a.wf.clockLabels); NB("wfAvg", a.wf.rowAverage); NB("audioBoostDb", a.audioBoostDb); NB("wfRowTau", a.wf.rowTau); NB("wfLowPass", a.wfLowPass); NB("wfSharp", a.wfSharp);
         NB("specAutoDb", a.specAutoDb); NB("specPerHz", a.specPerHz); NB("specDbm", a.specDbm); NB("specFill", a.specFill);
         NB("specGrid", a.specGrid); NB("specPeaks", a.specPeaks); NB("specReadout", a.specReadout); NB("specLine", a.specLine);
         NB("specAvgSec", a.specAvgSec); NB("holdDecay", a.holdDecay);
@@ -134,13 +134,13 @@ const std::map<std::string, Bind>& binds() {
         SW_PIA("adsbUnits", 0, adsbui::unitsFromPrefs()); SW_PIA("adsbSpeedUnit", 0, adsbui::unitsFromPrefs());
         NB("specFft", a.specFft);
         m["wfRate"] = Bind{[](App& a) -> double { return a.wf.rowsPerSec; }, [](App& a, double v) { a.wf.setRate((float)v); }, nullptr, nullptr};
-        NB("specHold", a.peakHold); NB("minHold", a.minHold); NB("specNfMarker", a.specNfMarker); NB("specLabels", a.specLabels); NB("wfNames", a.wfLabels);
+        NB("specHold", a.peakHold); NB("minHold", a.minHold); NB("specNfMarker", a.specNfMarker); NB("specDensity", a.specDensity); NB("specDensitySec", a.specDensitySec); NB("wfHistoryMb", a.wfHistoryMb); NB("specLabels", a.specLabels); NB("wfNames", a.wfLabels);
         NB("traceColor", a.traceColor); NB("holdColor", a.holdColor); NB("specSmoothTrace", a.specSmoothTrace); NB("specAxisLabels", a.specAxisLabels);
         NB("specLabelSize", a.specLabelSize); NB("specSmoothZoom", a.specSmoothZoom); NB("specWheelAction", a.specWheelAction); NB("wfFloorBelow", a.wf.autoBelow); NB("wfFloorSpan", a.wf.autoSpan);
         SW_PF("specDefLo", -110); SW_PF("specDefHi", -30); SW_PF("dbKeyStep", 5);
-        SW_NBA("agcOn", a.agcOn, if (a.agcOn) agcReset(a));
+        SW_NBA("agcOn", a.agcOn, (void)0);
         SW_FB("dcRemove", a.engine.iqFix().dc.load(), a.engine.iqFix().dc = on); SW_FB("iqCorrect", a.engine.iqFix().iq.load(), a.engine.iqFix().iq = on);
-        SW_FB("offsetTune", a.engine.autoOffset(), a.engine.setAutoOffset(on)); SW_FB("spurNotch", a.engine.spurNotch(), a.engine.setSpurNotch(on));
+        SW_FB("offsetTune", a.engine.autoOffset(), a.engine.setAutoOffset(on)); SW_FB("spurNotch", a.engine.spurNotch(), a.engine.setSpurNotch(on)); SW_FB("onlyTuned", a.engine.onlyTuned(), a.engine.setOnlyTuned(on));
         SW_FB("smoothGaps", a.engine.player().conceal(), a.engine.player().setConceal(on));
         NB("nbOn", a.nbOn); NB("nbThr", a.nbThr); NB("nbWidthUs", a.nbWidthUs);
         SW_PI("aclDefAgc", 0); SW_PI("aclDefSq", 0); SW_PF("aclDefSqDb", -50);
@@ -739,6 +739,7 @@ void settingsWindow(App& a) {
         ImGui::SameLine();
         if (ImGui::SmallButton(tr("Reset this page"))) for (const Info& i : t) if (catName == i.cat) resetOne(a, i);
         ImGui::Separator();
+        if (catName == kLocation) stationloc::radioRow(a);
         if (catName == kLocation && plat::prefs().getD("adsbLat", 0) == 0 && plat::prefs().getD("adsbLon", 0) == 0) {   // 0, 0 is not a place anyone lives
             ImGui::PushTextWrapPos(0);
             ImGui::TextColored(pal::warnAmber(), "%s", tr("Your position is not set yet (0, 0). Maps, passes and distances need it: type your locator or coordinates below."));

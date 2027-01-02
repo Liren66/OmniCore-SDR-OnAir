@@ -2,9 +2,9 @@
 
 Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/mode_table.cpp` by `tools/gen_modes_list.py`; don't edit by hand. The quick gate fails when this file is out of date.
 
-**412 modes.**
+**414 modes.**
 
-## TV (20)
+## TV (22)
 
 - **DVB** - DVB-T2 and DVB-T, automatic (Europe, Middle East, Africa, Asia, Australia)
 - **TV (auto)** - TV, automatic: the standard and its parameters are measured from the signal
@@ -23,6 +23,8 @@ Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/m
 - **DVB-C** - DVB-C digital cable television, needs the cable network as the input (not an antenna)
 - **Analog TV** - Analogue television (PAL, SECAM, NTSC)
 - **FPV video (analog)** - Analog FPV video (frequency modulated PAL / NTSC, 5.8 GHz bands A / B / E / F / Raceband / Low race and 1.2 GHz): every channel with its level, a scan that tunes to the strongest transmitter, the live picture with its sound subcarrier (6.0 / 6.5 MHz), snapshots and a recording as numbered pictures. The on-screen display of the flight controller is part of the picture, not decoded. Needs a radio with 20 Msps (a HackRF)
+- **HDZero (digital FPV)** - HDZero digital FPV video on 5.8 GHz, receive only: the picture is decoded and shown live, with the status packet and the on-screen text rows the transmitter sends, the modulation error and the pictures that arrived whole or damaged. The wide signal needs 27 Msps or more (bladeRF, USRP), the narrow one 17 Msps or more (a HackRF at 20 Msps is enough for it). Tested with our own test signal only, no real transmitter yet.
+- **Unknown signal reader** - Unknown signal reader, receive only: tune to a signal and set the width a little wider than it. It measures the keying (FSK, PSK, OOK), the symbol rate and the shift, says why, and shows the point picture, the bits in rows of the repeating frame, the text it can read and the frames that pass their check. Nothing is decrypted or guessed: encrypted or unknown contents stay as bits.
 - **MAC** - MAC/packet satellite TV: picture, 4:3 / 16:9, channel name, digital sound, EuroCrypt detected
 - **MUSE** - MUSE Hi-Vision: the 1125-line 16:9 analogue HDTV of the Japanese BS satellites, FM, about 27 MHz wide; picture and digital sound
 - **CMMB** - CMMB, the Chinese mobile multimedia broadcasting channel (GY/T 220.1-2006): beacon, OFDM, RS and LDPC, transport stream out
@@ -35,7 +37,7 @@ Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/m
 - **HD Radio** - HD Radio: the digital part of hybrid FM and AM stations
 - **AM broadcast** - AM broadcast: medium wave 531 - 1602 kHz and the shortwave broadcast bands, in the general receiver (AM mode)
 - **AM stereo (C-QUAM)** - AM stereo: C-QUAM on medium wave, stereo found by its 25 Hz pilot
-- **CDR** - CDR: China's digital radio in the FM band
+- **CDR** - CDR: China's digital radio in the FM band, receive and transmit
 - **FM modulation monitor** - FM monitor: deviation, pilot, RDS, MPX power
 - **STL link (studio-to-transmitter)** - STL link: composite or mono analogue studio-to-transmitter audio
 - **DARC** - FM 76 kHz data subcarrier
@@ -366,7 +368,7 @@ Every mode in OnAir's mode list, grouped as in the app. Generated from `app/ui/m
 - **Moon echo (EME) test** - Moon echo test: delay, Doppler shift, level and spread of your own signal reflected from the Moon (receive only)
 - **Aurora / Es / TEP beacons** - Beacon events: openings of a VHF beacon logged with time, S/N, Doppler width and a character class (aurora / TEP / sporadic-E like)
 - **ISCAT** - ISCAT: 42-tone scatter mode, A and B found automatically, receive only
-- **PI4** - PI4: microwave beacon mode, 27 s frames with an 8 character message, receive only
+- **PI4** - PI4: beacon mode of 50 MHz and up, 24 s frames with an 8 character message, receive only
 - **FT8** - FT8: weak-signal amateur contacts
 - **FT4** - FT4: fast weak-signal amateur contacts
 - **FT2** - FT2: the fastest of the FT modes

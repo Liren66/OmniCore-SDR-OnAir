@@ -26,6 +26,9 @@ class UsbRadioControllerTest {
         val conns = ArrayList<FakeConn>()
         private var nextFd = 40
         var badFd = false
+        val switched = ArrayList<String>()
+        var switchWorks = true
+        override fun portapackToHackrf(name: String): Boolean { switched += name; return switchWorks }
         override fun devices() = plugged.values.toList()
         override fun hasPermission(name: String) = name in granted
         override fun requestPermission(name: String): Boolean { asked += name; return canAsk }
@@ -112,6 +115,24 @@ class UsbRadioControllerTest {
         assertEquals(UsbRadioStatus.READY, r.status)
         assertTrue(r.powerWarning.contains("powered USB hub"))   // a HackRF on a phone's port
         assertTrue(core.attached.containsKey(hackrf.name))
+    }
+
+    @Test fun anSdrplayModelWithoutADriverSaysSoAndIsNeverOpened() = runTest {
+        val rsp2 = UsbDeviceRef("/dev/bus/usb/001/007", 0x1df7, 0x3010)
+        val unlisted = UsbDeviceRef("/dev/bus/usb/001/008", 0x1df7, 0x9999)
+        val log = ArrayList<String>()
+        val b = FakeBackend(log).apply { plugged[rsp2.name] = rsp2; plugged[unlisted.name] = unlisted }
+        val c = UsbRadioController(b, FakeCore(log))
+        c.rescan(askPermission = true)
+        for (d in listOf(rsp2, unlisted)) {
+            val r = c.radio(d.name)!!
+            assertEquals(UsbRadioStatus.NO_DRIVER, r.status)
+            assertTrue(r.message.contains("cannot use this model"))
+        }
+        assertTrue(c.radio(rsp2.name)!!.message.startsWith("SDRplay RSP2 (1df7:3010)"))
+        c.requestPermission(rsp2.name)
+        assertTrue(b.asked.isEmpty())
+        assertTrue(log.isEmpty())
     }
 
     @Test fun secondAttachWhileTheDialogShowsAsksOnlyOnce() = runTest {
@@ -212,5 +233,30 @@ class UsbRadioControllerTest {
         assertTrue(AndroidUsbBackend.isUsableFd(0))
         assertTrue(AndroidUsbBackend.isUsableFd(41))
         assertTrue(!AndroidUsbBackend.isUsableFd(-1))
+    }
+
+    @Test fun aPortapackIsSwitchedOnlyWhenTapped() = runTest {
+        val pp = UsbDeviceRef("/dev/bus/usb/001/009", 0x1d50, 0x6018)
+        val b = FakeBackend(ArrayList()).apply { plugged[pp.name] = pp }
+        val core = FakeCore(ArrayList())
+        val c = UsbRadioController(b, core)
+        c.rescan(askPermission = true)
+        assertEquals(UsbRadioStatus.PORTAPACK, c.radio(pp.name)!!.status)
+        assertTrue(b.asked.isEmpty() && b.switched.isEmpty())   // plugging it in sends nothing
+        c.requestPermission(pp.name)
+        assertEquals(listOf(pp.name), b.asked)
+        b.granted += pp.name
+        b.switchWorks = false
+        c.onPermissionResult(pp.name, true)
+        assertEquals(UsbRadioStatus.PORTAPACK, c.radio(pp.name)!!.status)   // it can be tapped again
+        b.switchWorks = true
+        c.requestPermission(pp.name)
+        assertEquals(UsbRadioStatus.SWITCHING, c.radio(pp.name)!!.status)
+        assertEquals(2, b.switched.size)
+        assertTrue(core.attached.isEmpty() && b.conns.isEmpty())   // the serial port never reaches the radio driver
+        // it leaves the port and comes back as a HackRF
+        b.plugged.clear(); b.plugged[hackrf.name] = hackrf; b.granted += hackrf.name
+        c.rescan()
+        assertEquals(UsbRadioStatus.READY, c.radios.value.single().status)
     }
 }

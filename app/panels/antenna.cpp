@@ -3,6 +3,8 @@
 
 // antenna aiming: direction finder and compass
 #include "../app.h"
+#include "../ui/steady_text.h"
+#include "../ui/theme.h"
 
 void feedDirection(App& a) {
     DirectionFinder& d = a.dir;
@@ -123,7 +125,7 @@ void antennaTab(App& a) {
             const QualityReport& q = a.quality.report();
             ImGui::Spacing();
             { ImGui::PushTextWrapPos(0); ImGui::Text(tr("now: quality %.0f%%   SNR %.1f dB   %s"), q.valid ? q.percent : 0.0, a.rx.dataValid ? a.rx.dataSnrDb : 0.f, a.rx.dataValid ? "locked" : "no lock"); ImGui::PopTextWrapPos(); }
-            if (a.spec.stats.clipFraction > 0.005) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.4f, 0.3f, 1), tr("ADC overload: lower the gain (AGC is paused during a measurement)")); ImGui::PopTextWrapPos(); }
+            steadyText("##adcnote", 2, pal::badRed(), a.spec.stats.clipFraction > 0.005 ? tr("ADC overload: lower the gain (AGC is paused during a measurement)") : "", &noteFold());
         }
         ImGui::Spacing();
         if (ImGui::SmallButton(tr("Stop and use what we have"))) d.finishNow();
@@ -134,7 +136,7 @@ void antennaTab(App& a) {
     ImGui::Spacing();
     if (!d.results().empty() && ImGui::BeginTable("dirres", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("Heading")); ImGui::TableSetupColumn(tr("Score")); ImGui::TableSetupColumn("SNR"); ImGui::TableSetupColumn(tr("Lost")); ImGui::TableSetupColumn(tr("Lock")); ImGui::TableSetupColumn(tr("Multipath"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const int best = d.recommendation().bestIndex;
         for (size_t i = 0; i < d.results().size(); i++) {
             const DirResult& r = d.results()[i];

@@ -85,9 +85,12 @@ public:
     void flush();
 private:
     void traceback(int emit, bool all);
+    static constexpr int kKeep = 480;   // steps in the buffer: several tracebacks before it is moved down
     alignas(16) int16_t m_[64];
-    uint8_t dec_[160][64];   // the survivor decision (0 / 1) of each state at each step
-    int n_ = 0, sinceNorm_ = 0;
+    int16_t dec_[kKeep][32];   // the survivor decisions of each step, see dsp/viterbi27_step.h
+    uint8_t path_[kKeep];      // the states of the last traceback, the steps from_ .. traced_ - 1
+    int from_ = 0, traced_ = 0;   // from_: the first step not yet decided
+    int n_ = 0, sinceNorm_ = 0;   // n_: the steps in the buffer, the decided ones in front included
     std::vector<uint8_t> out_;
 };
 

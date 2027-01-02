@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Cospas-Sarsat: beacons grouped into incidents (repeat interval, self-tests kept apart, position drift). docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "d40_ui.h"
 #include "../ui/typography.h"
 #include "dect2/sarsat/sarsat_incidents.h"
@@ -35,7 +36,7 @@ void d40SarsatIncidentsCard() {
     if (ImGui::BeginTable("##d40sari", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("Hex ID")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Bursts"));
         ImGui::TableSetupColumn(tr("Repeat")); ImGui::TableSetupColumn(tr("Position drift")); ImGui::TableSetupColumn(tr("Rank"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < l.size() && i < 12; i++) {
             const auto& e = l[i];
             ImGui::TableNextRow();

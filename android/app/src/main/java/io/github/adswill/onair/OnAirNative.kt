@@ -46,11 +46,14 @@ object OnAirNative {
     external fun nativeGeneral(demod: Int, widthHz: Double, sqOn: Boolean, sqAuto: Boolean, sqDb: Float)
     external fun nativeFmDeemphasis(us: Double)
     external fun nativeSetDtmbWidth(mhz: Int)
+    external fun nativeSetOnlyTuned(on: Boolean)
     external fun nativeSetVerbose(on: Boolean)
     external fun nativeRecStart(dir: String, hw: String, hasGeo: Boolean, lat: Double, lon: Double, maxBytes: Long): String
     external fun nativeRecStats(): String
     external fun nativeRecStop()
     external fun nativeDabListen(serviceId: Int)
+    external fun nativeDabEpg(serviceId: Int, lastLogoHash: Long): ByteArray
+    external fun nativeDabPicture(serviceId: Int, logo: Boolean, lastSeq: Long): ByteArray
     external fun nativeCdrListen(serviceId: Int)
     external fun nativeHdrProgram(program: Int)
     external fun nativeHdrImage(port: Int, lot: Int): ByteArray

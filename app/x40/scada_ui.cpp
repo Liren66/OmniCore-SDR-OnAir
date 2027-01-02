@@ -81,7 +81,7 @@ void messagesTab(ScadaView& v) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Link")); ImGui::TableSetupColumn(tr("Master > outstation"));
         ImGui::TableSetupColumn(tr("Function")); ImGui::TableSetupColumn(tr("Summary"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("CRC"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         static const char* const pn[3] = {"Modbus", "DNP3", "?"};
         for (size_t k = v.msgs.size(); k-- > 0;) {
             const Message& m = v.msgs[k];
@@ -127,7 +127,7 @@ void devicesTab(ScadaView& v) {
         ImGui::TableSetupColumn(tr("Protocol")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Role"));
         ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Last poll")); ImGui::TableSetupColumn(tr("Polls / replies"));
         ImGui::TableSetupColumn(tr("Response")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = 0; i < (int)v.devs.size(); i++) {
             const Device& d = v.devs[(size_t)i];
             ImGui::TableNextRow();
@@ -160,7 +160,7 @@ void devicesTab(ScadaView& v) {
     if (ImGui::BeginTable("##scadapts", 3, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Point")); ImGui::TableSetupColumn(tr("Value"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Time"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& p : d.points) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(pointLabel(d.proto, p.first.first, p.first.second).c_str());

@@ -21,6 +21,7 @@
 namespace onair_app {
 
 struct AppOptions {
+    std::string configPath;  // file used for durable settings changes
     std::string root;        // the page's folder (index.html, app.js, ...); empty: a placeholder page
     std::string name;        // shown in the page (web_name)
     std::string version;
@@ -34,7 +35,7 @@ const std::vector<SettingDef>& settingDefs();
 
 class WebApp : public onair_web::AppHandler {
 public:
-    WebApp(onair_server::ServerHost& host, onair_server::ConfigFile& cfg, AppOptions o);
+    WebApp(onair_server::ServerHost& host, AppOptions o);
     bool handle(const onair_web::AppRequest& r, onair_web::AppReply& out) override;
     bool isWebSocketPath(const std::string& path) const override { return path == "/app/v1/ws"; }
     void webSocket(onair_web::AppWs& ws) override;
@@ -51,11 +52,10 @@ public:
 
 private:
     onair_server::ServerHost& host_;
-    onair_server::ConfigFile& cfg_;
     AppOptions opt_;
     Sessions sessions_;
     std::atomic<int> viewers_{0}, conns_{0};
-    std::mutex mu_;   // cfg_ reads, opt_
+    std::mutex mu_;   // settings changes and mutable options
 
     Who who(const onair_web::AppRequest& r);
     bool api(const onair_web::AppRequest& r, onair_web::AppReply& out);
@@ -65,7 +65,7 @@ private:
     static bool remoteMayGet(const std::string& endpoint);    // Role::Remote: the only reads (besides info / session)
     static bool remoteMayPost(const std::string& endpoint);   // Role::Remote: the only state-changing endpoints (besides login / logout)
     bool control(const std::string& what, const std::map<std::string, dect2::JsonVal>& body, std::string& json, int& status, bool visitor = false);
-    bool viewerMayWatch(std::string& why);
+    bool viewerMayWatch(std::string& why, uint64_t* generation = nullptr);
     static void json(onair_web::AppReply& out, int status, const std::string& body) { out.status = status; out.body = body; out.type = "application/json"; }
     static void err(onair_web::AppReply& out, int status, const std::string& msg);
 };

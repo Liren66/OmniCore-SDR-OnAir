@@ -114,7 +114,9 @@ int main() {
         t.synth.pace = 6;
         FileOptions fo;
         e.setStandard(27);
+        const auto ts = std::chrono::steady_clock::now();
         CHECK(e.start(dev, t, fo), "engine start");
+        const double startS = std::chrono::duration<double>(std::chrono::steady_clock::now() - ts).count();
         RxTelemetry rx;
         uint64_t seq = 0;
         bool done = false;
@@ -124,12 +126,16 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         e.stop();
+        // The finished picture, not the one on show: the signal repeats, so after a busy moment of the machine the next picture is already on show,
+        // a few lines long (Windows once: 2 lines, mean error 118). A picture that was cut short is in the list with the lines it got.
         const HfdigSstvTelemetry& s = rx.hfdig.sstv;
+        const HfdigSstvImage none, &im = s.history.empty() ? none : *s.history.back();
         std::vector<uint8_t> ref;
         sstvTestPicture(320, 240, ref);
-        const double err = s.image ? mae(s.image->rgb, ref) : 255;
-        printf("engine: %.1f s, '%s' VIS %d lines %d, mean error %.2f\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), s.mode.c_str(), s.visCode, s.lines, err);
-        CHECK(done && s.mode == "Robot 36" && s.lines == 240, "engine: done %d mode '%s' lines %d", (int)done, s.mode.c_str(), s.lines);
+        const double err = mae(im.rgb, ref);
+        printf("engine: %.1f s after a start of %.1f s, '%s' VIS %d, %llu done, the first: lines %d, mean error %.2f; on show: lines %d\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), startS,
+               im.mode.c_str(), s.visCode, (unsigned long long)s.picturesDone, im.lines, err, s.lines);
+        CHECK(done && im.complete && im.mode == "Robot 36" && im.lines == 240, "engine: done %d mode '%s' lines %d", (int)done, im.mode.c_str(), im.lines);
         CHECK(err < 20, "engine: mean error %.2f", err);
     }
     {   // a 300 ms receive dropout (only noise heard) in the middle of a Robot 36 picture: the picture still comes out whole, and the lines before and after the gap match

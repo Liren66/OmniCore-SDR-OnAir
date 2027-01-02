@@ -17,6 +17,8 @@
 #include "../ui/input_map.h"
 #include "../general/general_panels.h"
 #include "bookmarks_logic.h"
+#include "memory_groups.h"
+#include "../scan/scan_plan.h"
 
 namespace {
 
@@ -30,9 +32,9 @@ struct U {
     bool desc = false, grouped = true, starsOnly = false, loaded = false;
     uint64_t sel = 0, pendingDel = 0;   // a delete asked for inside a row waits until the table is done
     int target = 0;               // 0: the receiver on screen, else the receiver id
-    std::set<std::string> folded; // groups folded (by name)
-    // delete with undo
-    Memory undo; size_t undoPos = 0; bool haveUndo = false; double undoT = 0;
+    std::set<std::string> folded; // groups folded (by path), kept in the settings
+    memgroups::Undo undo; dect2::ListSet undoLists; bool haveUndo = false; double undoT = 0;   // the last delete or move, with "My lists" as they were
+    std::string pendingDelGroup, renameFrom; char renameTo[256] = ""; bool renameAsk = false;
     std::string msg; double msgT = 0; bool msgBad = false;
 } u;
 
@@ -122,6 +124,45 @@ bool memoryQuickStarred(const App& a) {
 
 namespace {
 
+void keepUndo(memgroups::Undo x, const dect2::ListSet& lists) { u.undo = std::move(x); u.undoLists = lists; u.haveUndo = !u.undo.empty(); u.undoT = ImGui::GetTime(); }
+void removeOne(MemoryBank& b, uint64_t id) {
+    memgroups::Undo x;
+    Memory m; size_t pos = 0;
+    if (!b.remove(id, &m, &pos)) return;
+    x.removed.emplace_back(pos, std::move(m));
+    keepUndo(std::move(x), memui::memoryLists());
+    memoryChanged();
+}
+void saveFolds() {
+    std::set<std::string> there{std::string()};
+    for (const auto& n : dect2::grouppath::tree(memoryBank().groups())) there.insert(n.path);
+    for (auto it = u.folded.begin(); it != u.folded.end();) it = there.count(*it) ? std::next(it) : u.folded.erase(it);
+    plat::prefs().setS("memFolded", memgroups::foldsText(u.folded));
+}
+// a group and everything below it under another name: the rename, and the drop of a group on a group
+void regroup(MemoryBank& b, const std::string& from, const std::string& to) {
+    if (from == to) return;
+    memgroups::Undo x = memgroups::groupsOf(b, from);
+    const dect2::ListSet lists = memui::memoryLists();
+    if (!memui::memoryListRename(b, from, to)) { say(tr("That name is taken or empty."), true); return; }
+    keepUndo(std::move(x), lists);
+    std::set<std::string> f;
+    for (const std::string& g : u.folded) f.insert(dect2::grouppath::renamed(g, from, to));
+    u.folded = std::move(f);
+    saveFolds();
+    memoryChanged();
+}
+std::vector<ScanSeed> groupSeeds(const MemoryBank& b, const std::string& group) {
+    std::vector<ScanSeed> list;
+    for (size_t i : memgroups::scanMembers(b, group, [](const std::string& k) { return memoryModeIndex(k) >= 0; })) {
+        const Memory& m = b.all()[i];
+        scanplan::Row r;
+        scanplan::readRow(m.options, r);   // the lockout and the priority, as the Scan bar keeps them
+        list.push_back({(double)m.freqHz / 1e6, m.mode, m.name, m.dwellSec, r.priority, r.lockout, m.id});
+    }
+    return list;
+}
+
 void loadPrefsOnce() {
     if (u.loaded) return;
     u.loaded = true;
@@ -129,6 +170,7 @@ void loadPrefsOnce() {
     u.sort = (int)std::max(0L, std::min(5L, p.getI("memSort", 0)));
     u.desc = p.getB("memDesc", false);
     u.grouped = p.getB("memGrouped", true);
+    u.folded = memgroups::foldsParse(p.getS("memFolded", ""));
 }
 void savePrefsUi() {
     plat::Prefs& p = plat::prefs();
@@ -145,8 +187,12 @@ std::string bwText(double hz) {
 
 const char* const kSortNames[] = {N_("Manual order"), N_("Name"), N_("Frequency"), N_("Last used"), N_("Group"), N_("Mode")};
 
-// one row; returns true when the row was dragged onto another (from, to are bank positions)
-void row(App& a, MemoryBank& b, size_t idx, bool allowDrag, int& dragFrom, int& dragTo) {
+// what was dropped where in the table, done once the table is closed
+struct Drop { uint64_t mem = 0; int row = -1; bool onGroup = false; std::string group, fromGroup; };
+constexpr const char *kDragMem = "onair_memory", *kDragGroup = "onair_memgroup";
+
+// one row; reorder: it can be dropped on another row; toGroup: on a group
+void row(App& a, MemoryBank& b, size_t idx, bool reorder, bool toGroup, float indent, Drop& drop) {
     const Memory& m = b.all()[idx];
     ImGui::PushID((int)m.id);
     ImGui::TableNextRow();
@@ -157,6 +203,7 @@ void row(App& a, MemoryBank& b, size_t idx, bool allowDrag, int& dragFrom, int& 
     }
     ImGui::TableNextColumn();   // name: the whole row is one selectable
     const bool sel = u.sel == m.id;
+    if (indent > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
     if (m.colour) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(p.x - 3 * gUi, p.y), ImVec2(p.x - 1 * gUi, p.y + ImGui::GetTextLineHeight()), IM_COL32((m.colour >> 16) & 255, (m.colour >> 8) & 255, m.colour & 255, 255));
@@ -173,14 +220,14 @@ void row(App& a, MemoryBank& b, size_t idx, bool allowDrag, int& dragFrom, int& 
         if (!m.radio.empty()) ImGui::TextDisabled(tr("stored with: %s"), m.radio.c_str());
         ImGui::EndTooltip();
     }
-    if (allowDrag && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-        const int from = (int)idx;
-        ImGui::SetDragDropPayload("onair_memory", &from, sizeof from);
+    if ((reorder || toGroup) && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
+        const uint64_t from = m.id;
+        ImGui::SetDragDropPayload(kDragMem, &from, sizeof from);
         ImGui::TextUnformatted(m.name.c_str());
         ImGui::EndDragDropSource();
     }
-    if (allowDrag && ImGui::BeginDragDropTarget()) {
-        if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("onair_memory")) { dragFrom = *(const int*)p->Data; dragTo = (int)idx; }
+    if (reorder && ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kDragMem)) { memcpy(&drop.mem, p->Data, sizeof drop.mem); drop.row = (int)idx; }
         ImGui::EndDragDropTarget();
     }
     if (ImGui::BeginPopupContextItem("##ctx")) {
@@ -210,12 +257,12 @@ void table(App& a, MemoryBank& b, float h) {
     const MemorySort sort = (MemorySort)u.sort;
     std::vector<size_t> v = b.view(q, sort, u.desc, true);
     v.erase(std::remove_if(v.begin(), v.end(), [&](size_t i) { return !memui::memoryListEnabled(b.all()[i].group); }), v.end());   // lists switched off in "My lists"
-    int dragFrom = -1, dragTo = -1;
-    std::vector<std::string> order;   // groups in the order they appear
+    Drop drop;
+    std::string scanAsk; bool scanNow = false, folds = false;
+    std::vector<memgroups::Row> order;   // the group tree, "no group" last
     if (u.grouped) {
-        for (size_t i : v) { const std::string& g = b.all()[i].group; if (std::find(order.begin(), order.end(), g) == order.end()) order.push_back(g); }
-        std::stable_sort(order.begin(), order.end(), [](const std::string& x, const std::string& y) { return x.empty() != y.empty() ? y.empty() : false; });   // "no group" last
-        if (order.size() == 1 && order[0].empty()) order.clear();   // no groups used: a plain list
+        order = memgroups::rows(b, v);
+        if (order.size() == 1 && order[0].node.path.empty()) order.clear();   // no groups used: a plain list
     }
     const bool allowDrag = sort == MemorySort::Manual && !*u.query && !u.starsOnly && order.empty();   // a reorder only makes sense on the whole list in its own order
     const ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Hideable | ImGuiTableFlags_SortTristate;   // tristate: no heading is sorted until one is clicked
@@ -230,45 +277,96 @@ void table(App& a, MemoryBank& b, float h) {
         ImGui::TableSetupColumn(tr("Tags"), ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoSort, 1.5f);
         ImGui::TableSetupColumn(tr("Last used"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
         ImGui::TableSetColumnEnabled(4, order.empty());   // grouped with folders in use: the folder is the group
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs(); sp && sp->SpecsDirty) {   // a click on a heading
             static const int colSort[8] = {0, 1, 2, 5, 4, 0, 0, 3};   // Name, Frequency, Mode, Group, Last used
             const int c = sp->SpecsCount > 0 ? sp->Specs[0].ColumnIndex : 0;
             if (sp->SpecsCount > 0 && colSort[c]) { u.sort = colSort[c]; u.desc = sp->Specs[0].SortDirection == ImGuiSortDirection_Descending; savePrefsUi(); }
             sp->SpecsDirty = false;
         }
-        if (order.empty()) for (size_t i : v) row(a, b, i, allowDrag, dragFrom, dragTo);
-        else for (const std::string& g : order) {
-            int n = 0;
-            for (size_t i : v) if (b.all()[i].group == g) n++;
+        if (order.empty()) for (size_t i : v) row(a, b, i, allowDrag, false, 0, drop);
+        int closed = -1;   // the depth of the folded group the rows are in
+        for (const memgroups::Row& r : order) {
+            const std::string& g = r.node.path;
+            if (closed >= 0 && r.node.depth > closed) continue;
+            const bool fold = u.folded.count(g) > 0;
+            closed = fold ? r.node.depth : -1;
+            const float indent = r.node.depth * 16 * gUi;
+            ImGui::PushID(g.c_str());
             ImGui::TableNextRow(ImGuiTableRowFlags_None);
             ImGui::TableNextColumn();
             ImGui::TableNextColumn();
-            const bool fold = u.folded.count(g) > 0;
-            char gl[160];
-            snprintf(gl, sizeof gl, "%s  (%d)###g%s", g.empty() ? tr("No group") : g.c_str(), n, g.c_str());
+            if (indent > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+            const std::string gl = (g.empty() ? std::string(tr("No group")) : r.node.label) + "  (" + std::to_string(r.total) + ")###g";
             ImGui::SetNextItemOpen(!fold, ImGuiCond_Always);
-            const bool open = ImGui::TreeNodeEx(gl, ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_NoTreePushOnOpen);
+            const bool open = ImGui::TreeNodeEx(gl.c_str(), ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_NoTreePushOnOpen);
+            auto foldAll = [&] { for (const memgroups::Row& x : order) u.folded.insert(x.node.path); folds = true; };
             if (open == fold) {
-                if (ImGui::GetIO().KeyShift) {   // #957: Shift and a click folds or opens every group at once
-                    if (open) u.folded.clear(); else u.folded.insert(order.begin(), order.end());
-                } else if (open) u.folded.erase(g); else u.folded.insert(g);
+                folds = true;
+                if (ImGui::GetIO().KeyShift) { if (open) u.folded.clear(); else foldAll(); }   // #957: Shift and a click folds or opens every group at once
+                else if (open) u.folded.erase(g); else u.folded.insert(g);
             }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", tr("Click to fold or open this group. Shift and a click, or the right click: every group."));
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) wrapTooltip(380 * gUi, tr("Click to fold or open this group, Shift and a click for every group. The right click scans, renames or deletes it. Drag a memory or a group onto it to move it there."));
+            if (!g.empty() && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
+                ImGui::SetDragDropPayload(kDragGroup, g.data(), g.size());
+                ImGui::TextUnformatted(g.c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kDragMem)) { memcpy(&drop.mem, p->Data, sizeof drop.mem); drop.onGroup = true; drop.group = g; }
+                else if (const ImGuiPayload* q2 = ImGui::AcceptDragDropPayload(kDragGroup)) { drop.fromGroup.assign((const char*)q2->Data, (size_t)q2->DataSize); drop.group = g; }
+                ImGui::EndDragDropTarget();
+            }
             if (ImGui::BeginPopupContextItem("##grpfold")) {   // #957: the right click on a group
-                if (ImGui::MenuItem(tr("Fold all groups"))) u.folded.insert(order.begin(), order.end());
-                if (ImGui::MenuItem(tr("Open all groups"))) u.folded.clear();
+                char l[96];
+                const int nScan = (int)memgroups::scanMembers(b, g, [](const std::string& k) { return memoryModeIndex(k) >= 0; }).size();
+                snprintf(l, sizeof l, tr("Scan group (%d)"), nScan);
+                if (ImGui::MenuItem(l, nullptr, false, nScan > 0)) { scanNow = true; scanAsk = g; }
+                if (!g.empty()) {
+                    if (ImGui::MenuItem(tr("Rename group..."))) { u.renameAsk = true; u.renameFrom = g; snprintf(u.renameTo, sizeof u.renameTo, "%s", g.c_str()); }
+                    snprintf(l, sizeof l, tr("Delete group (%d memories)"), (int)memgroups::groupsOf(b, g).groups.size());
+                    if (ImGui::MenuItem(l)) u.pendingDelGroup = g;
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem(tr("Fold all groups"))) foldAll();
+                if (ImGui::MenuItem(tr("Open all groups"))) { u.folded.clear(); folds = true; }
                 ImGui::EndPopup();
             }
-            if (open) for (size_t i : v) if (b.all()[i].group == g) row(a, b, i, false, dragFrom, dragTo);
+            ImGui::PopID();
+            if (open) for (size_t i : r.own) row(a, b, i, false, true, indent, drop);
         }
         ImGui::EndTable();
     }
-    if (dragFrom >= 0 && dragTo >= 0 && dragFrom != dragTo) { b.move((size_t)dragFrom, (size_t)dragTo); memoryChanged(); }
-    if (u.pendingDel) {
-        u.haveUndo = b.remove(u.pendingDel, &u.undo, &u.undoPos);
-        u.undoT = ImGui::GetTime(); u.pendingDel = 0;
-        if (u.haveUndo) memoryChanged();
+    if (folds) saveFolds();
+    if (drop.row >= 0) { if (const int from = b.indexOf(drop.mem); from >= 0 && from != drop.row) { b.move((size_t)from, (size_t)drop.row); memoryChanged(); } }
+    else if (drop.onGroup) {
+        if (Memory* m = b.find(drop.mem); m && m->group != drop.group) {
+            memgroups::Undo x; x.groups.emplace_back(m->id, m->group);
+            keepUndo(std::move(x), memui::memoryLists());
+            m->group = drop.group;
+            memoryChanged();
+        }
+    } else if (!drop.fromGroup.empty()) {
+        if (const std::string to = dect2::grouppath::movedTo(drop.fromGroup, drop.group); !to.empty()) regroup(b, drop.fromGroup, to);
+    }
+    if (u.pendingDel) { removeOne(b, u.pendingDel); u.pendingDel = 0; }
+    if (!u.pendingDelGroup.empty()) {
+        const dect2::ListSet lists = memui::memoryLists();
+        keepUndo(memgroups::removeGroup(b, u.pendingDelGroup), lists);
+        u.pendingDelGroup.clear();
+        memoryChanged();
+    }
+    if (scanNow) scannerLoadList(*targetApp(a), groupSeeds(b, scanAsk));
+    if (u.renameAsk) { ImGui::OpenPopup("##grprename"); u.renameAsk = false; }
+    if (ImGui::BeginPopup("##grprename")) {
+        ImGui::TextDisabled("%s", tr("Rename group..."));
+        ImGui::SetNextItemWidth(260 * gUi);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        bool go = ImGui::InputTextWithHint("##grpto", tr("Parent/Child"), u.renameTo, sizeof u.renameTo, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        go |= ImGui::Button(tr("Rename"));
+        if (go) { regroup(b, u.renameFrom, u.renameTo); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
     }
 }
 
@@ -321,11 +419,17 @@ void panelBody(App& a, bool inWindow) {
     if (ImGui::Button(tr("Save changes"))) saveCurrentInto(a, u.sel);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) wrapTooltip(380 * gUi, tr("Puts this receiver's frequency, mode, gains, options and view (span and dB ranges) into the selected memory. Its name, group, notes and tags stay."));
     ImGui::SameLine();
-    if (ImGui::Button(tr("Delete"))) { u.undo = *sel; u.haveUndo = b.remove(u.sel, &u.undo, &u.undoPos); u.undoT = ImGui::GetTime(); memoryChanged(); }
+    if (ImGui::Button(tr("Delete"))) removeOne(b, u.sel);
     ImGui::EndDisabled();
     if (u.haveUndo) {
         ImGui::SameLine();
-        if (ImGui::Button(tr("Undo delete"))) { b.restore(u.undo, u.undoPos); u.haveUndo = false; u.sel = u.undo.id; memoryChanged(); }
+        if (ImGui::Button(u.undo.removed.empty() ? tr("Undo") : tr("Undo delete"))) {
+            memgroups::undo(b, u.undo);
+            memui::memoryListsPut(u.undoLists);
+            if (!u.undo.removed.empty()) u.sel = u.undo.removed.front().second.id;
+            u.haveUndo = false;
+            memoryChanged();
+        }
     }
     {   // the receiver a recall goes to
         const std::vector<App*> rs = receiversAll();
@@ -345,7 +449,12 @@ void panelBody(App& a, bool inWindow) {
     // search and order
     // #957: one button folds every group or opens them all again (the label says what a click does: all folded -> Expand all)
     std::set<std::string> groups;
-    if (u.grouped) for (const auto& m : b.all()) if (memui::memoryListEnabled(m.group)) groups.insert(m.group);
+    if (u.grouped) {
+        std::vector<std::string> on = b.groups();
+        on.erase(std::remove_if(on.begin(), on.end(), [](const std::string& g) { return !memui::memoryListEnabled(g); }), on.end());
+        if (std::any_of(b.all().begin(), b.all().end(), [](const Memory& m) { return m.group.empty(); })) on.push_back(std::string());
+        for (const auto& n : dect2::grouppath::tree(on)) groups.insert(n.path);
+    }
     const bool foldButton = groups.size() > 1;
     const bool allFolded = foldButton && std::all_of(groups.begin(), groups.end(), [](const std::string& g) { return u.folded.count(g) > 0; });
     const char* foldLabel = allFolded ? tr("Expand all") : tr("Collapse all");
@@ -362,7 +471,7 @@ void panelBody(App& a, bool inWindow) {
     ImGui::SameLine(); ImGui::Checkbox(tr("Stars only"), &u.starsOnly);
     if (foldButton) {
         ImGui::SameLine();
-        if (ImGui::Button(foldLabel)) { if (allFolded) u.folded.clear(); else u.folded.insert(groups.begin(), groups.end()); }
+        if (ImGui::Button(foldLabel)) { if (allFolded) u.folded.clear(); else u.folded.insert(groups.begin(), groups.end()); saveFolds(); }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", allFolded ? tr("Open every group") : tr("Fold every group to its heading, to find one quickly in a long list"));
     }
     // the table
@@ -442,7 +551,8 @@ void memoryMenu(App& a) {
 }
 
 void memoryToolbarButton(App& a) {
-    if (ImGui::SmallButton((std::string(tr("Memory")) + "##memtb").c_str())) ImGui::OpenPopup("##memquick");
+    if (ImGui::Button((std::string(tr("Memory")) + "##memtb").c_str()))
+        ImGui::OpenPopup("##memquick");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", inputmap::tip(tr("Memories: the frequencies you keep, with mode and settings (Ctrl+M)"), inputmap::Action::MemoryWin).c_str());
     if (ImGui::BeginPopup("##memquick")) {
         if (ImGui::MenuItem(tr("Memory panel..."), inputmap::shortcut(inputmap::Action::MemoryWin).c_str(), a.memoryOpen)) a.memoryOpen = !a.memoryOpen;

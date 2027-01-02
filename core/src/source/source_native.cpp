@@ -13,6 +13,7 @@ namespace dect2 {
 
 // ---- airspyhf
 namespace native {
+std::unique_ptr<IqSource> makeIqPush(const DeviceInfo& d);
 void listAirspyHf(std::vector<DeviceInfo>& out);
 std::unique_ptr<IqSource> makeAirspyHf(const DeviceInfo& d);
 // ---- fobos
@@ -117,6 +118,11 @@ std::vector<DeviceInfo> listNativeDevices(std::string& err) {
         out.erase(std::remove_if(out.begin(), out.end(), [](const DeviceInfo& d) {
             return d.board == "mirics" && d.nativeArgs.size() >= 9 && d.nativeArgs.compare(d.nativeArgs.size() - 9, 9, "1df7:2500") == 0;
         }), out.end());
+    const bool apiRsp1a = std::any_of(out.begin(), out.end(), [](const DeviceInfo& d) { return d.board == "sdrplay" && d.name.rfind("SDRplay RSP1A", 0) == 0; });
+    if (apiRsp1a)
+        out.erase(std::remove_if(out.begin(), out.end(), [](const DeviceInfo& d) {
+            return d.board == "mirics" && d.nativeArgs.size() >= 9 && d.nativeArgs.compare(d.nativeArgs.size() - 9, 9, "1df7:3000") == 0;
+        }), out.end());
     return out;
 }
 
@@ -131,7 +137,16 @@ std::unique_ptr<TxSink> makeNativeTxSink(const DeviceInfo& d) {
     return nullptr;
 }
 
+static std::function<std::unique_ptr<IqSource>(const DeviceInfo&)> g_testTvChipFactory;
+void setTestTvChipFactory(std::function<std::unique_ptr<IqSource>(const DeviceInfo&)> f) { g_testTvChipFactory = std::move(f); }
+
+std::unique_ptr<IqSource> makeTvChipSource(const DeviceInfo& d) {
+    if (g_testTvChipFactory) return g_testTvChipFactory(d);
+    return d.kind == DeviceInfo::Native && d.board == "rtlsdr" ? native::makeRtlTv(d) : nullptr;
+}
+
 std::unique_ptr<IqSource> makeNativeSource(const DeviceInfo& d) {
+    if (d.board == "pluto-push") return native::makeIqPush(d);
     if (d.board == "rtlsdr") return native::makeRtl(d);
     if (d.board == "airspy") return native::makeAirspy(d);
     if (d.board == "hydrasdr") return native::makeHydra(d);
@@ -142,10 +157,12 @@ std::unique_ptr<IqSource> makeNativeSource(const DeviceInfo& d) {
     if (d.board == "sdrplay") return native::makeSdrplay(d);
     if (d.board == "airspyhf") return native::makeAirspyHf(d);   // ---- airspyhf
     if (d.board == "rtltcp") return native::makeRtlTcp(d);
+    if (d.board == "eb200") return native::makeEb200(d);
     if (d.board == "iqstream") return native::makeIqStream(d);
     if (d.board == "spyserver") return native::makeSpyServer(d);
     if (d.board == "sdrpp") return native::makeSdrpp(d);
     if (d.board == "tci") return native::makeTci(d);
+    if (d.board == "netsdr") return native::makeNetSdr(d);
     if (d.board == "nrspst") return native::makeNrspSt(d);
     if (d.board == "kiwisdr") return native::makeKiwiSdr(d);
     if (d.board == "simtx") return native::makeSimTx(d);

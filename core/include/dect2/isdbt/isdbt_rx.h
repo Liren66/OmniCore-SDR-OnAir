@@ -25,7 +25,10 @@ public:
     int tsbSegments() const;    // 0 for ISDB-T
     int channelWidth() const;   // the width the receiver works with now (automatic: its current guess)
     void reset();
+    // Without a signal the samples are only kept, and looked at every 64 ms. Any block size gives the same result.
     void feed(const cf32* x, size_t n);
+    // The end of a recording: what is still kept is decoded, and the packets of the decoder thread are delivered before this returns
+    void flush();
     bool telemetry(RxTelemetry& out, uint64_t lastSeq);
     // Called with decoded 188-byte transport packets (transport_error_indicator set on those that could not be repaired) and the amount of
     // signal time they represent.

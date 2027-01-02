@@ -9,6 +9,7 @@
 #include "dect2/common/incognito.h"
 #include "dect2/common/timecompat.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/common/diag.h"
 #include "ui/kit/mode_export_ui.h"
 #include "dect2/export/mode_exports.h"
@@ -23,7 +24,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -115,13 +115,6 @@ void saveSettings() {
     p.setD("hfbPpm", S.ppm); p.setD("hfbClock", S.clockOff);
     p.setB("hfbHop", S.hop); p.setI("hfbDwell", S.dwell);
     for (int k = 0; k < 4; k++) { char b[24]; snprintf(b, sizeof b, "hfbKind%d", k); p.setB(b, S.kinds[k]); }
-}
-
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
 
 std::string utcText(const HfbTelemetry& t, double v) {
@@ -250,7 +243,7 @@ void beaconsView(App& a) {
     ImGui::TableSetupColumn(tr("Beacon"), ImGuiTableColumnFlags_WidthFixed, 210 * gUi);
     ImGui::TableSetupColumn("kHz"); ImGui::TableSetupColumn(tr("Last heard UTC")); ImGui::TableSetupColumn(tr("SNR now")); ImGui::TableSetupColumn(tr("1 h best")); ImGui::TableSetupColumn(tr("24 h best"));
     ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Trend"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi); ImGui::TableSetupColumn(tr("Note"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGuiListClipper clip;
     clip.Begin((int)idx.size());
     while (clip.Step())
@@ -313,7 +306,7 @@ void bandsView(App& a) {
     if (!ImGui::BeginTable("##hfbb", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupColumn(tr("Band")); ImGui::TableSetupColumn(tr("In the list")); ImGui::TableSetupColumn(tr("In the capture")); ImGui::TableSetupColumn(tr("Heard now"));
     ImGui::TableSetupColumn(tr("Open"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Farthest"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& b : t.bands) {
         if (b.total == 0) continue;
         ImGui::TableNextRow();
@@ -584,16 +577,11 @@ void decoder(App& a, bool&) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    const bool on = live(a);
+    statusIqLamp(a);
     lamp("In capture", !on ? 0 : a.rx.hfb.channels > 0 ? 1 : 2); flowNext(10 * gUi);
     lamp("Heard", !on ? 0 : a.rx.hfb.heardNow > 0 ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::hfbeaconSummary(a.rx.hfb).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::hfbeaconSummary(a.rx.hfb); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

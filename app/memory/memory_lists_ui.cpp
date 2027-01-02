@@ -7,6 +7,7 @@
 #include "dect2/common/incognito.h"
 #include "../ui/typography.h"
 #include "memory_ui.h"
+#include "dect2/channels/group_path.h"
 #include "../ui/ui_common.h"
 #include "dect2/channels/memory_formats.h"
 #include "dect2/common/u8file.h"
@@ -32,7 +33,7 @@ struct S {
     int rule = 1;                       // MergeRule order below; default: keep what the bank has
     int exportFmt = 0;
     int builtinSel = 0, regionSel = 0;
-    char renameTo[64] = "";
+    char renameTo[256] = "";
     std::string renaming;
     std::string msg;
     bool msgBad = false;
@@ -87,8 +88,14 @@ const char* ruleName(int i) {
 
 namespace memui {
 
-dect2::ListSet& memoryLists() { ensure(); return s.lists; }
-
+const dect2::ListSet& memoryLists() { ensure(); return s.lists; }
+void memoryListsPut(const dect2::ListSet& l) { ensure(); s.lists = l; saveLists(); }
+bool memoryListRename(MemoryBank& b, const std::string& from, const std::string& to) {
+    ensure();
+    if (!s.lists.rename(b, from, to)) return false;
+    saveLists();
+    return true;
+}
 bool memoryListEnabled(const std::string& group) { ensure(); return s.lists.enabled(group); }
 
 // the import button: asks for a file and opens the preview
@@ -133,7 +140,7 @@ void exportAs(MemoryBank& b) {
 void importPopup(MemoryBank& b) {
     if (s.open) { ImGui::OpenPopup("##memimp"); s.open = false; }
     ImGui::SetNextWindowSize(ImVec2(640 * gUi, 440 * gUi), ImGuiCond_Appearing);
-    if (!ImGui::BeginPopupModal("##memimp", nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+    if (!ImGui::BeginPopupModal("##memimp", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings)) return;
     ImGui::Text("%s: %s", tr("Import"), s.prevFile.c_str());
     ImGui::TextDisabled("%s: %s    %zu %s, %zu %s", tr("Format"), dect2::listFormatName(s.prev.format), s.prev.fresh, tr("new"), s.prev.duplicates, tr("already there"));
     if (s.prev.rep.skipped) ImGui::TextDisabled("%zu %s", s.prev.rep.skipped, tr("lines had no frequency and are left out"));
@@ -152,7 +159,7 @@ void importPopup(MemoryBank& b) {
         ImGui::TableSetupColumn(tr("Frequency"), ImGuiTableColumnFlags_WidthFixed, 110 * gUi);
         ImGui::TableSetupColumn(tr("List"), ImGuiTableColumnFlags_WidthStretch, 1.5f);
         ImGui::TableSetupColumn(tr("Status"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < s.prev.rows.size(); i++) {
             dect2::ImportRow& r = s.prev.rows[i];
             ImGui::PushID((int)i);
@@ -196,7 +203,11 @@ void listsSection(MemoryBank& b) {
     for (size_t i = 0; i < L.size(); i++) {
         ImGui::PushID((int)i);
         bool on = L[i].enabled;
-        if (ImGui::Checkbox("##on", &on)) { s.lists.setEnabled(L[i].name, on); saveLists(); }
+        if (ImGui::Checkbox("##on", &on)) {   // a parent switches the groups below it too
+            const std::string g = L[i].name;
+            for (const auto& l : L) if (dect2::grouppath::isUnder(l.name, g)) s.lists.setEnabled(l.name, on);
+            saveLists();
+        }
         ImGui::SameLine();
         if (s.renaming == L[i].name) {
             ImGui::SetNextItemWidth(180 * gUi);
@@ -207,7 +218,7 @@ void listsSection(MemoryBank& b) {
             }
         } else {
             int n = 0, st = 0;
-            for (const Memory& m : b.all()) if (m.group == L[i].name) { n++; st += m.favourite; }
+            for (const Memory& m : b.all()) if (dect2::grouppath::isUnder(m.group, L[i].name)) { n++; st += m.favourite; }
             ImGui::Text("%s  (%d)%s", L[i].name.c_str(), n, st ? ("  *" + std::to_string(st)).c_str() : "");
         }
         ImGui::SameLine();
@@ -254,48 +265,3 @@ void statusLine() {
 }
 
 }  // namespace memui
-
-// The quick-tune bar: the starred memories of the switched-on lists as one row of small buttons in every mode; what does not fit goes in a "..." menu.
-void memoryQuickBar(App& a) {
-    ensure();
-    MemoryBank& b = memoryBank();
-    const std::vector<size_t> q = s.lists.quickTune(b, 40);
-    if (q.empty()) return;
-    const float room = ImGui::GetContentRegionAvail().x;
-    float used = 0;
-    size_t shown = 0;
-    const float more = ImGui::CalcTextSize("...").x + 24 * gUi;
-    for (size_t k = 0; k < q.size(); k++) {
-        const Memory& m = b.all()[q[k]];
-        const std::string label = m.name.empty() ? memui::memoryTitle(m) : m.name;
-        const float w = ImGui::CalcTextSize(label.c_str()).x + 16 * gUi;
-        if (used + w > room - (k + 1 < q.size() ? more : 0)) break;
-        used += w + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SameLine();
-        ImGui::PushID((int)m.id);
-        if (m.colour) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32((m.colour >> 16) & 255, (m.colour >> 8) & 255, m.colour & 255, 255));
-        const bool hit = ImGui::SmallButton(label.c_str());
-        if (m.colour) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", memui::memoryTitle(m).c_str());
-        if (hit) {
-            std::string note;
-            const Memory copy = m;
-            if (memoryRecallApp(a, copy, true, note)) { b.touch(copy.id, 0); memoryChanged(); }
-        }
-        ImGui::PopID();
-        shown++;
-    }
-    if (shown < q.size()) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("...##qmore")) ImGui::OpenPopup("##qmore");
-        if (ImGui::BeginPopup("##qmore")) {
-            for (size_t k = shown; k < q.size(); k++) {
-                const Memory& m = b.all()[q[k]];
-                ImGui::PushID((int)m.id);
-                if (ImGui::MenuItem(memui::memoryTitle(m).c_str())) { std::string note; const Memory copy = m; if (memoryRecallApp(a, copy, true, note)) { b.touch(copy.id, 0); memoryChanged(); } }
-                ImGui::PopID();
-            }
-            ImGui::EndPopup();
-        }
-    }
-}

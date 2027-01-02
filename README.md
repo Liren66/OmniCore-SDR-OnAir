@@ -1,4 +1,4 @@
-# OmniCore-SDR-OnAir 5.7
+# OmniCore-SDR-OnAir 5.9
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -17,8 +17,9 @@
 - Main-toolbar **IQ precision** quick-toggle button whenever an OmniCore SDR is selected (`12-bit` / `8-bit` on both USB 3.0 OCH and Ethernet `libiio` Linux `v1.6.0+`).
 - Ethernet `libiio` auto-discovery for **OmniCore SDR Linux `v1.6.0+`** (`hw_model = OmniCore SDR`), including hardware-gated 8-bit IQ (`1R 50 MSPS / 2R 25 MSPS` + TX 8-bit) and `47 MHz – 6.2 GHz` internal LO.
 - Update checks point to this repository and never replace it with an upstream release.
+- Windows Unicode/non-ASCII (e.g. Chinese) directory startup crash fixed (`GetModuleFileNameW` + UTF-8 `std::filesystem` + UTF-8 app manifest).
 
-The version number follows upstream, currently **5.7** everywhere, with no `-omnicore.*` or Android suffix. The program name stays **OmniCore-SDR-OnAir** to tell this fork apart from upstream. This release is based on upstream `d411bcfdc` (OnAir SDR 5.7) and bundles OmniCore Host **1.1.3** (automatic 4-tier decimation/interpolation Kaiser FIR for a flat low-gain RX noise floor at `<= 61.44 MSPS`, `47 MHz – 6.2 GHz` internal LO range, `122.88 MSPS` `1R1T` overclock with wideband `56 MHz` analog BBF preservation, and all-mode 8-bit USB IQ) plus Ethernet `libiio` support for OmniCore SDR Linux **v1.6.0** on all four platforms; the upstream Git history and the local OmniCore feature commits are both kept.
+The version number follows upstream, currently **5.9** everywhere, with no `-omnicore.*` or Android suffix. The program name stays **OmniCore-SDR-OnAir** to tell this fork apart from upstream. This release is based on upstream `16badd2ef` (OnAir SDR 5.9) and bundles OmniCore Host **1.1.3** (automatic 4-tier decimation/interpolation Kaiser FIR for a flat low-gain RX noise floor at `<= 61.44 MSPS`, `47 MHz – 6.2 GHz` internal LO range, `122.88 MSPS` `1R1T` overclock with wideband `56 MHz` analog BBF preservation, and all-mode 8-bit USB IQ) plus Ethernet `libiio` support for OmniCore SDR Linux **v1.6.0** on all four platforms; the upstream Git history and the local OmniCore feature commits are both kept.
 
 > **Firmware requirement**: the bundled OmniCore Host **1.1.3** needs no firmware update for its automatic FIR (uses existing `fir_upload=1` and `clock_config=1`; bypassed automatically above `61.44 MSPS`). It pairs with firmware [v2026.12.26](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.26)+ / [v2026.12.29](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.29) for the extended `47 MHz – 6.2 GHz` internal LO range (external LO remains `70 MHz – 4 GHz`), and with [v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1)+ for `122.88 MSPS` `1R1T` overclock (locking the widened 56 MHz analog BBF / TIA / TX2 filters) and all-mode 8-bit USB IQ (`CH32H417_IP 1.3 0x01030003`). For Ethernet `libiio` 8-bit IQ (`1R 50 MSPS / 2R 25 MSPS`) and `47 MHz – 6.2 GHz` LO, flash [OmniCore SDR Linux v1.6.0](https://github.com/Liren66/OmniCore-SDR-Linux/releases/tag/v1.6.0). It also remains compatible with [v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07) / [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08) and any framed-USB firmware since `v2026.11.07` (at `70 MHz – 6 GHz` and up to `61.44 MSPS`). Firmware older than `v2026.11.07` must be updated first; older builds of this program (bundling OCH 0.5.0) cannot open the new firmware.
 
@@ -76,7 +77,7 @@ Earlier APKs failed to register the driver capability and did not connect the US
 
 The fixes carried over from 3.3.0 correct how the Table page exits early when there is no data or a search has no results, which resolves the UI crash in a user's log, and apply the same fix to the Messages, Aircraft, Vessels, and RDS pages.
 
-The public version is `5.7`; the Android internal version code is `5070099`, higher than the earlier APKs' `3030001` / `3030002` / `4000099` / `4090099` / `5010099` / `5050099`. The package name and signature are unchanged, so you can install over the old app and keep your settings. Environment setup, build steps, and signing are in the [Android README](android/README.md).
+The public version is `5.9`; the Android internal version code is `5090099`, higher than the earlier APKs' `3030001` / `3030002` / `4000099` / `4090099` / `5010099` / `5050099` / `5070099`. The package name and signature are unchanged, so you can install over the old app and keep your settings. Environment setup, build steps, and signing are in the [Android README](android/README.md).
 
 ## License and origin
 

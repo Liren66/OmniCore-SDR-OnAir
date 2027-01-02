@@ -76,6 +76,25 @@ int main() {
         f.onBattery = false; f.liveWaterfall = false;
         CHECK(near(pace::interval(f), 1.0 / 30), "paused: the usual 30 fps");
     }
+    {   // 5.9: the spectrum or the waterfall is on screen: a focused window draws 60 a second while it receives, and nothing else changes
+        pace::State p;
+        p.livePlot = true;
+        CHECK(near(pace::interval(p), 0.1), "a plot on screen, nothing received: the idle 10 fps");
+        p.running = true;
+        CHECK(near(pace::interval(p), 1.0 / 60), "a live plot, focused: 60 fps");
+        p.focused = false;
+        CHECK(near(pace::interval(p), 1.0 / 15), "a live plot, background: 15 fps as before");
+        p.liveWaterfall = true;
+        CHECK(near(pace::interval(p), 1.0 / 30), "a live waterfall, background: 30 fps as before");
+        p.focused = true; p.onBattery = true;
+        CHECK(near(pace::interval(p), 1.0 / 30), "a live plot on battery with the saver: 30 fps");
+        p.batterySaver = false;
+        CHECK(near(pace::interval(p), 1.0 / 60), "a live plot on battery without the saver: 60 fps");
+        p.occluded = true;
+        CHECK(near(pace::interval(p), 0.1), "a live plot in a covered window: 10 fps");
+        p.occluded = false; p.livePlot = false;
+        CHECK(near(pace::interval(p), 1.0 / 30), "receiving with no plot on screen: 30 fps as before");
+    }
     {   // 5.5: a sliding section or a fading window draws smooth frames while it moves, and only then
         pace::State m;
         m.animating = true;

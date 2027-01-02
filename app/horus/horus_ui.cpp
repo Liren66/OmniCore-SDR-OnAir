@@ -6,6 +6,7 @@
 // altitude against time and the tone estimator's view of the dial channel.
 #include "state/results_export.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/horus/horus_rx.h"
 #include "dect2/geo/maidenhead.h"
 #include "../adsb/adsb_map.h"
@@ -193,7 +194,7 @@ void payloadTable(App& a, bool compact) {
     if (!compact) ImGui::TableSetupColumn(tr("kHz"));
     else ImGui::TableSetupColumn(tr("SNR dB"));
     ImGui::TableSetupColumn(tr("Heard"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         const HorusPayload* sel = selected(t);
         for (size_t i = 0; i < t.payloads.size(); i++) {
@@ -277,7 +278,7 @@ void packetLog(App& a) {
     if (!ImGui::BeginTable("##hr_log", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("SNR dB")); ImGui::TableSetupColumn(tr("kHz")); ImGui::TableSetupColumn(tr("Ch")); ImGui::TableSetupColumn(tr("Sentence"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (live(a)) for (const auto& k : t.packets) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(kindName(k.kind));
@@ -352,7 +353,7 @@ void receiver(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("kHz")); ImGui::TableSetupColumn(tr("Decoding")); ImGui::TableSetupColumn(tr("Tones Hz"));
         ImGui::TableSetupColumn(tr("SNR dB")); ImGui::TableSetupColumn(tr("Packets / syncs"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < t.channels.size(); i++) {
             const auto& c = t.channels[i];
             ImGui::TableNextRow();
@@ -418,14 +419,12 @@ void panels(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const HorusTelemetry& t = a.rx.horus;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;
     int act = 0;
     for (const auto& p : t.payloads) act += p.active ? 1 : 0;
     bool tones = false;
     for (const auto& c : t.channels) tones = tones || c.ntones == 4 || c.rtty[1] > 0;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp(tr("Tones"), !on ? 0 : tones ? 1 : 0); flowNext(12 * gUi);
     lamp(tr("Decoding"), !on ? 0 : t.state == 2 ? 1 : t.state == 1 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

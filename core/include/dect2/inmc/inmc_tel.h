@@ -11,6 +11,19 @@
 
 namespace dect2 {
 
+struct InmcPoint {
+    double lat = 0;              // latitude, north positive
+    double lon = 0;              // longitude, east positive
+};
+
+// A place a message's text names (inmc_area.h).
+struct InmcArea {
+    int kind = 0;                // 1 position, 2 circle, 3 rectangle, 4 polygon
+    std::vector<InmcPoint> points;   // position, centre of the circle, south-west corner of the rectangle, or the corners of the polygon
+    double radiusNm = 0;         // circle
+    double northDeg = 0, eastDeg = 0;   // rectangle: its extent from the south-west corner (may cross the 180 degree meridian)
+};
+
 // One EGC message (SafetyNET or FleetNET), assembled from its packets.
 struct InmcMessage {
     uint16_t id = 0;             // message sequence number from the packet header
@@ -35,6 +48,7 @@ struct InmcMessage {
     std::string navarea;         // "NAVAREA IV" / "METAREA 9", read from the text ("" when it names none; the address bytes are not decoded, see inmc_egc.h)
     std::string subject;         // "Navigational warning", "Weather forecast", "Distress relay", "Search and rescue", ...
     std::string ident;           // the warning number from the text, "123/26"
+    std::vector<InmcArea> areas; // positions and areas read from the text, at most 32
     int channel = 0;             // 0 the channel tuned to, 1 and up: other channels found in the band (see InmcChannelInfo)
     uint64_t order = 0;          // grows with every packet received; the report sorts by it
 };

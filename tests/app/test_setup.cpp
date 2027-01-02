@@ -17,6 +17,11 @@ static int failures = 0;
 
 int main() {
     using namespace setup;
+    {   // a new user starts on DVB: from October to 5.8 it was DJI drones, a replace that turned every 0 of that line into 68
+        std::ifstream f(std::string(DECT2_SOURCE_DIR) + "/app/app.h");
+        std::stringstream h; h << f.rdbuf();
+        CHECK(std::regex_search(h.str(), std::regex("\n    int family = 0; +// 0 DVB, 1 ATSC,")), "App::family does not start as 0, DVB");
+    }
     // the tables: unique codes, valid regions, band plans that exist in the data file
     std::stringstream ss;
     { std::ifstream f(std::string(DECT2_SOURCE_DIR) + "/data/bandplans/builtin.json"); ss << f.rdbuf(); }
@@ -156,6 +161,12 @@ int main() {
     CHECK(!wizardPending(true, true, {}, false), "setup finished: no wizard");
     CHECK(!wizardPending(false, false, {}, false), "a start with arguments: no wizard");
     CHECK(!wizardPending(true, false, {}, true), "settings set aside after crashes: no wizard");
+    {   // #1110: the start-up lists the saved keys before it writes any of its own
+        std::stringstream b; { std::ifstream f(std::string(DECT2_SOURCE_DIR) + "/app/main_start.cpp"); b << f.rdbuf(); }
+        const std::string t = b.str();
+        const size_t list = t.find("dumpAll()"), mig = t.find("stationloc::migrate();"), load = t.find("loadPrefs(app);");
+        CHECK(list != std::string::npos && mig != std::string::npos && load != std::string::npos && list < mig && list < load, "the keys are listed before the start-up saves settings");
+    }
 
     // ---- v3: regional presets, defaults, units ----
     {

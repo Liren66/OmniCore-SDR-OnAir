@@ -79,8 +79,7 @@ void updateTick(App& a) {
 bool updateOnExit(App& a) {
     if (!a.upd) return false;
     const Updater::Status st = a.upd->status();
-    if (st.phase != Updater::Phase::Ready || !a.updAuto) return false;
-    if (st.release.fromMirror && !st.release.officialVerified) return false;   // only the mirror vouches for it: installed only by the button, never by itself
+    if (!Updater::installsOnExit(st)) return false;
     std::string err;
     return a.upd->apply(false, &err);
 }
@@ -113,6 +112,11 @@ void updateButton(App& a) {
     ImGui::PushStyleColor(ImGuiCol_Text, col);
     if (ImGui::SmallButton(label)) { ImGui::OpenPopup("##updates"); }
     ImGui::PopStyleColor();
+    const bool fresh = st.phase == Updater::Phase::Available || st.phase == Updater::Phase::Downloading || st.phase == Updater::Phase::Ready;
+    if (fresh && updateWindowDue(st.release.version, a.updShown, a.updSkip, ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || ImGui::IsAnyItemActive())) {
+        a.updShown = st.release.version; savePrefs(a);
+        ImGui::OpenPopup("##updates");
+    }
     const ImVec2 bmax = ImGui::GetItemRectMax();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Updates"));
     { static const bool dbg = getenv("ONAIR_OPEN_UPDATES") != nullptr; if (dbg && st.phase != Updater::Phase::Idle && st.phase != Updater::Phase::Checking && !ImGui::IsPopupOpen("##updates")) ImGui::OpenPopup("##updates"); }   // for screenshots
@@ -126,6 +130,8 @@ void updateButton(App& a) {
         if (st.lastResult.found && !st.lastResult.ok && !resultDismissed) {
             ImGui::PushTextWrapPos(0);
             ImGui::TextColored(ImVec4(0.95f, 0.5f, 0.35f, 1), tr("The update to v%s did not install (setup exit code %d)."), st.lastResult.version.c_str(), st.lastResult.setupExit);
+            if (st.lastResult.setupExit == 3 || st.lastResult.setupExit == kUpdateStillRunning || st.lastResult.setupExit == kUpdateNotReplaced)
+                ImGui::TextUnformatted(tr("OnAir SDR was still in use. Close every OnAir window and the OnAir Web server, then try again, or run the setup program from the download page."));
             ImGui::PopTextWrapPos();
             if (ImGui::Button(tr("Download page"))) u.openReleasePage();
             ImGui::SameLine();

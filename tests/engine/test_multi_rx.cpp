@@ -43,12 +43,21 @@ int main() {
         CHECK(!e2.start(radio, t, fo), "RX 2 started a radio RX 1 holds");
     }
     {   // two RTL-SDR dongles with the same serial (the factory 00000001) are two radios (#328)
-        DeviceInfo d0; d0.kind = DeviceInfo::Native; d0.board = "rtlsdr"; d0.serial = "00000001"; d0.nativeArgs = "0"; d0.name = "RTL-SDR 00000001";
-        DeviceInfo d1 = d0; d1.nativeArgs = "1";
+        DeviceInfo d0; d0.kind = DeviceInfo::Native; d0.board = "rtlsdr"; d0.serial = "00000001"; d0.nativeArgs = "0"; d0.name = "RTL-SDR 00000001 #0 (native, experimental)";
+        DeviceInfo d1 = d0; d1.nativeArgs = "1"; d1.name = "RTL-SDR 00000001 #1 (native, experimental)";   // the listing numbers two that are alike
         CHECK(deviceClaimKey(d0) != deviceClaimKey(d1), "two dongles with one serial share a claim key");
         CHECK(claimDevice(d0, 5, &holder) && claimDevice(d1, 6, &holder), "second dongle with the same serial refused (holder %d)", holder);
         CHECK(!claimDevice(d0, 6, &holder) && holder == 5, "the first dongle is held by RX 5");
         releaseDevice(5); releaseDevice(6);
+    }
+    {   // a dongle with its own serial in another USB port: its place in the list changes, it is still the one RX 5 holds (#1085)
+        DeviceInfo d; d.kind = DeviceInfo::Native; d.board = "rtlsdr"; d.serial = "KRIS-1"; d.nativeArgs = "0"; d.name = "RTL-SDR KRIS-1 (native, experimental)";
+        DeviceInfo moved = d; moved.nativeArgs = "2";
+        CHECK(claimDevice(d, 5, &holder), "a free dongle was refused");
+        CHECK(deviceClaimKey(moved) == deviceClaimKey(d) && deviceHolder(moved) == 5 && !claimDevice(moved, 6, &holder) && holder == 5, "a dongle in another port counted as a second one (holder %d)", holder);
+        releaseDevice(5);
+        CHECK(claimDevice(moved, 6, &holder), "the moved dongle was refused after its receiver let go");
+        releaseDevice(6);
     }
     releaseDevice(1);
     CHECK(deviceHolder(radio) == 0 && claimDevice(radio, 2, &holder), "released radio taken by RX 2");

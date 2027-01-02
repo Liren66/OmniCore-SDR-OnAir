@@ -7,13 +7,13 @@
 // 1 MHz: a note says so when the radio chosen cannot.
 #include "state/results_export.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "panels/clocksync_ui.h"
 #include "dect2/time/time_proto.h"
 #include "dect2/time/time_rx.h"
 #include "dect2/time/time_tel.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -54,13 +54,6 @@ void saveState() {
 
 bool live(const App& a) { return a.rx.standard == 59; }   // the engine reports its standard code minus one
 
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
-}
-
 std::string utcText(double u, bool date = true) {
     if (u <= 0) return "-";
     const int64_t s = (int64_t)std::floor(u);
@@ -82,7 +75,7 @@ std::string rangeNote(const App& a) {
     if (!d.isRadio() || d.minFreqHz <= 0) return "";
     if (a.freqMhz * 1e6 >= d.minFreqHz) return "";
     char b[640];
-    snprintf(b, sizeof b, "This radio is specified from %.6g MHz: OnAir SDR still tries %.4g kHz, but the driver may not reach it or the signal may be weak or absent. The LF stations (DCF77, MSF, WWVB, JJY) need a radio that "
+    snprintf(b, sizeof b, "This radio is specified from %.6g MHz: OnAir SDR still tries %.4g kHz, but the driver may not reach it or the signal may be weak or absent. The LF stations (DCF77, ALS162, MSF, WWVB, JJY) need a radio that "
              "tunes below 1 MHz: an SDRplay, an Airspy HF+, or an RTL-SDR in direct sampling mode, with an LF antenna (a ferrite rod or a long wire). "
              "BPC (68.5 kHz) is below the HackRF and most HF radios too: it needs an LF-capable radio or an upconverter in front of the radio. "
          "WWV / WWVH, BPM and HLA are on HF and work with any radio that reaches 2.5 - 15 MHz.", d.minFreqHz / 1e6, a.freqMhz * 1e3);
@@ -100,7 +93,7 @@ const char* dstText(const Fields& f, int st) {
         return c[f.dstCode & 3];
     }
     if (f.dst < 0) return "not sent";
-    if (st == Dcf77) return f.dst ? "CEST (summer time)" : "CET";
+    if (st == Dcf77 || st == Als162) return f.dst ? "CEST (summer time)" : "CET";
     if (st == Msf) return f.dst ? "BST (summer time)" : "GMT";
     return f.dst ? "summer time" : "standard time";
 }
@@ -168,6 +161,11 @@ void timeView(App& a) {
         if (t.station == Hla) kvRow(a, N_("checks"), "marker positions, the unused seconds and the ranges (HLA sends no parity); the year is not sent: this year is assumed");
         if (t.station == Bpm) kvRow(a, N_("BPM seconds"), "%s", f.ut1 ? "UT1 (the ticks of this minute follow UT1; the offset allows for DUT1)" : "UTC");
         if (f.callBit) kvRow(a, N_("call bit"), "set: DCF77 runs on its reserve antenna");
+        if (t.station == Als162) {
+            kvRow(a, N_("public holiday"), f.holiday && f.holidayEve ? tr("today and tomorrow (France)") : f.holiday ? tr("today (France)") : f.holidayEve ? tr("tomorrow (France)") : tr("not today, not tomorrow"));
+            kvRow(a, N_("reserved bit"), f.reservedBit ? tr("set (second 15, reserved for abnormal operation)") : tr("clear (second 15)"));
+            kvRow(a, N_("checks"), tr("three parity bits and the count of ones pass"));
+        }
         kvRow(a, "last minute", "%.0f s ago, %llu decoded, %llu rejected", t.secsSinceFrame, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
     }
     ImGui::Spacing();
@@ -226,7 +224,7 @@ void logView(App& a) {
         return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Computer UTC")); ImGui::TableSetupColumn(tr("Minute")); ImGui::TableSetupColumn(tr("Symbols"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& l : log) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(l.wallTime).c_str());
@@ -277,7 +275,7 @@ void tuner(App& a, bool& retune) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("DCF77 Germany, MSF UK, WWVB and WWV USA, WWVH Hawaii, JJY Japan, BPM China (ticks, and the coded signal), BPC China (68.5 kHz, needs an LF radio or an upconverter), HLA Korea, RWM Russia.\nIn Europe DCF77 and MSF are heard across the continent at night and in the day."));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("DCF77 Germany, ALS162 France (162 kHz, phase modulated), MSF UK, WWVB and WWV USA, WWVH Hawaii, JJY Japan, BPM China (ticks, and the coded signal), BPC China (68.5 kHz, needs an LF radio or an upconverter), HLA Korea, RWM Russia.\nIn Europe DCF77 and MSF are heard across the continent at night and in the day."));
     const int st = S.station >= 0 ? S.station : stationForKhz(a.freqMhz * 1e3, S.pref60);
     if (st == Wwv || st == Bpm || st == BpmC || st == Hla || st == Rwm) {
         ImGui::SameLine(0, 8 * gUi);
@@ -296,8 +294,8 @@ void tuner(App& a, bool& retune) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", st == Wwv ? "WWV and WWVH share 2.5, 5, 10 and 15 MHz (WWV also 20 MHz); the 1000 / 1200 Hz ticks tell them apart" : st == Bpm ? "BPM (China, Pucheng) shares 2.5, 5, 10 and 15 MHz with WWV: choose the station by hand, the frequency cannot tell them apart" : st == BpmC ? "BPM's coded time signal (2.5 and 5 MHz, in the 5 minute pure carrier slots of every half hour)" : st == Rwm ? "RWM (Russia, Moscow region): 4.996, 9.996 and 14.996 MHz. No time of day is sent: the seconds, the minute pulse and DUT1 are read, the minute comes from the computer clock" : "HLA (Korea) 5 MHz");
     }
     if (st < 0) { ImGui::SameLine(0, 8 * gUi); ImGui::TextColored(pal::warnAmber(), tr("no station at this frequency")); }
-    ImGui::SameLine(0, 8 * gUi);
-    listenControls(a, S.listen, "timeListen", "time", "Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY); decoding is the same either way");
+    sameLineIf(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(tr("Listen")).x, 8 * gUi);
+    listenControls(a, S.listen, "timeListen", "time", N_("Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way"));
 }
 
 void synth(App& a, bool& changed) {
@@ -345,7 +343,11 @@ void receiver(App& a) {
     const dect2::TimeTelemetry& t = a.rx.timesig;
     kvRow(a, "state", "%s", dect2::timeSummary(t).c_str());
     kvRow(a, "carrier", "%.1f dBFS, offset %+.2f Hz from the dial", t.levelDb, t.cfoHz);
-    kvRow(a, stationIsHf(t.station) ? "ticks" : "keying", stationIsHf(t.station) ? "%.2f of the tick above the background, SNR %.1f dB" : "depth %.2f, SNR %.1f dB", t.depth, t.snrDb);
+    if (t.station == Als162) {
+        kvRow(a, N_("phase code"), "depth %.2f, SNR %.1f dB", t.depth, t.snrDb);
+        if (t.alsExtraRad >= 0) kvRow(a, N_("other data"), tr("%.2f rad rms between the second marks; the format is not published, so it is not decoded"), t.alsExtraRad);
+    } else
+        kvRow(a, stationIsHf(t.station) ? "ticks" : "keying", stationIsHf(t.station) ? "%.2f of the tick above the background, SNR %.1f dB" : "depth %.2f, SNR %.1f dB", t.depth, t.snrDb);
     if (t.station == Wwv) kvRow(a, N_("tick tones"), "1000 Hz (WWV) %.1f dB, 1200 Hz (WWVH) %.1f dB", t.tick1000Db, t.tick1200Db);
     kvRow(a, "seconds tick", "%.3f ms, jitter %.2f ms rms", t.secPhaseMs, t.tickJitterMs);
     kvRow(a, "minutes", "%llu decoded, %llu rejected", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
@@ -372,10 +374,8 @@ void receiver(App& a) {
 
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Seconds", !on ? 0 : a.rx.timesig.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     lamp("Time", !on ? 0 : a.rx.timesig.timeValid ? (a.rx.timesig.confirmed ? 1 : 2) : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

@@ -12,15 +12,15 @@ namespace {
 bool live(const App& a) { return a.rx.standard == 662; }   // the engine reports its standard code minus one
 
 void tab(App& a) {
-    ImGui::TextDisabled("%s", tr("TD-SCDMA cells heard in this 1.6 MHz channel, by their downlink pilot (SYNC-DL code) and the cell parameter of their time slot 0 midamble. The broadcast channel is not decoded."));
+    { ImGui::PushTextWrapPos(0); ImGui::TextDisabled("%s", tr("TD-SCDMA cells heard in this 1.6 MHz channel, by their downlink pilot (SYNC-DL code) and the cell parameter of their time slot 0 midamble. The broadcast channel is not decoded.")); ImGui::PopTextWrapPos(); }
     char cl[40]; snprintf(cl, sizeof cl, "%s##tds", tr("Clear"));
-    ImGui::SameLine(); if (ImGui::Button(cl)) a.engine.tdscdma().clearResults();
+    sameLineIf(ImGui::CalcTextSize(cl, nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x); if (ImGui::Button(cl)) a.engine.tdscdma().clearResults();
     if (!live(a)) { ImGui::TextDisabled("%s", tr("Start the receiver with this mode selected.")); return; }
     const TdscdmaTelemetry& t = a.rx.tdscdma;
     if (ImGui::BeginTable("##tdscells", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
         ImGui::TableSetupColumn("SYNC-DL"); ImGui::TableSetupColumn(tr("Cell parameter")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("SNR");
         ImGui::TableSetupColumn(tr("Carrier offset")); ImGui::TableSetupColumn(tr("P-CCPCH quadruples")); ImGui::TableSetupColumn(tr("Blocks"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto& c : t.cells) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", c.syncDl);

@@ -4,6 +4,8 @@
 // The voice key store model + per-call matching (see voice_keys.h). No key search or recovery: matching is by the user's own table,
 // and the only "trial" is the user's enabled list in stored order for a call with no key id.
 #include "dect2/voicekeys/voice_keys.h"
+#include "dect2/voicekeys/motorola_bp.h"
+#include "dect2/common/str.h"
 #include "dect2/mesh/mesh_crypto.h"
 #include <algorithm>
 #include <cctype>
@@ -41,7 +43,8 @@ const char* algorithmName(Algorithm a) {
     switch (a) { case Algorithm::Rc4: return "RC4"; case Algorithm::DesOfb: return "DES-OFB";
                  case Algorithm::Aes128Ofb: return "AES-128-OFB"; case Algorithm::Aes256Ofb: return "AES-256-OFB";
                  case Algorithm::Scrambler: return "scrambler"; case Algorithm::HyteraBp: return "Hytera-BP";
-                 case Algorithm::HyteraEnhanced: return "Hytera-Enhanced"; case Algorithm::MeshPrivKey: return "mesh-private-key"; default: return "none"; }
+                 case Algorithm::HyteraEnhanced: return "Hytera-Enhanced"; case Algorithm::MeshPrivKey: return "mesh-private-key";
+                 case Algorithm::MotorolaBp: return "Motorola-BP"; default: return "none"; }
 }
 bool algorithmFromName(const std::string& s, Algorithm& a) {
     std::string t; for (char c : s) if (!std::isspace((unsigned char)c)) t += (char)std::tolower((unsigned char)c);
@@ -52,6 +55,7 @@ bool algorithmFromName(const std::string& s, Algorithm& a) {
     if (t == "scrambler" || t == "lfsr") { a = Algorithm::Scrambler; return true; }
     if (t == "hytera-bp" || t == "hyterabp" || t == "hbp" || t == "hytera") { a = Algorithm::HyteraBp; return true; }
     if (t == "hytera-enhanced" || t == "hytera-ep" || t == "hyteraenhanced" || t == "hep") { a = Algorithm::HyteraEnhanced; return true; }
+    if (t == "motorola-bp" || t == "motorolabp" || t == "mbp") { a = Algorithm::MotorolaBp; return true; }
     if (t == "mesh-private-key" || t == "meshkey") { a = Algorithm::MeshPrivKey; return true; }
     if (t == "none" || t.empty()) { a = Algorithm::None; return true; }
     return false;
@@ -65,14 +69,16 @@ size_t algorithmKeyBytes(Algorithm a) {
         case Algorithm::Scrambler: return 2;    // a 15-bit seed carried in two bytes
         case Algorithm::HyteraEnhanced: return 5;   // 40-bit key
         case Algorithm::HyteraBp: return 0;     // 5, 16 or 32 bytes: checked in parseKeyHex
+        case Algorithm::MotorolaBp: return 0;   // 1 byte (the number) or 2 (the value): checked in motorolaBpParse
         default: return 0;
     }
 }
 
-std::string VoiceKey::keyHex() const { return meshcrypto::hexEncode(key.data(), key.size()); }
+std::string VoiceKey::keyHex() const { return algorithm == Algorithm::MotorolaBp ? motorolaBpText(key) : meshcrypto::hexEncode(key.data(), key.size()); }
 
 std::string parseKeyHex(Algorithm a, const std::string& hex, std::vector<uint8_t>& out) {
     out.clear();
+    if (a == Algorithm::MotorolaBp) return motorolaBpParse(hex, out);
     {
         size_t digits = 0;
         bool allHex = true;
@@ -125,12 +131,6 @@ void KeyStore::clear() { std::lock_guard<std::mutex> lk(mu_); keys_.clear(); }
 void KeyStore::setAll(std::vector<VoiceKey> keys) { std::lock_guard<std::mutex> lk(mu_); keys_ = std::move(keys); }
 
 namespace {
-std::string trim(const std::string& s) {
-    size_t a = 0, b = s.size();
-    while (a < b && std::isspace((unsigned char)s[a])) a++;
-    while (b > a && std::isspace((unsigned char)s[b - 1])) b--;
-    return s.substr(a, b - a);
-}
 std::vector<std::string> splitCsvLine(const std::string& line) {
     std::vector<std::string> out; std::string cur; bool q = false;
     for (char c : line) {
@@ -139,7 +139,7 @@ std::vector<std::string> splitCsvLine(const std::string& line) {
         else cur += c;
     }
     out.push_back(cur);
-    for (auto& f : out) f = trim(f);
+    for (auto& f : out) f = str::trimSpace(f);
     return out;
 }
 long toLong(const std::string& s, long dflt) {
@@ -158,7 +158,7 @@ int KeyStore::parseCsv(const std::string& text, std::vector<VoiceKey>& staged, s
     while (std::getline(in, line)) {
         lineNo++;
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        const std::string t = trim(line);
+        const std::string t = str::trimSpace(line);
         if (t.empty() || t[0] == '#') continue;
         const auto f = splitCsvLine(line);
         if (!headerChecked) {

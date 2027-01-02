@@ -91,6 +91,8 @@ Run run(const std::vector<std::vector<uint8_t>>& svc, const std::vector<std::vec
     Atsc3Receiver rx;
     if (allPlps) rx.setDecodeAllPlps(true);
     rx.selectService(1001);
+    // a slow machine takes longer than the 4 s of the clock to decode the first sound, and the stream would start without it (after a move none comes)
+    if (moveAt < 0) rx.remux().setStartupWaitMs(120000);
     std::atomic<size_t> tsBytes{0};   // out.ts itself is read only after the reader has joined
     std::thread reader([&] { uint8_t buf[8192]; for (;;) { int k = rx.readTs(buf, sizeof buf); if (k <= 0) break; out.ts.insert(out.ts.end(), buf, buf + k); tsBytes.store(out.ts.size()); } });
     const size_t nFrames = svc.size() / perFrame;
@@ -116,7 +118,14 @@ Run run(const std::vector<std::vector<uint8_t>>& svc, const std::vector<std::vec
             } else if (p.blocks == 0) out.serviceSkipped++;
         }
     }
-    for (int i = 0; i < 60; i++) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); const size_t s = tsBytes.load(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); if (s == tsBytes.load() && s > 0) break; }
+    // everything is out when nothing came for longer than the stream maker waits for a late component (2.7 s); less than that cut the sound off on a
+    // slow machine
+    size_t have = 0;
+    for (int quiet = 0, all = 0; quiet < 40 && all < 600; quiet++, all++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const size_t now = tsBytes.load();
+        if (now != have || now == 0) { have = now; quiet = 0; }
+    }
     rx.stop();
     reader.join();
     out.st = rx.stats();
@@ -203,6 +212,7 @@ int main(int argc, char** argv) {
     CHECK(sim::countTs(all.ts, va, aa, hevc, aac) && sim::countTs(sel.ts, vc, ac, hevc, aac), "read back the transport streams");
     printf("  video and audio frames: every PLP %ld and %ld, selection %ld and %ld\n", va, aa, vc, ac);
     CHECK(vc >= 70 && vc == va && ac == aa, "the service's video comes through, the same frames as with every PLP decoded");
+    CHECK(ac >= 130, "the service's sound comes through");
 
     // the service moves to PLP 1 while PLP 1 is left out: its packets stop, PLP 0 still decodes cleanly, so every PLP is decoded again. Both
     // streams are cut at an ALP packet boundary where they change PLPs, as a sender would move them.

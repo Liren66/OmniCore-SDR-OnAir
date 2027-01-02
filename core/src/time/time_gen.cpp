@@ -3,6 +3,7 @@
 
 // Time signal test signal (see time_gen.h).
 #include "dect2/time/time_gen.h"
+#include "dect2/time/als162_phase.h"
 #include "dect2/time/time_rx.h"
 #include "dect2/dsp/gen_util.h"
 #include <chrono>
@@ -10,6 +11,7 @@
 #include <map>
 #include <vector>
 #include "dect2/common/mathconst.h"
+#include "dect2/common/timecompat.h"
 
 namespace dect2 {
 
@@ -17,7 +19,6 @@ namespace {
 using dect2::math::kPi;
 using namespace timesig;
 
-double nowUtc() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 } // namespace
 
 struct TimeGenerator::Impl {
@@ -34,7 +35,7 @@ struct TimeGenerator::Impl {
     std::vector<uint8_t> mcEl;           // BPM coded: the code elements of the current second
 
     explicit Impl(const TimeGenConfig& cfg) : c(cfg), noise(cfg.seed) {
-        if (c.startUtc <= 0) c.startUtc = nowUtc();
+        if (c.startUtc <= 0) c.startUtc = systemNowSec();
         if (c.snrDb < 99) {
             const double n1k = c.amp * c.amp / std::pow(10.0, c.snrDb / 10);   // in 1 kHz
             sigma = (float)std::sqrt(n1k * c.rate / 1000 / 2);
@@ -98,6 +99,23 @@ struct TimeGenerator::Impl {
             for (int k = 0; k < 8; k++) chuBits.push_back(b >> k & 1);
             chuBits.push_back(1); chuBits.push_back(1);
         }
+    }
+
+    // ALS162: the carrier's phase at transmit time t: the element(s) of the second, and between them random elements that stand for the
+    // other data the station sends (its format is not published)
+    double alsPhase(double t) {
+        const int64_t sec = (int64_t)std::floor(t + 0.15);   // from the quiet 100 ms before the second
+        const double f = t - (double)sec;
+        const int i = (int)(((sec % 60) + 60) % 60);
+        const uint8_t s = minute(sec - i)[(size_t)i];
+        double p = 0;
+        if (s != SNone) p += als162Element(f) + (s & 1 ? als162Element(f - 0.1) : 0);
+        if (i != 59)
+            for (int k = 2; k <= 8; k++) {
+                const uint64_t h = ((uint64_t)sec * 8 + (uint64_t)k) * 0x9E3779B97F4A7C15ull;
+                if (h >> 63) p += als162Element(f - 0.1 * k);
+            }
+        return p;
     }
 
     double audio(double t) {   // HF: the audio at transmit time t, about -1 .. 1
@@ -183,8 +201,11 @@ void TimeGenerator::generate(cf32* out, size_t cnt) {
     for (size_t k = 0; k < cnt; k++) {
         // the radio's sample n is taken at true time n / (rate (1 + ppm)); what arrives then left the station delayMs earlier
         const double t = m.c.startUtc + (double)m.n / (m.c.rate * (1 + m.c.clockPpm * 1e-6)) - m.c.delayMs * 1e-3;
-        double a;
-        if (hf) {
+        double a, pm = 0;
+        if (m.c.station == Als162) {
+            a = 1;
+            pm = m.alsPhase(t);
+        } else if (hf) {
             a = 1 + m.audio(t);
         } else if (m.c.station == Rwm) {
             a = m.rwmAmp(t);
@@ -195,7 +216,7 @@ void TimeGenerator::generate(cf32* out, size_t cnt) {
             a = m.lfAmp(m.minute(M)[(size_t)(sec - M)], t - sf);
         }
         m.ph = std::remainder(m.ph + dph, 2 * kPi);
-        out[k] = cf32((float)(m.c.amp * a * std::cos(m.ph)), (float)(m.c.amp * a * std::sin(m.ph)));
+        out[k] = cf32((float)(m.c.amp * a * std::cos(m.ph + pm)), (float)(m.c.amp * a * std::sin(m.ph + pm)));
         m.n++;
     }
     if (m.sigma > 0) m.noise.add(out, cnt, m.sigma);

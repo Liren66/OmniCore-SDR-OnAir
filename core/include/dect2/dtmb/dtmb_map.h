@@ -15,8 +15,12 @@ void mapSymbols(Mapping m, const uint8_t* bits, size_t nSym, cf32* out);
 // Writes bitsPerSymbol(m) LLRs in the transmit order of the bits; positive favours a zero.
 void demapSymbol(Mapping m, cf32 x, float var, float* llr);
 
-// The same for a run of symbols with a noise variance each (table driven: the LLR of an axis bit is a function of the received level only)
+// The same for a run of symbols with a noise variance each (the LLR of an axis bit is a function of the received level only)
 void demapBlock(Mapping m, const cf32* x, const float* var, size_t n, float* llr);
+// A received symbol as it waits in the de-interleaver, eight bytes: I (low half) and Q in 65536 steps over +-1.6, and 1 / noise variance
+struct SoftCell { uint32_t xy; float inv; };
+void packCells(const cf32* x, const float* var, size_t n, SoftCell* out);
+void demapCells(Mapping m, const SoftCell* c, size_t n, float* llr);   // what demapBlock gives for the symbols
 
 // Mean squared distance of x[0], x[stride], x[2 stride], ... (n symbols in all) to the nearest constellation point, on the unit power scale. For the
 // equalised symbols of a frame this is the decision based noise power: about E|n|^2 while the noise is small against the point spacing, below it when not.

@@ -17,6 +17,7 @@ The table below is the list of topic pages.
 | File | Topic | What it covers |
 |---|---|---|
 | [IPTV.md](IPTV.md) | Internet TV (IPTV) | Plays playlists (M3U) and single streams (HLS, MPEG-TS over HTTP, UDP, RTP) with a channel list, favourites and an XMLTV guide. Ships no channels, no DRM. How https works in the FFmpeg-free fetcher. |
+| [als162.md](als162.md) | ALS162 (France, 162 kHz long wave) | The French time signal in the Time signals mode: what it shows, what you need, what is not done. |
 | [asterix.md](asterix.md) | ASTERIX surveillance data | Receive only. The mode ASTERIX decodes CAT 021, 048 and 062 radar and ADS-B data from UDP or a file into a track table and a map. |
 | [audio-cleanup.md](audio-cleanup.md) | Audio cleanup | A chain that cleans the sound you hear. |
 | [auto-gain.md](auto-gain.md) | Auto gain (AGC) | The AGC keeps a radio's front end at the best operating point for the active mode. |
@@ -31,6 +32,8 @@ The table below is the list of topic pages.
 | [doppler-orbit.md](doppler-orbit.md) | Orbit refinement from measured Doppler | The Passes window has an **Orbit from Doppler** section. |
 | [eczas.md](eczas.md) | e-Czas (Poland, 225 kHz long wave) | e-Czas ("e-CzasPL") is the official time service of the Polish Central Office of Measures (GUM). |
 | [fpv.md](fpv.md) | FPV video (analog) | The mode **FPV video (analog)** (TV group) receives the analog video links of drones and FPV goggles: |
+| [hdzero.md](hdzero.md) | HDZero (digital FPV) | Digital FPV video on 5.8 GHz: live picture, status packet and on-screen text (tested with our own test signal only). |
+| [sigreader.md](sigreader.md) | Unknown signal reader | How one unknown digital signal is sent, its bits, and any plain text or checked frames in them (tested with our own test signals only). |
 | [frequency-db.md](frequency-db.md) | Frequency database | A built-in, searchable list of well-known frequencies for every mode (Receive > Frequencies, `Ctrl+Shift+F`, or the **Known frequencies** drop-down of the Tuner panel). |
 | [gnss-map.md](gnss-map.md) | GNSS satellites on the map | Where the satellites are comes from the navigation message the receiver decodes (parity/CRC checked, complete and consistent sets only), computed at the |
 | [gps-jamming-map.md](gps-jamming-map.md) | GPS interference map | ADS-B aircraft broadcast how good their own GNSS position is. |
@@ -46,6 +49,7 @@ The table below is the list of topic pages.
 | [mt63.md](mt63.md) | MT63 | MT63 is the keyboard-to-keyboard mode of Pawel Jalocha (SP9VRC) that is built to survive fading, interference and a badly tuned dial: |
 | [multi-sdr.md](multi-sdr.md) | Several radios at once (multi-SDR) | Warning shown when a receiver is added: |
 | [noise-remover.md](noise-remover.md) | Neural noise remover (Listen) | Removes steady background noise from speech with RNNoise (Xiph.Org, BSD-3-Clause; vendored in |
+| [netsdr.md](netsdr.md) | RFspace NetSDR, SDR-IP, CloudIQ (network) | Receive only, over the network. |
 | [nrsp-st.md](nrsp-st.md) | SDRplay nRSP-ST (network) | Source: |
 | [optimising-a-mode.md](optimising-a-mode.md) | Optimising a mode | The rule: |
 | [PACKS.md](PACKS.md) | Data packs (work without internet) | Decode > Data and backup > Data packs lists data you can download once and then use offline: |

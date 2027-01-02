@@ -204,6 +204,33 @@ inline AutoPick autoPick(const std::string& service, double hz, double bandWidth
     return {};
 }
 
+// The tuning steps of the General receiver. Saved in Hz, not as the place in this list, so a new step moves nobody's choice.
+inline constexpr double kSteps[] = {10, 100, 500, 1000, 2500, 5000, 6250, 25000.0 / 3, 9000, 10000, 12500, 15000, 25000, 50000, 100000, 200000};
+inline constexpr const char* kStepNames[] = {"10 Hz", "100 Hz", "500 Hz", "1 kHz", "2.5 kHz", "5 kHz", "6.25 kHz", "8.33 kHz", "9 kHz", "10 kHz", "12.5 kHz", "15 kHz", "25 kHz", "50 kHz", "100 kHz", "200 kHz"};
+inline constexpr int kNumSteps = (int)(sizeof kSteps / sizeof *kSteps);
+static_assert(sizeof kStepNames / sizeof *kStepNames == sizeof kSteps / sizeof *kSteps);
+// the step nearest to hz
+inline int stepIndex(double hz) {
+    int b = 0;
+    for (int i = 1; i < kNumSteps; i++) if (std::fabs(kSteps[i] - hz) < std::fabs(kSteps[b] - hz)) b = i;
+    return b;
+}
+// a step saved before 5.9: its place in the list of then
+inline double oldStepHz(long index) {
+    static const double old[] = {10, 100, 1000, 2500, 5000, 6250, 25000.0 / 3, 9000, 10000, 12500, 15000, 25000, 50000, 100000};
+    const long n = (long)(sizeof old / sizeof *old);
+    return old[index < 0 ? 0 : index >= n ? n - 1 : index];
+}
+// the step for a band whose plan says bandStepHz (#1115): the list's own, else the largest one that still lands on every channel; -1: none
+inline int bandStepIndex(double bandStepHz) {
+    if (!(bandStepHz > 0)) return -1;
+    for (int i = kNumSteps - 1; i >= 0; i--) {
+        const double r = bandStepHz / kSteps[i];
+        if (r > 0.999 && std::fabs(r - std::round(r)) < 1e-3 * r) return i;
+    }
+    return -1;
+}
+
 // A click on the spectrum tunes there only when the press began on the spectrum itself (#514): a slider in a popup over it (the filter bandwidth)
 // whose button is let go with the mouse above the plot must not tune to where the mouse is (the radio jumped to 190 kHz and the entry changed).
 // A press on a suggested-mode badge (its Decode or X) belongs to the badge, never to the plot behind it (#989).

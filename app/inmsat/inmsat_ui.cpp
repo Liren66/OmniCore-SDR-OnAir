@@ -11,6 +11,7 @@
 #include "../codec/speech_codec_ui.h"
 #include "../panels/picsave_ui.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "gfx/gfx.h"
 #include "platform/platform.h"
 #include "dect2/common/time_fmt.h"
@@ -183,14 +184,14 @@ void carriersView(App& a) {
     {   // how many P channels of each rate: the 10500 bit/s ones are easy to miss among the narrow carriers
         int n600 = 0, n1200 = 0, n10500 = 0, g10500 = 0;
         for (const auto& c : t.carriers) { n600 += c.bitRate == 600 && c.state >= 2; n1200 += c.type == dect2::inmsat::CarrierType::AeroP && c.bitRate == 1200 && c.state >= 2; n10500 += c.bitRate == 10500 && c.state >= 2; g10500 += !c.bitRate && c.rateGuess == 10500; }
-        ImGui::TextDisabled(tr("P channels decoded:  600 bit/s x %d   1200 bit/s x %d   10500 bit/s x %d%s"), n600, n1200, n10500, g10500 ? "   (wide carriers that may be 10500 bit/s are marked ~10500, still searching)" : "");
+        { ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("P channels decoded:  600 bit/s x %d   1200 bit/s x %d   10500 bit/s x %d%s"), n600, n1200, n10500, g10500 ? "   (wide carriers that may be 10500 bit/s are marked ~10500, still searching)" : ""); ImGui::PopTextWrapPos(); }
     }
     if (!ImGui::BeginTable("##inmc", 11, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV,
                            ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Satellite")); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn("Eb/N0");
     ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Width")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     std::vector<dect2::inmsat::CarrierRow> rows = t.carriers;
     std::sort(rows.begin(), rows.end(), [](const dect2::inmsat::CarrierRow& x, const dect2::inmsat::CarrierRow& y) { return x.offsetHz < y.offsetHz; });
@@ -231,7 +232,7 @@ void messagesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Aircraft / area")); ImGui::TableSetupColumn(tr("Label")); ImGui::TableSetupColumn(tr("Rate"));
     ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     for (size_t i = t.messages.size(); i-- > 0;) {
         const auto& m = t.messages[i];
@@ -458,7 +459,7 @@ void aircraftTable(App& a) {
     ImGui::TableSetupColumn(tr("Source"), ImGuiTableColumnFlags_NoSort, 0, 8);
     ImGui::TableSetupColumn(tr("Heard on"), ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_WidthStretch, 0, 9);
     ImGui::TableSetupColumn(tr("Msgs"), ImGuiTableColumnFlags_PreferSortDescending, 0, 10);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     dect2::inmsat::PlaneSort key = dect2::inmsat::PlaneSort::Age; bool desc = false;
     if (ImGuiTableSortSpecs* sp = ImGui::TableGetSortSpecs(); sp && sp->SpecsCount > 0) {
         const int id = (int)sp->Specs[0].ColumnUserID;
@@ -553,7 +554,7 @@ void voiceView(App& a) {
         ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn("GES");
         ImGui::TableSetupColumn("Eb/N0"); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Mute"));
         ImGui::TableSetupColumn(tr("Solo")); ImGui::TableSetupColumn(tr("Recording"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& v : t.voice) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.4f MHz", v.freqHz / 1e6);
@@ -577,7 +578,7 @@ void voiceView(App& a) {
         if (ImGui::BeginTable("##inmvh", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0, 140 * gUi))) {
             ImGui::TableSetupColumn(tr("Start")); ImGui::TableSetupColumn(tr("Carrier")); ImGui::TableSetupColumn(tr("Aircraft")); ImGui::TableSetupColumn("GES");
             ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Bit errors")); ImGui::TableSetupColumn(tr("File"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (auto it = t.callHistory.rbegin(); it != t.callHistory.rend(); ++it) {
                 ImGui::TableNextRow();
                 char tm[32] = "";
@@ -703,13 +704,11 @@ void receiver(App& a) {
 
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;
     const dect2::InmsatTelemetry& t = a.rx.inmsat;
     int dec = 0;
     for (const auto& c : t.carriers) dec += c.state >= 2;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Carriers", !on ? 0 : t.carriers.empty() ? 0 : 1); flowNext(12 * gUi);
     lamp("Decoding", !on ? 0 : dec > 0 ? 1 : 0); flowNext(12 * gUi);
     lamp("Messages", !on ? 0 : t.messagesTotal > 0 ? 1 : 0); flowNext(10 * gUi);

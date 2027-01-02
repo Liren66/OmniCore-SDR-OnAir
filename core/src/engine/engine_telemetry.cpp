@@ -214,7 +214,7 @@ int poll81(Rx& rx, RxTelemetry& t, uint64_t* seqs) {
 static_assert(horus::kActiveStandard < Engine::kPollSeqSlots, "the Horus poll slot is its active standard");
 static_assert(kHfuHdrFamily + 1 == 604 && kHfuAle3gFamily + 1 == 605 && kHfuLink11Family + 1 == 606 && kHfu4481Family + 1 == 607, "the HF military case labels in pollMode");   // literal labels: tools/gen_web_schema.py reads them
 int Engine::pollMode(int a, RxTelemetry& t, uint64_t* seqs) {
-    if (wideOn_.load(std::memory_order_relaxed) && WideModes::supports(a)) return wide_.telemetry(a, t, wideSeq_[a & 255]) ? 1 : 0;
+    if (wideOn_.load(std::memory_order_relaxed) && !onlyOn_.load(std::memory_order_relaxed) && WideModes::supports(a)) return wide_.telemetry(a, t, wideSeq_[a & 255]) ? 1 : 0;
     t.wide.clear();
     switch (a) {
     case 7: return pollStd(rxDvbs_, 7, t, seqs[0], &RxTelemetry::dvbs);
@@ -448,6 +448,8 @@ int Engine::pollMode(int a, RxTelemetry& t, uint64_t* seqs) {
     case 910: return pollStd(rxP3i_, 910, t, seqs[909], &RxTelemetry::p3i);   // PilotAware P3i (slot 909)
     case 912: return pollStd(rxThuraya_, 912, t, seqs[911], &RxTelemetry::thuraya);   // Thuraya GMR-1 (slot 911)
     case 913: return pollStd(rxDtr_, 913, t, seqs[912], &RxTelemetry::dtr);   // Motorola DTR (slot 912)
+    case 915: return pollStd(rxHd_, 915, t, seqs[914], &RxTelemetry::hdzero);   // HDZero (slot 914)
+    case 916: return pollStd(rxSr_, 916, t, seqs[915], &RxTelemetry::sigreader);   // Unknown signal reader (slot 915)
     case 908: return pollStd(rxWhart_, 908, t, seqs[907], &RxTelemetry::whart);   // WirelessHART (slot 907)
     case 909: return pollStd(rxMuse_, 909, t, seqs[908], &RxTelemetry::muse);   // MUSE (slot 908)
     case 903: return pollStd(rxAuracast_, 903, t, seqs[902], &RxTelemetry::auracast);   // Auracast (slot 902)

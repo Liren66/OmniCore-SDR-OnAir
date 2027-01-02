@@ -3,9 +3,11 @@
 // GLFW gives its windows the icon named GLFW_ICON (its win32 window class); without it the title bar and the taskbar showed the default
 // Windows icon while Explorer showed the logo (#442)
 GLFW_ICON ICON "OnAir.ico"
+// Windows 10 1903+: UTF-8 active code page so ANSI Win32/CRT APIs also handle non-ASCII/Chinese directories cleanly.
+1 24 "onair.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 5,7,0,0
-PRODUCTVERSION 5,7,0,0
+FILEVERSION 5,9,0,0
+PRODUCTVERSION 5,9,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -13,7 +15,7 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "OmniCore-SDR-OnAir receiver"
       VALUE "ProductName", "OmniCore-SDR-OnAir"
-      VALUE "ProductVersion", "5.7"
+      VALUE "ProductVersion", "5.9"
       VALUE "LegalCopyright", "Code: GPL-3.0-or-later. OnAir name and logo (c) 2026 Kristijonas Adomaitis, all rights reserved; the logo is not covered by the GPL."
     END
   END

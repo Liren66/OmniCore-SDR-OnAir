@@ -2480,24 +2480,7 @@ Nothing is recorded while the silence gate holds the sound off.	Er wordt niets o
 Reset to the preset	Terug naar de voorinstelling
 # auto gain (AGC): the gear button, the amp switch, what the AGC is doing
 Auto gain	Automatische versterking
-AGC settings	AGC-instellingen
-Let AGC turn the amp on/off by itself	AGC mag de versterker zelf aan- en uitzetten
-Off by default. With this off the AGC only moves the LNA and VGA and never touches the amp: it stays as you set it. The amp is the first stage and can be damaged by strong signals.	Standaard uit. Als dit uit staat, verstelt de AGC alleen LNA en VGA en komt hij nooit aan de versterker: die blijft zoals jij hem hebt ingesteld. De versterker is de eerste trap en kan door sterke signalen beschadigd raken.
-This radio has no amp for the AGC to switch.	Deze radio heeft geen versterker die de AGC kan schakelen.
-The amp can fry itself on strong signals while on	De versterker kan bij sterke signalen doorbranden zolang hij aan staat
-Aims for: %s	Doel: %s
-wide channel: ADC headroom	breed kanaal: ADC-ruimte
-narrow channel: lowest noise, neighbours kept out	smal kanaal: laagste ruis, buren buiten
-pulsed signals: peaks decide	gepulste signalen: de pieken beslissen
-strong stations: front end protected	sterke zenders: ingang beschermd
 Now: %s	Nu: %s
-cut after an overload	verlaagd na een overbelasting
-lowering the gain	versterking wordt verlaagd
-raising the gain	versterking wordt verhoogd
-strong neighbour: front gain limited	sterke buur: ingangsversterking beperkt
-decoder locked: gain frozen	decoder vergrendeld: versterking bevroren
-at the end of the gain range	aan het eind van het versterkingsbereik
-holding the level	niveau wordt vastgehouden
 # transmit panel: top bar, Basic / Advanced, per-signal parameters
 CTCSS tone	CTCSS-toon
 Choose a signal in the list.	Kies een signaal in de lijst.
@@ -2910,8 +2893,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	De gekozen MF/HF-kanalen in dezelfde opname decoderen
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Decodeert alle gekozen kanalen binnen de bandbreedte van de radio tegelijk (kanalen in een groep liggen 0,5 kHz uit elkaar, de noodkanalen MHz). Vereist een samplerate van 250 kHz of meer.
 scanning:	scannen:
-extra channels:	extra kanalen:
-none inside the capture	geen binnen de opname
 Ship and coast station names	Namen van schepen en kuststations
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	items; scheepsnamen, roepletters en types worden geleerd uit AIS (statische gegevens) en je kunt een eigen lijst importeren.
 Export list	Lijst exporteren
@@ -6135,7 +6116,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	waargenomen
 best S/N	beste S/N
 detected	gedetecteerd
-not detected: needs 7	niet gedetecteerd: heeft 7 nodig
+not detected	niet gedetecteerd
 period, DM	periode, DM
 Folded profile (one pulse period)	Gevouwen profiel (één pulsperiode)
 S/N against dispersion measure	S/N tegen dispersiemaat
@@ -6960,7 +6941,6 @@ Scanning the span: %.0f s of signal. Pages come in bursts, so give it a minute.	
 Frequency MHz	Frequentie MHz
 Pages	Pagina's
 no pages yet	nog geen pagina's
-least attenuation: this radio sets its own level	minste demping: deze radio stelt zijn eigen niveau in
 can be damaged by strong signals	kan beschadigd raken door sterke signalen
 The amp can fry itself on strong signals while it is on. Leave it off unless the antenna is weak and nothing strong is near.	De versterker kan zichzelf stukbranden bij sterke signalen terwijl hij aan staat. Laat hem uit tenzij de antenne zwak is en er niets sterks in de buurt is.
 IP datagrams	IP-datagrammen
@@ -7179,3 +7159,29 @@ Record TV	TV opnemen
 Separate files	Aparte bestanden
 One file with both	Eén bestand met beide
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Slaat het ontvangen beeld en geluid op. Het beeld is MPEG-2 in een .mkv-bestand; het geluid is WAV of FLAC zoals gekozen naast Audio opnemen.
+Driver transmit settings	Zendinstellingen van het stuurprogramma
+Loading driver settings...	Instellingen van het stuurprogramma worden geladen...
+This driver lists no transmit settings of its own.	Dit stuurprogramma vermeldt geen eigen zendinstellingen.
+The driver's own transmit settings show up here once this radio has been opened once.	De eigen zendinstellingen van het stuurprogramma verschijnen hier zodra deze radio een keer is geopend.
+A transmit setting of the radio's SoapySDR driver (%s).	Een zendinstelling van het SoapySDR-stuurprogramma van de radio (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (SoapySDR-stuurprogrammainstelling %s, apparaatbreed)
+%s (SoapySDR driver setting %s, transmit)	%s (SoapySDR-stuurprogrammainstelling %s, zenden)
+Low-noise amplifier	Laagruisversterker
+Variable-gain amplifier	Versterker met variabele versterking
+Transimpedance amplifier	Transimpedantieversterker
+Programmable-gain amplifier	Versterker met programmeerbare versterking
+RF amplifier	RF-versterker
+RF gain	RF-versterking
+IF gain	IF-versterking
+Baseband gain	Basisbandversterking
+Mixer gain	Mixerversterking
+Attenuator	Verzwakker
+IF gain reduction	IF-versterkingsreductie
+RF gain reduction (LNA state)	RF-versterkingsreductie (LNA-status)
+LNA gain	LNA-versterking
+Tuner gain	Tunerversterking
+Output pad	Uitgangsverzwakker
+Intermediate amplifier	Tussenversterker
+Gain stage	Versterkingstrap
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Een zendversterkingselement van het stuurprogramma van de radio (%s), in dB. Handmatig ingesteld wordt het na de totale versterking geschreven en overschrijft het wat de totale versterking aan deze trap geeft; de andere trappen blijven de totale versterking volgen. Verzonden naar het stuurprogramma bij Starten en bij het omstemmen.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	De zendantenne-uitgang van de radio, zoals de SoapySDR-driver die weergeeft. Wordt bij Start en bij een herstemming naar de driver gestuurd.

@@ -2465,24 +2465,7 @@ Nothing is recorded while the silence gate holds the sound off.	Non viene regist
 Reset to the preset	Ripristina il preset
 # auto gain (AGC): the gear button, the amp switch, what the AGC is doing
 Auto gain	Guadagno automatico
-AGC settings	Impostazioni AGC
-Let AGC turn the amp on/off by itself	Lascia che l'AGC accenda e spenga l'amplificatore da solo
-Off by default. With this off the AGC only moves the LNA and VGA and never touches the amp: it stays as you set it. The amp is the first stage and can be damaged by strong signals.	Disattivato per impostazione predefinita. Con questa opzione disattivata l'AGC muove solo LNA e VGA e non tocca mai l'amplificatore: resta come l'hai impostato. L'amplificatore è il primo stadio e i segnali forti possono danneggiarlo.
-This radio has no amp for the AGC to switch.	Questa radio non ha un amplificatore che l'AGC possa commutare.
-The amp can fry itself on strong signals while on	L'amplificatore può bruciarsi con segnali forti finché è acceso
-Aims for: %s	Obiettivo: %s
-wide channel: ADC headroom	canale largo: margine dell'ADC
-narrow channel: lowest noise, neighbours kept out	canale stretto: rumore minimo, vicini esclusi
-pulsed signals: peaks decide	segnali a impulsi: decidono i picchi
-strong stations: front end protected	stazioni forti: ingresso protetto
 Now: %s	Ora: %s
-cut after an overload	ridotto dopo un sovraccarico
-lowering the gain	riduzione del guadagno
-raising the gain	aumento del guadagno
-strong neighbour: front gain limited	vicino forte: guadagno d'ingresso limitato
-decoder locked: gain frozen	decodificatore agganciato: guadagno fisso
-at the end of the gain range	a fine corsa del guadagno
-holding the level	livello mantenuto
 # transmit panel: top bar, Basic / Advanced, per-signal parameters
 CTCSS tone	Tono CTCSS
 Choose a signal in the list.	Scegli un segnale nell'elenco.
@@ -2895,8 +2878,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Decodifica i canali MF/HF scelti nella stessa acquisizione
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Decodifica contemporaneamente ogni canale scelto che rientra nella banda della radio (i canali di un gruppo distano 0,5 kHz, quelli di soccorso diversi MHz). Richiede una frequenza di campionamento di almeno 250 kHz.
 scanning:	scansione:
-extra channels:	canali aggiuntivi:
-none inside the capture	nessuno nell'acquisizione
 Ship and coast station names	Nomi di navi e stazioni costiere
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	voci; nomi, nominativi e tipi delle navi sono appresi dall'AIS (dati statici) e si può importare una lista propria.
 Export list	Esporta elenco
@@ -3635,7 +3616,7 @@ No Hamlib rig in the radio list: add one with Add Hamlib rig.	Nessun rig Hamlib 
 Rig	Rig
 PTT by %s (the rig's profile in the Ham view).	PTT tramite %s (il profilo del rig nella vista Radioamatore).
 Send to	Invia a
-Dummy load (test, no RF)	Carico fittizio (prova, nessun RF)
+Dummy load (test, no RF)	Prova a vuoto (nessun RF)
 IQ file	File IQ
 The signal goes to the transmit radio below. TRANSMIT needs ARM first.	Il segnale va alla radio di trasmissione qui sotto. TRASMETTI richiede prima ARM.
 Runs the signal generator at the radio's sample rate into nothing: no radio is opened and nothing is sent. The preview, meters and log show what would go out.	Avvia il generatore di segnali alla frequenza di campionamento della radio verso il nulla: nessuna radio viene aperta e nulla viene inviato. Anteprima, misuratori e log mostrano cosa verrebbe emesso.
@@ -6123,7 +6104,7 @@ Needs a receiver whose gain does not change (turn off automatic gain), an antenn
 observed	osservato
 best S/N	miglior S/N
 detected	rilevato
-not detected: needs 7	non rilevato: servono 7
+not detected	non rilevato
 period, DM	periodo, DM
 Folded profile (one pulse period)	Profilo ripiegato (un periodo di impulso)
 S/N against dispersion measure	S/N in funzione della misura di dispersione
@@ -6942,7 +6923,6 @@ Scanning the span: %.0f s of signal. Pages come in bursts, so give it a minute.	
 Frequency MHz	Frequenza MHz
 Pages	Messaggi
 no pages yet	nessun messaggio ancora
-least attenuation: this radio sets its own level	attenuazione minima: questa radio imposta il proprio livello
 can be damaged by strong signals	può essere danneggiato da segnali forti
 The amp can fry itself on strong signals while it is on. Leave it off unless the antenna is weak and nothing strong is near.	L'amplificatore può bruciarsi con segnali forti mentre è acceso. Lascialo spento a meno che l'antenna sia debole e non ci siano segnali forti vicini.
 IP datagrams	Datagrammi IP
@@ -8077,3 +8057,222 @@ Separate files	File separati
 One file with both	Un file con entrambi
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Salva l'immagine e l'audio ricevuti. L'immagine è MPEG-2 in un file .mkv; l'audio è WAV o FLAC come scelto accanto a Registra audio.
 The OnAir server plays the signal itself. This switch is for a radio on this computer.	Il server OnAir riproduce da sé il segnale. Questo interruttore vale per una radio collegata a questo computer.
+Driver transmit settings	Impostazioni di trasmissione del driver
+This driver lists no transmit settings of its own.	Questo driver non elenca impostazioni di trasmissione proprie.
+The driver's own transmit settings show up here once this radio has been opened once.	Le impostazioni di trasmissione proprie del driver compaiono qui una volta aperta questa radio.
+A transmit setting of the radio's SoapySDR driver (%s).	Un'impostazione di trasmissione del driver SoapySDR della radio (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (impostazione del driver SoapySDR %s, a livello di dispositivo)
+%s (SoapySDR driver setting %s, transmit)	%s (impostazione del driver SoapySDR %s, trasmissione)
+Low-noise amplifier	Amplificatore a basso rumore
+Variable-gain amplifier	Amplificatore a guadagno variabile
+Transimpedance amplifier	Amplificatore a transimpedenza
+Programmable-gain amplifier	Amplificatore a guadagno programmabile
+RF amplifier	Amplificatore RF
+RF gain	Guadagno RF
+IF gain	Guadagno IF
+Baseband gain	Guadagno in banda base
+Mixer gain	Guadagno del mixer
+Attenuator	Attenuatore
+IF gain reduction	Riduzione del guadagno IF
+RF gain reduction (LNA state)	Riduzione del guadagno RF (stato LNA)
+LNA gain	Guadagno LNA
+Tuner gain	Guadagno del sintonizzatore
+Output pad	Attenuatore di uscita
+Intermediate amplifier	Amplificatore intermedio
+Gain stage	Stadio di guadagno
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Un elemento di guadagno di trasmissione del driver della radio (%s), in dB. Impostato a mano viene scritto dopo il guadagno complessivo, sostituendo ciò che il guadagno complessivo dà a questo stadio; gli altri stadi seguono ancora il guadagno complessivo. Inviato al driver all'avvio e a ogni risintonizzazione.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	L'uscita dell'antenna di trasmissione della radio, come elencata dal suo driver SoapySDR. Inviata al driver all'avvio e a una risintonizzazione.
+RF painting	RF Painting
+A picture or a text on the receiver's waterfall, through an SSB transmitter or a radio that takes samples	Un'immagine o un testo sulla cascata del ricevitore, con un trasmettitore SSB o una radio che accetta campioni
+Made for	Fatto per
+The transmitter the picture is for. It need not be connected: the picture can be saved as a file and sent from another computer.	Il trasmettitore a cui è destinata l'immagine. Non deve essere collegato: l'immagine si può salvare come file e trasmettere da un altro computer.
+Rows of the picture	Righe dell'immagine
+Each row is sent for the row time: the rows times that time is how long the picture takes.	Ogni riga viene trasmessa per il tempo di riga: le righe per quel tempo danno la durata dell'immagine.
+Audio for the transmitter's microphone input, upper sideband: %s to %s.	Audio per l'ingresso microfono del trasmettitore, banda laterale superiore: da %s a %s.
+Samples for the radio, up to %s beside the tuned frequency (at %s samples a second).	Campioni per la radio, fino a %s di fianco alla frequenza sintonizzata (a %s campioni al secondo).
+The picture's edges are outside what this transmitter takes.	I bordi dell'immagine sono fuori da ciò che questo trasmettitore accetta.
+The left edge is at the tuned frequency: the radio's own carrier will draw a line there.	Il bordo sinistro è sulla frequenza sintonizzata: la portante residua della radio vi traccerà una riga.
+%d x %d points, %.1f s, %s wide, %s a row	%d x %d punti, %.1f s, larghezza %s, %s per riga
+Mean power %.1f dB under the peaks: a transmitter set to 10 W sends about %.1f W of it.	Potenza media %.1f dB sotto i picchi: un trasmettitore impostato a 10 W ne emette circa %.1f W.
+Save the signal as a file...	Salva il segnale come file...
+One picture as a sound file for an SSB transmitter, or as samples for a radio, to be sent from another program or computer. No radio is needed for this.	Un'immagine come file audio per un trasmettitore SSB, o come campioni per una radio, da trasmettere con un altro programma o computer. Non serve alcuna radio.
+Saved: %s	Salvato: %s
+Rectangle	Rettangolo
+Ellipse	Ellisse
+Triangle	Triangolo
+Star	Stella
+Heart	Cuore
+Snowflake	Fiocco di neve
+Fir tree	Abete
+Fireworks	Fuochi d'artificio
+Shape	Forma
+Filled	Pieno
+Rotation	Rotazione
+Line width	Spessore della linea
+Add shape	Aggiungi forma
+Templates	Modelli
+Happy New Year	Buon anno
+Merry Christmas	Buon Natale
+CQ card	Cartolina CQ
+73	73
+Empty	Vuoto
+Open project...	Apri progetto...
+Save project...	Salva progetto...
+Could not open the project: 	Impossibile aprire il progetto: 
+Project opened.	Progetto aperto.
+Could not write the project file.	Impossibile scrivere il file del progetto.
+The transmitter chosen is %s: the picture is made for another kind.	Il trasmettitore scelto è %s: l'immagine è fatta per un altro tipo.
+Use the chosen transmitter	Usa il trasmettitore scelto
+Sets the picture's edges, the row time and the level to what the chosen transmitter takes.	Imposta i bordi dell'immagine, il tempo di riga e il livello su ciò che il trasmettitore scelto accetta.
+the sound card	la scheda audio
+At this level the transmitter's ALC will most likely work and draw a haze three times as wide as the picture. Lower the level until the ALC meter stays still.	A questo livello l'ALC del trasmettitore molto probabilmente interviene e disegna un velo largo tre volte l'immagine. Abbassa il livello finché l'indicatore ALC resta fermo.
+While it is sent, mute any receiver whose sound this computer plays: its audio must not come back into the transmitter.	Durante l'invio metti in muto ogni ricevitore il cui audio esce da questo computer: quell'audio non deve rientrare nel trasmettitore.
+Click an item to change it. Drag moves it, a corner resizes it, the arrow keys nudge it.	Clicca un elemento per modificarlo. Trascinando lo sposti, da un angolo lo ridimensioni, con le frecce lo muovi di poco.
+Opacity	Opacità
+Outline brightness	Luminosità del contorno
+Outline width	Spessore del contorno
+Vertical	Verticale
+Other file...	Altro file...
+Turn	Ruota
+Negative	Negativo
+Placing	Adattamento
+Border brightness	Luminosità del bordo
+Centre across	Centra in orizzontale
+Centre down	Centra in verticale
+Fit the width	Adatta alla larghezza
+Whole canvas	Tutta la tela
+Locked: the mouse does not pick it	Bloccato: il mouse non lo seleziona
+A ready-made picture replaces this one (Undo brings it back).	Un'immagine pronta sostituisce questa (Annulla la riporta).
+The picture's edges, from the tuned frequency.	I bordi dell'immagine, dalla frequenza sintonizzata.
+The signal's strength below full scale.	L'intensità del segnale sotto il fondo scala.
+times	volte
+How many times the picture is sent, and the silence between two pictures.	Quante volte viene inviata l'immagine e il silenzio tra due immagini.
+Settings that are seldom changed.	Impostazioni che si cambiano di rado.
+Project...	Progetto...
+The picture with the kind of transmitter and the settings, as one file to open again or to give to someone.	L'immagine con il tipo di trasmettitore e le impostazioni, in un solo file da riaprire o da dare a qualcuno.
+Left edge (kHz)	Bordo sinistro (kHz)
+Where the picture starts, above the tuned frequency. Through an SSB transmitter this is the audio frequency.	Dove inizia l'immagine, sopra la frequenza sintonizzata. Con un trasmettitore SSB è la frequenza audio.
+Right edge (kHz)	Bordo destro (kHz)
+Where the picture ends, above the tuned frequency.	Dove finisce l'immagine, sopra la frequenza sintonizzata.
+Ctrl and a click on a slider: type the value.	Ctrl e un clic su un cursore: scrivi il valore.
+Row time (ms)	Tempo di riga (ms)
+How long each row of the picture is sent. The width times this time is how many columns a receiver can tell apart.	Per quanto tempo viene inviata ogni riga dell'immagine. La larghezza per questo tempo dà le colonne che un ricevitore riesce a distinguere.
+Level (dB)	Livello (dB)
+Through an SSB transmitter: lower it until the ALC meter does not move at all, or the picture gets a haze three times its width.	Con un trasmettitore SSB: abbassalo finché lo strumento ALC non si muove affatto, altrimenti l'immagine prende un velo largo tre volte tanto.
+Pause (s)	Pausa (s)
+Silence between two pictures.	Silenzio tra due immagini.
+First row	Prima riga
+Bottom row first	Prima la riga in basso
+Top row first	Prima la riga in alto
+A waterfall with its newest line at the top shows the picture upright when the bottom row is sent first.	Una cascata con la riga più recente in alto mostra l'immagine dritta se si invia prima la riga in basso.
+Black and white	Bianco e nero
+Black and white sends every point at full strength or not at all, which reads on a waterfall of any scale.	In bianco e nero ogni punto è inviato a piena intensità o per niente: si legge su una cascata con qualsiasi scala.
+Carrier phases	Fasi delle portanti
+Random	Casuali
+How the carriers of a row are set against one another. Random is the usual choice.	Come sono disposte tra loro le portanti di una riga. Casuali è la scelta normale.
+Mirrored	Specchiata
+Left and right swapped: for a receiver on the lower sideband.	Sinistra e destra scambiate: per un ricevitore in banda laterale inferiore.
+The strength of a point is its brightness to this power: above 1 the dark shades get darker.	L'intensità di un punto è la sua luminosità elevata a questo valore: sopra 1 i toni scuri diventano più scuri.
+Font	Carattere
+Standard font	Carattere standard
+Search fonts	Cerca caratteri
+Outline	Contorno
+Slashed zero	Zero barrato
+Fill	Riempi
+Stretch	Allarga
+Border	Bordo
+Background	Sfondo
+Layers	Livelli
+(empty)	(vuoto)
+Show	Mostra
+Lock	Blocca
+Add text	Aggiungi testo
+Add image	Aggiungi immagine
+until stopped	fino allo stop
+More...	Altro...
+Puts in a word that is filled in when the picture is drawn: your callsign, the date, the time...	Inserisce una parola che viene riempita quando l'immagine è disegnata: il tuo nominativo, la data, l'ora...
+The other station	L'altra stazione
+Time, UTC	Ora, UTC
+The other station's callsign: {call} in a text.	Il nominativo dell'altra stazione: {call} in un testo.
+No picture on the clipboard	Nessuna immagine negli appunti
+Could not copy the picture	Impossibile copiare l'immagine
+Paste picture	Incolla immagine
+Copy picture	Copia immagine
+Date	Data
+Quick text	Testi rapidi
+Reply	Risposta
+Date, UTC	Data, UTC
+New empty picture	Nuova immagine vuota
+Save the picture as PNG...	Salva l'immagine come PNG...
+Kept pictures	Immagini salvate
+Keeps this picture under the name, to take it again later. The same name replaces the picture kept before.	Salva questa immagine con il nome, per riprenderla in seguito. Lo stesso nome sostituisce l'immagine salvata prima.
+Back to this transmitter's usual settings	Torna alle impostazioni normali di questo trasmettitore
+Project file (picture and settings)	File di progetto (immagine e impostazioni)
+Fit all to the canvas	Adatta tutto alla tela
+Makes everything larger or smaller together until it fills the canvas, and puts it in the middle.	Ingrandisce o rimpicciolisce tutto insieme finché riempie la tela, e lo mette al centro.
+Signal report	Rapporto
+To station	A
+traffic problem	problema di traffico
+bridge closed	ponte chiuso
+tunnel closed	galleria chiusa
+overtaking lane closed	corsia di sorpasso chiusa
+stationary traffic	traffico fermo
+queuing traffic	code
+slow traffic	traffico rallentato
+heavy traffic	traffico intenso
+traffic congestion cleared	congestione risolta
+danger of stationary traffic	pericolo di traffico fermo
+danger of queuing traffic	pericolo di code
+accident	incidente
+serious accident	incidente grave
+multi-vehicle accident	incidente tra più veicoli
+broken down vehicle	veicolo in avaria
+broken down heavy lorr(y/ies)	mezzo pesante in avaria
+vehicle fire	veicolo in fiamme
+road closed due to accident	strada chiusa per incidente
+accident cleared	incidente rimosso
+blocked	bloccato
+entry slip road closed	rampa di entrata chiusa
+exit slip road closed	rampa di uscita chiusa
+slip roads closed	rampe chiuse
+reopened	riaperto
+lane closed	corsia chiusa
+right lane closed	corsia destra chiusa
+left lane closed	corsia sinistra chiusa
+centre lane closed	corsia centrale chiusa
+hard shoulder closed	corsia di emergenza chiusa
+two lanes closed	due corsie chiuse
+contraflow	doppio senso di marcia
+narrow lanes	corsie ristrette
+carriageway reduced to one lane	carreggiata ridotta a una corsia
+carriageway closed	carreggiata chiusa
+both directions closed	chiuso in entrambe le direzioni
+roadworks	lavori in corso
+major roadworks	lavori importanti
+maintenance work	lavori di manutenzione
+resurfacing work	lavori di asfaltatura
+closed due to roadworks	chiuso per lavori
+roadworks cleared	lavori terminati
+long-term roadworks	lavori di lunga durata
+slow moving maintenance vehicles	veicoli di manutenzione lenti
+flooding	allagamento
+rockfalls	caduta massi
+animals on roadway	animali sulla carreggiata
+slippery road	strada scivolosa
+ice	ghiaccio
+danger of ice	pericolo di ghiaccio
+snow on the road	neve sulla strada
+heavy snowfall	forte nevicata
+snowfall	nevicata
+heavy rain	pioggia intensa
+rain	pioggia
+strong winds	vento forte
+dense fog	nebbia fitta
+fog	nebbia
+visibility reduced	visibilità ridotta
+demonstration	manifestazione
+police checkpoint	posto di blocco della polizia
+delays	ritardi
+long delays	lunghi ritardi
+delays expected	ritardi previsti
+car park full	parcheggio pieno

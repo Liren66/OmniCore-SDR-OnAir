@@ -39,12 +39,14 @@ namespace dect2 {
 TuneSettings Engine::radioTune(const TuneSettings& t) const {
     TuneSettings r = t;
     if (const ModeTuning* mt = noTuneOffset_.load() ? nullptr : modeTuning(stdMode_.load())) {
-        r.centerHz += mt->tuneOffsetHz;
-        if (mt->tuneOffsetHz != 0) r.radio["tune_offset_hz"] = std::to_string(mt->tuneOffsetHz);   // a source with only a few kHz of spectrum (KiwiSDR) tunes to the dial and shifts the samples by it
+        const double off = tuneOffsetAt(*mt, t.sampleRate, t.signalBwMhz() * 1e6);
+        r.centerHz += off;
+        r.synth.cfoHz += mt->tuneOffsetHz - off;   // the test signal is made tuneOffsetHz below the centre: it moves with the dial
+        if (off != 0) r.radio["tune_offset_hz"] = std::to_string(off);   // a source with only a few kHz of spectrum (KiwiSDR) tunes to the dial and shifts the samples by it
     }
     if (noTuneOffset_.load()) if (const ModeTuning* mt = modeTuning(stdMode_.load())) if (mt->minSampleRate > 0) r.radio["audio_min_rate"] = std::to_string(mt->minSampleRate);   // a sound card: interpolated up to what the mode's receiver needs
     if (offHz_ > 0) { r.centerHz -= offHz_; r.sampleRate = offRate_; r.basebandFilterHz = 0; }   // offset tuning: the radio below the channel
-    else if (const int d = radioDecimation(t); d > 1 && t.sampleRate > 0 && !specanSweep_ && src_ && src_->realtimeHardware())
+    else if (const int d = fittingDecimation(t, t.sampleRate, radioMaxHz_); d > 1 && t.sampleRate > 0 && !specanSweep_ && src_ && src_->realtimeHardware())
         r.sampleRate = t.sampleRate * d;   // #233: the radio runs faster, start() resamples back down to the mode's rate (offRs_)
     if (specanSweep_) {   // HackrfSource sweeps this range itself (MHz)
         double lo = 0, hi = 0;
@@ -69,12 +71,20 @@ TuneSettings Engine::hwTune(const TuneSettings& t) const {
 // The one place a running receiver learns a new frequency: it goes through placeReceiver(), as start() and a second mode do. A receiver
 // that names or picks channels by frequency needs its setter there (tests/engine/check_retune_placement.py fails otherwise).
 void Engine::followRetune(const TuneSettings& tune, bool moved) {
-    if (lastDev_.kind == DeviceInfo::File) { rxWs_.setDialHz(tune.centerHz); rxZw_.setDialHz(tune.centerHz); return; }   // a recording's centre does not move
+    if (lastDev_.kind == DeviceInfo::File) { rxWs_.setDialHz(tune.centerHz); rxZw_.setDialHz(tune.centerHz); setVoiceChannel(stdMode_.load() == 0 ? activeStd_.load() : activeStdFor(stdMode_.load()), tune.centerHz); return; }   // a recording's centre does not move
     const int m = stdMode_.load();
     const int a = m == 0 ? activeStd_.load() : activeStdFor(m);
+    if (a == 916) rxSr_.setWidthHz(tune.signalBwMhz() * 1e6);   // Unknown signal reader: a new bandwidth moves nothing, the receiver still has to hear of it
     // a retune that does not move (the gain, the AGC) leaves the receiver alone, unless the mode changed since it was last placed
     if (!moved && (a == placedAct_.load() || a == secAct_.load())) return;
     placeReceiverAsPrimary(a, false);
+}
+
+// Only for DVB-T chosen by the user (the automatic search between DVB-T and T2 needs samples), one channel, and a width the chip can do
+bool Engine::wantsTvChip(const DeviceInfo& dev, const TuneSettings& tune) const {
+    if (dev.kind != DeviceInfo::Native || dev.board != "rtlsdr" || stdMode_.load() != 2 || mtvOn_.load() || dev.name == tvChipRefused_) return false;
+    const double w = tune.channelBwMhz > 0 ? tune.channelBwMhz : tune.bandwidthMhz;
+    return radioFlag(tune, "tvchip", true) && w >= 5 && w <= 8 && tune.centerHz >= 40e6;
 }
 
 bool Engine::retune(const TuneSettings& tune) {
@@ -87,7 +97,11 @@ bool Engine::retune(const TuneSettings& tune) {
     }
     if (!src_) { DIAG_DEBUG(913103, "A retune was requested while no radio is open, so it is ignored."); return false; }
     std::string err;
-    holdDelivery(300);
+    {   // a gain alone does not make the radio pause: while a slider is dragged the check for lost samples goes on
+        bool pause;
+        { std::lock_guard<std::mutex> lk(tuneMu_); pause = std::fabs(lastTune_.centerHz - tune.centerHz) > 0.5 || lastTune_.sampleRate != tune.sampleRate || lastTune_.bandwidthMhz != tune.bandwidthMhz; }
+        if (pause) holdDelivery(300);
+    }
     if (!src_->retune(hwTune(tune), err)) {
         log("retune failed: " + err);
         DIAG(903454, "The radio refused the new tuning (%s), so it stays on the previous frequency and rate.", err.c_str());
@@ -96,10 +110,10 @@ bool Engine::retune(const TuneSettings& tune) {
     setNote(err, true);
     if (restartIfRateChanged(tune)) return running_;
     double oldCentre = 0;
-    { std::lock_guard<std::mutex> lk(tuneMu_); oldCentre = lastTune_.centerHz; lastTune_ = tune; }
+    { std::lock_guard<std::mutex> lk(tuneMu_); oldCentre = radioTune(lastTune_).centerHz; lastTune_ = tune; }
     if (lastDev_.kind == DeviceInfo::File) fileFollowVfo(tune);   // a recording: the VFO moves, the spectrum does not
     // a retune that does not move (the gain, the AGC) leaves a second mode's receiver alone: placing it again would restart it
-    const bool moved = std::fabs(oldCentre - tune.centerHz) > 0.5;
+    const bool moved = std::fabs(oldCentre - radioTune(tune).centerHz) > 0.5;
     { const double wc_ = lastDev_.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load();   /* offset tuning: the samples are mixed back to the channel centre */ wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }
     if (lastDev_.isRadio()) rxAis_.setCenterHz(radioTune(tune).centerHz);   // AIS runs beside other modes: it follows in all of them
     followRetune(tune, moved);
@@ -121,14 +135,20 @@ void Engine::setNote(const std::string& n, bool retune) {
 }
 
 bool Engine::restartIfRateChanged(const TuneSettings& tune) {
-    if (!src_ || std::fabs(src_->sampleRate() - srcRate_) < 0.5) return false;
-    char b[160];
-    snprintf(b, sizeof b, "the radio now runs at %.3f Msps (was %.3f): restarting the receivers", src_->sampleRate() / 1e6, srcRate_ / 1e6);
-    log(b);
+    if (!src_) return false;
+    const bool chip = wantsTvChip(lastDev_, tune) != tvChip_.load();   // into or out of DVB-T by the stick's own receiver: another source
+    if (!chip && (tvChip_ || std::fabs(src_->sampleRate() - srcRate_) < 0.5)) return false;
+    if (!chip) {
+        char b[160];
+        snprintf(b, sizeof b, "the radio now runs at %.3f Msps (was %.3f): restarting the receivers", src_->sampleRate() / 1e6, srcRate_ / 1e6);
+        log(b);
+    }
     const DeviceInfo dev = lastDev_;
     const FileOptions file = lastFile_;
+    engineRestartDecodeShiftHz() = dev.kind != DeviceInfo::File ? decodeShiftHz_.load() : 0.0;
     stop();
     start(dev, tune, file);
+    engineRestartDecodeShiftHz() = 0.0;
     return true;
 }
 
@@ -145,10 +165,10 @@ bool Engine::retuneReset(const TuneSettings& tune) {
     setNote(err, true);
     if (restartIfRateChanged(tune)) return running_;
     double oldCentre = 0;
-    { std::lock_guard<std::mutex> lk(tuneMu_); oldCentre = lastTune_.centerHz; lastTune_ = tune; }
+    { std::lock_guard<std::mutex> lk(tuneMu_); oldCentre = radioTune(lastTune_).centerHz; lastTune_ = tune; }
     if (lastDev_.kind == DeviceInfo::File) fileFollowVfo(tune);   // a recording: the VFO moves, the spectrum does not
     // a retune that does not move (the gain, the AGC) leaves a second mode's receiver alone: placing it again would restart it
-    const bool moved = std::fabs(oldCentre - tune.centerHz) > 0.5;
+    const bool moved = std::fabs(oldCentre - radioTune(tune).centerHz) > 0.5;
     { const double wc_ = lastDev_.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load();   /* offset tuning: the samples are mixed back to the channel centre */ wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }
     if (lastDev_.isRadio()) rxAis_.setCenterHz(radioTune(tune).centerHz);   // AIS runs beside other modes: it follows in all of them
     followRetune(tune, moved);

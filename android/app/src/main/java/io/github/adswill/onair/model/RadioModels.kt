@@ -72,15 +72,33 @@ data class RadioInfo(
 }
 
 /** What this build of the native library can drive (nativeUsbFeatures). */
-data class UsbFeatures(val rtlsdr: Boolean, val hackrf: Boolean, val airspy: Boolean, val airspyhf: Boolean, val mirics: Boolean = false, val omnicore: Boolean = false) {
+data class UsbFeatures(
+    val rtlsdr: Boolean,
+    val hackrf: Boolean,
+    val airspy: Boolean,
+    val airspyhf: Boolean,
+    val mirics: Boolean = false,
+    val pluto: Boolean = false,
+    val omnicore: Boolean = false,
+) {
     fun supports(driver: String): Boolean = when (driver) {
-        "rtlsdr" -> rtlsdr; "hackrf" -> hackrf; "airspy" -> airspy; "airspyhf" -> airspyhf; "mirics" -> mirics; "omnicore" -> omnicore; else -> false
+        "rtlsdr" -> rtlsdr; "hackrf" -> hackrf; "airspy" -> airspy; "airspyhf" -> airspyhf; "mirics" -> mirics; "pluto" -> pluto; "omnicore" -> omnicore; else -> false
     }
 
     companion object {
         val none = UsbFeatures(false, false, false, false)
         fun parse(json: String): UsbFeatures = try {
-            JSONObject(json).let { UsbFeatures(it.optBoolean("rtlsdr"), it.optBoolean("hackrf"), it.optBoolean("airspy"), it.optBoolean("airspyhf"), it.optBoolean("mirics"), it.optBoolean("omnicore")) }
+            JSONObject(json).let {
+                UsbFeatures(
+                    it.optBoolean("rtlsdr"),
+                    it.optBoolean("hackrf"),
+                    it.optBoolean("airspy"),
+                    it.optBoolean("airspyhf"),
+                    it.optBoolean("mirics"),
+                    it.optBoolean("pluto"),
+                    it.optBoolean("omnicore"),
+                )
+            }
         } catch (_: Exception) { none }
     }
 }

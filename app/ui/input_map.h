@@ -49,6 +49,8 @@ enum class Action : uint8_t {
     VolUp, VolDown, FilterWider, FilterNarrower, TxPtt,
     // 5.5 (#1000): undo / redo of the frequency, mode and settings
     Undo, Redo,
+    // 5.9 (#1116): the buttons of the Display panel and of the mode's section
+    SpecReset, ModeReset,
     Count
 };
 constexpr int kActions = (int)Action::Count;
@@ -98,7 +100,6 @@ struct Def {
     Scope scope = Scope::Global;
     Binding alt = Binding();   // a second key for the same action (Keypad + next to =, Alt+Enter next to F11)
     uint8_t flags = 0;
-    bool plotOnly() const { return scope == Scope::Plot; }
 };
 
 inline const Def* defs() {
@@ -172,11 +173,28 @@ inline const Def* defs() {
         // 5.5 (#1000): Ctrl+Z, Ctrl+Shift+Z (and Ctrl+Y); Cmd on macOS. Not while typing: a text field keeps its own undo.
         {Action::Undo, "undo", N_("Undo the last frequency, mode or settings change"), N_("Receiver"), key(ImGuiKey_Z, M_Ctrl), S::Global, Binding(), F_Cmd},
         {Action::Redo, "redo", N_("Redo what was undone"), N_("Receiver"), key(ImGuiKey_Z, M_Ctrl | M_Shift), S::Global, key(ImGuiKey_Y, M_Ctrl), F_Cmd},
+        // 5.9 (#1116): not Ctrl+Shift+R or +E (screen recorders and input methods on Windows and Linux take those), nothing with Home (window tiling on macOS)
+        {Action::SpecReset, "specreset", N_("Reset spectrum"), N_("Spectrum"), key(ImGuiKey_E, M_Ctrl), S::Global, Binding(), F_Cmd},
+        {Action::ModeReset, "modereset", N_("Reset this mode"), N_("Modes"), key(ImGuiKey_R, M_Ctrl), S::Global, Binding(), F_Cmd},
     };
     static_assert(sizeof d / sizeof *d == (size_t)Action::Count, "one Def per Action, in the enum's order");
     return d;
 }
 inline const Def& def(Action a) { return defs()[(int)a]; }
+// The rows of the editor: the enum's order, with the actions that were added later put next to the ones of their group
+inline std::vector<Action> editorOrder() {
+    std::vector<Action> v;
+    for (int i = 0; i < kActions; i++) {
+        const Action a = (Action)i;
+        if (a == Action::SpecReset || a == Action::ModeReset) continue;
+        v.push_back(a);
+        if (a == Action::Mode9) v.push_back(Action::ModeReset);
+        if (a == Action::DbReset) v.push_back(Action::SpecReset);
+    }
+    return v;
+}
+constexpr int kModeKeys = 9;   // Mode1 .. Mode9
+inline int modeKeyOf(int action) { const int k = action - (int)Action::Mode1; return k >= 0 && k < kModeKeys ? k : -1; }   // 0 .. 8, or -1: not a mode key
 inline int actionIndex(const char* idS) { for (int i = 0; i < kActions; i++) if (!strcmp(defs()[i].id_s, idS)) return i; return -1; }
 
 // Does a key press with modifiers `now` match binding `b` of an action with `flags`? (F_Cmd: Super stands for Ctrl; F_ShiftOk: Shift is ignored)
@@ -196,7 +214,7 @@ enum class Wheel : uint8_t {
     ZoomLevel,   // level only (on the waterfall: the time axis, when paused)
     Tune,        // tune up or down by the step
     PanFreq,     // slide the view along the frequency axis
-    ScrollTime,  // waterfall: look back through the rows (pauses the waterfall, the picture then scrolls)
+    ScrollTime,  // waterfall: look back through the rows (the long history; with that off it pauses the waterfall, the picture then scrolls)
     Nothing,
     Tune10,      // tune up or down by ten steps (after Nothing, so the saved numbers of older versions stay)
     Count
@@ -229,8 +247,10 @@ inline const char* wheelName(Wheel w) {
 }
 // The defaults. 5.4 (#917): over the spectrum the plain wheel zooms the frequency only, so the dB range the user set stays; Ctrl zooms both
 // axes and Alt the level only. The waterfall keeps what it always did: both axes (frequency, and the time when paused), Ctrl the frequency
-// only. With Shift held the plots take no wheel (Shift+drag selects a signal), so Shift and Ctrl+Shift are "nothing".
+// only. With Shift held the plots take no wheel (Shift+drag selects a signal), so Shift and Ctrl+Shift are "nothing", but for Shift over
+// the waterfall: it looks back in time.
 inline Wheel wheelDefault(Area area, int combo) {
+    if (area == Area::Waterfall && combo == C_Shift) return Wheel::ScrollTime;
     if (combo == C_Shift || combo == C_CtrlShift) return Wheel::Nothing;
     if (area == Area::Spectrum) return combo == C_Ctrl ? Wheel::ZoomBoth : combo == C_Alt ? Wheel::ZoomLevel : Wheel::ZoomFreq;
     return combo == C_Ctrl ? Wheel::ZoomFreq : Wheel::ZoomBoth;
@@ -254,6 +274,7 @@ struct Settings {
     Binding bind[kActions];
     Binding alt[kActions];                           // the second key of each action (4.0)
     uint8_t wheel[(int)Area::Count][kCombos] = {};   // Wheel per area and modifier combination
+    std::string modeName[kModeKeys];                 // the mode each mode key picks, by name (5.9); empty: by its place in the mode list
     int stepHz = 0;                                  // 0: the mode's own step
     int knobStepHz = 0;                              // the step of the knob keys; 0: the same as stepHz
     int wheelNotch = 1;                              // notches of the wheel per step when it tunes (1..5)
@@ -261,12 +282,13 @@ struct Settings {
     void reset() {
         for (int i = 0; i < kActions; i++) { bind[i] = defs()[i].def; alt[i] = defs()[i].alt; }
         for (int a = 0; a < (int)Area::Count; a++) for (int c = 0; c < kCombos; c++) wheel[a][c] = (uint8_t)wheelDefault((Area)a, c);
+        for (std::string& m : modeName) m.clear();
         stepHz = 0; knobStepHz = 0; wheelNotch = 1;
     }
-    void resetAction(int i) { bind[i] = defs()[i].def; alt[i] = defs()[i].alt; }
+    void resetAction(int i) { bind[i] = defs()[i].def; alt[i] = defs()[i].alt; if (modeKeyOf(i) >= 0) modeName[modeKeyOf(i)].clear(); }
     Binding& slot(int i, int which) { return which ? alt[i] : bind[i]; }
     const Binding& slot(int i, int which) const { return which ? alt[i] : bind[i]; }
-    bool actionIsDefault(int i) const { return bind[i] == defs()[i].def && alt[i] == defs()[i].alt; }
+    bool actionIsDefault(int i) const { return bind[i] == defs()[i].def && alt[i] == defs()[i].alt && (modeKeyOf(i) < 0 || modeName[modeKeyOf(i)].empty()); }
     Wheel wheelFor(Area a, int combo) const { return (Wheel)wheel[(int)a][combo]; }
     bool wheelIsDefault() const {
         for (int a = 0; a < (int)Area::Count; a++) for (int c = 0; c < kCombos; c++) if (wheel[a][c] != (uint8_t)wheelDefault((Area)a, c)) return false;
@@ -498,6 +520,27 @@ inline void loadBindings(Settings& s, const std::string& t) {
         if (!reservedReason(b)) s.slot(i, which) = b;
     }
 }
+// The modes on the mode keys: "3=FM|7=AIS" (mode names never hold a |). Only the keys the user set are written. The names are not checked
+// here: plugins and custom modes join the mode table later, and a mode that is gone may come back.
+inline std::string saveModeKeys(const Settings& s) {
+    std::string o;
+    for (int k = 0; k < kModeKeys; k++) if (!s.modeName[k].empty()) o += (o.empty() ? "" : "|") + std::to_string(k + 1) + "=" + s.modeName[k];
+    return o;
+}
+inline void loadModeKeys(Settings& s, const std::string& t) {
+    for (size_t p = 0; p < t.size();) {
+        const size_t e = std::min(t.find('|', p), t.size());
+        if (e > p + 2 && t[p] >= '1' && t[p] <= '9' && t[p + 1] == '=') s.modeName[t[p] - '1'] = t.substr(p + 2, e - p - 2);
+        p = e + 1;
+    }
+}
+// The mode that mode key k (0 .. 8) picks, as an index into the build's mode names: the one the user put there or, when nothing is set or
+// this build has no such mode, the k-th of the mode list (`listed`: the shown modes, in the list's order). -1: none.
+inline int modeForKey(const Settings& s, int k, const std::vector<std::string>& names, const std::vector<int>& listed) {
+    if (k < 0 || k >= kModeKeys) return -1;
+    if (!s.modeName[k].empty()) for (int i = 0; i < (int)names.size(); i++) if (names[i] == s.modeName[k]) return i;
+    return k < (int)listed.size() ? listed[k] : -1;
+}
 inline std::string saveWheel(const Settings& s, Area a) {
     std::string o;
     for (int c = 0; c < kCombos; c++) o += (char)('0' + s.wheel[(int)a][c]);
@@ -524,6 +567,7 @@ inline std::string exportText(const Settings& s) {
         if (s.alt[i].bound()) o += ", " + bindingSpec(s.alt[i]);
         o += "\n";
     }
+    for (int k = 0; k < kModeKeys; k++) if (!s.modeName[k].empty()) o += "mode" + std::to_string(k + 1) + ".mode = " + s.modeName[k] + "\n";
     o += "wheel.spectrum = " + saveWheel(s, Area::Spectrum) + "\n";
     o += "wheel.waterfall = " + saveWheel(s, Area::Waterfall) + "\n";
     o += "step = " + std::to_string(s.stepHz) + "\n";
@@ -560,6 +604,11 @@ inline int importText(Settings& s, const std::string& text, std::vector<std::str
             if (name == "step") r.stepHz = v >= 0 && v <= 100000000 ? (int)v : 0;
             else if (name == "knobstep") r.knobStepHz = v >= 0 && v <= 100000000 ? (int)v : 0;
             else r.wheelNotch = (int)std::max(1L, std::min(5L, v));
+            n++;
+            continue;
+        }
+        if (name.size() == 10 && name.compare(0, 4, "mode") == 0 && name.compare(5, 5, ".mode") == 0 && name[4] >= '1' && name[4] <= '9') {
+            r.modeName[name[4] - '1'] = val;
             n++;
             continue;
         }

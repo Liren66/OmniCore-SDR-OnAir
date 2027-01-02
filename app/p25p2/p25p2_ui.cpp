@@ -6,13 +6,13 @@
 // (WACN / system / NAC of the site, which the P25 trunking follower fills in by itself). Receive only; encrypted calls are only reported. The burst layer
 // follows the on-air layout; the MAC PDUs are the program's own reading (core/include/dect2/p25p2/p25p2_proto.h).
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/codec/codec_registry.h"
 #include "../codec/speech_codec_ui.h"
 #include "dect2/nxdn/nxdn_ambe.h"
 #include "dect2/p25/p25_proto.h"
 #include "dect2/p25p2/p25p2_rx.h"
 #include "dect2/p25p2/p25p2_tel.h"
-#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -46,13 +46,6 @@ std::string clock(int64_t t) {
 }
 std::string dstOf(const dect2::P25p2Call& c) { return (c.group ? "TG " : "") + dect2::p25Id(c.dst); }
 std::string mhz(double hz) { if (hz <= 0) return "-"; char b[32]; snprintf(b, sizeof b, "%.5f MHz", hz / 1e6); return b; }
-
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
-}
 
 void tick(App& a) {
     if (live(a)) appcodec::voiceCodecTick("ambe2");   // the user's codec plug-in (docs/CODECS.md), loaded whichever tab is shown
@@ -146,7 +139,7 @@ void callsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time UTC")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Slot")); ImGui::TableSetupColumn(tr("From")); ImGui::TableSetupColumn(tr("To"));
     ImGui::TableSetupColumn(tr("Details"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Length"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     auto row = [&](const dect2::P25p2Call& e, bool on) {
         ImGui::TableNextRow();
         const ImVec4 c = on ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text);
@@ -187,7 +180,7 @@ void trunkingView(App& a) {
     if (t.adjacent.empty()) ImGui::TextDisabled(tr("  none heard"));
     else if (ImGui::BeginTable("##p2adj", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("System")); ImGui::TableSetupColumn(tr("RFSS / site")); ImGui::TableSetupColumn(tr("Control channel"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& j : t.adjacent) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%03X", j.sysId);
@@ -215,7 +208,7 @@ void talkgroupsView(App& a) {
     if (!ImGui::BeginTable("##p2tg", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Talkgroup")); ImGui::TableSetupColumn(tr("Calls")); ImGui::TableSetupColumn(tr("Grants")); ImGui::TableSetupColumn(tr("Last unit")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Flags"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& g : tgs) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextColored(g.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%d", g.tg); ImGui::PopFont();
@@ -273,18 +266,13 @@ void list(App& a) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
+    const bool on = live(a);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Sync", !on ? 0 : a.rx.p25p2.locked ? 1 : 0); flowNext(10 * gUi);
     lamp("Slot 1", !on ? 0 : a.rx.p25p2.now[0].active ? 1 : 0); flowNext(10 * gUi);
     lamp("Slot 2", !on ? 0 : a.rx.p25p2.now[1].active ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::p25p2Summary(a.rx.p25p2).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::p25p2Summary(a.rx.p25p2); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

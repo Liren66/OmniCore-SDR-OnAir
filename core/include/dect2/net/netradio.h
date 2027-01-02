@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Radios on the network that the user adds by address (issues #28, #54, #68): a PlutoSDR by IP, an rtl_tcp server, a SoapyRemote server,
-// a SpyServer, an SDR++ server, a Hermes Lite 2, a Red Pitaya, a KiwiSDR (found by discovery, or by address).
+// a SpyServer, an SDR++ server, a Hermes Lite 2, a Red Pitaya, a KiwiSDR, a Rohde & Schwarz PR100 / EB200, an RFspace NetSDR (found by discovery, or by address).
 // They are listed with the other radios (listRadios) once setNetworkRadios() has them.
 #pragma once
 #include "dect2/source/source.h"
@@ -13,7 +13,7 @@
 namespace dect2 {
 
 struct NetRadio {
-    enum Type { Pluto = 0, RtlTcp = 1, SoapyRemote = 2, SpyServer = 3, HermesLite2 = 4, RedPitaya = 5, SdrppServer = 6, NrspSt = 7, KiwiSdr = 8, SoapyArgs = 9, Tci = 10, OpenWebRx = 11, IqStream = 12, IqStreamUdp = 13, Hpsdr2 = 14, OnAirServer = 15 } type = RtlTcp;
+    enum Type { Pluto = 0, RtlTcp = 1, SoapyRemote = 2, SpyServer = 3, HermesLite2 = 4, RedPitaya = 5, SdrppServer = 6, NrspSt = 7, KiwiSdr = 8, SoapyArgs = 9, Tci = 10, OpenWebRx = 11, IqStream = 12, IqStreamUdp = 13, Hpsdr2 = 14, OnAirServer = 15, RsEb200 = 16, NetSdr = 17 } type = RtlTcp;
     std::string host;   // name or address ("ip:" in front of a Pluto's is accepted and dropped)
     int port = 0;       // 0 = the type's default (a Pluto: libiio's own, 30431)
     std::string remote; // OnAir server: its token (stored like a password, never shown or logged). KiwiSDR: the password ("" = none; stored in the settings, never shown or logged). SoapyRemote: which of the server's radios to ask for, "mirisdr" or "driver=mirisdr,serial=1" (empty: the ones it lists). SoapyArgs: the SoapySDR device string (host is only a label)
@@ -30,6 +30,8 @@ SpyServerStatus spyServerStatus(const DeviceInfo& d);
 // What an rtl_tcp stream measured over its last second (valid = a window completed), for the status line
 struct RtlTcpThroughput { bool valid = false; double mbitPerSec = 0, achievedHz = 0, askedHz = 0; uint64_t bytes = 0, lostBytes = 0; };
 bool rtlTcpThroughput(const std::string& addr, RtlTcpThroughput& out);   // addr = DeviceInfo::nativeArgs of the rtl_tcp radio
+// The entry of a Rohde & Schwarz PR100 / EB200 / EB500 / EM100 / DDF255 at host:port (command port, 5555 by default): source_eb200.cpp
+DeviceInfo eb200Device(const std::string& host, int port = 5555);
 
 // Whether a running PlutoSDR source has silently upgraded to piiod's fast streaming mode (UDP/TCP on port 30433)
 struct PlutoFastState {

@@ -59,6 +59,48 @@ namespace {
     N_("The logo must be a PNG or JPEG file of at most 64 KB: the built-in logo is sent."),
     N_("No HDC encoder is installed: the sound goes out on the analog signal only, the digital programmes are silent."),
     N_("No HDC encoder is installed: MA3 has no analog sound, so nothing is heard."),
+    N_("The network name receivers show: plain Latin letters, digits and signs."),
+    N_("A text of your own, sent all the time beside the sound. Every language works."),
+    N_("DRA+ encoder"),
+    N_("Whether the encoder for the digital sound was found, and how to add it."),
+    N_("Saved DRA+ file"),
+    N_("A .dra file (Save stream on the CDR screen writes one). It is sent as the digital sound over and over, and needs no encoder. Empty: the audio input."),
+    N_("Spectrum mode"),
+    N_("The first two are digital only. The others put digital blocks on both sides of a normal FM programme, which every FM radio plays."),
+    N_("1: digital, 100 kHz"),
+    N_("2: digital, 200 kHz"),
+    N_("9: digital beside stereo FM"),
+    N_("10: digital beside stereo FM, wider"),
+    N_("22: digital beside mono FM"),
+    N_("23: digital beside mono FM, wider"),
+    N_("Transmission mode"),
+    N_("How the carriers are spaced. Mode 1 is the usual one."),
+    N_("The carriers of the programmes: 64QAM carries three times as much as QPSK and needs a stronger signal."),
+    N_("How much of the signal carries the programmes; the rest is error correction. 1/4 is the most robust, 3/4 carries the most."),
+    N_("Modulation of the service data"),
+    N_("The carriers of the station's name and service list."),
+    N_("Time interleaving"),
+    N_("Longer interleaving rides through longer fades; the receiver starts later."),
+    N_("1 frame (640 ms)"),
+    N_("2 frames"),
+    N_("4 frames"),
+    N_("The normal FM signal between the digital blocks. Off: only the digital blocks are sent."),
+    N_("Test tone"),
+    N_("The pitch of the test tone."),
+    N_("Digital sound: bit rate"),
+    N_("Automatic: as much as the signal has room for, up to 128 kbit/s."),
+    N_("Digital sound: sampling rate"),
+    N_("Automatic: follows the bit rate."),
+    N_("Digital sound: channels"),
+    N_("Automatic: stereo from 32 kbit/s on."),
+    N_("Three letters, for example CHN. Empty: CHN."),
+    N_("The number of the station's network."),
+    N_("The number of the sound service. The text service has this number plus 2."),
+    N_("The country must be three letters, for example CHN: CHN is sent."),
+    N_("No DRA+ encoder is installed. The sound goes out on the analog FM signal only, the digital programme has none."),
+    N_("No DRA+ encoder is installed. This signal has no analog FM, so no sound is sent. Pick a spectrum mode with FM, or a saved DRA+ file."),
+    N_("The network name can only hold plain Latin letters, digits and signs: the others are left out."),
+    N_("The text is left out: there is no room for it beside the sound."),
     N_("this mode has no transmit generator"),
     N_("TX VGA 0 to 47 dB; the +14 dB amplifier has its own switch"),
     N_("the AD9361's TX attenuation shown as a gain: -89.75 dB (least power) to 0 dB (most)"),
@@ -295,7 +337,7 @@ TxRequest makeReq(const TxUi& s, const TxModeSpec& mode, bool carrier) {
     }
     r.dest = s.dest;
     r.path = s.path;
-    r.file = s.file;
+    r.file = txFileFor(mode.id, s.file, s.paintFile, false).file;   // RF painting has its own
     if (std::string(mode.id) == "kavb") r.file = s.kavbFile;
     if (std::string(mode.id) == "kapp") r.file = s.kappFile;   // their own file fields: the audio or video file of another mode is never sent as data
     if (std::string(mode.id) == "kaft") r.file = s.kaftFile;
@@ -371,9 +413,12 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         s.error = tr("Manual TX sample rate must be greater than zero.");
         return false;
     }
-    if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }   // the radio notice is for a radio, not for a file
+    if (!s.dryRun && !noRf && !plat::basePrefs().getB("txNoticeAccepted", false)) { s.askNotice = true; return false; }
+    if (dpdNoticeNeeded(s)) { s.dpd.askNotice = true; return false; }   // what the observation receiver can take, once per receiver   // the radio notice is for a radio, not for a file
+    if (s.modeId == "paint") paintUseSaved(s);
     std::string err;
     TxRequest req = makeReq(s, *mode, carrier);
+    if (const std::string no = txFileFor(mode->id, s.file, s.paintFile, paintWriteFailed(s.paintFile)).refuse; !no.empty() && !carrier) { s.error = tr(no.c_str()); return false; }
     std::unique_ptr<TxSink> sink;
     TxRateLimits lim;
     if (toFile) {   // an IQ file: no radio, no claim, no map suspension
@@ -409,6 +454,11 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         if (!sink) { DIAG(971405, "This radio has no transmit driver in OnAir SDR, so transmitting did not start."); s.error = txUnavailableReason(*radio); if (s.error.empty()) s.error = tr("This radio has no transmit driver in OnAir SDR."); release(s); return false; }
         lim = TxRateLimits{radio->txMinRateHz, radio->txMaxRateHz};
         mapPauseForTransmit(a);   // before the radio is keyed, so this frame cannot post what the receiver hears from it
+    }
+    if (!dpdPrepare(a, s, radio, *mode, err)) {   // DPD asked for but not possible: the transmission does not start (nothing goes out without it)
+        s.error = err;
+        if (!toFile && !toNet && !toSound && !s.dryRun) { release(s); }
+        return false;
     }
     txIqStreamSetConfig(txIqStreamFromPrefs());
     txExternalPtt(a, s, true);   // the amplifier / sequencer first, then the radio's RF
@@ -448,7 +498,7 @@ bool startTx(App& a, TxUi& s, const DeviceInfo* radio, const TxModeSpec* mode, b
         a.engine.log(std::string(toNet ? "transmit to the network: " : toSound ? "transmit to the sound card: " : toFile ? "transmit into an IQ file: " : s.dryRun ? "transmit test (no RF): " : "transmit: ") + (carrier ? "carrier tune " : "") + mode->name + " on " + s.radioName + " at " + std::to_string(s.freqMhz) + " MHz");
         return true;
     }
-    s.error = err;
+    s.error = tr(err.c_str());
     txExternalPtt(a, s, false);
     if (!s.session.running()) { release(s); if (!s.dryRun && !noRf) mapTransmitAbort(a); }
     return false;
@@ -483,8 +533,8 @@ void txExternalPtt(App& a, TxUi& s, bool on) {
 
 void stopTx(App& a, TxUi& s, const char* why) {
     const bool was = s.session.running() || s.claimed;
-    s.session.stop();
-    txExternalPtt(a, s, false);
+    s.session.stop([&] { txExternalPtt(a, s, false); });   // the amplifier's key goes as soon as the radio is off, before a DPD observation receiver that may be slow to stop
+    txExternalPtt(a, s, false);   // a session that had already ended does not call it
     release(s);
     s.radioName.clear(); s.carrierOnly = false; s.carrierHeld = false; s.sessionDry = false; s.sessionFile = false; s.sessionOut.clear(); s.pendingStart = false; s.pendingCarrier = false;
     if (s.schedArmed) a.engine.log("transmit: the schedule is cancelled");
@@ -538,7 +588,9 @@ bool txActive() { return ui().session.running(); }
 
 void txShutdown() {
     TxUi& s = ui();
-    s.session.stop();
+    const auto unkey = [&] { std::string err; if (s.pttKeeper) { s.pttKeeper->ptt(false, err); s.pttKeeper->disconnect(); s.pttKeeper.reset(); } };
+    s.session.stop(unkey);
+    unkey();
     release(s);
 }
 
@@ -550,7 +602,8 @@ void txTick(App& a) {
     if (!s.session.running() && (s.claimed || s.sessionDry)) {
         const TxSession::Stats st = s.session.stats();
         if (st.failed && s.error.empty()) s.error = st.error;
-        s.session.stop();
+        s.session.stop([&] { txExternalPtt(a, s, false); });
+        txExternalPtt(a, s, false);   // also with the Transmit screen closed: the rig must not stay keyed
         release(s);
         s.radioName.clear();
         s.carrierOnly = false;
@@ -594,8 +647,12 @@ void txui::txSelectById(App& a, const char* modeId) {
     const TxModeSpec* t = txModeById(modeId ? modeId : "");
     if (!t) return;
     const bool ham = !strcmp(t->id, "hamtv");   // amateur TV has no row of its own in the receiver's list: the row of Analog TV
-    const TxModeSpec* row = ham ? txModeById("atv") : t;
-    for (const auto& m : allModes()) if (txModeForList(m.family, m.subId, ui().dvbVariant) == row) { txSelectMode(a, m.family, ham ? "hamtv" : m.subId); break; }
+    const bool paint = !strcmp(t->id, "paint");   // nor has RF painting: the row of the General receiver
+    const TxModeSpec* row = ham ? txModeById("atv") : paint ? txModeById("general") : t;
+    for (const auto& m : allModes()) {
+        if (paint && m.subId && *m.subId) continue;
+        if (txModeForList(m.family, m.subId, ui().dvbVariant) == row) { txSelectMode(a, m.family, ham ? "hamtv" : paint ? "paint" : m.subId); break; }
+    }
 }
 
 bool txModeHighlighted(const ModeDef& m) {

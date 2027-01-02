@@ -47,7 +47,36 @@ int main() {
         CHECK(a.locked, "%s: not locked (EVM %.2f)", c.name, a.evm);
         if (c.alpha < 0) CHECK(a.rect, "%s: rectangular pulses not seen", c.name);
         if (c.dop == 0) CHECK(std::fabs(a.carrierHz - c.off) < std::max(3.0, 0.01 * c.baud), "%s: carrier %.1f", c.name, a.carrierHz);
-        if (c.dop != 0) CHECK(std::fabs(a.dopplerHzPerSec - c.dop) < 0.35 * std::fabs(c.dop), "%s: Doppler %.1f Hz/s", c.name, a.dopplerHzPerSec);
+        if (c.dop != 0) CHECK(std::fabs(a.dopplerHzPerSec - c.dop) < 0.05 * std::fabs(c.dop), "%s: Doppler %.1f Hz/s", c.name, a.dopplerHzPerSec);
+    }
+    // the Doppler rate holds whatever the noise is, also when there is none to find (it was read from a few moments of the loop's frequency: 56 Hz/s
+    // rms off here, so one draw passed and the next did not)
+    for (const double dop : {120.0, 0.0}) for (uint32_t seed = 1; seed <= 6; seed++) {
+        GenSpec g;
+        g.fs = 250000; g.baud = 9600; g.alpha = 0.5; g.offsetHz = -42000; g.dopplerHzPerSec = dop; g.esn0Db = 12; g.payloadBits = 512; g.frames = 30; g.seed = seed;
+        std::vector<cf> x = generate(g);
+        const Analysis a = analyse(x.data(), x.size(), g.fs);
+        CHECK(a.locked && std::fabs(a.dopplerHzPerSec - dop) < 5, "Doppler %.0f Hz/s, draw %u: %.1f Hz/s", dop, (unsigned)seed, a.dopplerHzPerSec);
+    }
+    // offset QPSK with a small roll-off, all over the band: its x^2 has no line to take the carrier from, only x^4 has (a third of these started
+    // from a wrong carrier and did not lock)
+    {
+        std::mt19937 r(2176);
+        std::uniform_real_distribution<double> u(0, 1);
+        int good = 0;
+        const int n = 40;
+        for (int i = 0; i < n; i++) {
+            GenSpec g;
+            g.order = Order::Oqpsk; g.alpha = 0.2; g.fs = 96000; g.baud = std::round(g.fs / (6 + 40 * u(r))); g.offsetHz = (u(r) - 0.5) * 0.5 * g.fs;
+            g.esn0Db = 14 + 5 * u(r); g.payloadBits = 512; g.frames = 10; g.seed = 100 + (uint32_t)i;
+            const std::vector<cf> x = generate(g);
+            AnalyseOptions o;
+            o.snapStandard = false;
+            const Analysis a = analyse(x.data(), x.size(), g.fs, o);
+            good += a.locked && a.order == g.order && std::fabs(a.baud - g.baud) < 0.005 * g.baud && std::fabs(a.carrierHz - g.offsetHz) < 0.02 * g.baud;
+        }
+        printf("OQPSK, roll-off 0.20: %d of %d right\n", good, n);
+        CHECK(good >= n - 4, "OQPSK, roll-off 0.20: only %d of %d right", good, n);
     }
     // the carrier picked by a click: a weaker signal next to a stronger one
     {

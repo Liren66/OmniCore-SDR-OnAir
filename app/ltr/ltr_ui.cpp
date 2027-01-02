@@ -33,7 +33,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("Home"));
         ImGui::TableSetupColumn(tr("Free"));
         ImGui::TableSetupColumn(tr("Last (s)"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::LtrRepeater& r : t.repeaters) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", r.ch);
@@ -65,7 +65,7 @@ void list(App& a) {
         ImGui::TableSetupColumn(tr("Check"));
         ImGui::TableSetupColumn(tr("Kind"));
         ImGui::TableSetupColumn(tr("Time (s)"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::LtrMessage& m : t.messages) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(m.talkgroup.c_str());

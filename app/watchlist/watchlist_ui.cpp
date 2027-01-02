@@ -384,7 +384,7 @@ void historyTab() {
         ImGui::TableSetupColumn(tr("List"), ImGuiTableColumnFlags_WidthFixed, 120 * gUi);
         ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("What happened"), ImGuiTableColumnFlags_WidthFixed, 200 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = h.size(); i-- > 0;) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(when(h[i].time).c_str());

@@ -7,7 +7,8 @@
 #include "dect2/specan/specan_dsp.h"
 #include "dect2/specan/specan_tel.h"
 #include "dect2/specan/specan_res.h"
-#include "dect2/dsp/fftutil.h"
+#include "specan_fft.h"
+#include "specan_power.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -31,12 +32,14 @@ struct SpecanReceiver::Impl {
 
     // the sweep (feed thread)
     SaStitcher st;
-    SaTraces tr;
+    SaPowerTraces tr;                    // under mu
     int nfft = 0;
-    std::unique_ptr<Fft> fft;
-    std::vector<float> win, powAcc;
-    std::vector<cf32> buf;
-    double winSum = 1;
+    std::unique_ptr<SaPowerFft> fft;
+    SaFloats pow;                        // the step's spectrum so far, in the transform's order
+    std::vector<cf32> buf;               // the start of a transform's samples when a block ended inside it
+    bool oneStep = false;                // the sweep is a single step (a file): the table map replaces the stitcher
+    SaStepMap map;
+    std::vector<double> oneLo;
     bool native = false;
     double lastLo = -1;
     std::vector<double> plan;            // stepped: the radio's centres
@@ -49,28 +52,27 @@ struct SpecanReceiver::Impl {
     float sweepMs = 0;
     uint64_t seq = 0, sweeps = 0, gaps = 0;
     size_t reach = 0;                    // grid bins the steps can cover (the rest is beyond what the radio tunes to)
-    SpecanTelemetry tel;
-    bool haveTel = false;
+    SpecanTelemetry tel;                 // its traces are made when it is read (render)
+    bool haveTel = false, pending = false;   // pending: tr has a newer sweep than tel's traces
 
     static constexpr int kFrames = 4;    // FFTs averaged per step
 
     void log(const std::string& s) { if (logCb) logCb(s); }
 
     void setup(bool nat) {               // under mu
+        if (pending) render();           // the last sweep of the old settings can still be read
         native = nat;
         const double r = native ? 20e6 : rate;
         if (r <= 0) return;
         const int n = saPickRes(binHz, rate, native).nfft;
         nfft = n;
-        fft = std::make_unique<Fft>(n);
-        win.resize(n);
-        winSum = 0;
-        for (int i = 0; i < n; i++) { win[i] = 0.5f - 0.5f * std::cos(2 * M_PI * (i + 0.5) / n); winSum += win[i]; }
-        powAcc.assign(n, 0.f);
+        fft = std::make_unique<SaPowerFft>(n, native ? 1 : kFrames);
+        pow.assign((size_t)n, 0.f);
+        buf.reserve((size_t)n);
         double glo = lo, ghi = hi;
         if (!native && !retuneCb) { glo = centre - rate * 0.5; ghi = centre + rate * 0.5; }   // a file: the band it holds
         st.setGrid(saMakeGrid(glo, ghi, std::max(binHz, r / n)));
-        tr.reset();
+        tr.reset(st.grid().bins);
         tr.avgN = avgN;
         plan.clear();
         if (!native) {
@@ -94,6 +96,11 @@ struct SpecanReceiver::Impl {
                     if (std::fabs(g.centre((size_t)k) - c) <= rate * 0.375) on[(size_t)k] = 1;
             reach = (size_t)std::count(on.begin(), on.end(), (char)1);
         }
+        oneStep = !native && plan.size() == 1;
+        if (oneStep) {
+            oneLo = plan;
+            map.build(st.grid(), plan[0], rate, (size_t)n, rate * 0.375, fft->order());
+        }
         step = 0;
         startStep();
         st.beginSweep();
@@ -104,7 +111,6 @@ struct SpecanReceiver::Impl {
 
     void startStep() {
         frames = 0;
-        std::fill(powAcc.begin(), powAcc.end(), 0.f);
         buf.clear();
         if (native || plan.empty()) return;
         stepLo = plan[step];
@@ -112,54 +118,58 @@ struct SpecanReceiver::Impl {
         else settle = 0;
     }
 
+    // One transform into the step's spectrum; addNow: it is the last of the step
     void spectrum(const cf32* x, double r, double loHz, bool addNow, double usable, double gap) {
-        std::vector<cf32> v((size_t)nfft);
-        for (int i = 0; i < nfft; i++) v[(size_t)i] = x[i] * win[(size_t)i];
-        fft->forward(v.data());
-        const float k = (float)(1.0 / (winSum * winSum));
-        for (int i = 0; i < nfft; i++) powAcc[(size_t)((i + nfft / 2) % nfft)] += std::norm(v[(size_t)i]) * k;
+        fft->add(x, pow.data(), frames == 0);
         frames++;
         if (!addNow) return;
-        for (auto& p : powAcc) p /= (float)frames;
-        st.add(loHz, r, powAcc.data(), (size_t)nfft, usable, gap);
         frames = 0;
-        std::fill(powAcc.begin(), powAcc.end(), 0.f);
+        if (!oneStep) st.add(loHz, r, pow.data(), (size_t)nfft, usable, gap, fft->order());
     }
 
     void finishSweep() {
-        std::vector<float> db = st.finishDb();
         const SaGrid& g = st.grid();
-        const size_t cov = st.covered();
-        if (spurs) {
-            const double fb = (native ? 20e6 : rate) / nfft;
-            saRemoveSpurs(db, g, st.stepLos(), std::max(g.binHz, 3 * fb));
-        }
-        tr.update(db);
+        const std::vector<double>& los = oneStep ? oneLo : st.stepLos();
+        float* p = tr.next();
+        if (oneStep) map.apply(pow.data(), p); else st.finishPower(p);
+        const size_t cov = oneStep ? map.grid.size() : st.covered();
         const auto now = std::chrono::steady_clock::now();
         sweepMs = (float)std::chrono::duration<double, std::milli>(now - sweepT0).count();
         sweepT0 = now;
         sweeps++;
         if (cov < std::min(reach, g.bins)) gaps++;   // bins beyond what the radio tunes to are not a gap
-        size_t pk = 0;
-        for (size_t i = 0; i < db.size(); i++) if (db[i] > db[pk]) pk = i;
-        std::lock_guard<std::mutex> lk(mu);
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (spurs) saRemoveSpursPower(p, g.bins, g, los, std::max(g.binHz, 3 * (native ? 20e6 : rate) / nfft));
+            tr.update();
+            if (peakReset) { tr.resetPeak(); peakReset = false; }
+            SpecanTelemetry& t = tel;
+            t.seq = ++seq;
+            t.state = 2;
+            t.dataValid = true;
+            t.blocksOk = sweeps; t.blocksBad = gaps;
+            t.inputRate = rate;
+            t.native = native;
+            t.steps = (int)los.size();
+            if (t.stepLos != los) t.stepLos = los;
+            t.sweepMs = sweepMs;
+            t.loHz = g.loHz; t.binHz = g.binHz;
+            haveTel = pending = true;
+        }
+        if (!oneStep) st.beginSweep();
+    }
+
+    void render() {                      // under mu: the traces in dB and the strongest bin, for the report
+        const size_t n = tr.bins();
         SpecanTelemetry& t = tel;
-        t.seq = ++seq;
-        t.state = 2;
-        t.dataValid = true;
-        t.blocksOk = sweeps; t.blocksBad = gaps;
-        t.inputRate = rate;
-        t.native = native;
-        t.steps = (int)st.stepLos().size();
-        t.stepLos = st.stepLos();
-        t.sweepMs = sweepMs;
-        t.loHz = g.loHz; t.binHz = g.binHz;
-        t.levelDb = db.empty() ? -200 : db[pk];
-        t.peakHz = g.centre(pk);
-        if (peakReset) { tr.resetPeak(); peakReset = false; }
-        t.live = tr.live; t.peak = tr.peak; t.avg = tr.avg;
-        haveTel = true;
-        st.beginSweep();
+        t.live.resize(n); t.peak.resize(n); t.avg.resize(n);
+        saPowerDb(tr.live(), t.live.data(), n);
+        saPowerDb(tr.peak(), t.peak.data(), n);
+        saPowerDb(tr.avg(), t.avg.data(), n);
+        const size_t pk = (size_t)(std::max_element(tr.live(), tr.live() + n) - tr.live());
+        t.levelDb = n ? t.live[pk] : -200;
+        t.peakHz = t.loHz + ((double)pk + 0.5) * t.binHz;
+        pending = false;
     }
 
     void feedNative() {
@@ -180,13 +190,17 @@ struct SpecanReceiver::Impl {
         while (i < n) {
             if (awaitFresh) return;   // the rest of this block, and the blocks until inputFresh(), are from the step before
             if (settle) { const size_t d = std::min(settle, n - i); settle -= d; i += d; continue; }
-            const size_t want = (size_t)nfft - buf.size();
-            const size_t m = std::min(want, n - i);
-            buf.insert(buf.end(), x + i, x + i + m);
-            i += m;
-            if (buf.size() < (size_t)nfft) break;
+            const cf32* at = x + i;      // straight from the block when it holds all of a transform's samples
+            if (buf.empty() && n - i >= (size_t)nfft) i += (size_t)nfft;
+            else {
+                const size_t m = std::min((size_t)nfft - buf.size(), n - i);
+                buf.insert(buf.end(), at, at + m);
+                i += m;
+                if (buf.size() < (size_t)nfft) break;
+                at = buf.data();
+            }
             const bool last = frames + 1 >= (size_t)kFrames;
-            spectrum(buf.data(), rate, stepLo, last, rate * 0.375, 0);
+            spectrum(at, rate, stepLo, last, rate * 0.375, 0);
             buf.clear();
             if (!last) continue;
             step++;
@@ -199,7 +213,7 @@ struct SpecanReceiver::Impl {
 SpecanReceiver::SpecanReceiver() : p_(std::make_unique<Impl>()) {}
 SpecanReceiver::~SpecanReceiver() = default;
 
-void SpecanReceiver::configure(double r) { std::lock_guard<std::mutex> lk(p_->mu); p_->rate = r; p_->dirty = true; p_->tel = SpecanTelemetry(); p_->haveTel = false; }
+void SpecanReceiver::configure(double r) { std::lock_guard<std::mutex> lk(p_->mu); p_->rate = r; p_->dirty = true; p_->tel = SpecanTelemetry(); p_->haveTel = p_->pending = false; }
 void SpecanReceiver::setCenterHz(double hz) { std::lock_guard<std::mutex> lk(p_->mu); if (hz != p_->centre) { p_->centre = hz; if (!p_->retuneCb) p_->dirty = true; } }
 bool SpecanReceiver::ready() const { return p_->rate >= 1e6; }
 void SpecanReceiver::reset() { std::lock_guard<std::mutex> lk(p_->mu); p_->dirty = true; }
@@ -236,6 +250,7 @@ void SpecanReceiver::feed(const cf32* x, size_t n) {
 bool SpecanReceiver::telemetry(SpecanTelemetry& out, uint64_t lastSeq) {
     std::lock_guard<std::mutex> lk(p_->mu);
     if (!p_->haveTel || p_->tel.seq == lastSeq) return false;   // nothing until the first sweep is done
+    if (p_->pending) p_->render();
     out = p_->tel;
     return true;
 }

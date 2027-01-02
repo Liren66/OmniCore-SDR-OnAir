@@ -10,10 +10,12 @@
 #include "dect2/common/png.h"
 #include <map>
 #include "app.h"
+#include "ui/ui_common.h"
 #include "../d40/d40_ui.h"
 #include "codec/speech_codec_ui.h"
 #include "dect2/hdr/hdr_l2.h"
 #include "dect2/hdr/hdr_rx.h"
+#include "dect2/hdr/hdr_hdc.h"
 #include "dect2/hdr/hdr_tel.h"
 #include "dect2/common/png.h"
 #include <algorithm>
@@ -102,7 +104,7 @@ std::string placeText(const HdrTelemetry& t) {
     return b;
 }
 
-void kvRow(const App& a, const char* k, const std::string& v, float x = 120.f) {
+void kvText(const App& a, const char* k, const std::string& v, float x = 120.f) {
     ImGui::TextDisabled("%s", tr(k)); kvColumn(x * gUi);   // a narrow pane: the column moves left and the value wraps
     ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(v.c_str())); ImGui::PopTextWrapPos(); ImGui::PopFont();
 }
@@ -265,7 +267,8 @@ void hdcNote(const App& a) {
     ImGui::SameLine();
     if (!live(a)) ImGui::TextDisabled("%s", tr("HD Radio sound needs the HDC codec, which you install yourself (click ?)"));
     else if (!t.hdcProblem.empty()) ImGui::TextColored(kWarn, tr("HDC sound codec cannot be used: %s"), t.hdcProblem.c_str());
-    else if (!t.hdcFound) { ImGui::TextColored(kWarn, "%s", tr("HDC sound codec not installed (no sound; click ? for the steps)")); ImGui::SameLine(); appcodec::discordCodecButton(true); }
+    else if (!t.hdcFound && !dect2::hdr::hdcAvailable()) {   // (asked here too: before its first report the receiver has not looked yet)
+        ImGui::TextColored(kWarn, "%s", tr("HDC sound codec not installed (no sound; click ? for the steps)")); ImGui::SameLine(); appcodec::discordCodecButton(true); }
     else if (t.hdcPlaying) ImGui::TextColored(kGood, tr("sound: HD%d (HDC)"), t.soundProgram + 1);
     else ImGui::TextDisabled(tr("sound: HD%d, waiting for audio"), t.soundProgram + 1);
     ImGui::PopTextWrapPos();
@@ -299,19 +302,19 @@ void nowPlaying(App& a, const HdrProgram& p) {
         ImGui::Spacing();
         ImGui::PopTextWrapPos();
         const float kx = 70.f;
-        if (!p.genre.empty()) kvRow(a, N_("genre"), p.genre, kx);
-        if (!p.comment.empty()) kvRow(a, N_("comment"), p.comment, kx);
+        if (!p.genre.empty()) kvText(a, N_("genre"), p.genre, kx);
+        if (!p.comment.empty()) kvText(a, N_("comment"), p.comment, kx);
         if (!p.comSeller.empty() || !p.comPrice.empty() || !p.comDesc.empty()) {
             std::string c = p.comDesc;
             if (!p.comSeller.empty()) c += (c.empty() ? "" : ", ") + p.comSeller;
             if (!p.comPrice.empty()) c += (c.empty() ? "" : ", ") + p.comPrice;
             if (!p.comValid.empty()) c += " (until " + p.comValid + ")";
             if (!p.comUrl.empty()) c += "  " + p.comUrl;
-            kvRow(a, N_("advert"), c, kx);
+            kvText(a, N_("advert"), c, kx);
         }
         char b[64];
         snprintf(b, sizeof b, "%llu messages", (unsigned long long)p.psdCount);
-        kvRow(a, "data", b, kx);
+        kvText(a, "data", b, kx);
     }
     if (side) { ImGui::EndGroup(); ImGui::SameLine(std::max(0.f, ImGui::GetWindowContentRegionMax().x - box)); }
     drawPicture(pic, box, p.xhdrLot >= 0 ? (art ? "loading" : "waiting") : "no art");
@@ -419,8 +422,8 @@ void stationTab(App& a) {
     char b[96];
     std::string where = placeText(t);
     if (!t.countryCode.empty()) { snprintf(b, sizeof b, "%s%s, facility %d", where == "-" ? "" : "   ", t.countryCode.c_str(), t.facilityId); where = (where == "-" ? std::string() : where) + b; }
-    kvRow(a, N_("location"), where.empty() ? "-" : where, 80);
-    kvRow(a, "message", t.message.empty() ? "-" : t.message, 80);
+    kvText(a, N_("location"), where.empty() ? "-" : where, 80);
+    kvText(a, "message", t.message.empty() ? "-" : t.message, 80);
     if (!t.alert.empty()) {
         ImGui::TextDisabled(tr("alert")); kvColumn(80 * gUi);
         ImGui::PushTextWrapPos(0); ImGui::TextColored(kBad, "%s", t.alert.c_str()); ImGui::PopTextWrapPos();
@@ -450,7 +453,7 @@ void dataTab(App& a) {
         ImGui::TableSetupColumn(tr("Type"));
         ImGui::TableSetupColumn(tr("Port"));
         ImGui::TableSetupColumn(tr("State"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& l : t.lots) {
             ImGui::TableNextRow(ImGuiTableRowFlags_None, th + 4 * gUi);
             ImGui::TableNextColumn();
@@ -487,7 +490,7 @@ void dataTab(App& a) {
         ImGui::TableSetupColumn(tr("Transport"));
         ImGui::TableSetupColumn(tr("Content"));
         ImGui::TableSetupColumn(tr("Received"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : t.dataServices) {
             any = true;
             ImGui::TableNextRow();
@@ -529,13 +532,13 @@ void dataTab(App& a) {
 void signalRows(App& a) {
     const HdrTelemetry& t = a.rx.hdr;
     char b[160];
-    auto kf = [&](const char* k, const char* fmt, auto... v) { snprintf(b, sizeof b, fmt, v...); kvRow(a, k, b, 150); };
+    auto kf = [&](const char* k, const char* fmt, auto... v) { snprintf(b, sizeof b, fmt, v...); kvText(a, k, b, 150); };
     const bool on = live(a);
     sectionHeader(Ic::Chip, "Receiver");
-    kvRow(a, "state", on ? stateText(t.state) : a.engine.running() ? "starting" : "stopped", 150);
-    kvRow(a, "waveform", !on || t.band == 0 ? "-" : t.band == 1 ? "FM hybrid (analog FM with digital sidebands)"
+    kvText(a, "state", on ? stateText(t.state) : a.engine.running() ? "starting" : "stopped", 150);
+    kvText(a, "waveform", !on || t.band == 0 ? "-" : t.band == 1 ? "FM hybrid (analog FM with digital sidebands)"
                          : t.serviceMode == 2 ? "AM all-digital (the carrier and digital sidebands, no analog audio)" : "AM hybrid (analog AM with digital sidebands)", 150);
-    kvRow(a, N_("service mode"), on && !t.modeName.empty() ? t.modeName : "-", 150);
+    kvText(a, N_("service mode"), on && !t.modeName.empty() ? t.modeName : "-", 150);
     kf("input", "%.3f Msps, %.1f dBFS", t.inputRate / 1e6, t.levelDb);
     kf("signal time", "%.1f s", t.timeSec);
     kf("receiver load", "%.1f %% of real time", t.loadPct);
@@ -551,7 +554,7 @@ void signalRows(App& a) {
         kf("channel bit errors", "%.2f %% (P1, before the Viterbi decoder)", t.ber * 100);
         kf("carrier offset", "%+.1f Hz", t.cfoHz);
         kf("block count", "%d", t.blockCount);
-    } else kvRow(a, "MER", "-", 150);
+    } else kvText(a, "MER", "-", 150);
     kf("block syncs", "%llu", (unsigned long long)t.syncCount);
     sectionHeader(Ic::Layers, "Counters");
     kf("P1 frames", "%llu ok, %llu bad header", (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
@@ -563,7 +566,7 @@ void signalRows(App& a) {
     sectionHeader(Ic::Speaker, "Audio");
     for (const auto& p : t.programs) {
         snprintf(b, sizeof b, "%s, %.1f kbit/s, %llu packets ok, %llu bad", codecText(p.codecMode).c_str(), p.kbps, (unsigned long long)p.packetsOk, (unsigned long long)p.packetsBad);
-        kvRow(a, (progLabel(p) + " " + progName(p)).c_str(), b, 150);
+        kvText(a, (progLabel(p) + " " + progName(p)).c_str(), b, 150);
     }
     hdcNote(a);
 }
@@ -669,11 +672,9 @@ void list(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const HdrTelemetry& t = a.rx.hdr;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     const double now = ImGui::GetTime();
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Signal", !on ? 0 : t.state >= 1 ? 1 : 0); flowNext(12 * gUi);
     lamp("Sync", !on ? 0 : t.state >= 2 ? 1 : t.state == 1 ? 2 : 0); flowNext(12 * gUi);
     lamp("P1", !on ? 0 : blockLamp(S.p1OkAt, S.p1BadAt, 4.0, now)); flowNext(12 * gUi);

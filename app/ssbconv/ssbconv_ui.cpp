@@ -326,7 +326,7 @@ void listTab(App& a, double now) {
     ImGui::TableSetupColumn(tr("Kind"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
     ImGui::TableSetupColumn(tr("Heard"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi);
     ImGui::TableSetupColumn(tr("Actions"), ImGuiTableColumnFlags_WidthFixed, 200 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const sc::Conversation& c : rows) {
         ImGui::TableNextRow();
         ImGui::PushID((int)c.id);

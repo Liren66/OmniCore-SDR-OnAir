@@ -6,13 +6,18 @@
 // OnAir: without the files the messages keep their codes, with a "?" that says how to import them.
 #include "dect2/common/incognito.h"
 #include "app.h"
+#include "../adsb/adsb_map.h"
+#include "../ui/kit/kit.h"
+#include "tmc_event_texts.h"
 #include "../ui/theme.h"
 #include "../ui/typography.h"
+#include "../ui/ui_common.h"
 #include "dect2/common/u8file.h"
 #include "dect2/fm/tmc_db.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -27,6 +32,20 @@ bool gInit = false;
 std::string gMsg, gLang = "auto";
 bool gWin = false;   // #838: the traffic window is open
 uint64_t gSeq = 0;
+
+// ---- the map beside the messages (#1104)
+struct MapState {
+    adsbmap::View view;
+    bool fit = true, loaded = false, stretches = true, scrollTo = false;
+    unsigned show = (1u << td::kCategories) - 1;   // the groups drawn, one bit each
+    float listW = 0;                               // 0 = half the window
+    std::string sel;                               // the message chosen on the map or in the list
+} gMap;
+
+const char* const kCatName[td::kCategories] = {N_("Closed"), N_("Accident"), N_("Lane closed"), N_("Slow traffic"), N_("Roadworks"), N_("Other")};
+const unsigned kCatRgb[td::kCategories] = {0xE5484D, 0xD6409F, 0xF2994A, 0xE8C547, 0xF08C00, 0x8AA4B8};
+
+std::string keyOf(const TmcMessage& m) { return std::to_string(m.event) + "/" + std::to_string(m.location) + (m.negative ? "-" : "+"); }
 
 std::string tmcFolder() { return plat::dataDir() + "/tmc"; }
 
@@ -168,9 +187,9 @@ void fmTmcPanel(App& a) {
         const td::Plain p = td::describe(m, haveDb ? &gDb : nullptr, evLang());
         ImGui::PushID((int)i);
         ImGui::PushTextWrapPos(0);
-        ImGui::Text("%s", p.event.c_str());
+        ImGui::TextUnformatted(tr(p.event.c_str()));
         if (!p.eventKnown) { ImGui::SameLine(); ImGui::TextDisabled("(?)"); hint(); }
-        for (const auto& s : p.details) ImGui::TextDisabled("  + %s", s.c_str());
+        for (const auto& s : p.details) ImGui::TextDisabled("  + %s", tr(s.c_str()));
         std::string where = p.road.empty() ? p.location : p.road + ", " + p.location;
         where += ", " + p.direction;
         ImGui::Text("%s", where.c_str());
@@ -231,19 +250,173 @@ void fmTmcPanel(App& a) {
     }
 }
 
+namespace {
+struct Drawn { size_t i; int cat; std::vector<td::Place> way; };
+
+void mapFit(const std::vector<Drawn>& v, float w, float h) {
+    double la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
+    for (const Drawn& d : v) for (const td::Place& p : d.way) { la0 = std::min(la0, p.lat); la1 = std::max(la1, p.lat); lo0 = std::min(lo0, p.lon); lo1 = std::max(lo1, p.lon); }
+    if (la0 > la1) return;
+    gMap.view.lat = (la0 + la1) / 2; gMap.view.lon = (lo0 + lo1) / 2;
+    const double k = std::max(0.2, std::cos(gMap.view.lat * M_PI / 180));
+    const double needW = std::max(0.02, lo1 - lo0) / std::max(50.f, w), needH = std::max(0.02, la1 - la0) / k / std::max(50.f, h);   // degrees of longitude per point
+    gMap.view.zoom = std::clamp((int)std::floor(std::log2(0.8 * 360.0 / 256.0 / std::max(needW, needH))), adsbmap::kMinZoom, 14);
+}
+
+float toSegment(ImVec2 p, ImVec2 a, ImVec2 b) {
+    const float dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const float t = l2 > 0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2, 0.f, 1.f) : 0.f;
+    return std::hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+void mapView(const std::vector<TmcMessage>& msgs, ImVec2 size) {
+    std::vector<Drawn> v;
+    for (size_t i = 0; i < msgs.size(); i++) {
+        const int c = (int)td::categoryOf(msgs[i]);
+        if (!(gMap.show >> c & 1)) continue;
+        std::vector<td::Place> w = td::stretchOf(msgs[i], gDb);
+        if (!w.empty()) v.push_back({i, c, std::move(w)});
+    }
+    if (!gMap.loaded) {
+        gMap.loaded = true;
+        gMap.stretches = plat::prefs().getB("tmcMapLines", true);
+        if (receiverLocationSet()) receiverLocation(gMap.view.lat, gMap.view.lon);
+        gMap.view.zoom = 8;
+    }
+    if (gMap.fit) mapFit(v, size.x, size.y);
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    const adsbmap::View was = gMap.view;
+    const bool over = adsbmap::draw(gMap.view, size);
+    if (gMap.view.lat != was.lat || gMap.view.lon != was.lon || gMap.view.zoom != was.zoom) gMap.fit = false;
+    ImVec2 at;
+    const bool click = adsbmap::clickedAt(at);
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(p0, ImVec2(p0.x + size.x, p0.y + size.y), true);
+    const Drawn* under = nullptr;
+    float best = 9 * gUi;
+    const ImU32 edge = adsbmap::tint(adsbmap::panelColour(), 220);
+    std::vector<ImVec2> line;
+    for (int pass = 0; pass < 2; pass++) for (const Drawn& d : v) {   // the stretches under the markers
+        const bool sel = keyOf(msgs[d.i]) == gMap.sel;
+        const ImU32 col = adsbmap::tint(adsbmap::legible(kCatRgb[d.cat]), 255);
+        line.clear();
+        for (const td::Place& p : d.way) line.push_back(adsbmap::project(p.lat, p.lon));
+        if (pass == 0) {
+            if (!gMap.stretches || line.size() < 2) continue;
+            dl->AddPolyline(line.data(), (int)line.size(), edge, ImDrawFlags_None, (sel ? 8.f : 6.f) * gUi);
+            dl->AddPolyline(line.data(), (int)line.size(), col, ImDrawFlags_None, (sel ? 5.f : 3.f) * gUi);
+        } else {
+            dl->AddCircleFilled(line[0], (sel ? 7.f : 5.f) * gUi, col);
+            dl->AddCircle(line[0], (sel ? 7.f : 5.f) * gUi, sel ? adsbmap::tint(adsbmap::overlayText(), 255) : edge, 0, (sel ? 2.f : 1.f) * gUi);
+        }
+        if (!over) continue;
+        float dist = std::hypot(mouse.x - line[0].x, mouse.y - line[0].y);
+        if (gMap.stretches) for (size_t k = 1; k < line.size(); k++) dist = std::min(dist, toSegment(mouse, line[k - 1], line[k]) + 2 * gUi);   // a marker wins over a line beside it
+        if (dist < best) { best = dist; under = &d; }
+    }
+    dl->PopClipRect();
+    if (under) {
+        const TmcMessage& m = msgs[under->i];
+        const td::Plain p = td::describe(m, &gDb, evLang());
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(320 * gUi);
+        ImGui::TextUnformatted(tr(p.event.c_str()));
+        for (const auto& d : p.details) ImGui::TextUnformatted(tr(d.c_str()));
+        ImGui::TextDisabled("%s%s%s", p.road.c_str(), p.road.empty() ? "" : ", ", p.location.c_str());
+        ImGui::TextDisabled("%s", p.direction.c_str());
+        if (!p.extent.empty()) ImGui::TextDisabled("%s", p.extent.c_str());
+        const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        ImGui::TextDisabled(tr("received %d min ago"), (int)std::max(0.0, (now - m.received) / 60));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+    if (click) { gMap.sel = under ? keyOf(msgs[under->i]) : std::string(); gMap.scrollTo = under != nullptr; }
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + 8 * gUi));
+    mapCornerButtons(gMap.view, gMap.fit, "never the messages or your position");
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + 8 * gUi, p0.y + size.y - ImGui::GetTextLineHeight() - 6 * gUi));
+    adsbmap::legend(size.x, tr("%d of %d messages on the map"), (int)v.size(), (int)msgs.size());
+    ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + size.y));
+    ImGui::Dummy(ImVec2(0, 0));
+}
+
+// which groups the map shows, each with its colour, and the stretches
+void mapFilter() {
+    for (int c = 0; c < td::kCategories; c++) {
+        const unsigned rgb = kCatRgb[c];
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, adsbmap::tint(rgb, 255));
+        ImGui::PushStyleColor(ImGuiCol_Border, adsbmap::tint(rgb, 255));
+        bool on = gMap.show >> c & 1;
+        if (c) flowNext(10 * gUi);
+        if (ImGui::Checkbox(tr(kCatName[c]), &on)) gMap.show ^= 1u << c;
+        ImGui::PopStyleColor(2);
+    }
+    flowNext(10 * gUi);
+    if (ImGui::Checkbox(tr("Affected stretch"), &gMap.stretches)) plat::prefs().setB("tmcMapLines", gMap.stretches);
+    flowEnd();
+}
+
+// dev: DECT2_TMCDEMO=1 opens the window with a made-up road and five messages (tools/ui_shots.sh); no station and no table needed
+const FmTelemetry* demoMessages() {
+    static const bool on = getenv("DECT2_TMCDEMO") != nullptr;
+    if (!on) return nullptr;
+    static FmTelemetry t;
+    if (t.tmc.seen) return &t;
+    init();   // reads the user's own files first: it empties the tables
+    t.tmc.seen = true; t.tmc.ltn = 1;
+    std::string lcl = "LOCATION CODE;TYPE;SUBTYPE;ROAD_NUMBER;FIRST_NAME;NEGATIVE_OFFSET;POSITIVE_OFFSET;LATITUDE;LONGITUDE\n";
+    for (int i = 0; i < 12; i++) {
+        char b[160];
+        snprintf(b, sizeof b, "%d;P1;3;A 1;Junction %d;%s;%s;%.4f;%.4f\n", 100 + i, i + 1, i ? std::to_string(99 + i).c_str() : "", i < 11 ? std::to_string(101 + i).c_str() : "", 48.0 + 0.07 * i, 11.0 + 0.11 * i + 0.05 * std::sin(i * 1.3));
+        lcl += b;
+    }
+    gDb.importText(lcl, "demo.csv");
+    const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const int ev[5][3] = {{701, 103, 2}, {401, 106, 1}, {108, 110, 3}, {201, 100, 0}, {500, 107, 0}};
+    for (const auto& e : ev) {
+        TmcMessage m;
+        m.event = e[0]; m.text = TmcDecoder::eventText(e[0]); m.location = e[1]; m.extent = e[2]; m.received = now - 60.0 * e[2] - 90; m.lastSeen = now; m.expires = now + 1800;
+        t.tmcMessages.push_back(m);
+    }
+    gWin = true;
+    return &t;
+}
+}   // namespace
+
 // #838: the messages full size, one card each, in the order of the TMC log: time (UTC), events, road, from, to, direction, the route
 void fmTmcWindow(App& a) {
+    const FmTelemetry* demo = demoMessages();
     if (!gWin) return;
     init();
-    firstWindowSize(640 * gUi, 520 * gUi);
+    const FmTelemetry& fm = demo ? *demo : a.rx.fm;
+    firstWindowSize((gDb.hasPositions() ? 980 : 640) * gUi, 560 * gUi);
     char title[96];
-    snprintf(title, sizeof title, "%s (%zu)###fmtmcwin", tr("Traffic messages (TMC)"), a.rx.fm.tmcMessages.size());
+    snprintf(title, sizeof title, "%s (%zu)###fmtmcwin", tr("Traffic messages (TMC)"), fm.tmcMessages.size());
     if (!ImGui::Begin(title, &gWin)) { ImGui::End(); return; }
-    const FmTelemetry& fm = a.rx.fm;
     const bool haveDb = gDb.hasEvents() || gDb.hasLocations();
     if (!fm.tmc.seen) ImGui::TextDisabled("%s", tr("No TMC on this station (or FM is not running)."));
     else if (fm.tmcMessages.empty()) ImGui::TextDisabled("%s", tr("No messages yet."));
     if (!gDb.hasLocations()) { ImGui::TextDisabled("%s", tr("Places are shown as codes: import your country's location table in the TMC panel.")); ImGui::SameLine(); ImGui::TextDisabled("(?)"); hint(); }
+    const bool map = gDb.hasPositions();
+    if (gDb.hasLocations() && !map) ImGui::TextDisabled("%s", tr("Your location table has no coordinates, so there is no map."));
+    if (map) {
+        mapFilter();
+        const ImVec2 room = ImGui::GetContentRegionAvail();
+        const bool beside = room.x > 620 * gUi;
+        if (beside) {
+            float w = gMap.listW > 0 ? gMap.listW : room.x * 0.45f;
+            w = std::clamp(w, 240 * gUi, std::max(240 * gUi, room.x - 260 * gUi));
+            ImGui::BeginGroup();   // one item: the list goes beside the map, not after the last line drawn on it
+            mapView(fm.tmcMessages, ImVec2(room.x - w - 8 * gUi, std::max(120.f, room.y)));
+            ImGui::EndGroup();
+            ImGui::SameLine(0, 0);
+            ImGui::InvisibleButton("##tmcsplit", ImVec2(8 * gUi, std::max(120.f, room.y)));
+            if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            if (ImGui::IsItemActive()) gMap.listW = w - ImGui::GetIO().MouseDelta.x;
+            ImGui::SameLine(0, 0);
+        } else mapView(fm.tmcMessages, ImVec2(room.x, std::max(120.f, room.y * 0.45f)));
+        ImGui::BeginChild("##tmclist", ImVec2(0, 0));
+    }
     const float lw = ImGui::CalcTextSize(tr("Direction")).x + 16 * gUi;
     const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     std::vector<size_t> order(fm.tmcMessages.size());
@@ -253,7 +426,11 @@ void fmTmcWindow(App& a) {
         const TmcMessage& m = fm.tmcMessages[k];
         const td::Plain p = td::describe(m, haveDb ? &gDb : nullptr, evLang());
         ImGui::PushID((int)k);
+        const std::string key = map ? keyOf(m) : std::string();
+        const bool sel = map && key == gMap.sel;
+        if (sel) ImGui::PushStyleColor(ImGuiCol_Border, pal::accent(1.f));
         ImGui::BeginChild("##card", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+        if (sel) ImGui::PopStyleColor();
         char when[48];
         const time_t tt = (time_t)m.received;
         struct tm g {};
@@ -266,7 +443,7 @@ void fmTmcWindow(App& a) {
         ImGui::TextDisabled("%s", tr(when));
         ImGui::SameLine();
         ImGui::TextDisabled(tr("(expires in %d min)"), (int)std::max(0.0, (m.expires - now) / 60));
-        for (size_t i = 0; const auto& e : eventsOf(p)) { if (i++) ImGui::SameLine(); chip(e); }
+        for (size_t i = 0; const auto& e : eventsOf(p)) { if (i++) ImGui::SameLine(); chip(tr(e.c_str())); }
         if (!p.eventKnown) { ImGui::SameLine(); ImGui::TextDisabled("(?)"); hint(); }
         field(tr("Road"), p.road, lw);
         field(tr("From"), p.from.empty() ? (p.extent.empty() ? std::string() : p.extent) : p.from, lw);
@@ -280,7 +457,14 @@ void fmTmcWindow(App& a) {
         }
         ImGui::TextDisabled(tr("event %d, location %d, %s, extent %d"), m.event, m.location, m.negative ? "negative" : "positive", m.extent);
         ImGui::EndChild();
+        if (sel && gMap.scrollTo) { ImGui::SetScrollHereY(0.3f); gMap.scrollTo = false; }
+        if (map && ImGui::IsItemClicked()) {   // the map shows the place of the message that was clicked
+            gMap.sel = key;
+            const std::vector<td::Place> w = td::stretchOf(m, gDb);
+            if (!w.empty()) { gMap.fit = false; mapFit({{k, 0, w}}, 500 * gUi, 400 * gUi); gMap.view.zoom = std::min(gMap.view.zoom, 11); }
+        }
         ImGui::PopID();
     }
+    if (map) ImGui::EndChild();
     ImGui::End();
 }

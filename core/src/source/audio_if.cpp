@@ -12,7 +12,7 @@
 
 namespace dect2 {
 
-namespace { std::atomic<float> gLevel{0}; std::atomic<bool> gClip{false}; std::atomic<int> gLayout{0}; }
+namespace { std::atomic<float> gLevel{0}; std::atomic<bool> gClip{false}; std::atomic<int> gLayout{0}; std::atomic<bool> gMono{false}; }
 
 AudioIfConfig audioIfConfigOf(const TuneSettings& s) {
     AudioIfConfig c;
@@ -43,6 +43,7 @@ const int* audioRateChoices(int& n) {
 float audioSourceLevel() { return gLevel.load(); }
 bool audioSourceClipping() { return gClip.load(); }
 int audioSourceLayoutHint() { return gLayout.load(); }
+bool audioSourceIsMono() { return gMono.exchange(false); }
 
 double audioAfViewOffsetHz(const AudioIfConfig& c) {
     if (c.mode == AudioIqMode::StereoIq) return 0;
@@ -87,9 +88,9 @@ void audioIfProcess(const float* stereo, int n, const AudioIfConfig& cfg, cf32* 
         float l = stereo[2 * i] * g, r = stereo[2 * i + 1] * g;
         pk = std::max(pk, std::max(std::fabs(l), std::fabs(r)));
         if (std::fabs(l) >= 0.995f || std::fabs(r) >= 0.995f) st.clipFrame = st.frames + 1;
-        st.sLL = st.sLL * dec + (double)l * l; st.sRR = st.sRR * dec + (double)r * r; st.sLR = st.sLR * dec + (double)l * r;
         st.frames++;
         if (cfg.dc) { st.dcL += a * (l - st.dcL); st.dcR += a * (r - st.dcR); l -= st.dcL; r -= st.dcR; }
+        st.sLL = st.sLL * dec + (double)l * l; st.sRR = st.sRR * dec + (double)r * r; st.sLR = st.sLR * dec + (double)l * r;   // without the card's offset: it is alike on both channels
         if (real) {   // a real signal: one channel (or both averaged) into the Hilbert stage, which reads the left slot
             l = cfg.chan == 0 ? l : cfg.chan == 1 ? r : 0.5f * (l + r);
             r = 0;
@@ -101,7 +102,10 @@ void audioIfProcess(const float* stereo, int n, const AudioIfConfig& cfg, cf32* 
     gClip.store(st.clipFrame != 0 && st.frames - st.clipFrame < (uint64_t)(2 * cfg.rate));
     {   // L and R the same signal: |correlation| near 1 (the two channels of an audio feed), against two different ones (I and Q of a pair)
         const double den = std::sqrt(st.sLL * st.sRR);
-        gLayout.store(den < 1e-9 * cfg.rate ? 0 : std::fabs(st.sLR) / den > 0.98 ? 1 : 2);
+        const int layout = den < 1e-9 * cfg.rate ? 0 : std::fabs(st.sLR) / den > 0.98 ? 1 : 2;
+        gLayout.store(layout);
+        st.monoRun = layout == 1 && cfg.mode == AudioIqMode::StereoIq ? st.monoRun + (uint64_t)n : 0;
+        gMono.store(st.monoRun > (uint64_t)3 * cfg.rate);
     }
     // Real (mono) is analytic like USB/LSB: with Q = 0 it would hold the signal and its mirror image, which no decoder wants.
     // The sideband (LSB, or the invert switch) is applied after the shift so the IF lands on 0 Hz either way.

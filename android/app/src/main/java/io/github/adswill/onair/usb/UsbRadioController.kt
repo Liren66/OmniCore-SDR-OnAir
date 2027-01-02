@@ -24,6 +24,10 @@ enum class UsbRadioStatus {
     FAILED,
     /** This build of OnAir has no driver for it (docs/USB.md). */
     NO_DRIVER,
+    /** A PortaPack running its own screen: a tap switches it to HackRF mode. */
+    PORTAPACK,
+    /** The PortaPack was told to switch; it is about to come back as a HackRF. */
+    SWITCHING,
 }
 
 /** One supported radio on the USB port. [message] is for the user (plain words), "" when there is nothing to say. */
@@ -67,10 +71,18 @@ class UsbRadioController(
 
     fun radio(key: String): UsbRadio? = _radios.value.firstOrNull { it.key == key }
 
+    /** The Android device and connection kept open for a radio that needs to drive its own USB protocol. */
+    suspend fun hardware(key: String): Pair<android.hardware.usb.UsbDevice, android.hardware.usb.UsbDeviceConnection>? = mu.withLock {
+        val opened = open[key] ?: return@withLock null
+        val device = opened.androidDevice ?: return@withLock null
+        val connection = opened.androidConnection ?: return@withLock null
+        device to connection
+    }
+
     /** Looks at what is plugged in now (app start, or after a missed broadcast): new radios are handled as attached, gone ones as detached. */
     suspend fun rescan(askPermission: Boolean = false) {
         if (!backend.hostSupported) return
-        val now = backend.devices().filter { UsbCatalog.family(it.vid, it.pid) != null }
+        val now = backend.devices().filter { UsbCatalog.known(it.vid, it.pid) }
         val names = now.map { it.name }.toSet()
         for (r in _radios.value.filter { it.key !in names }) detached(r.key)
         for (d in now) if (radio(d.name) == null) attached(d, askPermission)
@@ -78,11 +90,19 @@ class UsbRadioController(
 
     /** A device was plugged in. [askPermission]: show the system dialog when there is no permission yet (the user is looking). */
     suspend fun attached(dev: UsbDeviceRef, askPermission: Boolean = true) = mu.withLock {
+        UsbCatalog.unserved(dev.vid, dev.pid)?.let {   // said, not opened: no permission is asked for
+            put(UsbRadio(dev, it, UsbRadioStatus.NO_DRIVER, MSG_UNSERVED.format(it.name)))
+            return@withLock
+        }
         val model = UsbCatalog.identify(dev.vid, dev.pid, dev.manufacturer, dev.product) ?: return@withLock
         val known = radio(dev.name)
         if (known?.ready == true || known?.status == UsbRadioStatus.ASKING) return@withLock   // a second broadcast for the same plug-in must not show a second dialog
         put(UsbRadio(dev, model, UsbRadioStatus.NEEDS_PERMISSION))
         log("attached ${dev.name} ${UsbCatalog.UsbId(dev.vid, dev.pid)} ${model.name}")
+        if (UsbCatalog.isPortapack(dev.vid, dev.pid)) {   // nothing is sent to it before the user taps it
+            put(UsbRadio(dev, model, UsbRadioStatus.PORTAPACK, MSG_PORTAPACK))
+            return@withLock
+        }
         if (!native.supports(model.family.kind)) {
             put(UsbRadio(dev, model, UsbRadioStatus.NO_DRIVER, MSG_NO_DRIVER.format(model.name)))
             return@withLock
@@ -94,7 +114,7 @@ class UsbRadioController(
     /** The user picked a radio that has no permission (or was refused before): ask again. */
     suspend fun requestPermission(key: String) = mu.withLock {
         val r = radio(key) ?: return@withLock
-        if (r.ready || r.status == UsbRadioStatus.NO_DRIVER) return@withLock
+        if (r.ready || r.status == UsbRadioStatus.NO_DRIVER || r.status == UsbRadioStatus.SWITCHING) return@withLock
         if (backend.hasPermission(key)) openLocked(key) else askLocked(key)
     }
 
@@ -129,6 +149,12 @@ class UsbRadioController(
 
     private suspend fun openLocked(key: String) {
         val r = radio(key) ?: return
+        if (UsbCatalog.isPortapack(r.device.vid, r.device.pid)) {
+            val ok = backend.portapackToHackrf(key)
+            put(r.copy(status = if (ok) UsbRadioStatus.SWITCHING else UsbRadioStatus.PORTAPACK, message = if (ok) MSG_SWITCHING else MSG_NOT_SWITCHED))
+            log("PortaPack $key to HackRF mode: ${if (ok) "sent" else "failed"}")
+            return
+        }
         closeLocked(key)
         val c = backend.open(key)
         if (c == null) {
@@ -161,12 +187,17 @@ class UsbRadioController(
     }
 
     companion object {
+        const val MSG_PORTAPACK = "A PortaPack running on its own screen. Tap it here to switch it to HackRF mode, then OnAir SDR can use it as a radio."
+        const val MSG_SWITCHING = "Switching to HackRF mode. Android asks again whether OnAir SDR may use the radio. If nothing happens, tap HackRF on the PortaPack's own screen."
+        const val MSG_NOT_SWITCHED = "The PortaPack did not switch. Tap HackRF on its own screen instead."
         const val MSG_DENIED = "Android did not give OnAir SDR access to this radio. Tap it to ask again, or unplug it and plug it in again."
         const val MSG_CANNOT_ASK = "OnAir SDR could not ask Android for access to this radio: unplug it and plug it in again."
         const val MSG_OPEN_FAILED = "Android could not open the radio. Another app may be using it (an rtl_tcp driver, another SDR app): " +
             "close that app, then unplug the radio and plug it in again."
         const val MSG_CORE_REFUSED = "The radio opened but OnAir SDR's driver could not use it. Unplug it, plug it in again, and share the log if it happens again."
         const val MSG_NO_DRIVER = "%s is recognised, but this build of OnAir SDR has no driver for it yet (see the USB notes in the help)."
+        const val MSG_UNSERVED = "%s: OnAir SDR cannot use this model on Android. Its own driver covers only the RSP1, the RSP1A and MSi2500 sticks. " +
+            "On a computer, use it with SDRplay's API."
         /** A session was using a radio that was unplugged. */
         const val MSG_UNPLUGGED = "The radio was unplugged (or lost power). Check the cable and the OTG adapter; a powered hub helps radios that draw a lot."
     }

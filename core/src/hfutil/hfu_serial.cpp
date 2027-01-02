@@ -1,5 +1,7 @@
 // MIL-STD-188-110 serial tone and STANAG 4285 receivers and test generators; see hfu_serial.h.
 #include "dect2/hfutil/hfu_serial.h"
+#include "dect2/common/bits.h"
+#include "hfu_4285_parts.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -80,59 +82,10 @@ struct Scr110 {
     }
 };
 
-// ---- STANAG 4285 ----
-std::vector<int> sync4285() {
-    uint32_t r = 0b11010;    // x4 .. x0
-    std::vector<int> s(80);
-    for (int i = 0; i < 80; i++) { s[(size_t)i] = (int)(r & 1); const uint32_t fb = (r ^ (r >> 2)) & 1; r = (r >> 1) | (fb << 4); }
-    return s;
-}
-std::vector<int> scr4285() {
-    uint32_t r = 0x1FF;
-    std::vector<int> s(176);
-    for (int i = 0; i < 176; i++) {
-        s[(size_t)i] = (int)(r & 7);
-        for (int j = 0; j < 3; j++) { const uint32_t fb = (r ^ (r >> 4)) & 1; r = (r >> 1) | (fb << 8); }
-    }
-    return s;
-}
-// frame position: 1 when data, 0 when reference (of the 176 scrambled symbols): blocks 32 data + 16 reference, three times, then 32 data
-inline bool isData4285(int k) { return k < 144 ? (k % 48) < 32 : true; }
-const int k3bit4285[8] = {1, 0, 2, 3, 6, 7, 5, 4};     // tribit (oldest bit first) to symbol
-int bitsPerSym4285(int bps, bool coded) { return coded ? (bps == 2400 ? 3 : bps == 1200 ? 2 : 1) : (bps == 3600 ? 3 : bps == 2400 ? 2 : 1); }
-
-struct Prof4285 { int bps; bool coded; int j; int rep; int phyBits; const char* name; };
-// the deinterleaver delay increment is per 4800 / 2400 / 1200 bit/s coded rate; short values: 4 / 2 / 1, long: 48 / 24 / 12
-const Prof4285 kP4285[] = {{2400, true, 4, 1, 3, "2400 bit/s coded (8-PSK), short"}, {1200, true, 2, 1, 2, "1200 bit/s coded (QPSK), short"}, {600, true, 1, 1, 1, "600 bit/s coded, short"},
-                           {300, true, 1, 2, 1, "300 bit/s coded, short"}, {150, true, 1, 4, 1, "150 bit/s coded, short"}, {75, true, 1, 8, 1, "75 bit/s coded, short"},
-                           {3600, false, 0, 1, 3, "3600 bit/s uncoded"}, {2400, false, 0, 1, 2, "2400 bit/s uncoded"}, {1200, false, 0, 1, 1, "1200 bit/s uncoded"},
-                           {2400, true, 48, 1, 3, "2400 bit/s coded (8-PSK), long"}, {1200, true, 24, 1, 2, "1200 bit/s coded (QPSK), long"}, {600, true, 12, 1, 1, "600 bit/s coded, long"},
-                           {300, true, 12, 2, 1, "300 bit/s coded, long"}, {150, true, 12, 4, 1, "150 bit/s coded, long"}, {75, true, 12, 8, 1, "75 bit/s coded, long"}};
-constexpr int kNP4285 = (int)(sizeof kP4285 / sizeof *kP4285);
-
-constexpr uint32_t kSOM = 0x03873C3C, kEOM = 0x4B65A5B2;
-
-// convolutional (de)interleaver of Annex E: 32 rows, the row order on input is 9 n mod 32
-struct Delay4285 {
-    int j = 0;
-    std::vector<std::deque<float>> rows;
-    void init(int jj) { j = jj; rows.assign(32, {}); for (int r = 0; r < 32; r++) rows[(size_t)r].assign((size_t)(j * (31 - r)), 0.f); }
-    // one cycle of 32 soft bits in row order, out: 32 soft bits in row order after the deinterleaver delay
-    void cycle(const float* in, float* out) {
-        for (int r = 0; r < 32; r++) {
-            auto& q = rows[(size_t)r];
-            q.push_back(in[r]);
-            out[r] = q.front();
-            q.pop_front();
-        }
-    }
-};
 }  // namespace
 
 // ---- Viterbi ----
 void Viterbi::reset() { m_.assign(64, 0.f); n_.assign(64, 0.f); dec_.clear(); emitted_ = 0; good_ = total_ = gain_ = lo_ = live_ = 0; }
-
-static inline int par(uint32_t v) { return __builtin_parity(v); }
 
 void Viterbi::push(float a, float b) {
     // state: the six previous bits, the newest in bit 5; the encoder register has the input bit above them
@@ -142,7 +95,7 @@ void Viterbi::push(float a, float b) {
     for (int s = 0; s < 64; s++) {
         for (int bit = 0; bit < 2; bit++) {
             const uint32_t reg = ((uint32_t)bit << 6) | (uint32_t)s;   // bit 6 is the input (delay 0), bit 6 - k is delay k
-            const int t1 = par(reg & 0b1011011u), t2 = par(reg & 0b1111001u);
+            const int t1 = bits::parity32(reg & 0b1011011u), t2 = bits::parity32(reg & 0b1111001u);
             const float add = (t1 ? -a : a) + (t2 ? -b : b);
             const float v = m_[(size_t)s] + add;
             const int ns = (int)(reg >> 1);
@@ -161,12 +114,6 @@ void Viterbi::push(float a, float b) {
     if (total_ > 20000) { total_ *= 0.5; good_ *= 0.5; gain_ *= 0.5; lo_ *= 0.5; live_ *= 0.5; }
     for (size_t i = 0; i < 64; i++) m_[i] = n_[i] - best;
     dec_.push_back(d);
-}
-
-float Viterbi::gainRatio() const { return lo_ > 0 ? (float)(gain_ / lo_) : 0; }
-
-float Viterbi::metricPerStep() const {
-    return total_ > 0 ? (float)(good_ / total_) : 0;
 }
 
 void Viterbi::trace(size_t endStep, size_t keep, int state, std::vector<uint8_t>* out) {
@@ -317,7 +264,7 @@ void sym75(int val, bool excep, int* out32) {
     for (int i = 0; i < 32; i++) out32[i] = excep ? e[val][i & 7] : n[val][i & 3];
 }
 
-struct Enc { uint32_t r = 0; void bit(int b, uint8_t& t1, uint8_t& t2) { r = (r >> 1) | ((uint32_t)b << 6); t1 = (uint8_t)par(r & 0b1011011u); t2 = (uint8_t)par(r & 0b1111001u); } };
+struct Enc { uint32_t r = 0; void bit(int b, uint8_t& t1, uint8_t& t2) { r = (r >> 1) | ((uint32_t)b << 6); t1 = (uint8_t)bits::parity32(r & 0b1011011u); t2 = (uint8_t)bits::parity32(r & 0b1111001u); } };
 
 void modulate(const std::vector<int>& syms, std::vector<cf32>& out) {
     static const std::vector<float> h = rrc();
@@ -333,7 +280,7 @@ void modulate(const std::vector<int>& syms, std::vector<cf32>& out) {
 }
 }  // namespace
 
-std::vector<cf32> genSerial(const SerialGenCfg& c, const std::vector<uint8_t>& dataBits) {
+std::vector<int> serialSymbols(const SerialGenCfg& c, const std::vector<uint8_t>& dataBits) {
     std::vector<int> syms;
     if (c.std == SerialStd::Mil110) {
         const Mil110Mode* m = nullptr;
@@ -457,6 +404,12 @@ std::vector<cf32> genSerial(const SerialGenCfg& c, const std::vector<uint8_t>& d
             }
         }
     }
+    return syms;
+}
+
+std::vector<cf32> genSerial(const SerialGenCfg& c, const std::vector<uint8_t>& dataBits) {
+    const std::vector<int> syms = serialSymbols(c, dataBits);
+    if (syms.empty()) return {};
     std::vector<cf32> bb;
     bb.assign((size_t)(c.leadSec * kBaseRate), cf32(0, 0));
     modulate(syms, bb);
@@ -713,9 +666,9 @@ struct SerialRx::Impl {
         // refine the channel on what is left of the preamble (every symbol is now known)
         pos = p + 2 * 288;
         {
-            int dsym = 0, rem = count;
+            int rem = count;
             // this segment's tail
-            for (int qq = 9; qq < 15; qq++) { int ch; if (qq == 9) ch = d1; else if (qq == 10) ch = d2; else if (qq == 14) ch = 0; else ch = dec[qq - 9]; for (int k = 0; k < 32; k++) { const cf r = tribit(preTribit(ch, k) + kSyncScr[(qq * 32 + k) % 32]); if (pos + (size_t)NF / 2 + 2 >= x.size()) goto waitMore; eqStep(pos, &r, nullptr, true); pos += 2; dsym++; } }
+            for (int qq = 9; qq < 15; qq++) { int ch; if (qq == 9) ch = d1; else if (qq == 10) ch = d2; else if (qq == 14) ch = 0; else ch = dec[qq - 9]; for (int k = 0; k < 32; k++) { const cf r = tribit(preTribit(ch, k) + kSyncScr[(qq * 32 + k) % 32]); if (pos + (size_t)NF / 2 + 2 >= x.size()) goto waitMore; eqStep(pos, &r, nullptr, true); pos += 2; } }
             while (rem > 0) {
                 const int s = rem - 1;
                 const int cc[3] = {countSym(s >> 4), countSym(s >> 2), countSym(s)};
@@ -1007,7 +960,7 @@ struct SerialRx::Impl {
                     const auto pr = h.pend.front();
                     h.pend.pop_front();
                     h.enc = (h.enc >> 1) | ((uint32_t)b2 << 6);
-                    const int t1 = par(h.enc & 0b1011011u), t2 = par(h.enc & 0b1111001u);
+                    const int t1 = bits::parity32(h.enc & 0b1011011u), t2 = bits::parity32(h.enc & 0b1111001u);
                     if (pr.first != 0.f) { h.cmp += 1; if ((t1 == 0) == (pr.first > 0.f)) h.agree += 1; }
                     if (pr.second != 0.f) { h.cmp += 1; if ((t2 == 0) == (pr.second > 0.f)) h.agree += 1; }
                     if (h.cmp > 20000) { h.cmp *= 0.5; h.agree *= 0.5; }

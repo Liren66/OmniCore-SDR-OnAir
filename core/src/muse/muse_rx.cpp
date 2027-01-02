@@ -32,6 +32,9 @@ ModeTuning museTuning() {
 
 namespace {
 
+constexpr int kRestLooks = 5;
+constexpr double kFineTuneHz = 200e3;   // 12 of the 255 levels
+
 // Decoded channels to interleaved stereo at 48 kHz. Mode A mixes channels 1+3 and 2+4 and goes from 32 to 48 kHz
 // with a windowed sinc (three half-input-step positions per two input samples).
 struct Player {
@@ -92,10 +95,16 @@ struct MuseReceiver::Impl {
     Player player;
     std::unique_ptr<AudioOut> audio;
     std::vector<float> levels, frameCopy, stereo;
+    std::vector<cf32> partial;         // less than kFrontStep samples
+    int done = 0;                      // samples of the present block
+    bool wasLocked = false;            // at its start
+    int64_t rest = 0;                  // samples to let pass before the next look for a signal
+    double tuned = 0;                  // the offset in use
     std::array<std::vector<int16_t>, 4> pcm;
     MuseTelemetry t;
     int lastState = 0;
     double sinceReport = 0;
+    int64_t looked = 0;                // samples of the present look
 
     // shared with the readers
     std::mutex m;
@@ -105,8 +114,15 @@ struct MuseReceiver::Impl {
 
     void start() {
         const double fs = rate;
-        demod.configure(fs, deviation);
+        tuned = offset;
+        demod.configure(fs, deviation, tuned);
         sync.configure(fs);
+        levels.resize(muse::kFrontBlock);
+        partial.clear();
+        done = 0;
+        wasLocked = false;
+        rest = 0;
+        looked = 0;
         sync.onFrame = [this](const float* f) { onFrame(f); };
         sync.onLoss = [this] {
             picture.reset();
@@ -125,6 +141,31 @@ struct MuseReceiver::Impl {
             latest.reset();
         }
         publish();
+    }
+
+    // A part of a block, and what to do at the end of it
+    void work(const cf32* x, int n) {
+        demod.run(x, done, n, levels.data());
+        sync.feed(levels.data(), (size_t)n);
+        done += n;
+        if (done < muse::kFrontBlock) return;
+        done = 0;
+        sync.endBlock();
+        looked = sync.locked() ? 0 : looked + muse::kFrontBlock;
+        if (sync.searchedInVain()) {
+            // No signal here. The next look comes after five times as long as this one took: at most 4 ms, a tenth of a picture.
+            rest = kRestLooks * looked;
+            looked = 0;
+            demod.restart();
+            sync.restart(rest);
+        }
+        count(muse::kFrontBlock, wasLocked != sync.locked());
+        wasLocked = sync.locked();
+    }
+
+    void count(int64_t samples, bool changed) {
+        sinceReport += (double)samples;
+        if (changed || sinceReport >= rate * 0.1) publish();
     }
 
     void onFrame(const float* levelsIn) {
@@ -209,7 +250,7 @@ void MuseReceiver::configure(double inputRateHz) {
     p_->rate = inputRateHz;
     p_->restart = true;
 }
-void MuseReceiver::setSignalOffset(double hz) { p_->offset = hz; }
+void MuseReceiver::setSignalOffset(double hz) { if (std::isfinite(hz)) p_->offset = hz; }
 void MuseReceiver::setDeviationHz(double hz) {
     if (!(hz > 0)) return;
     p_->deviation = hz;
@@ -227,17 +268,36 @@ void MuseReceiver::feed(const cf32* x, size_t n) {
     Impl& I = *p_;
     if (!ready()) return;
     if (I.restart.exchange(false)) I.start();
-    I.demod.setOffset(I.offset);
+    if (const double hz = I.offset; hz != I.tuned) {
+        // fine tuning keeps the picture; a step to another place starts anew
+        if (std::fabs(hz - I.tuned) <= kFineTuneHz) { I.tuned = hz; I.demod.setOffset(hz); }
+        else I.start();
+    }
+    constexpr size_t kStep = (size_t)muse::kFrontStep;
     while (n) {
-        const size_t m = std::min<size_t>(n, 65536);
-        I.levels.clear();
-        I.demod.process(x, m, I.levels);
-        const bool was = I.sync.locked();
-        I.sync.feed(I.levels.data(), m);
-        I.sinceReport += (double)m;
-        if (was != I.sync.locked() || I.sinceReport >= I.rate * 0.1) I.publish();
+        if (I.rest > 0) {
+            const size_t m = (size_t)std::min<int64_t>(I.rest, (int64_t)std::min<size_t>(n, 1 << 20));
+            I.rest -= (int64_t)m;
+            I.count((int64_t)m, false);
+            x += m;
+            n -= m;
+            continue;
+        }
+        if (I.partial.empty() && n >= kStep) {
+            const size_t m = std::min(n / kStep * kStep, (size_t)(muse::kFrontBlock - I.done));
+            I.work(x, (int)m);
+            x += m;
+            n -= m;
+            continue;
+        }
+        const size_t m = std::min(n, kStep - I.partial.size());
+        I.partial.insert(I.partial.end(), x, x + m);
         x += m;
         n -= m;
+        if (I.partial.size() == kStep) {
+            I.work(I.partial.data(), (int)kStep);
+            I.partial.clear();
+        }
     }
 }
 

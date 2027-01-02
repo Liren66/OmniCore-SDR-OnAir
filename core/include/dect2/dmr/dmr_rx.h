@@ -21,6 +21,7 @@
 
 namespace dect2 {
 namespace voice { class Monitor; struct CallInfo; }
+namespace dmrcsv { class Queue; }
 
 class DmrReceiver {
 public:
@@ -39,6 +40,9 @@ public:
     std::string saveResults() const;                     // for the results file (results_io.h)
     bool loadResults(const std::string& blob);           // false: not this build's format, nothing changes
     void setLogCallback(std::function<void(const std::string&)> cb);   // events for the log pane; may be called from the receiver thread
+    // Finished calls also go to this queue (the CSV log, dmr_csv.h). Set before feed().
+    void setCallQueue(dmrcsv::Queue* q);
+    void finishCalls();                                  // the receiver stops (not while feed() runs): calls still going end and are logged
     // Sound (volume, mute) as in FmReceiver; the app pushes its shared controls here. The AMBE+2 voice of one time slot is played (mbelib, as in NXDN).
     void setVolume(float v);                             // 0 .. 1
     void setMuted(bool m);
@@ -46,6 +50,7 @@ public:
     uint64_t encryptedBurstsSkipped() const;             // voice bursts of calls marked encrypted that were not decoded
     void setSilent(bool s);                             // decode but do not open the sound device (tests, command line)
     // The voice monitor that picks the call to play and records it (voice_monitor.h). Default: voice::monitor("dmr") while not silent, none while silent.
+    void setChannelHz(double hz);   // the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)
     void setVoiceMonitor(voice::Monitor* m);
     // asked for every voice burst of a call that is not encrypted: false leaves it undecoded. Set before feed().
     void setVoiceFilter(std::function<bool(const voice::CallInfo&)> cb);

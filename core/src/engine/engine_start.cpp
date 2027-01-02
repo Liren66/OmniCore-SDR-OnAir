@@ -3,6 +3,7 @@
 
 // Engine::start(): opens the source, plans offset tuning, configures every receiver for the new sample rate and channel, and
 // starts the worker threads. The long body is split into small steps called in the original order.
+#include "dect2/dmr/dmr_csv.h"
 #include "dect2/engine/wide_freq.h"
 #include "dect2/engine/engine.h"
 #include "dect2/common/diag.h"
@@ -58,6 +59,8 @@ bool Engine::startRemote(const DeviceInfo& dev, const TuneSettings& tune) {
     c->run(true);
     { std::lock_guard<std::mutex> lk(remoteMu_); remote_ = std::move(c); }
     remoteCentreHz_ = 0;
+    fileCentreHz_ = 0;
+    decodeShiftHz_ = 0;   // a remote capture starts centred on the server's dial, not a prior file/sticky shift (#1135)
     rate_ = tune.sampleRate;
     { std::lock_guard<std::mutex> lk(noteMu_); startErr_.clear(); note_ = "the OnAir server runs the receiver; this computer shows its spectrum and plays its sound"; retuneNote_.clear(); }
     log("connected to the OnAir server " + dev.nativeArgs);
@@ -69,10 +72,13 @@ bool Engine::startRemote(const DeviceInfo& dev, const TuneSettings& tune) {
 
 bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOptions& file) {
     std::lock_guard<std::recursive_mutex> ctl(engineControlMutex());
+    const double keepShiftHz = engineRestartDecodeShiftHz();
+    engineRestartDecodeShiftHz() = 0.0;
     stop();
     { std::lock_guard<std::mutex> lk(rxMu_); rxTel_ = RxTelemetry(); }   // the last report of the previous mode must not be shown as this mode's (its seq stays below rxPub_)
     if (dev.kind == DeviceInfo::Native && dev.board == "onair-server") return startRemote(dev, tune);
     cpuAccounts();   // the receiver's CPU accounts (its number may have changed since the last start)
+    radioMaxHz_ = dev.maxRateHz > 0 ? dev.maxRateHz : dev.kind == DeviceInfo::HackRF ? 20e6 : 0;
     noTuneOffset_ = dev.tunesAtDial();   // a sound card or a Hamlib rig's audio has no DC spike to tune off: the signal is where the IF centre puts it (0 Hz)
     radioMissing_ = 0; radioMissEvents_ = 0; cpuDropEvents_ = 0; ringDroppedSeen_ = 0; srcLostEvents_ = 0; ringLostSeen_ = 0; lastSrcLostNs_ = 0; cpuCause_ = 0; loopMarks_.clear();
     lastRadioMissNs_ = 0; lastCpuDropNs_ = 0; loadPct_ = 0; cpuPct_ = 0; loadT_ = 0; deliveredPct_ = -1; delivRate_.restart();
@@ -87,6 +93,19 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         src_ = makeFileSource(file.path, file.format, file.sampleRate, file.loop, file.offsetBytes, file.endBytes, file.bigEndian);
     else
         src_ = makeSource(dev);
+    tvChip_ = false; tvChipSeq_ = 0; tvChipShown_ = -1;
+    if (wantsTvChip(dev, tune)) {
+        // DVB-T on an RTL-SDR: the stick's own receiver. Its samples (3.2 MHz at most) could not hold the channel.
+        auto tv = makeTvChipSource(dev);
+        std::string why;
+        if (tv) {
+            tv->setPacketSink([this](const uint8_t* pk, size_t n, double secs) { if (running_ && !stopReq_) onTsPackets(pk, n, secs); });   // nothing before start() is through
+            if (tv->start(hwTune(tune), ring_, why)) { src_ = std::move(tv); tvChip_ = true; }
+        }
+        TvChipStatus c;
+        if (!tvChip_ && tv && tv->tvChip(c) && c.unsupported) tvChipRefused_ = dev.name;   // another tuner stays another tuner; a busy stick may be free the next time
+        if (!tvChip_ && !why.empty()) { log("DVB-T by the stick's own receiver is not possible: " + why); }
+    }
     if (!src_) {
         log("no source");
         DIAG_ERROR(968464, "No sample source could be created for the device %s, so the receiver does not start.", dev.name.c_str());
@@ -95,11 +114,15 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     }
     offHz_ = 0; offRate_ = 0; offsetDc_ = false;
     std::string offNote;
-    if (autoOffset_ && dev.isRadio() && offsetAllowed() && mtvOn_.load() && multiChannelSupported(stdMode_.load()) && wholeSpanFits(stdMode_.load(), tune.sampleRate, tune.bandwidthMhz, 0)) {
+    // HD Radio AM: the carrier, which the receiver locks to, would sit on the radio's own DC spike and be taken out with it (by the driver too: an
+    // SDRplay left 9 dB less of it and nothing locked, #1063). So the radio is always tuned beside the station, and the spike is never removed
+    const bool amCarrier = stdMode_.load() == 23 && hdrIsAmBand(tune.centerHz / 1e6);
+    if (tvChip_) {}   // no samples, nothing to offset
+    else if (autoOffset_ && dev.isRadio() && offsetAllowed(tune.centerHz) && mtvOn_.load() && multiChannelSupported(stdMode_.load()) && wholeSpanFits(stdMode_.load(), tune.sampleRate, tune.bandwidthMhz, 0)) {
         // a wide capture for multi-channel TV: the DC spike is inside the span whatever the offset (it would sit in a neighbouring channel), and
         // shifting 60 Msps back by the offset costs a double-precision mixer pass over every sample: the spike is removed instead
         offsetDc_ = true;
-    } else if (autoOffset_ && dev.isRadio() && !dev.tunesAtDial() && dev.kind != DeviceInfo::Group && dev.board != "kiwisdr" && offsetAllowed()) {   // not a 12 kHz window
+    } else if ((autoOffset_ || amCarrier) && dev.isRadio() && !dev.tunesAtDial() && dev.kind != DeviceInfo::Group && dev.board != "kiwisdr" && offsetAllowed(tune.centerHz)) {   // not a 12 kHz window
         // a HackRF has no listed maximum (20 Msps); the HackRF Pro tunes exactly only at up to 10 Msps and at 20, so it gets 20 above 10
         double maxRate = dev.maxRateHz > 0 ? dev.maxRateHz : dev.kind == DeviceInfo::HackRF ? 20e6 : 0;
         // a link slower than the converter (a PlutoSDR on its USB cable): no faster than it carries, or than the mode already runs above it
@@ -109,7 +132,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         // the only frequency test here: a radio cannot be tuned below 0 Hz, so a channel closer to 0 than the offset keeps the DC removal instead
         if (p.ok && tune.centerHz - p.offsetHz < 0) { p.ok = false; p.why = "the channel is too close to 0 Hz"; }
         if (p.ok) { offHz_ = p.offsetHz; offRate_ = p.rateHz; }
-        else { offsetDc_ = true; offNote = "offset tuning not possible (" + p.why + "): removing the DC spike instead"; }
+        else { offsetDc_ = !amCarrier; offNote = "offset tuning not possible (" + p.why + (amCarrier ? "): the carrier sits on the DC spike" : "): removing the DC spike instead"); }
     }
     // the spectrum analyser on a HackRF: the radio's own sweep (DECT2_SPECAN_STEPPED=1 steps it like any other radio)
     specanSweep_ = stdMode_.load() == 44 && dev.kind == DeviceInfo::HackRF && !getenv("DECT2_SPECAN_STEPPED");
@@ -119,7 +142,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     ring_.resetDropped();
     TuneSettings hw = hwTune(tune);
     hw.stepSweep = stdMode_.load() == 44 && dev.isRadio() && !specanSweep_;   // the radio sets itself up for many far retunes
-    if (!src_->start(hw, ring_, err)) {
+    if (!tvChip_ && !src_->start(hw, ring_, err)) {   // (the chip runs already)
         log("source start failed: " + err + " (" + dev.name + ")");   // the radio the user selected, so a failure names it
         DIAG_ERROR(283584, "The radio %s did not start (%s), so the receiver stays stopped.", dev.name.c_str(), err.c_str());
         { std::lock_guard<std::mutex> lk(noteMu_); startErr_ = err.empty() ? "the radio did not start" : err; }
@@ -129,8 +152,8 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
     }
     if (offHz_ > 0 && src_->sampleRate() / 2 < offHz_ + tune.bandwidthMhz * 0.5e6) {
         // the radio did not take the rate the offset needs: back on the channel, with the DC removal
-        offNote = "offset tuning not possible (the radio runs at " + std::to_string(src_->sampleRate() / 1e6).substr(0, 5) + " Msps): removing the DC spike instead";
-        offHz_ = 0; offRate_ = 0; offsetDc_ = true;
+        offNote = "offset tuning not possible (the radio runs at " + std::to_string(src_->sampleRate() / 1e6).substr(0, 5) + " Msps)" + (amCarrier ? ": the carrier sits on the DC spike" : ": removing the DC spike instead");
+        offHz_ = 0; offRate_ = 0; offsetDc_ = !amCarrier;
         std::string e2;
         if (!src_->retune(hwTune(tune), e2)) {
             log("retune failed: " + e2);
@@ -151,6 +174,7 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         log(b);
     }
     live_ = src_->realtimeHardware();
+    if (tvChip_) log("DVB-T: the stick's own receiver decodes the channel; it sends no samples, so there is no spectrum");
     if (tmSeconds_ > 0 && dev.kind != DeviceInfo::File) tm_.configure(tmSeconds_, srcRate_, tmDecim_, tmBudgetMB_);   // the time machine (time_machine.h)
     // FT8 / WSPR slots: a live radio follows the system clock; a recording or the test signal starts anywhere in a slot, so the
     // slots are found from the signals
@@ -175,7 +199,11 @@ bool Engine::start(const DeviceInfo& dev, const TuneSettings& tune, const FileOp
         fileCentreHz_ = file.centreHz > 0 ? file.centreHz : tune.centerHz;
         const double lim = 0.45 * rate_.load();
         decodeShiftHz_ = std::min(lim, std::max(-lim, tune.centerHz - fileCentreHz_.load()));
-    } else fileCentreHz_ = 0;
+    } else {
+        fileCentreHz_ = 0;
+        const double lim = 0.45 * rate_.load();
+        decodeShiftHz_ = keepShiftHz != 0.0 && lim > 0 ? std::min(lim, std::max(-lim, keepShiftHz)) : 0.0;   // internal rate-change restart keeps sticky shift; explicit start clears stale shift (#1135)
+    }
     drmSearch_ = dev.kind == DeviceInfo::File && std::fabs(decodeShiftHz_.load()) <= 600;   // drmSearchFile(): only while the box is on the centre
     drmSearchFind_.reset();
     autoVfoHz_ = 0;
@@ -252,6 +280,7 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
     if (wants(rxAtv_)) rxAtv_.configure(rate_);
     if (wants(rxAtv_)) rxAtv_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDmr_)) rxDmr_.configure(rate_);
+    if (wants(rxDmr_)) rxDmr_.setCallQueue(&dmrcsv::queue());
     if (wants(rxDmr_)) rxDmr_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDrm_)) rxDrm_.configure(rate_);
     if (wants(rxDrm_)) rxDrm_.setLogCallback([this](const std::string& s) { rxLog(s); });
@@ -259,6 +288,7 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
     if (wants(rxAdsb_)) rxAdsb_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxGnss_)) rxGnss_.configure(rate_);
     if (wants(rxGnss_)) rxGnss_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    rxCats_.setLive(dev.isRadio() && dev.board != "simtx");   // also for a later change to CATS while running
     if (wants(rxGnss_)) rxGnss_.setClockCompare(dev.isRadio());   // the satellites' UTC against the computer's clock: a radio only (a file or the simulator keeps its own date)
     if (wants(rxA3_)) rxA3_.setPaced(true);
     if (wants(rxA3_)) rxA3_.configure(rate_);
@@ -272,7 +302,7 @@ void Engine::configureTvReceivers(const DeviceInfo& dev, const TuneSettings& tun
 void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tune) {
     {   // a narrow channel sits tuneOffsetHz away from the radio's centre (a file holds the channel as recorded: no offset)
         const ModeTuning* mto = modeTuning(stdMode_.load());
-        const double o = mto && dev.kind != DeviceInfo::File && !dev.tunesAtDial() ? -mto->tuneOffsetHz : 0.0;
+        const double o = mto && dev.kind != DeviceInfo::File && !dev.tunesAtDial() ? -tuneOffsetAt(*mto, tune.sampleRate, tune.signalBwMhz() * 1e6) : 0.0;
         for (int wm : WideModes::modes()) if (std::find(wideReady_.begin(), wideReady_.end(), wm) != wideReady_.end()) wide_.configure(wm, rate_, o);
         // offset tuning: the radio sits offHz_ below, the samples are mixed back to the channel centre (offMix_), so the span centre is the channel's
         { const double wc_ = dev.kind != DeviceInfo::File ? wideSpanCentreHz(radioTune(tune).centerHz, offHz_.load()) : fileCentreHz_.load(); wide_.setCenterHz(wc_); wideAllCentre_.store(wc_); }   // the logs of a whole-span decoder keep their rows' frequencies over a retune
@@ -303,6 +333,14 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         if (wants(rxVor_)) rxVor_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // VOR, localizer, glide slope or marker by the frequency
         if (wants(rxNdb_)) rxNdb_.setSignalOffset(o);
         if (wants(rxM17_)) rxM17_.setSignalOffset(o);
+        if (wants(rxDmr_)) setVoiceChannel(10, tune.centerHz);   // the calls carry the channel's frequency
+        if (wants(rxM17_)) setVoiceChannel(32, tune.centerHz);
+        if (wants(rxDstar_)) setVoiceChannel(34, tune.centerHz);
+        if (wants(rxNxdn_)) setVoiceChannel(39, tune.centerHz);
+        if (wants(rxDpmr_)) setVoiceChannel(46, tune.centerHz);
+        if (wants(rxP25_)) setVoiceChannel(51, tune.centerHz);
+        if (wants(rxFusion_)) setVoiceChannel(129, tune.centerHz);
+        if (wants(rxP25p2_)) setVoiceChannel(181, tune.centerHz);
         if (wants(rxHfdl_)) rxHfdl_.setSignalOffset(o);
         if (wants(rxHfdl_)) rxHfdl_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : (tune.centerHz >= 2e6 && tune.centerHz <= 30e6 ? tune.centerHz : 0.0));   // the channels are placed from it; a recording: the frequency entered for it (HFDL is HF), else 8.9 MHz
         if (wants(rxCell_)) rxCell_.setSignalOffset(o);
@@ -385,6 +423,7 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         if (wants(rxThuraya_)) rxThuraya_.setDialFreqHz(tune.centerHz);   // carrier numbers come from the tuned frequency (a recording: the frequency set for it)
         if (wants(rxDtr_)) rxDtr_.setSignalOffset(o);
         if (wants(rxDtr_)) rxDtr_.setDialFreqHz(tune.centerHz);
+        if (wants(rxSr_)) { rxSr_.setSignalOffset(o); rxSr_.setWidthHz(tune.signalBwMhz() * 1e6); rxSr_.setTunedHz(tune.centerHz); }   // Unknown signal reader: the tuned channel
         if (wants(rxLrfhss_)) rxLrfhss_.setSignalOffset(o);
         if (wants(rxAuracast_)) rxAuracast_.setSignalOffset(o);
         if (wants(rxXf_)) rxXf_.setSignalOffset(o);
@@ -405,6 +444,9 @@ void Engine::placeNarrowReceivers(const DeviceInfo& dev, const TuneSettings& tun
         if (wants(rxWmb_)) rxWmb_.setCenterHz(dev.kind != DeviceInfo::File ? radioTune(tune).centerHz : 0.0);   // which channels lie in the capture
         if (wants(rxTones_)) rxTones_.setSignalOffset(o);
         if (wants(rxSar_)) rxSar_.setSignalOffset(o);
+        if (wants(rxSar_)) rxSar_.setCenterHz(
+            dev.kind == DeviceInfo::Synthetic ? 0.0
+            : (dev.kind == DeviceInfo::File && fileCentreHz_.load() > 0 ? fileCentreHz_.load() : tune.centerHz) + decodeShiftHz_.load());
         if (wants(rxMt63_)) rxMt63_.setSignalOffset(o);
         if (wants(rxKaws_)) rxKaws_.setSignalOffset(o);
         if (wants(rxFsq_)) rxFsq_.setSignalOffset(o);
@@ -834,7 +876,10 @@ void Engine::configureDataReceivers(const DeviceInfo& dev, const TuneSettings& t
     if (wants(rxThuraya_)) rxThuraya_.setWallClock(true);
     if (wants(rxThuraya_)) rxThuraya_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDtr_)) rxDtr_.configure(rate_);
+    if (wants(rxHd_)) rxHd_.configure(rate_);
+    if (wants(rxSr_)) rxSr_.configure(rate_);
     if (wants(rxDtr_)) rxDtr_.setLogCallback([this](const std::string& s) { rxLog(s); });
+    if (wants(rxHd_)) rxHd_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxDvbNip_)) rxDvbNip_.configure(rate_);
     if (wants(rxDvbNip_)) rxDvbNip_.setLogCallback([this](const std::string& s) { rxLog(s); });
     if (wants(rxLrfhss_)) rxLrfhss_.configure(rate_);

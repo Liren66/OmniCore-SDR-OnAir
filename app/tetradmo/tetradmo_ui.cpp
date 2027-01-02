@@ -48,7 +48,7 @@ void tab(App& a) {
     if (ImGui::BeginTable("dmocalls", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, 200 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Source")); ImGui::TableSetupColumn(tr("Destination")); ImGui::TableSetupColumn("MNI"); ImGui::TableSetupColumn(tr("Seconds")); ImGui::TableSetupColumn(tr("Notes"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::TetraDmoCall& c : t.calls) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextColored(c.active ? pal::okGreen() : ImGui::GetStyleColorVec4(ImGuiCol_Text), "%s", c.active ? tr("on air") : tr("ended"));
@@ -77,7 +77,7 @@ void list(App& a) {
     }
     if (ImGui::BeginTable("dmomsg", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Time (s)")); ImGui::TableSetupColumn(tr("Burst")); ImGui::TableSetupColumn(tr("Slot")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::TetraDmoRow& r : t.rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%.1f", r.timeSec);

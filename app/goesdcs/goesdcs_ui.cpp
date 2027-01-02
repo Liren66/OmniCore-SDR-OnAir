@@ -8,6 +8,7 @@
 // The same screens serve the Meteosat HRDCP mode (family 700, hrdcp_live.h): its messages use the same report type with the HRDCP fields set.
 #include "dect2/common/incognito.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/goesdcs/goesdcs_live.h"
 #include "dect2/goesdcs/hrdcp_live.h"
 #include "dect2/goesdcs/hrdcp_proto.h"
@@ -19,7 +20,6 @@
 #include <fstream>
 #include <sstream>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -44,13 +44,6 @@ bool live(const App& a) { return a.rx.standard == (gHr ? 701 : 142); }
 const dect2::DcsTelemetry& T(const App& a) { return gHr ? a.rx.hrdcp : a.rx.goesdcs; }
 void clearRx(App& a) { if (gHr) a.engine.hrdcp().clearResults(); else a.engine.goesdcs().clearResults(); }
 std::string summaryOf(const dect2::DcsTelemetry& t) { return gHr ? dect2::hrdcpSummary(t) : dect2::dcsSummary(t); }
-
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
-}
 
 std::tm utc(int64_t t) {
     std::tm r{};
@@ -186,7 +179,7 @@ void reportsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time (UTC)")); ImGui::TableSetupColumn(tr("Platform")); ImGui::TableSetupColumn(tr("Channel"));
         ImGui::TableSetupColumn(gHr ? tr("Sequence") : tr("Rate")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Data"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& m : t.messages) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -244,7 +237,7 @@ void platformsView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Platform")); ImGui::TableSetupColumn(tr("Reports")); ImGui::TableSetupColumn(tr("Last (UTC)")); ImGui::TableSetupColumn(tr("Channel"));
         ImGui::TableSetupColumn(tr("Rate")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Latest data"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& p : t.platforms) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(platLabel(p.address).c_str()); ImGui::PopFont();
@@ -363,9 +356,7 @@ void receiver(App& a) {
 
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp(tr("Carrier"), !on ? 0 : T(a).carriers.empty() ? 2 : 1); flowNext(10 * gUi);
     lamp(tr("Report"), !on ? 0 : T(a).dataValid ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

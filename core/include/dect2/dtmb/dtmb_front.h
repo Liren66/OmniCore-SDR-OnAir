@@ -21,6 +21,8 @@ public:
     // offset removed), pull() computes up to maxOut symbol-rate samples from what is stored and appends them to out.
     void push(const cf32* in, size_t n);
     size_t pull(std::vector<cf32>& out, size_t maxOut);
+    // Passes over up to maxOut symbol-rate samples without computing them; returns how many. What follows is what pull() would have given.
+    size_t skip(size_t maxOut);
     // Everything at once
     void process(const cf32* in, size_t n, std::vector<cf32>& out) { push(in, n); pull(out, (size_t)-1); }
     // Symbol-rate samples that pull() could deliver now
@@ -45,13 +47,14 @@ private:
     static constexpr double kOne = 4294967296.0;  // positions are 32.32 fixed point, in input samples
     double inRate_ = 0, ratio_ = 1, spacing_ = 0;
     int64_t pos_ = 0, step_ = 0;
-    int half_ = 0, taps_ = 0, stride_ = 0, phases_ = 512;
+    int half_ = 0, taps_ = 0, lead_ = 0, stride_ = 0, phases_ = 512;
     std::vector<float> bank_;
     std::vector<float> re_, im_;    // buffered input
     size_t fill_ = 0;               // valid samples in re_ / im_
     double dc_re_ = 0, dc_im_ = 0;  // slow DC estimate removed from the input
     uint64_t dcCount_ = 0;
     bool dcOn_ = true;
+    void dropUsed();
 };
 
 } // namespace dect2::dtmb

@@ -769,7 +769,7 @@ void hamPanel(App& a) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("DT"); ImGui::TableSetupColumn("Hz");
             ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Country")); ImGui::TableSetupColumn(tr("Info"));
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             double lastSlot = -1;
             for (size_t ri = 0; ri < rows.size(); ri++) {
                 const FtxDecode& d = f.decodes[rows[ri]];

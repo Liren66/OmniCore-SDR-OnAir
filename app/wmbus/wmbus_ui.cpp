@@ -4,11 +4,11 @@
 // Wireless M-Bus screens (EN 13757-4 utility meters): the meters heard (manufacturer, ID, device type, readings, level), the frame log with the decoded
 // fields, the channels with their level and the demodulated signal of the last frame. Encrypted payloads are listed as encrypted.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/wmbus/wmbus_live.h"
 #include "dect2/wmbus/wmbus_tel.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -22,13 +22,6 @@ struct State {
 State S;
 
 bool live(const App& a) { return a.rx.standard == 87; }
-
-void kvRow(const App& a, const char* k, const char* fmt, ...) {
-    ImGui::TextDisabled("%s", tr(k)); kvColumn(130 * gUi);
-    char b[512];
-    va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, tr(fmt), ap); va_end(ap);
-    ImGui::PushFont(a.mono, 0); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(tr(b)); ImGui::PopTextWrapPos(); ImGui::PopFont();
-}
 
 std::string clock(int64_t sec) {
     const int64_t d = ((sec % 86400) + 86400) % 86400;
@@ -55,7 +48,7 @@ void metersView(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Maker")); ImGui::TableSetupColumn("ID"); ImGui::TableSetupColumn(tr("Type"));
         ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Heard")); ImGui::TableSetupColumn(tr("Last reading"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : t.devices) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -111,7 +104,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Meter"));
     ImGui::TableSetupColumn(tr("Result"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Frame"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& l : t.log) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(l.wallTime).c_str());
@@ -132,7 +125,7 @@ void signalView(App& a) {
     const dect2::WmbusTelemetry& t = a.rx.wmbus;
     if (ImGui::BeginTable("##wmch", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV)) {
         ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("CRC failures"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.channels) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(c.name.c_str());
@@ -197,9 +190,7 @@ void receiver(App& a) {
 
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp(tr("Signal"), !on ? 0 : a.rx.wmbus.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     lamp(tr("Frames"), !on ? 0 : a.rx.wmbus.blocksOk > 0 ? 1 : (a.rx.wmbus.blocksBad > 0 ? 2 : 0)); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

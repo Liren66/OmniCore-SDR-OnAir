@@ -9,6 +9,7 @@
 #include "dect2/dmr/dmr_tel.h"
 #include "dect2/voice/sym_eq.h"
 #include "dect2/voice/heard_ids.h"
+#include "dect2/voicekeys/motorola_bp.h"
 #include <deque>
 #include <functional>
 #include <string>
@@ -31,7 +32,6 @@ public:
     // a voice callback for a later vocoder: slot, burst position 0..5 (A..F), 216 bits VS(215)..VS(0)
     std::function<void(int, int, const Bits&)> onVoiceBurst;
     // inside onVoiceBurst: the reliability (0..255) of each of the 216 bits just delivered, from the soft symbols (for the soft vocoder frame FEC)
-    uint64_t equalisedBursts() const { return eqBursts_; }   // bursts the symbol equaliser opened (it only works when the eye is closed)
     const uint8_t* voiceReliability() const { return voiceRel_; }
     // Burst timing for the transmitter's slot sync (dmr_slot_sync.h): the centre (seconds of nowSec()) of a burst, its family (0 base station,
     // 1 mobile, 2 direct), its slot (1 or 2 from a clean CACH TC, 0 not known) and the CACH access type (1 busy, 0 idle, -1 none). Base-station
@@ -41,7 +41,8 @@ public:
     bool slotEncrypted(int slot) const { for (const auto& t : tr_) if (t.inCall && slotOf(t) == slot && t.call.privacy) return true; return false; }
     // the call on this slot as the voice monitor lists it (voice_monitor.h): IDs, kind, flags, colour code, bit error rate (-1 not known)
     struct VoiceCtx { bool inCall = false; uint32_t src = 0, dst = 0; int kind = 0; bool emergency = false, privacy = false; int cc = -1; float ber = -1.f; std::string alias;
-                      bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0; };   // pi: piMi is the message indicator of the superframe now on the air
+                      bool pi = false; int piAlg = -1, piKey = -1; uint32_t piMi = 0;
+                      bool basic = false; };   // basic: Motorola Basic Privacy (protected, manufacturer 0x10, no sign of a PI header). pi: piMi is the message indicator of the superframe now on the air
     VoiceCtx slotContext(int slot) const {
         VoiceCtx v;
         for (const auto& t : tr_) {
@@ -51,6 +52,7 @@ public:
             v.ber = t.berDen > 50 ? (float)(t.berNum / t.berDen) : -1.f;
             v.alias = !t.call.alias.empty() ? t.call.alias : t.alias;
             v.pi = t.pi; v.piAlg = t.piAlg; v.piKey = t.piKey; v.piMi = t.piMi;
+            v.basic = t.call.privacy && t.lcFid == voicekeys::kFidMotorola && !t.pi && t.piAlg < 0 && (t.noPi || t.plainSupers >= 2);
             break;
         }
         return v;
@@ -66,6 +68,9 @@ public:
     void rewind(uint64_t k);
     void shiftOffset(double hz);                    // the front end moved its oscillator by this much (up): the symbol levels move down by it
     // the call log and the messages stay through reset() (their times move back as the clock starts again); Clear and a loaded file set them
+    std::function<void(const DmrCall&)> onCall;   // every call or entry, once, when it has ended
+    void setFreq(double hz) { freqHz_ = hz; }
+    void finishCalls() { for (auto& t : tr_) if (t.inCall) endCall(t, false); }   // the receiver stops: calls still going are over
     void setLogs(std::vector<DmrCall> calls, std::vector<DmrMessage> msgs, uint64_t calls0) { tel_.callLog = std::move(calls); tel_.messages = std::move(msgs); tel_.calls = calls0; }
 
 private:
@@ -120,7 +125,11 @@ private:
         bool miNextOk = false; uint32_t miNext = 0; // the indicator the voice carried for the next superframe
         bool miSeen = false; uint32_t miLast = 0;   // the one before, to see that they follow each other
         int encPend = -1;
-        void forgetPi() { pi = false; piAlg = piKey = -1; piMi = 0; miPos = -1; miHave = 0; miNextOk = miSeen = false; encPend = -1; }
+        // Basic privacy has no PI header and no indicator in the voice. Known at once when the first voice burst comes right after the link control
+        // header, where a PI header would be; else after two whole superframes that carry neither an indicator nor a key number.
+        int lcFid = -1;                             // the manufacturer id in the call's link control
+        uint64_t lcAt = 0; bool noPi = false; int plainSupers = 0;
+        void forgetPi() { noPi = false; plainSupers = 0; pi = false; piAlg = piKey = -1; piMi = 0; miPos = -1; miHave = 0; miNextOk = miSeen = false; encPend = -1; }
         std::string lastBurst;
         int state = 0;                              // as DmrSlot::state
         uint64_t bursts = 0;
@@ -164,7 +173,6 @@ private:
     };
     Outcome decodeData(Track& t, const Bits& burst, const float* z, int sync, int cc, int dt);
     uint8_t voiceRel_[216] = {};
-    uint64_t eqBursts_ = 0;
     voice::HeardIds heard_;   // radio and group IDs heard on this channel: repairs a voice header whose Reed-Solomon check failed
     void voiceBurst(Track& t, int pos, const Bits& burst, int lcss, const Bits& emb32, bool hadSync, const float* z);
     void miStep(Track& t, int pos);
@@ -175,7 +183,7 @@ private:
     void startCall(Track& t, int kind, uint32_t src, uint32_t dst, uint8_t svc, bool late, bool idsKnown);
     void endCall(Track& t, bool terminated);
     void finishMessage(Track& t);
-    void addLog(const DmrCall& c);
+    void addLog(DmrCall c);
     void addMessage(const DmrMessage& m);
     void say(const std::string& s) { if (log_) log_(s); }
     void noteFec(Track& t, double errors, double bits, bool toCall = true);   // bit error statistics; `toCall`: the errors also count for the call
@@ -191,6 +199,7 @@ private:
     DmrTelemetry tel_;                              // counters and logs accumulate here
     std::vector<float> eye_;
     int cc_ = -1;
+    double freqHz_ = 0;
     int linkFamily_ = -1;
     double snrEma_ = 0;
     bool snrValid_ = false;

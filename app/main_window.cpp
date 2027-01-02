@@ -8,8 +8,11 @@
 #include <unistd.h>
 #endif
 #include "app.h"
+#include "ui/font_file.h"
+#include <climits>
 #include "dect2/power/power.h"
 #include "ui/typography.h"
+#include "ui/window_place.h"
 #include "ui/contrast.h"
 #include "ui/cjk_fonts.h"
 #include "i18n/i18n.h"
@@ -146,6 +149,43 @@ static GLFWwindow* preferGpuContext(GLFWwindow* window, const std::function<GLFW
 static std::string gGlfwError;   // the last text GLFW reported, for the message when no window opens (#283)
 int gWorkAreaW = 0, gWorkAreaH = 0;
 
+// ---- the main window opens where it was closed: its size, its monitor, maximised or not
+static winplace::Place gMainPlace;
+static bool gKeepPlace = false;   // not for the browser and the dev runs (arguments, a size from the environment)
+
+static std::vector<winplace::Rect> workAreas() {   // the primary monitor first
+    std::vector<winplace::Rect> v;
+    int n = 0;
+    GLFWmonitor** m = glfwGetMonitors(&n);
+    for (int i = 0; i < n; i++) { winplace::Rect r; glfwGetMonitorWorkarea(m[i], &r.x, &r.y, &r.w, &r.h); if (r.w > 0 && r.h > 0) v.push_back(r); }
+    return v;
+}
+
+static void restoreMainWindow(GLFWwindow* w) {
+    gKeepPlace = true;
+    const std::string s = plat::prefs().getS("mainWindow", "");
+    gMainPlace = winplace::parse(s);
+    if (s.empty() || gMainPlace.r.w < 200 || gMainPlace.r.h < 200) { gMainPlace = winplace::Place(); return; }   // the first start: the size chosen above
+    const winplace::Rect r = winplace::restore(gMainPlace, workAreas(), 1500, 900);
+    if (!gWayland) glfwSetWindowPos(w, r.x, r.y);
+    glfwSetWindowSize(w, r.w, r.h);
+    if (gMainPlace.out) glfwMaximizeWindow(w);
+}
+
+void keepMainWindowPlace(bool atExit) {
+    static double next = 0;
+    if (!gKeepPlace || !gWindow || (!atExit && glfwGetTime() < next)) return;
+    next = glfwGetTime() + 2;
+    if (glfwGetWindowMonitor(gWindow) || glfwGetWindowAttrib(gWindow, GLFW_ICONIFIED)) return;   // fullscreen or minimised: the place before that is kept
+    winplace::Rect r;
+    glfwGetWindowSize(gWindow, &r.w, &r.h);
+    if (r.w < 200 || r.h < 200) return;
+    if (!gWayland) glfwGetWindowPos(gWindow, &r.x, &r.y);
+    gMainPlace = winplace::follow(gMainPlace, glfwGetWindowAttrib(gWindow, GLFW_MAXIMIZED) != 0, r, !gWayland, workAreas());
+    const std::string s = winplace::write(gMainPlace);
+    if (s != plat::prefs().getS("mainWindow", "")) plat::prefs().setS("mainWindow", s);
+}
+
 GLFWwindow* createMainWindow(int argc, char** argv) {
     glfwSetErrorCallback([](int code, const char* text) {
         gGlfwError = text ? text : "";
@@ -247,6 +287,9 @@ GLFWwindow* createMainWindow(int argc, char** argv) {
 #endif
     if (const char* e = getenv("DECT2_WINSIZE")) { int w = 0, h = 0; if (sscanf(e, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) glfwSetWindowSize(window, w, h); }   // dev: try a small screen
     gWindow = window;
+#ifndef __EMSCRIPTEN__
+    if (!hidden && argc <= 1 && !getenv("DECT2_WINSIZE") && !getenv("ONAIR_WINDOW_SIZE") && !getenv("ONAIR_WINSIZE")) restoreMainWindow(window);
+#endif
     // minimised / restored: the power policy (View > Power > Save power when hidden) slows the background work while the window is away
     glfwSetWindowIconifyCallback(window, [](GLFWwindow*, int iconified) { dect2::power::setAppHidden(iconified != 0); gfx::pictureChanged(); });
     glfwSetWindowRefreshCallback(window, [](GLFWwindow*) { gfx::pictureChanged(); });   // the window system lost the picture (uncovered without a compositor)
@@ -269,7 +312,11 @@ static void mergeCjk(ImGuiIO& io, ImFont* dst) {
         // Hiragino looks larger than Latin text, so it is scaled down; the other CJK fonts keep the size of the font they join
         float size = dst->Sources[0]->SizePixels;
         if (f.find("Hiragino") != std::string::npos || f.find("\xE3\x83\x92\xE3\x83\xA9\xE3\x82\xAE\xE3\x83\x8E") != std::string::npos) size *= 0.9f;
-        io.Fonts->AddFontFromFileTTF(f.c_str(), size, &mc);
+        const fontfile::View v = fontfile::map(f);   // shared by all the text fonts
+        if (!v || v.size <= 100 || v.size > (size_t)INT_MAX) continue;
+        mc.FontDataOwnedByAtlas = false;
+        snprintf(mc.Name, sizeof mc.Name, "%s", f.substr(f.find_last_of("/\\") + 1).c_str());
+        io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(v.data), (int)v.size, size, &mc);
     }
 }
 

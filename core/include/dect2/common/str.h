@@ -20,6 +20,13 @@ inline std::string lower(std::string s) { for (auto& c : s) c = (char)std::tolow
 // ASCII upper-case copy of s (toupper per unsigned char).
 inline std::string upper(std::string s) { for (auto& c : s) c = (char)std::toupper((unsigned char)c); return s; }
 
+// one number written with a printf format such as "%.2f" (std::format needs GCC 13; the Linux packages are built with an older one)
+inline std::string number(const char* format, double v) {
+    char b[352];   // the longest double as %.10f
+    std::snprintf(b, sizeof b, format, v);
+    return b;
+}
+
 // Strip any of the characters in `chars` from both ends (all-blank input gives an empty string).
 inline std::string trimChars(const std::string& s, const char* chars) {
     const size_t a = s.find_first_not_of(chars);
@@ -56,6 +63,9 @@ inline std::string toHex(const uint8_t* p, size_t n, bool upperCase = true, char
     }
     return s;
 }
+
+// The same for a whole byte vector.
+inline std::string toHex(const std::vector<uint8_t>& v, bool upperCase = true, char sep = 0) { return toHex(v.data(), v.size(), upperCase, sep); }
 
 // JSON string content (RFC 8259 section 7): escapes " \ and control characters (\n \r \t short forms, others \u00xx); no surrounding quotes.
 inline std::string jsonEscape(const std::string& s) {

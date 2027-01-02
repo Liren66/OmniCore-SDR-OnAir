@@ -50,6 +50,7 @@ Signal signalOf(const App& a) {
                 if (!s.haveSnr && b.label && (strstr(b.label, "SNR") || strstr(b.label, "MER")) && b.v > -50 && b.v < 90 && b.level > 0) { s.haveSnr = true; s.snrDb = (float)b.v; }
             }
         }
+        if (!s.meters && rx.standard == a.family + 1) fromReceiver(s, rx.dataValid, rx.dataSnrDb);
     }
     return s;
 }

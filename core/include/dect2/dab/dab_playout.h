@@ -21,10 +21,13 @@ public:
     static constexpr int kPeriod = 1920;       // 40 ms: the length of the audio repeated
     static constexpr int kHoldFrames = 1920;   // full level for 40 ms of concealment, then
     static constexpr int kFadeFrames = 5760;   // a fade to silence over 120 ms
+    // MP2 has no Reed-Solomon: a fade of 250 ms takes about ten of its 24 ms frames, so its concealment fades over 240 ms
+    static constexpr int kMp2FadeFrames = 11520;
     static constexpr double kMaxRatio = 0.002; // rate control: at most 0.2 % faster or slower (3.5 cents, not heard)
 
     DabPlayout();
     void reset();                              // a new service: no history, no rate correction
+    void setFade(int frames) { fade_ = frames; }   // the length of the fade to silence; kept over reset()
     // n frames (48 kHz stereo, interleaved) decoded: appended to out, after the splice from a concealment
     void good(const float* st, int n, std::vector<float>& out);
     // n frames lost: concealment appended to out
@@ -32,7 +35,6 @@ public:
     // the output now holds `fill` frames: updates the rate correction
     void setFill(int fill);
     double ratio() const { return ratio_; }
-    bool concealing() const { return conceal_; }
     bool quiet() const;                        // concealing, and faded out to silence
     uint64_t silentFrames() const { return silent_; }      // frames put out as silence by the concealment
     uint64_t concealFrames() const { return concealed_; }  // frames put out by the concealment (repeated or silent)
@@ -43,6 +45,7 @@ private:
     float concealSample(int ch);
     std::vector<float> hist_;                  // the last frames given to good() (stereo), the newest kXfade of them not yet put out
     std::vector<float> tmp_;
+    int fade_ = kFadeFrames;
     bool haveTail_ = false;
     bool conceal_ = false;
     int64_t ct_ = 0;                           // frames concealed in this run

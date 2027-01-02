@@ -142,8 +142,8 @@ const std::vector<PrefKey>& keyTable() {
         flagB("specReadout", AT(a.specReadout), false, false, true), flagB("specDbm", AT(a.specDbm), false, false, true),
         num("specLook", AT(a.specLook), 1, 0, slook::NumLooks - 1, true), num("tunerLook", AT(a.tunerStyle), 1, 0, 1, true), num("specAxisLabels", AT(a.specAxisLabels), -1, -1, 1, true),
         real("specLabelSize", AT(a.specLabelSize), 0.7, 1.6), num("specSmoothTrace", AT(a.specSmoothTrace), -1, -1, 4, true),
-        num("videoFit", AT(a.video.fit), 0, 0, 3, true), flagB("specNfMarker", AT(a.specNfMarker), false, false, true), flagB("specSmoothZoom", AT(a.specSmoothZoom), true, false, true), num("specWheelAction", AT(a.specWheelAction), 0, 0, 2, true),
-        num("specSnapHz", AT(a.specSnapHz), 0, 0, 1000000, true), flagB("wfLowPass", AT(a.wfLowPass), false, false, true), flagB("specZoomFft", AT(a.specZoomFft), true, false, true), num("specZoomMax", AT(a.specZoomMaxBins), 65536, 512, 1048576, true),
+        num("videoFit", AT(a.video.fit), 0, 0, 3, true), flagB("specNfMarker", AT(a.specNfMarker), false, false, true), flagB("specDensity", AT(a.specDensity), false, false, true), real("specDensitySec", AT(a.specDensitySec), 0.2, 10), num("wfHistoryMb", AT(a.wfHistoryMb), 128, 0, 2048), flagB("specSmoothZoom", AT(a.specSmoothZoom), true, false, true), num("specWheelAction", AT(a.specWheelAction), 0, 0, 2, true),
+        num("specSnapHz", AT(a.specSnapHz), 0, 0, 1000000, true), flagB("wfLowPass", AT(a.wfLowPass), false, false, true), flagB("wfSharp", AT(a.wfSharp), true, false, true), flagB("specZoomFft", AT(a.specZoomFft), true, false, true), num("specZoomMax", AT(a.specZoomMaxBins), 65536, 512, 1048576, true),
         num("specWindow", AT(a.specWindow), 0, 0, 4, true), real("specOverlap", AT(a.specOverlap), -1, 0.95), flagB("specResReadout", AT(a.specResReadout), true, false, true), flagB("wfSoft", AT(a.wfSoft), false, false, true),
         real("wfFloorBelow", AT(a.wf.autoBelow), 0, 40), real("wfFloorSpan", AT(a.wf.autoSpan), 20, 120),
         num("tuningMode", AT(a.tuningMode), 0, 0, 1, true),
@@ -165,7 +165,7 @@ const std::vector<PrefKey>& keyTable() {
         shared(flagB("dockOn", AT(a.dockOn), false, true)),
         shared(flagB("videoGenOpen", AT(a.videoGenOpen), false)),   // Advanced > Signal generators > Digital video generator
         shared(scaled("splitSide", AT(a.splitSide), 1, 0, 1, 0, false)), shared(scaled("splitRight", AT(a.splitRight), 1, 0, 1, 0, false)),
-        shared(scaled("splitBottom", AT(a.splitBottom), 1, 0, 1, 0, false)),
+        shared(scaled("splitBottom", AT(a.splitBottom), 1, 0, 1, 0, false)), shared(scaled("splitStage", AT(a.splitStage), 1, 0, 1, 0, false)), shared(flagB("stageOn", AT(a.stageOn), true)),
         shared(text("modeHidden", AT(a.modeHidden))), shared(text("modeHiddenGroups", AT(a.modeHiddenGroups))), shared(text("modeFavs", AT(a.modeFavs))),
         shared(text("modeRecent", AT(a.modeRecent))),
         shared(flagB("modeFavsOnly", AT(a.modeFavsOnly), false)),
@@ -225,6 +225,7 @@ const std::vector<PrefKey>& keyTable() {
         shared(text("filePath", AT(a.file.path), true)),
         shared(dbl("fileCentreHz", AT(a.file.centreHz), 0)),
         shared(flagFn("spurNotch", [](const App& a) { return a.engine.spurNotch(); }, [](App& a, bool v) { a.engine.setSpurNotch(v); })),
+        shared(flagFn("onlyTuned", [](const App& a) { return a.engine.onlyTuned(); }, [](App& a, bool v) { a.engine.setOnlyTuned(v); })),
         shared(flagFn("fileDcNotch", [](const App& a) { return a.engine.dcNotch(); }, [](App& a, bool v) { a.engine.setDcNotch(v); })),
         shared(chars("outPath", AT(a.filePath[0]), sizeof(App::filePath), true)),
         shared(chars("udpHost", AT(a.udpHost[0]), sizeof(App::udpHost), true)),
@@ -234,7 +235,7 @@ const std::vector<PrefKey>& keyTable() {
         shared(flagB("popTop", AT(a.popTop), true)),
         shared(flagB("subsOn", AT(a.subsOn), true)), shared(text("subsPick", AT(a.subsPick))), shared(text("tvLang", AT(a.tvLang))), shared(num("ttxPage", AT(a.ttxPage), 100, 100, 899)),
         shared(flagB("updCheck", AT(a.updCheck), true)), shared(flagB("updAuto", AT(a.updAuto), false)), shared(flagB("updBeta", AT(a.updPre), false)),
-        shared(dbl("updLast", AT(a.updLast), 0)), shared(text("updSkip", AT(a.updSkip))),
+        shared(dbl("updLast", AT(a.updLast), 0)), shared(text("updSkip", AT(a.updSkip))), shared(text("updShown", AT(a.updShown))),
         shared(num("updSrc", AT(a.updSrc), 0, 0, 2)), shared(flagB("updMirrorOn", AT(a.updMirrorOn), false)), shared(text("updMirror", AT(a.updMirror))),
     };
     return t;
@@ -624,6 +625,11 @@ void savePrefs(const App& a) {
     }
     d.setS("devName", a.devIdx >= 2 && a.devIdx < (int)a.devices.size() ? a.devices[a.devIdx].name : std::string());   // the radio of this receiver, found again at the next start
     saveModeAndGains(d, a);
+    if (!a.gainTrack.key.empty()) {   // the radio's own gain; right after another radio was chosen the live gains are not yet that one's
+        const bool live = a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && radioKeyOf(a.devices[(size_t)a.devIdx]) == a.gainTrack.key;
+        d.setS(("radioGain." + a.gainTrack.key).c_str(), radiogain::encode(live ? radiogain::Gains{a.tune.lnaDb, a.tune.vgaDb, a.tune.gainDb, a.tune.ampOn, a.agcOn} : a.gainTrack.seen));
+        d.setS("gainRadio", a.gainTrack.key);
+    }
     saveKeys(d, a, false);
     saveSpectrumRanges(d, a);
     if (a.rxId > 1) { d.flush(); return; }   // a further receiver keeps only its own radio, mode, frequency and gains: everything else is shared and written by RX 1

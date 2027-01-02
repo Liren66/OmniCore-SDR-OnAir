@@ -3,10 +3,10 @@
 
 // DJI drone receiver: see dji_rx.h.
 #include "dect2/dji/dji_rx.h"
-#include "dect2/dji/dji_dsp.h"
+#include "dect2/dji/dji_kernels.h"
 #include "dect2/dji/dji_proto.h"
 #include "dect2/dji/dji_tel.h"
-#include "dect2/dsp/fftutil.h"
+#include "dect2/dsp/dsp_compat.h"
 #include "dect2/results/results_io.h"
 #include <algorithm>
 #include <chrono>
@@ -15,6 +15,7 @@
 #include <deque>
 #include <mutex>
 #include "dect2/common/timecompat.h"
+#include "dect2/dsp/scalar_math.h"
 
 namespace dect2 {
 
@@ -26,8 +27,6 @@ constexpr double kMaxBurstSec = 5e-3;
 constexpr double kReportSec = 0.25;
 constexpr int kPsd = 1024;
 constexpr double kMinBwMhz = 3.0;          // narrower signals are not drone video links
-
-int64_t wallNow() { return dect2::unixNow(); }
 
 double db10(double v) { return 10.0 * std::log10(std::max(v, 1e-20)); }
 
@@ -47,29 +46,35 @@ std::string bandOf(double mhz) {
 
 // OFDM-likeness: the cyclic prefix repeats the end of every symbol, so the product of a sample and the one a symbol length later, over the prefix, adds up
 // over symbols at the right alignment whatever the carrier offset (magnitudes of the symbols' sums). 0 for noise and non-OFDM signals, up to 1.
-float cpMetric(const cf32* x, int n, int nfft, int cp) {
+struct CpWork { std::vector<float> pr, pi, e, num, den; };
+float cpMetric(const float* xr, const float* xi, int n, int nfft, int cp, CpWork& w) {
     const int P = nfft + cp;
     if (n < nfft + 4 * P) return 0.f;
-    const int len = n - nfft;
-    std::vector<cf32> pre((size_t)len + 1, cf32(0, 0));
-    std::vector<float> en((size_t)len + 1, 0.f);
-    for (int i = 0; i < len; i++) {
-        pre[(size_t)i + 1] = pre[(size_t)i] + x[i] * std::conj(x[i + nfft]);
-        en[(size_t)i + 1] = en[(size_t)i] + 0.5f * (std::norm(x[i]) + std::norm(x[i + nfft]));
+    constexpr int kSymbols = 8;
+    const int len = std::min(n - nfft, (kSymbols + 1) * P + cp);   // nothing after that is looked at
+    for (auto* v : {&w.pr, &w.pi, &w.e}) v->resize((size_t)len + 1);
+    w.pr[0] = w.pi[0] = w.e[0] = 0.f;
+    dji::lagProducts(xr, xi, nfft, len, &w.pr[1], &w.pi[1], &w.e[1]);
+    float a = 0, b = 0, c = 0;
+    for (int i = 1; i <= len; i++) {
+        w.pr[(size_t)i] = a += w.pr[(size_t)i];
+        w.pi[(size_t)i] = b += w.pi[(size_t)i];
+        w.e[(size_t)i] = c += w.e[(size_t)i];
+    }
+    // the alignments at which at least three symbols fit
+    const int nTau = std::min(2 * P, len - cp - 2 * P + 1);
+    if (nTau <= 0) return 0.f;
+    w.num.assign((size_t)nTau, 0.f);
+    w.den.assign((size_t)nTau, 0.f);
+    for (int i = 0; i < kSymbols; i++) {
+        const int at = i * P, fit = std::min(nTau, len - cp - at + 1);
+        if (fit <= 0) break;
+        dji::addPrefix(&w.pr[(size_t)at], &w.pi[(size_t)at], &w.e[(size_t)at], cp, fit, w.num.data(), w.den.data());
     }
     float best = 0;
-    for (int tau = 0; tau < 2 * P; tau++) {
-        float num = 0, den = 0;
-        int m = 0;
-        for (int i = 0; i < 8; i++) {
-            const int a = tau + i * P;
-            if (a + cp > len) break;
-            num += std::abs(pre[(size_t)(a + cp)] - pre[(size_t)a]);
-            den += en[(size_t)(a + cp)] - en[(size_t)a];
-            m++;
-        }
-        if (m < 3 || den <= 0) continue;
-        best = std::max(best, num / den);
+    for (int t = 0; t < nTau; t++) {
+        const float num = w.num[(size_t)t], den = w.den[(size_t)t];
+        if (den > 0 && num > best * den) best = num / den;
     }
     return best;
 }
@@ -110,9 +115,12 @@ struct DjiReceiver::Impl {
     std::vector<double> noisePsd;
     int noiseBlocks = 0;
     uint64_t nextNoiseAt = 0;
-    Fft fft{kPsd};
+    alignas(64) float fftRe[kPsd] = {}, fftIm[kPsd] = {};
     std::vector<float> hann;
-    std::unique_ptr<dji::Resampler> rsNarrow, rsWide;
+    std::unique_ptr<dji::SplitResampler> rsNarrow, rsWide;
+    // work space of the burst analysis: the samples around a burst, mixed to the centre, and at the lower rate
+    std::vector<float> segRe, segIm, mixRe, mixIm, outRe, outIm;
+    CpWork cpWork;
     // results
     std::vector<TrackState> tracks;
     int nextTrackId = 1;
@@ -143,8 +151,8 @@ struct DjiReceiver::Impl {
         hann.resize(kPsd);
         for (int i = 0; i < kPsd; i++) hann[(size_t)i] = 0.5f - 0.5f * (float)std::cos(2 * 3.14159265358979 * (i + 0.5) / kPsd);
         if (isReady) {
-            rsNarrow = std::make_unique<dji::Resampler>(rate, dji::kFs, 7.0e6);
-            rsWide = std::make_unique<dji::Resampler>(rate, 2 * dji::kFs, std::min(0.46 * rate, 14.0e6));
+            rsNarrow = std::make_unique<dji::SplitResampler>(rate, dji::kFs, 7.0e6);
+            rsWide = std::make_unique<dji::SplitResampler>(rate, 2 * dji::kFs, std::min(0.46 * rate, 14.0e6));
         }
         pub = DjiTelemetry();
         pub.inputRate = rate;
@@ -162,10 +170,14 @@ struct DjiReceiver::Impl {
     }
 
     // ---- detection
-    void copyOut(uint64_t from, size_t n, std::vector<cf32>& out) const {
-        out.resize(n);
-        const size_t R = ring.size();
-        for (size_t i = 0; i < n; i++) out[i] = ring[(size_t)((from + i) % R)];
+    void copyOut(uint64_t from, size_t n, float* re, float* im) const {
+        const size_t R = ring.size(), at = (size_t)(from % R), a = std::min(n, R - at);
+        dji::splitSamples(reinterpret_cast<const float*>(&ring[at]), a, re, im);
+        dji::splitSamples(reinterpret_cast<const float*>(ring.data()), n - a, re + a, im + a);
+    }
+    void transform() {
+        static_assert(kPsd == 1 << 10);
+        fftSplit(fftRe, fftIm, 10, false);
     }
 
     void processBin(double p, uint64_t endAbs) {
@@ -206,16 +218,15 @@ struct DjiReceiver::Impl {
         if (inBurst || !pending.empty() || !nfReady) return;
         if (total < nextNoiseAt || total < (uint64_t)kPsd) return;
         nextNoiseAt = total + (uint64_t)(0.0005 * fs);
-        std::vector<cf32> blk;
-        copyOut(total - (uint64_t)kPsd, kPsd, blk);
+        float re[kPsd], im[kPsd];
+        copyOut(total - (uint64_t)kPsd, kPsd, re, im);
         // only a block that is quiet: no burst edge in it
-        double p = 0;
-        for (auto& v : blk) p += std::norm(v);
+        const double p = (double)dji::sumSquares(re, kPsd) + (double)dji::sumSquares(im, kPsd);
         if (p / kPsd > nf * 1.5) return;
-        for (int i = 0; i < kPsd; i++) blk[(size_t)i] *= hann[(size_t)i];
-        fft.forward(blk.data());
+        dji::windowSplit(re, im, hann.data(), kPsd, fftRe, fftIm);
+        transform();
         const double a = noiseBlocks < 16 ? 1.0 / (noiseBlocks + 1) : 0.05;
-        for (int k = 0; k < kPsd; k++) noisePsd[(size_t)k] += a * ((double)std::norm(blk[(size_t)k]) - noisePsd[(size_t)k]);
+        for (int k = 0; k < kPsd; k++) noisePsd[(size_t)k] += a * ((double)(fftRe[k] * fftRe[k] + fftIm[k] * fftIm[k]) - noisePsd[(size_t)k]);
         noiseBlocks++;
     }
 
@@ -223,27 +234,29 @@ struct DjiReceiver::Impl {
     struct Spec { bool ok = false; double offHz = 0, bwHz = 0; bool clipped = false; };
 
     // The signals in a burst's spectrum: clusters of bins that stand out from the noise (up to three, strongest first)
-    std::vector<Spec> measure(const std::vector<cf32>& seg, size_t n0, size_t n1) {
+    std::vector<Spec> measure(size_t segLen, size_t n0, size_t n1) {
         std::vector<Spec> out;
         if (noiseBlocks < 8) return out;
-        std::vector<double> P(kPsd, 0.0);
+        std::vector<float> P(kPsd, 0.f);
         int nseg = 0;
-        std::vector<cf32> blk(kPsd);
         long a = (long)n0 + 8, b = (long)n1 - 8;
         if (b - a < kPsd) { const long mid = (a + b) / 2; a = mid - kPsd / 2; b = a + kPsd; }
-        a = std::max(0L, std::min(a, (long)seg.size() - kPsd));
-        b = std::min((long)seg.size(), std::max(b, a + kPsd));
-        for (long s = a; s + kPsd <= b && nseg < 48; s += kPsd / 2) {
-            for (int i = 0; i < kPsd; i++) blk[(size_t)i] = seg[(size_t)(s + i)] * hann[(size_t)i];
-            fft.forward(blk.data());
-            for (int k = 0; k < kPsd; k++) P[(size_t)k] += std::norm(blk[(size_t)k]);
+        a = std::max(0L, std::min(a, (long)segLen - kPsd));
+        b = std::min((long)segLen, std::max(b, a + kPsd));
+        // up to kSpectra spectra, half overlapping (a DroneID burst has 24); of a longer burst they are spread over all of it
+        constexpr long kSpectra = 24;
+        const long room = std::min(b - a - kPsd, 47L * (kPsd / 2)), hop = std::max((long)kPsd / 2, room / (kSpectra - 1));
+        for (long s = 0; s <= room; s += hop) {
+            dji::windowSplit(&segRe[(size_t)(a + s)], &segIm[(size_t)(a + s)], hann.data(), kPsd, fftRe, fftIm);
+            transform();
+            dji::addPower(fftRe, fftIm, kPsd, P.data());
             nseg++;
         }
         if (!nseg) return out;
         std::vector<double> e(kPsd);   // fft-shifted, noise taken off
         for (int k = 0; k < kPsd; k++) {
             const int src = (k + kPsd / 2) % kPsd;
-            e[(size_t)k] = std::max(0.0, P[(size_t)src] / nseg - noisePsd[(size_t)src]);
+            e[(size_t)k] = std::max(0.0, (double)P[(size_t)src] / nseg - noisePsd[(size_t)src]);
         }
         std::vector<double> sm(kPsd, 0.0);
         const int hw = 8;
@@ -255,8 +268,9 @@ struct DjiReceiver::Impl {
             if (c >= 0 && c < kPsd) sm[(size_t)c] = run / (2 * hw + 1);
         }
         std::vector<double> sorted(sm);
-        std::sort(sorted.begin(), sorted.end());
-        const double L = sorted[(size_t)(kPsd * 0.97)];
+        const auto top = sorted.begin() + (long)(kPsd * 0.97);
+        std::nth_element(sorted.begin(), top, sorted.end());
+        const double L = *top;
         if (L <= 0) return out;
         const double thr = L * 0.1;
         // clusters of bins above the threshold, gaps of up to 24 bins (about half a MHz) bridged
@@ -311,12 +325,6 @@ struct DjiReceiver::Impl {
         return &tracks.back();
     }
 
-    static double median(std::vector<double> v) {
-        if (v.empty()) return 0;
-        std::sort(v.begin(), v.end());
-        return v[v.size() / 2];
-    }
-
     void classify(TrackState& k, int64_t wall) {
         DjiTrack& p = k.pub;
         const size_t n = k.obs.size();
@@ -324,12 +332,12 @@ struct DjiReceiver::Impl {
         p.periodMs = 0; p.periodQ = 0; p.duty = 0;
         std::vector<double> durs, rhos;
         for (auto& o : k.obs) { durs.push_back(o.dur); rhos.push_back(o.ofdm); }
-        p.durUs = median(durs) * 1e6;
-        p.ofdm = (float)median(rhos);
+        p.durUs = dsp::upperMedian(durs) * 1e6;
+        p.ofdm = (float)dsp::upperMedian(rhos);
         if (n >= 3) {
             std::vector<double> d;
             for (size_t i = 1; i < n; i++) d.push_back(k.obs[i].t - k.obs[i - 1].t);
-            const double m = median(d);
+            const double m = dsp::upperMedian(d);
             int good = 0;
             for (double v : d) {
                 const int mult = std::max(1, (int)std::lround(v / m));
@@ -403,28 +411,34 @@ struct DjiReceiver::Impl {
         const uint64_t s0 = std::max(oldest, pb.start > padB ? pb.start - padB : 0);
         const uint64_t s1 = std::min(total, pb.end + padA);
         if (s1 <= s0 + 64 || pb.start < oldest) return;
-        std::vector<cf32> seg;
-        copyOut(s0, (size_t)(s1 - s0), seg);
+        const size_t segLen = (size_t)(s1 - s0);
+        for (auto* v : {&segRe, &segIm}) v->resize(segLen);
+        copyOut(s0, segLen, segRe.data(), segIm.data());
         const size_t n0 = (size_t)(pb.start - s0), n1 = (size_t)(pb.end - s0);
-        const std::vector<Spec> specs = measure(seg, n0, n1);
-        for (const Spec& sp : specs) analyzeSignal(seg, s0, sp);
+        const std::vector<Spec> specs = measure(segLen, n0, n1);
+        for (const Spec& sp : specs) analyzeSignal(segLen, s0, sp);
     }
 
-    void analyzeSignal(const std::vector<cf32>& seg, uint64_t s0, const Spec& sp) {
+    void analyzeSignal(size_t segLen, uint64_t s0, const Spec& sp) {
         // the signal alone: mixed to the centre and filtered, at the nearest rate that gives a whole prefix length
         const bool narrow = sp.bwHz <= 12e6;
-        const dji::Resampler& rs = narrow ? *rsNarrow : *rsWide;
+        const dji::SplitResampler& rs = narrow ? *rsNarrow : *rsWide;
         const double ro = narrow ? dji::kFs : 2 * dji::kFs;
-        std::vector<cf32> mixed(seg);
-        dji::mixInPlace(mixed.data(), mixed.size(), -sp.offHz, fs, 0.0);
-        const size_t nOut = (size_t)((double)mixed.size() * ro / fs);
-        const std::vector<cf32> r = rs.run(mixed, 0.0, nOut);
+        const size_t lead = rs.lead(), nOut = (size_t)((double)segLen * ro / fs);
+        for (auto* v : {&mixRe, &mixIm}) {   // zeros before and after
+            v->resize(lead + segLen + rs.trail());
+            std::fill_n(v->begin(), lead, 0.f);
+            std::fill(v->end() - (long)rs.trail(), v->end(), 0.f);
+        }
+        dji::mixSplit(segRe.data(), segIm.data(), segLen, -sp.offHz, fs, &mixRe[lead], &mixIm[lead]);
+        for (auto* v : {&outRe, &outIm}) v->resize(nOut);
+        rs.run(&mixRe[lead], &mixIm[lead], nOut, outRe.data(), outIm.data());
         // its envelope in 10 us steps: where it is on
         const int eb = std::max(16, (int)std::lround(ro * kBinSec));
-        const int ne = (int)(r.size() / (size_t)eb);
+        const int ne = (int)(nOut / (size_t)eb);
         if (ne < 8) return;
         std::vector<double> env((size_t)ne, 0.0);
-        for (int j = 0; j < ne; j++) { double q = 0; for (int i = 0; i < eb; i++) q += std::norm(r[(size_t)(j * eb + i)]); env[(size_t)j] = q / eb; }
+        for (int j = 0; j < ne; j++) env[(size_t)j] = ((double)dji::sumSquares(&outRe[(size_t)(j * eb)], (size_t)eb) + (double)dji::sumSquares(&outIm[(size_t)(j * eb)], (size_t)eb)) / eb;
         std::vector<double> sorted(env);
         std::sort(sorted.begin(), sorted.end());
         const double lo = sorted[(size_t)(ne / 6)];            // the quiet bins around the burst
@@ -448,17 +462,19 @@ struct DjiReceiver::Impl {
         pw /= (bestB - bestA + 1);
         const double levelDb = db10(pw), snrDb = db10(std::max(pw - lo, lo * 1e-3) / lo);
         burstsTotal++;
-        const size_t o0 = (size_t)bestA * (size_t)eb, o1 = std::min(r.size(), (size_t)(bestB + 1) * (size_t)eb);
+        const size_t o0 = (size_t)bestA * (size_t)eb, o1 = std::min(nOut, (size_t)(bestB + 1) * (size_t)eb);
         float rho = 0;
         if (o1 > o0 + 1000) {
             const size_t a = o0 > 400 ? o0 - 400 : 0;
             const int nfft = (int)std::lround(ro / 15e3);
             const int cp = (int)std::lround(nfft * 72.0 / 1024.0);
             const int lim = (int)std::min<size_t>(o1 - a, (size_t)(14 * (nfft + cp) + 2 * (nfft + cp) + nfft));
-            rho = std::max(cpMetric(&r[a], lim, nfft, cp), cpMetric(&r[a], lim, nfft / 2, std::max(2, cp / 2)));
+rho = cpMetric(&outRe[a], &outIm[a], lim, nfft, cp, cpWork);
+            // 30 kHz spacing; a signal that is clearly OFDM at 15 kHz is not that
+            if (rho < 0.6f) rho = std::max(rho, cpMetric(&outRe[a], &outIm[a], lim, nfft / 2, std::max(2, cp / 2), cpWork));
         }
         if (rho >= (sp.bwHz > 12e6 ? 0.6f : 0.35f)) burstsOfdm++;
-        const int64_t wall = wallClock ? wallNow() : 0;
+        const int64_t wall = wallClock ? unixNow() : 0;
         TrackState* k = associate(sp.offHz, sp.bwHz, t);
         DjiTrack& p = k->pub;
         const double a = p.bursts ? 0.2 : 1.0;
@@ -486,6 +502,8 @@ struct DjiReceiver::Impl {
         // DroneID: a burst of its length and width (longer when something else is on at the same time), on a signal that is not a fast burst train
         const double durUs = durS * 1e6;
         if (decodeId && narrow && durUs >= 520 && durUs <= 1500 && sp.bwHz >= 6.5e6 && sp.bwHz <= 11.8e6 && k->allowDecode()) {
+            std::vector<cf32> r(nOut);
+            for (size_t i = 0; i < nOut; i++) r[i] = cf32(outRe[i], outIm[i]);
             const dji::BurstResult br = dji::receiveBurst(r);
             b.zc = 1;
             if (br.zc) {
@@ -548,15 +566,11 @@ struct DjiReceiver::Impl {
         const size_t R = ring.size();
         size_t i = 0;
         while (i < n) {
-            const size_t take = std::min(n - i, (size_t)(binLen - binN));
-            double s = 0;
             const size_t w0 = (size_t)(total % R);
-            for (size_t k = 0; k < take; k++) {
-                const cf32 v = x[i + k];
-                s += (double)v.real() * v.real() + (double)v.imag() * v.imag();
-                ring[(w0 + k) % R] = v;
-            }
-            binSum += s; binN += (int)take; total += take; i += take;
+            const size_t take = std::min({n - i, (size_t)(binLen - binN), R - w0});
+            std::copy_n(x + i, take, ring.begin() + (long)w0);
+            binSum += (double)dji::sumSquares(reinterpret_cast<const float*>(x + i), 2 * take);
+            binN += (int)take; total += take; i += take;
             if (binN >= binLen) {
                 processBin(binSum / binN, total);
                 binSum = 0; binN = 0;

@@ -73,7 +73,7 @@ AccessConfig WebApp::accessFrom(const onair_server::ConfigFile& c) {
     return a;
 }
 
-WebApp::WebApp(onair_server::ServerHost& host, onair_server::ConfigFile& cfg, AppOptions o) : host_(host), cfg_(cfg), opt_(std::move(o)), sessions_(accessFrom(cfg)) {}
+WebApp::WebApp(onair_server::ServerHost& host, AppOptions o) : host_(host), opt_(std::move(o)), sessions_(accessFrom(host.configSnapshot())) {}
 
 void WebApp::err(AppReply& out, int status, const std::string& msg) { json(out, status, "{\"error\":" + jsonStr(msg) + "}"); }
 
@@ -81,9 +81,9 @@ Who WebApp::who(const AppRequest& r) { return sessions_.identify(r.header("cooki
 
 void WebApp::tick(double now) { sessions_.prune(now); }
 
-bool WebApp::viewerMayWatch(std::string& why) {
+bool WebApp::viewerMayWatch(std::string& why, uint64_t* generation) {
     if (!opt_.publicModeAllowed) return true;
-    const std::string id = host_.modeId();
+    const std::string id = host_.modeId(generation);
     if (opt_.publicModeAllowed(id)) return true;
     why = "this mode is private on this server";
     return false;
@@ -268,6 +268,15 @@ bool WebApp::control(const std::string& what, const std::map<std::string, JsonVa
     return false;
 }
 
+static bool secureCookie(const AppRequest& r) {
+    if (r.tls) return true;
+    if (!r.viaProxy) return false;
+    const std::string origin = r.header("origin");   // the page's own address: a proxy that speaks plain HTTP may send no X-Forwarded-Proto
+    if (origin.rfind("https://", 0) == 0) return true;
+    if (origin.rfind("http://", 0) == 0) return false;
+    return r.header("x-forwarded-proto") != "http";
+}
+
 bool WebApp::api(const AppRequest& r, AppReply& out) {
     const double now = onair_web::wallSeconds();
     if (!sessions_.rateOk(r.peer, now)) { err(out, 429, "too many requests"); return true; }
@@ -297,13 +306,13 @@ bool WebApp::api(const AppRequest& r, AppReply& out) {
         }
         w = sessions_.identify("onair_session=" + tok, r.peer, r.loopback, r.viaProxy, now, r.limited);
         json(out, 200, "{\"ok\":true,\"role\":\"" + std::string(roleName(w.role)) + "\",\"csrf\":" + jsonStr(w.csrf) + "}");
-        out.headers = Sessions::setCookie(tok, r.tls, sessions_.config().sessionHours);
+        out.headers = Sessions::setCookie(tok, secureCookie(r), sessions_.config().sessionHours);
         return true;
     }
     if (p == "logout" && post) {
         sessions_.logout(r.header("cookie"));
         json(out, 200, "{\"ok\":true}");
-        out.headers = Sessions::clearCookie(r.tls);
+        out.headers = Sessions::clearCookie(secureCookie(r));
         return true;
     }
     if (p == "session") {
@@ -316,18 +325,23 @@ bool WebApp::api(const AppRequest& r, AppReply& out) {
     if (w.role == Role::Remote && !(post ? remoteMayPost(p) : remoteMayGet(p))) { err(out, 403, "not available on this port"); return true; }
     // ---- a first password (an owner on this computer or the LAN), or a change
     if (p == "setup" && post) {
+        std::lock_guard<std::mutex> lock(mu_);
         if (w.role != Role::Owner || !w.implicit) { err(out, 403, "only an owner on this computer or the local network can set the first password"); return true; }
         if (!sessions_.config().passwordHash.empty()) { err(out, 409, "a password exists: use password"); return true; }
         std::string pw, why;
         strArg(body, "password", pw);
         if (!Sessions::passwordAcceptable(pw, why)) { err(out, 400, why); return true; }
         const std::string h = onair_web::hashPassword(pw);
-        host_.editConfig([&](onair_server::ConfigFile& c) { c.set("app_password_hash", h); });
+        if (!host_.saveConfig(opt_.configPath, [&](onair_server::ConfigFile& c) { c.set("app_password_hash", h); }, why)) {
+            err(out, 500, "could not save the password");
+            return true;
+        }
         sessions_.setPasswordHash(h);
         json(out, 200, "{\"ok\":true}");
         return true;
     }
     if (p == "password" && post) {
+        std::lock_guard<std::mutex> lock(mu_);
         if (w.role != Role::Owner) { err(out, 403, "owner only"); return true; }
         std::string oldPw, pw, why;
         strArg(body, "old", oldPw);
@@ -336,11 +350,13 @@ bool WebApp::api(const AppRequest& r, AppReply& out) {
         if (w.loggedIn && !a.passwordHash.empty() && !onair_web::passwordMatchesHash(oldPw, a.passwordHash)) { err(out, 401, "the current password is wrong"); return true; }
         if (!Sessions::passwordAcceptable(pw, why)) { err(out, 400, why); return true; }
         const std::string h = onair_web::hashPassword(pw);
-        host_.editConfig([&](onair_server::ConfigFile& c) { c.set("app_password_hash", h); });
+        if (!host_.saveConfig(opt_.configPath, [&](onair_server::ConfigFile& c) { c.set("app_password_hash", h); }, why)) {
+            err(out, 500, "could not save the password");
+            return true;
+        }
         sessions_.setPasswordHash(h);
-        sessions_.logoutAll();
         json(out, 200, "{\"ok\":true,\"loggedOut\":true}");
-        out.headers = Sessions::clearCookie(r.tls);
+        out.headers = Sessions::clearCookie(secureCookie(r));
         return true;
     }
     // ---- reads
@@ -459,15 +475,15 @@ bool WebApp::api(const AppRequest& r, AppReply& out) {
 
 // ---------------------------------------------------------------- settings
 std::string WebApp::settingsJson() {
-    std::lock_guard<std::mutex> g(mu_);
+    const auto cfg = host_.configSnapshot();
     std::string o = "{\"groups\":[\"Access\",\"Server\",\"Radio\",\"Audio\",\"Limits\",\"Advanced\"],\"hasPassword\":";
-    o += cfg_.get("app_password_hash").empty() ? "false" : "true";
+    o += cfg.get("app_password_hash").empty() ? "false" : "true";
     o += ",\"items\":[";
     bool first = true;
     for (const SettingDef& d : settingDefs()) {
         if (!first) o += ',';
         first = false;
-        const std::string v = cfg_.get(d.key, d.def);
+        const std::string v = cfg.get(d.key, d.def);
         o += "{\"key\":" + jsonStr(d.key) + ",\"group\":" + jsonStr(d.group) + ",\"label\":" + jsonStr(d.label) + ",\"help\":" + jsonStr(d.help) +
              ",\"kind\":" + jsonStr(d.kind) + ",\"default\":" + jsonStr(d.def) + ",\"value\":" + jsonStr(v) + ",\"restart\":" + (d.restart ? "true" : "false") + "}";
     }
@@ -508,13 +524,15 @@ bool WebApp::applySettings(const std::map<std::string, JsonVal>& body, std::stri
         values[kv.first] = v;
     }
     if (values.empty()) { why = "nothing to change"; return false; }
-    host_.editConfig([&](onair_server::ConfigFile& c) { for (const auto& kv : values) c.set(kv.first, kv.second); });
-    {
-        std::lock_guard<std::mutex> g(mu_);
-        for (const auto& kv : values) { cfg_.set(kv.first, kv.second); changed.push_back(kv.first); }
-        if (values.count("web_name")) opt_.name = values["web_name"];
-    }
-    sessions_.setConfig(accessFrom(cfg_));
+    std::lock_guard<std::mutex> lock(mu_);
+    AccessConfig access;
+    if (!host_.saveConfig(opt_.configPath, [&](onair_server::ConfigFile& c) {
+        for (const auto& kv : values) c.set(kv.first, kv.second);
+        access = accessFrom(c);
+    }, why)) return false;
+    for (const auto& kv : values) changed.push_back(kv.first);
+    if (values.count("web_name")) opt_.name = values["web_name"];
+    sessions_.setConfig(access);
     return true;
 }
 
@@ -535,6 +553,7 @@ void WebApp::webSocket(onair_web::AppWs& ws) {
         const std::string dec = onair_web::urlDecodeStrict(tok, ok);
         if (!ok || !sessions_.csrfOk(w, dec)) { ws.sendText(errMsg("csrf", "missing or wrong csrf")); ws.close(4003, "csrf"); return; }
     }
+    const std::string token = w.loggedIn ? cookieValue(r.header("cookie"), "onair_session") : "";
     const bool viewer = w.role == Role::Viewer;
     if (viewer) {
         const int cap = sessions_.config().publicMax;
@@ -549,12 +568,17 @@ void WebApp::webSocket(onair_web::AppWs& ws) {
     int bins = 1024, fps = 10, panelMs = 500, audioRate = 16000, audioId = -1;
     double zoom = 1, zoomHz = 0;   // waterfall zoom: 1 the whole capture; zoomHz the centre of the part shown (0: the capture's centre)
     double nextSpec = 0, nextPanel = 0, nextStatus = 0, nextAudio = 0;
-    uint64_t specSeq = 0, panelSeq = 0;
+    uint64_t specSeq = 0, panelSeq = 0, audioGeneration = 0;
     std::string lastStatus;
     while (true) {
         std::string msg;
         const int k = ws.recv(msg, 20);
         if (k < 0) break;
+        // recv wakes for incoming controls and on idle ticks before streaming data.
+        if (!sessions_.socketAuthorized(w, token, r.loopback, onair_web::wallSeconds())) {
+            ws.close(4001, "access revoked");
+            break;
+        }
         if (k > 0) {
             std::map<std::string, JsonVal> j;
             if (!dect2::parseFlatJson(msg, j)) { ws.sendText(errMsg("bad", "not a flat JSON object")); continue; }
@@ -575,7 +599,8 @@ void WebApp::webSocket(onair_web::AppWs& ws) {
                 if (numArg(j, "rate", v)) { audioRate = 8000; for (int x : {8000, 12000, 16000, 24000, 48000}) if (x <= v) audioRate = x; }   // the host's rates
                 if (j.count("audio") && asBool(j.at("audio"), b)) {
                     std::string why;
-                    if (b && viewer && !viewerMayWatch(why)) { ws.sendText(errMsg("private", why)); b = false; }
+                    // A repeated subscription must not relabel an existing queue with the new mode.
+                    if (b && viewer && !viewerMayWatch(why, audioId < 0 ? &audioGeneration : nullptr)) { ws.sendText(errMsg("private", why)); b = false; }
                     if (b && audioId < 0) { audioId = host_.audioOpen(audioRate); if (audioId < 0) ws.sendText(errMsg("audio", "no audio: too many listeners")); }
                     if (!b && audioId >= 0) { host_.audioClose(audioId); audioId = -1; }
                     subAudio = b && audioId >= 0;
@@ -643,7 +668,24 @@ void WebApp::webSocket(onair_web::AppWs& ws) {
             nextAudio = now + 0.04;
             std::string pcm;
             if (!host_.audioRead(audioId, pcm)) { subAudio = false; audioId = -1; ws.sendText(errMsg("audio", "the audio stopped")); }
-            else if (!pcm.empty()) {
+            else {
+                // Check after reading so a concurrent mode change cannot put private samples in an allowed frame.
+                if (viewer) {
+                    uint64_t generation = 0;
+                    std::string why;
+                    const bool allowed = viewerMayWatch(why, &generation);
+                    if (!allowed || generation != audioGeneration) {
+                        host_.audioClose(audioId);   // discard the queue and any partial downsampling state
+                        audioGeneration = generation;
+                        audioId = allowed ? host_.audioOpen(audioRate) : -1;
+                        subAudio = audioId >= 0;
+                        if (!allowed) ok = ws.sendText(errMsg("private", why));
+                        else if (!subAudio) ok = ws.sendText(errMsg("audio", "no audio: too many listeners"));
+                        if (!ok) break;
+                        continue;
+                    }
+                }
+                if (pcm.empty()) continue;
                 std::string f;
                 f.push_back('\x02');
                 putU32(f, (uint32_t)audioRate);

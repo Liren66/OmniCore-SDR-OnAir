@@ -6,6 +6,7 @@
 // stations named in connect requests, IDs and pings, and the text of the data frames that passed their CRC. Monitor only.
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "state/results_export.h"
 #include "winlink/winlink_ui.h"
 #include "gfx/gfx.h"
@@ -113,7 +114,7 @@ void framesView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("UTC"); ImGui::TableSetupColumn(tr("Frame")); ImGui::TableSetupColumn(tr("Session")); ImGui::TableSetupColumn(tr("From"));
     ImGui::TableSetupColumn(tr("To")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[48];
     for (const auto& f : fr) {
@@ -154,7 +155,7 @@ void stationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn(tr("Last heard")); ImGui::TableSetupColumn(tr("Locator")); ImGui::TableSetupColumn(tr("Count"));
     ImGui::TableSetupColumn(tr("Called")); ImGui::TableSetupColumn(tr("Last"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     ImGui::PushFont(a.mono, 0);
     char b[32];
     for (const auto& s : st) {
@@ -244,10 +245,8 @@ void receiver(App& a) {
 
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp(tr("Signal"), !on ? 0 : a.rx.ardop.state >= 1 ? 1 : 0); flowNext(10 * gUi);
     lamp(tr("Frames"), !on ? 0 : a.rx.ardop.dataValid ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

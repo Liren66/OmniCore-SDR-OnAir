@@ -35,6 +35,28 @@ struct Plan {
     std::vector<lorawan::PlanChannel> ch;   // what the settings select, ascending
 };
 
+// Sum of |x|^2 without the samples that are not finite. A block whose plain sum is finite holds none of those.
+double finitePower(const cf32* x, size_t n) {
+    const float* f = reinterpret_cast<const float*>(x);
+    double total = 0;
+    for (size_t i = 0; i < n; i += 1024) {
+        const size_t m = std::min<size_t>(1024, n - i);
+        const float* p = f + 2 * i;
+        float a[8] = {};
+        size_t k = 0;
+        for (; k + 8 <= 2 * m; k += 8) for (size_t l = 0; l < 8; l++) a[l] += p[k + l] * p[k + l];
+        for (; k < 2 * m; k++) a[k & 7] += p[k] * p[k];
+        double s = 0;
+        for (float v : a) s += v;
+        if (!std::isfinite(s)) {
+            s = 0;
+            for (size_t j = 0; j < 2 * m; j += 2) if (std::isfinite(p[j]) && std::isfinite(p[j + 1])) s += (double)p[j] * p[j] + (double)p[j + 1] * p[j + 1];
+        }
+        total += s;
+    }
+    return total;
+}
+
 std::string mhzText(double mhz) { char b[32]; snprintf(b, sizeof b, "%.3f", mhz); return b; }
 } // namespace
 
@@ -80,6 +102,7 @@ struct LorawanReceiver::Impl {
     std::vector<lorawan::fsk::RxFrame> fskGot;
     std::vector<double> fskFreq;                // absolute (or dial-relative) centre of each FSK channel
     std::vector<size_t> fskTel;                 // FSK channel -> index in tel.channels
+    std::vector<size_t> fskTap;                 // the bank's taps -> FSK channel; empty: fskRx filters the capture itself
     bool fskOn = false;
     int64_t nIn = 0;
     double nextReport = 0, lastGood = -1e9;
@@ -180,13 +203,12 @@ struct LorawanReceiver::Impl {
             }
         }
         // channels that do not fit get no decoder at all: give them a channel with no SF so the bank keeps the indices
-        bank.configure(rate, bc);
         tel.channelsListed = (uint32_t)bc.size();
         tel.channelsInBand = 0;
         for (size_t i = 0; i < bc.size(); i++) if (!bc[i].sfs.empty()) tel.channelsInBand++;
-        tel.demodulators = (uint32_t)bank.decoders();
         // the FSK channel(s) of the plan: one more receiver over the same samples, listed after the LoRa channels
         std::vector<double> fskOff;
+        std::vector<lora::FdChannelizer::Spec> taps;
         uint32_t fskIn = 0;
         if (cfg.fsk) {
             for (double mhz : lorawan::planFskChannelsMhz(cfg.plan)) {
@@ -197,9 +219,21 @@ struct LorawanReceiver::Impl {
                 tel.channels.push_back(ci);
                 fskFreq.push_back(mhz * 1e6); fskOff.push_back(off);
                 fskIn += ci.inBand;
+                if (ci.inBand) taps.push_back({off, lorawan::fsk::kFilterBwHz});
             }
         }
-        fskRx.configure(rate, fskOff);
+        bank.configure(rate, bc, taps);
+        tel.demodulators = (uint32_t)bank.decoders();
+        fskTap.clear();
+        if (bank.tapRate(0) > 0) {   // the bank's filter bank delivers the FSK channels as well
+            std::vector<double> rates;
+            for (double off : fskOff) {
+                const bool in = lorawan::fsk::Receiver::fits(rate, off);
+                rates.push_back(in ? bank.tapRate(fskTap.size()) : 0);
+                if (in) fskTap.push_back(rates.size() - 1);
+            }
+            fskRx.configureFiltered(rates);
+        } else fskRx.configure(rate, fskOff);
         fskOn = fskIn > 0;
         char b[220];
         snprintf(b, sizeof b, "%u of %zu %s channels are decoded (%zu fit the %.2f Msps capture around %s MHz%s)%s", tel.channelsInBand, bc.size(), lorawan::planName(cfg.plan), nFit, rate / 1e6,
@@ -437,12 +471,18 @@ void LorawanReceiver::feed(const cf32* x, size_t n) {
     m.takeRequests();
     if (m.dirty.load()) m.rebuild();
     if (m.rate <= 0 || n == 0) return;
-    for (size_t i = 0; i < n; i++) { const float re = x[i].real(), im = x[i].imag(); if (std::isfinite(re) && std::isfinite(im)) m.power += (double)re * re + (double)im * im; }
+    m.power += finitePower(x, n);
     m.nPower += (int64_t)n;
     m.nIn += (int64_t)n;
     if (m.rate >= lorawanTuning().minSampleRate - 1) {
         m.bank.feed(x, n, m.got);
-        if (m.fskOn) m.fskRx.feed(x, n, m.fskGot);
+        if (m.fskOn && m.fskTap.empty()) m.fskRx.feed(x, n, m.fskGot);
+        for (size_t i = 0; i < m.fskTap.size(); i++) {
+            lora::ChanBuf& b = m.bank.tap(i);
+            const size_t have = (size_t)(b.end() - b.begin());
+            if (have) m.fskRx.feedFiltered(m.fskTap[i], b.at(b.begin()), have, m.fskGot);
+            b.clear(b.end());
+        }
         m.processBlockFrames();
     }
     while ((double)m.nIn >= m.nextReport) {

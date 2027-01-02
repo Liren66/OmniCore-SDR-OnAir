@@ -9,6 +9,7 @@
 // Also here: the window functions every display FFT can use (specwin), and the pure plan maths (zoomfft) that the tests check.
 #pragma once
 #include "dect2/common/ring.h"
+#include "dect2/dsp/sharp_row.h"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -74,7 +75,6 @@ public:
     // appends the decimated samples of x to out
     void run(const cf32* x, size_t n, std::vector<cf32>& out);
     static int halfbandTaps();            // the length of the half-band filter
-    static const float* halfbandCoefs();  // its odd taps h[1], h[3], ... (the centre is 0.5)
 private:
     double fs_ = 0, w_ = 0, ph_ = 0;
     int R_ = 1, H_ = 0, cnt_ = 0, shift_ = 0;
@@ -91,6 +91,7 @@ struct ZoomFrame {
     std::vector<float> dbfs;   // plan.bins values, DC-centred: bin i is at offsetHz + (i - bins / 2) * binHz from the capture's centre
     zoomfft::Plan plan;
     uint64_t seq = 0;
+    sharp::Row sharp;          // as SpectrumFrame::sharp
 };
 
 // One feeding thread (the engine's spectrum thread) and one taking thread, like SpectrumAnalyzer: the transforms run without the lock.
@@ -104,6 +105,7 @@ public:
     zoomfft::Plan plan() const;
     void setWindow(int type);
     void setBlocksPerFrame(size_t n);                     // as SpectrumAnalyzer: short transforms average up to n blocks a frame
+    void setSharp(bool on);                               // as SpectrumAnalyzer
     void feed(const cf32* x, size_t n);
     bool takeFrame(ZoomFrame& out);                       // false when nothing new (or off)
     void reset();                                         // forget the samples (after a retune); the plan stays

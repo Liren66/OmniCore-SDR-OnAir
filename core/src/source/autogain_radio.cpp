@@ -11,17 +11,6 @@
 
 namespace dect2::ag {
 
-const char* stageKindName(StageKind k) {
-    switch (k) {
-    case StageKind::Lna: return "LNA";
-    case StageKind::Mixer: return "mixer";
-    case StageKind::Vga: return "VGA";
-    case StageKind::If: return "IF";
-    case StageKind::Amp: return "amp";
-    case StageKind::Atten: return "attenuator";
-    default: return "gain";
-    }
-}
 const char* policyName(Policy p) {
     switch (p) {
     case Policy::Sensitivity: return "sensitivity";
@@ -555,6 +544,14 @@ bool manualStageValue(const RadioProfile& r, int stage, const TuneSettings& tune
 }
 void resetManualStages(const RadioProfile& r, TuneSettings& tune) {
     for (int i : manualStages(r)) tune.radio[r.stages[(size_t)i].manualKey] = kManualFollow;
+}
+bool overallTakesOver(const RadioProfile& r, TuneSettings& tune) {
+    const std::vector<int> all = manualStages(r);
+    if (all.empty() || r.id.compare(0, 3, "rtl") == 0) return false;
+    double d;
+    for (int i : all) if (!manualStageValue(r, i, tune, d)) return false;
+    resetManualStages(r, tune);
+    return true;
 }
 bool anyManualStage(const RadioProfile& r, const TuneSettings& tune) {
     double d;

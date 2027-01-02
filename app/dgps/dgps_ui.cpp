@@ -114,7 +114,7 @@ void scanTick(App& a, const dect2::DgpsTelemetry& t) {
     }
     const double khz = sc::channelKhz(p, SC.step);
     a.freqMhz = khz / 1000.0;
-    a.tune.centerHz = khz * 1000.0 + dect2::dgpsTuning().tuneOffsetHz;   // the radio sits the mode's tune offset above the beacon
+    a.tune.centerHz = khz * 1000.0;   // the dial: the engine puts the radio the mode's tune offset above it
     a.engine.retune(a.tune);   // no reset: the list stays
     SC.tuned = true; SC.dwellStart = now; SC.blocksAtStart = t.blocksOk;
 }
@@ -137,7 +137,7 @@ void scanView(App&) {
     } else if (ImGui::BeginTable("dgscan", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Station ID")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Level"));
         ImGui::TableSetupColumn(tr("Bit rate")); ImGui::TableSetupColumn(tr("Last heard"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const sc::Heard& h : SC.heard) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", h.stationId);
@@ -181,7 +181,7 @@ void tab(App& a) {
     if (!t.specialText.empty()) ImGui::Text(tr("Station message: %s"), t.specialText.c_str());
     if (!t.almanac.empty() && ImGui::BeginTable("dgalm", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn(tr("Beacon")); ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn(tr("Range")); ImGui::TableSetupColumn(tr("Bit rate")); ImGui::TableSetupColumn(tr("Health"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::DgpsBeacon& b : t.almanac) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", b.stationId);
@@ -211,7 +211,7 @@ void list(App& a) {
     if (ImGui::BeginTable("dgmsg", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Station")); ImGui::TableSetupColumn("Z-count"); ImGui::TableSetupColumn(tr("Health")); ImGui::TableSetupColumn(tr("Content"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const dect2::DgpsMessageRow& r : t.rows) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%d", r.type);

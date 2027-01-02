@@ -4,6 +4,7 @@
 // built-in test signal, and the analysis row (constellation, C/N and MER history, codeword loss).
 // The TV tab, the services and the player are the shared ones.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "ui/kit/kit.h"
 #include "dect2/cmmb/cmmb_rx.h"
 #include "dect2/cmmb/cmmb_tel.h"
@@ -116,7 +117,7 @@ void status(App& a) {
     const float loss = recentLoss();
     int ldpc = 0;
     if (on && t.locked) ldpc = (loss >= 0 && loss > 20) ? 3 : t.dataValid ? 1 : t.blocksBad > 0 ? 3 : 2;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp(tr("Beacon"), !on ? 0 : t.locked ? 1 : t.state >= 1 ? 2 : 0); flowNext(10 * gUi);
     lamp("LDPC", ldpc); flowNext(12 * gUi);
     lamp(tr("Stream"), !on ? 0 : t.dataValid ? 1 : t.locked ? 2 : 0, (int)Ic::Layers); flowNext(10 * gUi);
@@ -167,13 +168,8 @@ void status(App& a) {
         snprintf(b, sizeof b, "%llu", (unsigned long long)S.dDrop);
         ro("cw dropped", b, kWarn);
     }
-    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
-        ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().error, tr("ADC OVERLOAD - %s"), a.agcOn ? "AGC is lowering the gain" : "reduce the gain (or enable AGC)"); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().warn, tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kit::tokens().warn, tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
-        else flowBreak();
-    } else flowBreak();
+    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) adcNote(a, adc, N_("reduce the gain (or enable AGC)"));
+    else flowBreak();
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {

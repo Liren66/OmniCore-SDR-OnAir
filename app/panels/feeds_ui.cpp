@@ -9,6 +9,7 @@
 #include "../ui/window_groups.h"
 #include "../webshare/webshare.h"
 #include "dect2/net/netradio.h"
+#include "dect2/net/cats_report.h"
 #include "dect2/net/felinet.h"
 #include "../ui/typography.h"
 #include "../state/recdir.h"
@@ -25,6 +26,7 @@ const char* kKeys[dect2::kNumFeeds] = {"feedSbs", "feedBeast", "feedAis", "feedA
 
 void apply(App& a) {
     dect2::Feeds::get().configure(a.feeds);
+    applyCatsHub(a.feeds);
     savePrefs(a);
 }
 
@@ -107,9 +109,6 @@ std::string fmtS(const char* fmt, const std::string& st, unsigned long long a, u
 }
 std::string lastSendText(int64_t t) {
     char b[32], o[80]; snprintf(b, sizeof b, "%s", dect2::timefmt::clock(t).c_str()); snprintf(o, sizeof o, tr("last send %s"), b); return o;
-}
-std::string fmtU(const char* fmt, unsigned long long a, unsigned long long b = 0, unsigned long long c = 0, unsigned long long d = 0) {
-    char buf[256]; snprintf(buf, sizeof buf, fmt, a, b, c, d); return buf;
 }
 
 // Aggregator targets for one kind of data (ADS-B or AIS): each row off until its own box is ticked
@@ -561,6 +560,11 @@ void feedsOpenTab(App& a, int tab) {
 }
 
 void applyFelinet(const dect2::FeedConfig& c) { felinetApply(c); }
+void applyCatsHub(const dect2::FeedConfig& c) {
+    dect2::catsreport::Config r;
+    r.enabled = c.catsHubOn; r.call = c.aprsCall;
+    dect2::catsreport::configure(r);
+}
 void loadFeedPrefs(App& a) {
     plat::Prefs& d = plat::prefs();
     dect2::FeedConfig& c = a.feeds;
@@ -617,6 +621,8 @@ void loadFeedPrefs(App& a) {
     c.felinetOn = d.getB("felinetOn", false); c.felinetSsid = (int)d.getI("felinetSsid", 0); c.felinetId = d.getS("felinetId", "");
     if (c.felinetId.size() != 32) c.felinetId = dect2::felinet::makeStationId();   // once; saved with the next preferences save
     applyFelinet(c);
+    c.catsHubOn = d.getB("catsHubOn", false);
+    applyCatsHub(c);
     bool any = c.sondeHub.enabled;
     for (bool o : c.on) any = any || o;
     for (const dect2::FeedTarget& t : c.targets) any = any || t.enabled;
@@ -637,6 +643,9 @@ void shareTick(App& a) {
         if (!sondeChasePosition(st.lat, st.lon, st.altM)) { st.lat = la; st.lon = lo; st.altM = receiverAltitudeM(); st.set = receiverLocationSet(); }
         else { st.set = true; st.live = true; }
         dect2::SondeHub::get().setStation(st);
+        dect2::catsreport::setStation(st);
+        static std::string call = a.feeds.aprsCall;   // a changed callsign reaches both CATS uploads at once, not only after a restart
+        if (call != a.feeds.aprsCall) { call = a.feeds.aprsCall; applyFelinet(a.feeds); applyCatsHub(a.feeds); }
     }
     if (a.rxId != 1 || !a.share.on || !a.share.allowControl) return;
     bool retune = false;
@@ -683,6 +692,7 @@ void saveFeedPrefs(const App& a) {
         d.setB("sondeHubPos", h.sharePos); d.setB("sondeHubMobile", h.mobile); d.setI("sondeHubEvery", h.uploadS); d.setB("sondeHubLog", h.keepLog); d.setS("sondeHubServer", h.server);
     }
     d.setB("felinetOn", c.felinetOn); d.setI("felinetSsid", c.felinetSsid); d.setS("felinetId", c.felinetId);
+    d.setB("catsHubOn", c.catsHubOn);
     d.setB("shareOn", a.share.on); d.setI("sharePort", a.share.port); d.setI("shareLan", a.share.lan ? 1 : 0); d.setI("shareControl", a.share.allowControl ? 1 : 0); d.setS("shareToken", a.share.token); d.setI("shareNoToken", a.share.lanNoToken ? 1 : 0);
     remoteApiSavePrefs(a);
     rotatorSavePrefs();

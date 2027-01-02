@@ -212,7 +212,7 @@ void aisAlertsPanel(App& a) {
                 ImGui::TableSetupColumn(tr("Kind"));
                 ImGui::TableSetupColumn(tr("Ship"), ImGuiTableColumnFlags_WidthStretch);
                 ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableHeadersRow();
+                tablew::headersRow();
                 for (auto it = t.anomalies.rbegin(); it != t.anomalies.rend(); ++it) {
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(it->utc).c_str());
@@ -234,7 +234,7 @@ void aisAlertsPanel(App& a) {
         ImGui::TableSetupColumn(tr("Alert"));
         ImGui::TableSetupColumn(tr("Ship"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Detail"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.alerts.rbegin(); it != t.alerts.rend(); ++it) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(clock(it->utc).c_str());

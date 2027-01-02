@@ -21,7 +21,7 @@ using namespace dect2;
 
 struct Res { GoesTelemetry t; size_t files = 0, exact = 0; };
 
-static Res runGoes(double rate, double symRate, double rxSymRate, double snr, double cfo, double ppm, double seconds, bool oqpsk = false) {
+static Res runGoes(double rate, double symRate, double rxSymRate, double snr, double cfo, double ppm, double seconds, bool oqpsk = false, cf32 turn = cf32(1, 0)) {
     GoesGenConfig g;
     g.rate = rate; g.symbolRate = symRate; g.snrDb = snr; g.cfoHz = cfo; g.sroPpm = ppm; g.fillFrames = 4; g.seed = 9;
     g.qpsk = g.oqpsk = oqpsk;
@@ -37,6 +37,7 @@ static Res runGoes(double rate, double symRate, double rxSymRate, double snr, do
     uint64_t seq = 0;
     for (double done = 0; done < seconds * rate; done += (double)buf.size()) {
         gen.generate(buf.data(), buf.size());
+        for (auto& v : buf) v *= turn;
         rx.feed(buf.data(), buf.size());
         if (rx.telemetry(r.t, seq)) seq = r.t.seq;
     }
@@ -113,6 +114,12 @@ int main() {
         const Res r = runElektro(e.link, e.rate, e.snr, e.cfo, e.ppm, e.secs);
         expectAll(e.name, r);
         CHECK(std::fabs(r.t.symbolRate - elektroSymbolRate(e.link)) < 0.002 * elektroSymbolRate(e.link), "%s: symbol rate %.0f", e.name, r.t.symbolRate);
+    }
+    // offset QPSK: the carrier loop locks at any of four quarter turns, and every one of them has to decode
+    const cf32 turns[] = {cf32(1, 0), cf32(0, 1), cf32(-1, 0), cf32(0, -1)};
+    for (int q = 0; q < 4; q++) {
+        const Res r = runGoes(4.0e6, 1.15e6, 1.15e6, 10, 0, 0, 0.6, true, turns[q]);
+        CHECK(r.t.state == 3 && r.t.blocksOk > 40, "OQPSK turned by %d degrees: state %d, %llu frames", 90 * q, r.t.state, (unsigned long long)r.t.blocksOk);
     }
     {   // the app's test signal follows the link: it locks and decodes frames at the link's rate
         const Res r = runElektro(5, 1.0e6, 10, 0, 0, 2.0, true);

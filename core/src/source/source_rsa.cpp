@@ -187,9 +187,9 @@ private:
         for (const auto& n : rsaLibNames()) {
             const size_t cut = n.find_last_of('\\');
             if (cut == std::string::npos) continue;
-            if (GetFileAttributesA(n.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+            if (GetFileAttributesW(dect2::u8file(n).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
             const std::string dir = n.substr(0, cut);
-            const std::wstring wdir(dir.begin(), dir.end()), wlib(n.begin(), n.end());
+            const std::wstring wdir = dect2::u8file(dir).wstring(), wlib = dect2::u8file(n).wstring();
             HMODULE m = nullptr;
             if (addDir) {
                 addDir(wdir.c_str());

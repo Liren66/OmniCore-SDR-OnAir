@@ -6,21 +6,30 @@
 #include "dect2/common/diag.h"
 #include "dect2/automation/json_mini.h"
 #include "dect2/common/u8file.h"
+#include "dect2/common/str.h"
+#include "dect2/common/endian.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include <mutex>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace dect2::recmgr {
 namespace fs = std::filesystem;
 namespace js = dect2::automation::json;
 
 namespace {
-std::string lower(std::string s) { for (char& c : s) c = (char)tolower((unsigned char)c); return s; }
 bool endsWith(const std::string& s, const std::string& e) { return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0; }
 std::string ext(const std::string& p) {
-    const std::string n = lower(fs::path(u8file(p)).filename().string());
+    const std::string n = str::lower(fs::path(u8file(p)).filename().string());
     if (endsWith(n, ".sigmf-meta")) return ".sigmf-meta";
     if (endsWith(n, ".sigmf-data")) return ".sigmf-data";
     const size_t d = n.rfind('.');
@@ -35,11 +44,15 @@ bool readFile(const std::string& p, std::string& out, size_t maxBytes = 4u << 20
     fclose(f);
     return true;
 }
-bool writeFile(const std::string& p, const std::string& data, std::string& err) {
-    FILE* f = u8fopen(p, "wb");
+bool writeFile(const std::string& p, const std::string& data, std::string& err, bool exclusive = false) {
+    FILE* f = u8fopen(p, exclusive ? "wbx" : "wb");
     if (!f) { DIAG(961797, "Writing the recording manager file %s failed (the folder may be read-only or missing), so it was not saved.", p.c_str()); err = "cannot write " + p; return false; }
     const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
-    if (fclose(f) != 0 || !ok) { err = "write failed: " + p; return false; }
+    if (fclose(f) != 0 || !ok) {
+        if (exclusive) { std::error_code ec; dect2::saveRemove(u8file(p), ec); }
+        err = "write failed: " + p;
+        return false;
+    }
     return true;
 }
 uint64_t fileSize(const std::string& p) { std::error_code ec; const auto s = fs::file_size(u8file(p), ec); return ec ? 0 : (uint64_t)s; }
@@ -50,10 +63,7 @@ int64_t fileTime(const std::string& p) {
     const auto sys = std::chrono::time_point_cast<std::chrono::seconds>(t - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
     return (int64_t)sys.time_since_epoch().count();
 }
-uint32_t rd32(const unsigned char* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
-uint16_t rd16(const unsigned char* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 void wr32(std::string& s, uint32_t v) { for (int i = 0; i < 4; i++) s += (char)(v >> (8 * i)); }
-void wr16(std::string& s, uint16_t v) { s += (char)v; s += (char)(v >> 8); }
 }  // namespace
 
 const char* kindName(Kind k) {
@@ -82,7 +92,7 @@ Kind classify(const std::string& path) {
 
 bool Entry::isProtected() const {
     if (favourite) return true;
-    for (const std::string& t : tags) { const std::string l = lower(t); if (l == "favourite" || l == "favorite" || l == "keep") return true; }
+    for (const std::string& t : tags) { const std::string l = str::lower(t); if (l == "favourite" || l == "favorite" || l == "keep") return true; }
     return false;
 }
 
@@ -142,7 +152,7 @@ std::string relKey(const std::string& root, const std::string& path) {
 }
 
 static double rateFromName(const std::string& name) {
-    const std::string n = lower(name);
+    const std::string n = str::lower(name);
     for (size_t i = 0; i < n.size(); i++) {
         if (!isdigit((unsigned char)n[i])) continue;
         size_t j = i;
@@ -174,6 +184,7 @@ std::vector<Entry> scan(const std::string& root, const Index& idx, int maxDepth)
             const fs::path p = it->path();
             const std::string name = p.filename().string();
             std::error_code e2;
+            if (it->is_symlink(e2) || e2) continue;
             if (it->is_directory(e2)) {
                 if (depth + 1 < maxDepth && name != ".trash" && name != "trash" && !name.empty() && name[0] != '.') stack.push_back({p, depth + 1});
                 continue;
@@ -238,7 +249,7 @@ bool parseQty(const std::string& t, double& v, char& what) {   // "100MB" bytes,
     char* e = nullptr;
     v = strtod(t.c_str(), &e);
     if (e == t.c_str()) return false;
-    const std::string u = lower(e);
+    const std::string u = str::lower(e);
     if (u == "kb") { v *= 1e3; what = 'b'; } else if (u == "mb") { v *= 1e6; what = 'b'; } else if (u == "gb") { v *= 1e9; what = 'b'; }
     else if (u == "s") what = 't'; else if (u == "min" || u == "m") { v *= 60; what = 't'; } else if (u == "h") { v *= 3600; what = 't'; }
     else return false;
@@ -248,23 +259,23 @@ bool parseQty(const std::string& t, double& v, char& what) {   // "100MB" bytes,
 
 bool matches(const Entry& e, const std::string& query) {
     size_t i = 0;
-    const std::string hay = lower(e.name + " " + e.mode + " " + e.notes + " " + e.folder);
+    const std::string hay = str::lower(e.name + " " + e.mode + " " + e.notes + " " + e.folder);
     while (i < query.size()) {
         while (i < query.size() && isspace((unsigned char)query[i])) i++;
         size_t j = i;
         while (j < query.size() && !isspace((unsigned char)query[j])) j++;
         if (j == i) break;
-        const std::string w = lower(query.substr(i, j - i));
+        const std::string w = str::lower(query.substr(i, j - i));
         i = j;
         if (w == "fav") { if (!e.isProtected()) return false; continue; }
         if (w.rfind("tag:", 0) == 0) {
             bool ok = false;
-            for (const std::string& t : e.tags) if (lower(t) == w.substr(4)) ok = true;
+            for (const std::string& t : e.tags) if (str::lower(t) == w.substr(4)) ok = true;
             if (!ok) return false;
             continue;
         }
-        if (w.rfind("kind:", 0) == 0) { if (lower(kindName(e.kind)) != w.substr(5)) return false; continue; }
-        if (w.rfind("mode:", 0) == 0) { if (lower(e.mode).find(w.substr(5)) == std::string::npos) return false; continue; }
+        if (w.rfind("kind:", 0) == 0) { if (str::lower(kindName(e.kind)) != w.substr(5)) return false; continue; }
+        if (w.rfind("mode:", 0) == 0) { if (str::lower(e.mode).find(w.substr(5)) == std::string::npos) return false; continue; }
         if ((w[0] == '>' || w[0] == '<') && w.size() > 1) {
             double v; char what;
             if (parseQty(w.substr(1), v, what)) {
@@ -274,7 +285,7 @@ bool matches(const Entry& e, const std::string& query) {
             }
         }
         bool inTag = false;
-        for (const std::string& t : e.tags) if (lower(t).find(w) != std::string::npos) inTag = true;
+        for (const std::string& t : e.tags) if (str::lower(t).find(w) != std::string::npos) inTag = true;
         if (!inTag && hay.find(w) == std::string::npos) return false;
     }
     return true;
@@ -283,9 +294,9 @@ bool matches(const Entry& e, const std::string& query) {
 void sortEntries(std::vector<Entry>& v, Column c, bool asc) {
     auto key = [c](const Entry& a, const Entry& b) {   // a before b when "less"
         switch (c) {
-        case Column::Name: return lower(a.name) < lower(b.name);
+        case Column::Name: return str::lower(a.name) < str::lower(b.name);
         case Column::Date: return a.mtime < b.mtime;
-        case Column::Mode: return lower(a.mode) < lower(b.mode);
+        case Column::Mode: return str::lower(a.mode) < str::lower(b.mode);
         case Column::Frequency: return a.freqHz < b.freqHz;
         case Column::Length: return a.seconds < b.seconds;
         case Column::Size: return a.bytes < b.bytes;
@@ -356,8 +367,8 @@ int bytesPerComplexSample(const std::string& dt) {
 static bool copyRange(const std::string& src, const std::string& dst, uint64_t off, uint64_t len, std::string& err, const std::string* header = nullptr) {
     FILE* in = u8fopen(src, "rb");
     if (!in) { err = "cannot read " + src; return false; }
-    FILE* out = u8fopen(dst, "wb");
-    if (!out) { fclose(in); err = "cannot write " + dst; return false; }
+    FILE* out = u8fopen(dst, "wbx");
+    if (!out) { fclose(in); err = "cannot create a new file at " + dst; return false; }
     bool ok = true;
 #ifdef _WIN32
     ok = _fseeki64(in, (long long)off, SEEK_SET) == 0;
@@ -374,6 +385,7 @@ static bool copyRange(const std::string& src, const std::string& dst, uint64_t o
         if (fwrite(buf.data(), 1, n, out) != n) { err = "write failed (disk full?)"; ok = false; break; }
         left -= n;
     }
+    if (ok && header && (len & 1) && fputc(0, out) == EOF) { err = "write failed"; ok = false; }
     fclose(in);
     if (fclose(out) != 0 && ok) { err = "write failed"; ok = false; }
     if (!ok) { std::error_code ec; dect2::saveRemove(u8file(dst), ec); }
@@ -400,18 +412,46 @@ bool trimSigmf(const std::string& metaPath, const std::string& dstBase, double s
     if (!trimRange(s, e, rate, total, r, err)) return false;
     if (!trimRawIq(data, dstBase + ".sigmf-data", bps, r, err)) return false;
     js::Value n = v;
-    js::Value cap = js::Value::object();
-    cap.set("core:sample_start", js::Value::number(0));
-    if (const js::Value* c = v.get("captures")) if (!c->a.empty()) { cap = c->a[0]; cap.set("core:sample_start", js::Value::number(0)); }
-    js::Value caps = js::Value::array(); caps.push(cap);
-    n.set("captures", caps);
-    n.o.erase("annotations");
+    js::Value caps = js::Value::array();
+    js::Value active = js::Value::object();
+    if (const auto* captures = v.get("captures")) {
+        for (auto cap : captures->a) {
+            const double start = cap.num("core:sample_start");
+            if (start <= r.first) active = cap;
+            else if (start < r.end) {
+                cap.set("core:sample_start", js::Value::number(start - r.first));
+                caps.push(std::move(cap));
+            }
+        }
+    }
+    active.set("core:sample_start", js::Value::number(0));
+    caps.a.insert(caps.a.begin(), std::move(active));
+    n.set("captures", std::move(caps));
+    if (const auto* annotations = v.get("annotations")) {
+        js::Value kept = js::Value::array();
+        for (auto annotation : annotations->a) {
+            const double start = annotation.num("core:sample_start");
+            const double count = annotation.num("core:sample_count");
+            const double clipped = std::max(start, double(r.first));
+            if (start >= r.end || (count > 0 ? start + count <= r.first : start < r.first)) continue;
+            annotation.set("core:sample_start", js::Value::number(clipped - r.first));
+            if (count > 0) annotation.set("core:sample_count", js::Value::number(std::min(start + count, double(r.end)) - clipped));
+            kept.push(std::move(annotation));
+        }
+        n.set("annotations", std::move(kept));
+    }
     js::Value ng = *g;
+    ng.o.erase("core:sha512");   // the source checksum describes different samples
+    ng.o.erase("core:dataset");  // the trimmed pair uses its own .sigmf-data
     char b[96];
     snprintf(b, sizeof b, " [trimmed: samples %llu to %llu of %llu]", (unsigned long long)r.first, (unsigned long long)r.end, (unsigned long long)total);
     ng.set("core:description", js::Value::string(g->str("core:description") + b));
     n.set("global", ng);
-    if (!writeFile(dstBase + ".sigmf-meta", js::dump(n, true), err)) return false;
+    if (!writeFile(dstBase + ".sigmf-meta", js::dump(n, true), err, true)) {
+        std::error_code ec;
+        dect2::saveRemove(u8file(dstBase + ".sigmf-data"), ec);
+        return false;
+    }
     if (used) *used = r;
     return true;
 }
@@ -426,14 +466,29 @@ bool readWavInfo(const std::string& path, WavInfo& w, std::string& err) {
     w = WavInfo();
     unsigned char c[8];
     while (fread(c, 1, 8, f) == 8) {
-        const uint32_t len = rd32(c + 4);
+        const uint32_t len = endian::loadLe32(c + 4);
         pos += 8;
         if (!memcmp(c, "fmt ", 4) && len >= 16) {
             unsigned char b[16];
             if (fread(b, 1, 16, f) != 16) break;
-            w.format = rd16(b); w.channels = rd16(b + 2); w.rate = rd32(b + 4); w.bits = rd16(b + 14);
-            haveFmt = true;
-            if (len > 16) fseek(f, (long)(len - 16), SEEK_CUR);
+            w.format = endian::loadLe16(b); w.channels = endian::loadLe16(b + 2); w.rate = endian::loadLe32(b + 4); w.bits = endian::loadLe16(b + 14);
+            w.fmtBytes.assign(reinterpret_cast<const char*>(b), sizeof b);
+            uint32_t consumed = sizeof b;
+            if (w.format == 0xFFFE) {
+                unsigned char extension[24];
+                if (len < 40 || fread(extension, 1, sizeof extension, f) != sizeof extension ||
+                    endian::loadLe16(extension) < 22 || endian::loadLe16(extension) > len - 18) break;
+                w.fmtBytes.append(reinterpret_cast<const char*>(extension), sizeof extension);
+                consumed += sizeof extension;
+                const size_t extra = endian::loadLe16(extension) - 22;
+                if (extra) {
+                    w.fmtBytes.resize(consumed + extra);
+                    if (fread(w.fmtBytes.data() + consumed, 1, extra, f) != extra) break;
+                    consumed += static_cast<uint32_t>(extra);
+                }
+            }
+            haveFmt = w.rate && w.channels && w.bits >= 8 && w.bits % 8 == 0;
+            if (len > consumed) fseek(f, (long)(len - consumed), SEEK_CUR);
         } else if (!memcmp(c, "data", 4)) {
             if (!haveFmt) break;
             w.dataOffset = pos;
@@ -456,12 +511,14 @@ bool trimWav(const std::string& src, const std::string& dst, double s, double e,
     if (w.format != 1 && w.format != 3 && w.format != 0xFFFE) { err = "only PCM and float WAV files can be trimmed"; return false; }
     SampleRange r;
     if (!trimRange(s, e, w.rate, w.frames(), r, err)) return false;
-    const uint32_t fb = (uint32_t)((w.bits / 8) * w.channels);
+    const uint32_t fb = (uint32_t)(w.bits / 8) * w.channels;
     const uint64_t bytes = (r.end - r.first) * fb;
-    if (bytes > 0xFFFFFFF0ull - 44) { err = "too long for a WAV file"; return false; }
+    if (bytes > UINT32_MAX - 22 - w.fmtBytes.size()) { err = "too long for a WAV file"; return false; }
     std::string h = "RIFF";
-    wr32(h, (uint32_t)(36 + bytes)); h += "WAVEfmt "; wr32(h, 16);
-    wr16(h, (uint16_t)(w.format == 0xFFFE ? 1 : w.format)); wr16(h, (uint16_t)w.channels); wr32(h, w.rate); wr32(h, w.rate * fb); wr16(h, (uint16_t)fb); wr16(h, (uint16_t)w.bits);
+    wr32(h, (uint32_t)(20 + w.fmtBytes.size() + (w.fmtBytes.size() & 1) + bytes + (bytes & 1)));
+    h += "WAVEfmt "; wr32(h, (uint32_t)w.fmtBytes.size());
+    h += w.fmtBytes;
+    if (w.fmtBytes.size() & 1) h.push_back(0);
     h += "data"; wr32(h, (uint32_t)bytes);
     if (!copyRange(src, dst, w.dataOffset + r.first * fb, bytes, err, &h)) return false;
     if (used) *used = r;
@@ -500,8 +557,8 @@ bool convertIq(const std::string& src, const std::string& sf, const std::string&
             const unsigned char* p = ib.data() + k * (sb / 2);
             if (sf == "cs8") x = (int8_t)p[0] / 127.0f;
             else if (sf == "cu8") x = (p[0] - 127.5f) / 127.5f;
-            else if (sf == "ci16") x = (int16_t)rd16(p) / 32768.0f;
-            else { uint32_t u = rd32(p); memcpy(&x, &u, 4); }
+            else if (sf == "ci16") x = (int16_t)endian::loadLe16(p) / 32768.0f;
+            else { uint32_t u = endian::loadLe32(p); memcpy(&x, &u, 4); }
             unsigned char* q = ob.data() + k * (db / 2);
             if (df == "cs8") q[0] = (unsigned char)(int8_t)std::lround(std::max(-1.0f, std::min(1.0f, x)) * 127.0f);
             else if (df == "cu8") q[0] = (unsigned char)std::lround(std::max(-1.0f, std::min(1.0f, x)) * 127.5f + 127.5f);
@@ -557,8 +614,56 @@ bool renameEntry(const Entry& e, const std::string& base, std::string& newPath, 
 
 namespace {
 std::atomic<int> gGroup{0};
-std::string journalPath(const std::string& d) { return (u8file(d) / "journal.json").string(); }
-void writeJournal(const std::string& d, const std::vector<TrashItem>& items) {
+std::mutex trashMutex;
+std::string journalPath(const std::string& d) { return u8str(u8file(d) / "journal.json"); }
+
+// Below the configured recording root, accept only real directories and ordinary files.
+// Missing components are OK: restore can recreate directories and purge can forget missing files.
+bool plainEntry(const fs::path& path, bool directory) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(path, ec);
+    if (status.type() == fs::file_type::not_found) return true;
+    if (ec || (directory ? !fs::is_directory(status) : !fs::is_regular_file(status))) return false;
+#ifdef _WIN32
+    const DWORD flags = GetFileAttributesW(path.c_str());
+    if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+#endif
+    return true;
+}
+
+bool recordingPath(const fs::path& trash, const std::string& original) {
+    if (original.empty() || original.find('\0') != std::string::npos) return false;
+    const auto root = trash.parent_path();
+    const auto rel = u8file(original).lexically_relative(root);
+    if (rel.empty() || *rel.begin() == trash.filename()) return false;
+    auto path = root;
+    for (auto it = rel.begin(); it != rel.end(); ++it) {
+        if (it->empty() || *it == "." || *it == ".." || it->has_root_path()) return false;
+#ifdef _WIN32
+        const auto& name = it->native();
+        if (name.find(L':') != std::wstring::npos || name.back() == L'.' || name.back() == L' ') return false;
+#endif
+        path /= *it;
+        if (!plainEntry(path, std::next(it) != rel.end())) return false;
+    }
+    return true;
+}
+
+// Match exactly the layout produced by moveToTrash, including the group and the original basename.
+bool validTrashItem(const fs::path& trash, const TrashItem& item) {
+    const auto& group = item.group;
+    const auto sep = group.find('_');
+    if (group.empty() || group[0] != 'g' || sep == std::string::npos || sep < 2 || sep + 1 == group.size() ||
+        group.find_first_not_of("0123456789", 1) != sep || group.find_first_not_of("0123456789", sep + 1) != std::string::npos) return false;
+    if (!recordingPath(trash, item.original) || item.stored.find('\0') != std::string::npos) return false;
+    const auto stored = u8file(item.stored);
+    if (stored.parent_path() != trash / group) return false;
+    const auto leaf = u8str(stored.filename());
+    const auto n = leaf.find_first_not_of("0123456789");
+    return n != 0 && n != std::string::npos && leaf.substr(n) == "_" + u8str(u8file(item.original).filename()) &&
+           plainEntry(stored.parent_path(), true) && plainEntry(stored, false);
+}
+bool writeJournal(const std::string& d, const std::vector<TrashItem>& items, std::string& err) {
     js::Value root = js::Value::object(), arr = js::Value::array();
     for (const TrashItem& t : items) {
         js::Value v = js::Value::object();
@@ -568,8 +673,15 @@ void writeJournal(const std::string& d, const std::vector<TrashItem>& items) {
     }
     arr.type = js::Value::Arr;
     root.set("items", arr);
-    std::string err;
-    writeFile(journalPath(d), js::dump(root, true), err);
+    const std::string path = journalPath(d);
+    const std::string tmp = path + "." + std::to_string(++gGroup) + ".tmp";
+    if (!writeFile(tmp, js::dump(root, true), err, true)) return false;
+    std::error_code ec;
+    dect2::saveRename(u8file(tmp), u8file(path), ec);
+    if (!ec) return true;
+    err = "cannot replace trash journal: " + ec.message();
+    dect2::saveRemove(u8file(tmp), ec);
+    return false;
 }
 bool moveFile(const fs::path& a, const fs::path& b, std::string& err) {
     std::error_code ec;
@@ -577,67 +689,118 @@ bool moveFile(const fs::path& a, const fs::path& b, std::string& err) {
     if (!ec) return true;
     dect2::saveCopyFile(a, b, fs::copy_options::none, ec);   // another volume
     if (ec) { err = ec.message(); return false; }
-    dect2::saveRemove(a, ec);
+    if (dect2::saveRemove(a, ec)) return true;
+    err = "cannot remove source after copying: " + a.string();
+    dect2::saveRemove(b, ec);
+    return false;
+}
+bool readJournal(const std::string& dir, std::vector<TrashItem>& items, std::string& err) {
+    std::error_code ec;
+    const auto path = journalPath(dir);
+    const auto trash = u8file(dir);
+    if (trash.filename().empty() || trash.filename() == "." || trash.filename() == ".." || !plainEntry(trash, true) || !plainEntry(u8file(path), false)) { err = "unsafe trash directory or journal"; return false; }
+    if (!fs::exists(u8file(path), ec) && !ec) return true;
+    std::string text;
+    js::Value root;
+    if (!readFile(path, text) || !js::parse(text, root, err)) { err = "cannot read trash journal: " + path; return false; }
+    const auto* entries = root.get("items");
+    if (!entries || entries->type != js::Value::Arr) { err = "invalid trash journal"; return false; }
+    for (const auto& item : entries->a) {
+        const double when = item.num("when", -1);
+        if (!(when >= 0 && when < 0x1p63)) { err = "invalid trash timestamp"; items.clear(); return false; }
+        TrashItem t{item.str("group"), item.str("original"), item.str("stored"), (int64_t)when};
+        if (!validTrashItem(trash, t)) { err = "unsafe trash journal entry"; items.clear(); return false; }
+        items.push_back(std::move(t));
+    }
     return true;
 }
 }  // namespace
 
-std::vector<TrashItem> listTrash(const std::string& d) {
-    std::vector<TrashItem> r;
-    std::string t, err;
-    js::Value v;
-    if (!readFile(journalPath(d), t) || !js::parse(t, v, err)) return r;
-    if (const js::Value* a = v.get("items")) for (const js::Value& x : a->a) r.push_back({x.str("group"), x.str("original"), x.str("stored"), (int64_t)x.num("when")});
-    return r;
+std::vector<TrashItem> listTrash(const std::string& dir) {
+    std::vector<TrashItem> items;
+    std::string err;
+    readJournal(dir, items, err);
+    return items;
 }
 
 bool moveToTrash(const std::vector<std::string>& files, const std::string& dir, int64_t now, std::string& group, std::string& err) {
     std::error_code ec;
+    std::lock_guard<std::mutex> lock(trashMutex);
+    if (files.empty() || now < 0) { err = "invalid trash group"; return false; }
     fs::create_directories(u8file(dir), ec);
     if (ec) { err = "cannot create the trash folder: " + ec.message(); return false; }
+    std::vector<TrashItem> items, added;
+    if (!readJournal(dir, items, err)) return false;
+    const auto trash = u8file(dir);
+    for (const auto& f : files) {
+        if (!recordingPath(trash, f) || !fs::is_regular_file(u8file(f), ec)) { err = "unsafe recording path"; return false; }
+    }
     group = "g" + std::to_string(now) + "_" + std::to_string(++gGroup);
-    std::vector<TrashItem> items = listTrash(dir), added;
+    if (!fs::create_directory(trash / group, ec)) { err = "cannot reserve a new trash group"; return false; }
     int n = 0;
     for (const std::string& f : files) {
-        const fs::path stored = u8file(dir) / group / (std::to_string(n++) + "_" + fs::path(u8file(f)).filename().string());
-        fs::create_directories(stored.parent_path(), ec);
+        const auto stored = trash / group / u8file(std::to_string(n++) + "_" + u8str(u8file(f).filename()));
         if (!moveFile(u8file(f), stored, err)) {
             for (auto& a : added) { std::string e2; moveFile(u8file(a.stored), u8file(a.original), e2); }   // undo what was moved
             return false;
         }
-        added.push_back({group, f, stored.string(), now});
+        added.push_back({group, f, u8str(stored), now});
     }
     items.insert(items.end(), added.begin(), added.end());
-    writeJournal(dir, items);
-    return true;
+    if (writeJournal(dir, items, err)) return true;
+    for (const auto& item : added) {
+        std::string why;
+        if (!moveFile(u8file(item.stored), u8file(item.original), why)) err += "; " + why;
+    }
+    return false;
 }
 
 bool restoreFromTrash(const std::string& dir, const std::string& group, std::string& err) {
-    std::vector<TrashItem> items = listTrash(dir), mine, rest;
+    std::lock_guard<std::mutex> lock(trashMutex);
+    std::vector<TrashItem> items, mine, rest;
+    if (!readJournal(dir, items, err)) return false;
     for (auto& t : items) (t.group == group ? mine : rest).push_back(t);
     if (mine.empty()) { err = "nothing to restore"; return false; }
     std::error_code ec;
     for (auto& t : mine) if (fs::exists(u8file(t.original), ec)) { err = "a file named " + t.original + " exists again"; return false; }
-    for (auto& t : mine) {
-        fs::create_directories(u8file(t.original).parent_path(), ec);
-        if (!moveFile(u8file(t.stored), u8file(t.original), err)) return false;
+    size_t moved = 0;
+    for (const auto& item : mine) {
+        const auto target = u8file(item.original);
+        fs::create_directories(target.parent_path(), ec);
+        if (ec || !validTrashItem(u8file(dir), item) || fs::exists(target, ec) || ec) {
+            err = "cannot restore to " + item.original;
+            break;
+        }
+        if (!moveFile(u8file(item.stored), u8file(item.original), err)) break;
+        ++moved;
     }
-    dect2::saveRemove(u8file(dir) / group, ec);
-    writeJournal(dir, rest);
-    return true;
+    if (moved == mine.size() && writeJournal(dir, rest, err)) {
+        dect2::saveRemove(u8file(dir) / group, ec);
+        return true;
+    }
+    while (moved > 0) {
+        const auto& item = mine[--moved];
+        std::string why;
+        if (!moveFile(u8file(item.original), u8file(item.stored), why)) err += "; " + why;
+    }
+    return false;
 }
 
 uint64_t purgeTrash(const std::string& dir, int days, int64_t now) {
-    std::vector<TrashItem> items = listTrash(dir), keep;
+    std::lock_guard<std::mutex> lock(trashMutex);
+    std::vector<TrashItem> items, keep;
+    std::string err;
+    if (!readJournal(dir, items, err) || items.empty()) return 0;
     uint64_t freed = 0;
     std::error_code ec;
     for (auto& t : items) {
         if (days > 0 && t.when > now - (int64_t)days * 86400) { keep.push_back(t); continue; }
-        freed += fileSize(t.stored);
-        dect2::saveRemove(u8file(t.stored), ec);
+        const auto size = fileSize(t.stored);
+        if (!dect2::saveRemove(u8file(t.stored), ec) && ec) { keep.push_back(t); continue; }
+        freed += size;
         dect2::saveRemove(u8file(t.stored).parent_path(), ec);   // only when empty
     }
-    writeJournal(dir, keep);
+    writeJournal(dir, keep, err);
     return freed;
 }
 

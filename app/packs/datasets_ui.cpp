@@ -255,7 +255,7 @@ void table(float h) {
     ImGui::TableSetupColumn(tr("Size"), ImGuiTableColumnFlags_WidthFixed, 130 * gUi);
     ImGui::TableSetupColumn(tr("Status / updated"), ImGuiTableColumnFlags_WidthFixed, 130 * gUi);
     ImGui::TableSetupColumn(tr("Actions"), ImGuiTableColumnFlags_WidthFixed, 330 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const Descriptor& d : u.inv) {
         if (!u.filter.empty()) {
             std::string hay = d.name + " " + d.source + " " + d.licence + " " + d.id, f = u.filter;

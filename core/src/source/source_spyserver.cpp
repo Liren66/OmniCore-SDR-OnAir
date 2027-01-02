@@ -85,10 +85,6 @@ void widenRange(SpyInfo& i) {
 }
 void noteInfo(const std::string& addr, const SpyInfo& in) { SpyInfo i = in; widenRange(i); std::lock_guard<std::mutex> lk(gInfoMu); gInfo[addr] = i; }
 
-bool sendCommand(sock_t s, uint32_t type, const unsigned char* body, uint32_t n) {
-    const std::string b = netp::spyCommand(type, body, n);
-    return sockSendAll(s, b.data(), b.size());
-}
 bool sendHello(sock_t s) {
     const std::string b = netp::spyHello();
     return sockSendAll(s, b.data(), b.size());
@@ -281,6 +277,7 @@ protected:
         }
         sock_ = kBadSock;
     }
+    bool overNetwork() const override { return true; }
     bool restartForRate() const override { return false; }   // the server changes the decimation while streaming
     void streamLoop() override {
         std::vector<unsigned char> body;

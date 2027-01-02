@@ -94,6 +94,18 @@ int main() {
         d.kind = DeviceInfo::File;
         CHECK(Engine::secondaryOffsetHz(d, sm) == 0, "mode %d from a recording", sm);
     }
+    // Every mode at every rate it takes (#681, #1114): the dial stays well inside what the radio receives, and at the mode's own rate the
+    // distance is the mode's own. At 500 kS/s and 250 kHz off, one heard the same noise on every frequency.
+    for (int sm = 1; sm < 400; sm++) {
+        const ModeTuning* mt = modeTuning(sm);
+        if (!mt || mt->tuneOffsetHz == 0) continue;
+        CHECK(tuneOffsetAt(*mt, mt->sampleRate) == mt->tuneOffsetHz, "%s: %.0f Hz at its own rate", mt->id, tuneOffsetAt(*mt, mt->sampleRate));
+        for (double r : {mt->minSampleRate, 48e3, 96e3, 192e3, 250e3, 384e3, 500e3, 768e3, 1e6, 2e6}) {
+            if (r <= 0 || r < mt->minSampleRate) continue;
+            const double off = tuneOffsetAt(*mt, r);
+            CHECK(off > 0 && off <= 0.3 * r + 1, "%s at %.0f: the dial is %.0f Hz from the centre", mt->id, r, off);
+        }
+    }
     // the ones that stay refused, with the reason
     for (int sm : {1, 2, 7, 8, 9, 10, 12, 14, 34, 44, 55, 66, 69, 70}) {
         CHECK(!Engine::secondaryAllowed(sm), "mode %d must stay refused", sm);

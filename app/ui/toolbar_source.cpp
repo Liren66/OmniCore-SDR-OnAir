@@ -119,6 +119,7 @@ void startReceiver(App& a) {
     if (a.scanner.progress().running && a.devices[a.devIdx].isRadio()) { a.engine.log("a scan is using the radio: stop the scan first"); return; }
     tunework::discard(a.engine);   // a retune still queued for the previous mode or rate would re-tune the radio the engine opens now
     const bool isFile = a.devices[a.devIdx].kind == DeviceInfo::File;
+    if (!isFile) a.fileEdgeCode = 0;
     a.tune.centerHz = a.freqMhz * 1e6;
     fileStartPrep(a);   // a recording keeps its centre; the frequency box is the tune box (VFO)
     applyBandwidth(a);
@@ -421,7 +422,7 @@ static void synthSourceOptionsBody(App& a, bool running) {
         bool c2 = false;
         if (mu->synth) mu->synth(a, c2);
         else {   // the mode has no options of its own: noise and carrier offset, which every test signal follows
-            ImGui::TextDisabled(tr("%s test signal"), curSub(a) ? curSub(a)->name : modeTuning(a.family + 2)->name);
+            ImGui::PushTextWrapPos(0); ImGui::TextDisabled(tr("%s test signal"), curSub(a) ? curSub(a)->name : modeTuning(a.family + 2)->name); ImGui::PopTextWrapPos();
             flowNext(14 * gUi); ImGui::TextDisabled("%s", tr("SNR")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
             float snr = (float)sc.snrDb; if (ImGui::SliderFloat("##ssnr", &snr, 5, 45, "%.0f dB")) { sc.snrDb = snr; c2 = true; }
             flowNext(); ImGui::TextDisabled("%s", tr("CFO")); ImGui::SameLine(); ImGui::SetNextItemWidth(110 * gUi);
@@ -432,7 +433,9 @@ static void synthSourceOptionsBody(App& a, bool running) {
         return;
     }
     if (a.family >= 2 && a.family <= 5) {   // DAB, ATSC 3.0, ISDB-T and FM: fixed signals, with noise and carrier offset to play with
+        ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled(a.family == 2 ? "DAB+ ensemble OnAir SDR DAB, 4 services (tones and a melody)" : a.family == 3 ? "ATSC 3.0 test card, QPSK 8/15" : a.family == 4 ? "ISDB-T mode 3, test programme" : "FM stereo with RDS, 1 kHz left and 3 kHz right");
+        ImGui::PopTextWrapPos();
         flowNext(14 * gUi); ImGui::TextDisabled("%s", tr("SNR")); ImGui::SameLine(); ImGui::SetNextItemWidth(90 * gUi);
         float snr = (float)sc.snrDb; if (ImGui::SliderFloat("##ssnr", &snr, 5, 45, "%.0f dB")) { sc.snrDb = snr; ch = true; }
         flowNext(); ImGui::TextDisabled("%s", tr("CFO")); ImGui::SameLine(); ImGui::SetNextItemWidth(110 * gUi);
@@ -613,6 +616,16 @@ double audioViewOffsetHz(const App& a) {
     r["audio_invert"] = a.audioInvert ? "1" : "0";
     r["audio_rate"] = std::to_string(a.audioRate);
     return audioAfViewOffsetHz(audioIfConfigOf(t));
+}
+
+// A receiver's sound taken as an I/Q pair is unusable in every mode (#1059), and no I/Q pair has twice the same signal: read as audio, without asking
+void audioLayoutTick(App& a) {
+    if (!audioSourceIsMono() || a.audioIqMode != 0 || !a.engine.running() || a.devIdx < 0 || a.devIdx >= (int)a.devices.size() || !a.devices[a.devIdx].isAudio()) return;
+    a.audioIqMode = 3; a.audioChan = 2;
+    applyAudioSettings(a);
+    savePrefs(a);
+    a.engine.retune(a.tune);
+    a.engine.log("sound card: left and right are identical, so it is read as audio (mono), not as I/Q");
 }
 
 // a sound-card source: the I/Q mode (stereo IQ, USB, LSB, real mono) with its help, then the IF / AF options

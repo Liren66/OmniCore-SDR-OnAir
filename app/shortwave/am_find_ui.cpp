@@ -59,7 +59,7 @@ void amFindPanel(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Strength")); ImGui::TableSetupColumn(tr("State")); ImGui::TableSetupColumn(tr("Last heard"));
         ImGui::TableSetupColumn(""); ImGui::TableSetupColumn("");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const double now = a.engine.amFindClockSec();
         for (const auto& r : am) {
             ImGui::TableNextRow();

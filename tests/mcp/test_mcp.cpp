@@ -11,6 +11,7 @@
 #include "../../core/src/mcp/mcp_internal.h"
 #include "dect2/mcp/mcp.h"
 #include "dect2/net/remote_api.h"
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -271,6 +272,16 @@ static void testTools(ServerHost& host, Server& s) {
     c.call("set_mode", obj().setStr("mode", "fm").setNum("frequency_mhz", 100), &err);
     r = c.call("auto_decode", obj().setNum("frequency_mhz", 100).setNum("span_khz", 800).setNum("timeout_s", 25), &err, &txt);
     CHECK(!err && r.get("mode") && r.get("mode")->strOr("id") == "fm", "auto_decode without a hint identifies FM: %s", txt.substr(0, 300).c_str());
+
+    // a busy computer: the receiver stands still for a moment when the scan tunes. The scan took the frequency of the last spectrum, from before the retune,
+    // for the new one's, and the signal was outside the range asked for
+    {
+        std::atomic<bool> stall{true};
+        host.engine().setIqTap([&](const cf32*, size_t, double) { if (stall.exchange(false)) std::this_thread::sleep_for(std::chrono::milliseconds(1500)); });
+        r = c.call("scan_band", obj().setNum("start_mhz", 104.6).setNum("stop_mhz", 105.4), &err, &txt);
+        host.engine().setIqTap(nullptr);
+        CHECK(!stall && !err && r.numOr("signals_found", 0) >= 1, "a scan that tunes while the receiver is behind finds the signal: %s", txt.substr(0, 300).c_str());
+    }
 
     // a hint with nothing there: tried blind, honest answer
     r = c.call("auto_decode", obj().setStr("mode", "adsb").setNum("timeout_s", 4), &err, &txt);

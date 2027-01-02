@@ -130,6 +130,8 @@ float axisLevel(int bitsPerAxis, unsigned bits);
 cf32 cellPoint(int mod, unsigned label);
 // One FEC block: `bb` holds kBch bits (one per byte, plain: the BB scrambler is applied here) -> cells of the XFECFrame
 void encodeBlock(const Fec& f, const std::vector<uint8_t>& bb, std::vector<cf32>& cells);
+// the max-log LLRs (positive = bit 0) of a block's cells, in the order of the LDPC code word
+void demapToCodeword(const Fec& f, const cf32* cells, const float* n0, float* llr);
 // Equalised cells with their noise variance per real dimension -> the kBch bits of the BB frame (descrambled). false: not decodable.
 struct BlockResult { bool ok = false; int ldpcIters = 0, bchCorrected = 0; double preBer = 0; };
 BlockResult decodeBlock(const Fec& f, const cf32* cells, const float* n0, std::vector<uint8_t>& bb, int maxIter = 50);
@@ -170,7 +172,6 @@ struct L1Part2 {
     int64_t kMax() const { return startFrequency + (int64_t)bandwidth * dx(guardInterval); }
     int64_t sliceKMin(const L1DataSlice& s) const { return startFrequency + (int64_t)(s.tunePos + s.offsetLeft) * dx(guardInterval); }
     int64_t sliceKMax(const L1DataSlice& s) const { return startFrequency + (int64_t)(s.tunePos + s.offsetRight) * dx(guardInterval) - 1; }
-    int64_t sliceTuneCarrier(const L1DataSlice& s) const { return startFrequency + (int64_t)s.tunePos * dx(guardInterval); }
     int64_t notchKMin(const L1Notch& n) const { return startFrequency + (int64_t)n.start * dx(guardInterval) + 1; }
     int64_t notchKMax(const L1Notch& n) const { return startFrequency + (int64_t)(n.start + n.width) * dx(guardInterval) - 1; }
 };

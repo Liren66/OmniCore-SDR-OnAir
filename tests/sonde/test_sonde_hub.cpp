@@ -177,6 +177,17 @@ static void testTelemetry() {
     CHECK(!has(sondehub::telemetryJson(c, unset, rs41(now), now), "uploader_position"), "no position when the station is not set");
     // left out when the sonde did not send it
     SondeInfo m = rs41(now); m.hasTemp = m.hasHumidity = m.hasPressure = m.hasVel = false; m.sats = -1; m.batteryV = -1; m.burstKillS = -1; m.freqHz = 0; m.snrDb = 0; m.subtype = "";
+    {   // a DFM sends its height above the ellipsoid and the difference to sea level: SondeHub gets both as sent (#526)
+        SondeInfo d = rs41(now);
+        CHECK(!has(js, "ref_position") && field(js, "alt") == "12345.7", "an RS41's height is sent as before");
+        d.kind = SondeDfm; d.type = "DFM"; d.subtype = "DFM-17"; d.serial = "21034567"; d.sondeAheadS = 0;
+        d.altRef = 1; d.geoidM = 43.21;
+        std::string j = sondehub::telemetryJson(c, st, d, now);
+        CHECK(validJson(j) && field(j, "alt") == "12388.9" && field(j, "ref_position") == "GPS" && field(j, "diff_GPS_MSL") == "43.21", "DFM mode 2: %s", j.c_str());
+        d.altRef = 2; d.geoidM = 0;
+        j = sondehub::telemetryJson(c, st, d, now);
+        CHECK(validJson(j) && field(j, "alt") == "12345.7" && field(j, "ref_position") == "MSL" && !has(j, "diff_GPS_MSL"), "DFM mode 3: %s", j.c_str());
+    }
     const std::string jm = sondehub::telemetryJson(c, st, m, now);
     CHECK(validJson(jm) && !has(jm, "temp") && !has(jm, "humidity") && !has(jm, "pressure") && !has(jm, "vel_v") && !has(jm, "sats") && !has(jm, "batt") && !has(jm, "frequency") && !has(jm, "subtype") && !has(jm, "burst_timer"), "optional fields left out: %s", jm.c_str());
     // the rules

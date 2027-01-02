@@ -2480,24 +2480,7 @@ Nothing is recorded while the silence gate holds the sound off.	Nic nie jest nag
 Reset to the preset	Przywróć ustawienie wstępne
 # auto gain (AGC): the gear button, the amp switch, what the AGC is doing
 Auto gain	Automatyczne wzmocnienie
-AGC settings	Ustawienia AGC
-Let AGC turn the amp on/off by itself	Pozwól AGC samodzielnie włączać i wyłączać wzmacniacz
-Off by default. With this off the AGC only moves the LNA and VGA and never touches the amp: it stays as you set it. The amp is the first stage and can be damaged by strong signals.	Domyślnie wyłączone. Gdy jest wyłączone, AGC zmienia tylko LNA i VGA i nigdy nie dotyka wzmacniacza: zostaje tak, jak go ustawisz. Wzmacniacz to pierwszy stopień i silne sygnały mogą go uszkodzić.
-This radio has no amp for the AGC to switch.	To radio nie ma wzmacniacza, który AGC mogłoby przełączać.
-The amp can fry itself on strong signals while on	Wzmacniacz może się spalić przy silnych sygnałach, dopóki jest włączony
-Aims for: %s	Cel: %s
-wide channel: ADC headroom	szeroki kanał: zapas przetwornika
-narrow channel: lowest noise, neighbours kept out	wąski kanał: najmniejszy szum, sąsiedzi odcięci
-pulsed signals: peaks decide	sygnały impulsowe: decydują szczyty
-strong stations: front end protected	silne stacje: wejście chronione
 Now: %s	Teraz: %s
-cut after an overload	obniżone po przesterowaniu
-lowering the gain	obniżanie wzmocnienia
-raising the gain	podnoszenie wzmocnienia
-strong neighbour: front gain limited	silny sąsiad: wzmocnienie wejścia ograniczone
-decoder locked: gain frozen	dekoder zsynchronizowany: wzmocnienie zamrożone
-at the end of the gain range	na końcu zakresu wzmocnienia
-holding the level	poziom utrzymany
 # transmit panel: top bar, Basic / Advanced, per-signal parameters
 CTCSS tone	Ton CTCSS
 Choose a signal in the list.	Wybierz sygnał z listy.
@@ -2910,8 +2893,6 @@ Steps the radio through the channels: the distress channels are visited more oft
 Decode the chosen MF/HF channels in the same capture	Dekoduj wybrane kanały MF/HF z tego samego odbioru
 Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more.	Dekoduje jednocześnie wszystkie wybrane kanały mieszczące się w paśmie radia (kanały w grupie dzieli 0,5 kHz, kanały ratunkowe – MHz). Wymaga próbkowania co najmniej 250 kHz.
 scanning:	skanowanie:
-extra channels:	dodatkowe kanały:
-none inside the capture	brak w paśmie
 Ship and coast station names	Nazwy statków i stacji brzegowych
 entries; ship names, call signs and types are learned from AIS (static data), and your own list can be imported.	wpisów; nazwy statków, znaki wywoławcze i typy są uczone z AIS (dane statyczne), można też zaimportować własną listę.
 Export list	Eksportuj listę
@@ -5895,3 +5876,29 @@ Record TV	Nagraj TV
 Separate files	Osobne pliki
 One file with both	Jeden plik z obiema
 Saves the picture and the sound you receive. The picture is MPEG-2 in an .mkv file; the sound is WAV or FLAC as chosen beside Record audio.	Zapisuje odbierany obraz i dźwięk. Obraz to MPEG-2 w pliku .mkv; dźwięk to WAV lub FLAC, jak wybrano obok Nagraj dźwięk.
+Driver transmit settings	Ustawienia nadawania sterownika
+Loading driver settings...	Ładowanie ustawień sterownika...
+This driver lists no transmit settings of its own.	Ten sterownik nie wymienia żadnych własnych ustawień nadawania.
+The driver's own transmit settings show up here once this radio has been opened once.	Własne ustawienia nadawania sterownika pojawią się tutaj, gdy to radio zostanie raz otwarte.
+A transmit setting of the radio's SoapySDR driver (%s).	Ustawienie nadawania sterownika SoapySDR radia (%s).
+%s (SoapySDR driver setting %s, device-wide)	%s (ustawienie sterownika SoapySDR %s, całego urządzenia)
+%s (SoapySDR driver setting %s, transmit)	%s (ustawienie sterownika SoapySDR %s, nadawanie)
+Low-noise amplifier	Wzmacniacz niskoszumowy
+Variable-gain amplifier	Wzmacniacz o zmiennym wzmocnieniu
+Transimpedance amplifier	Wzmacniacz transimpedancyjny
+Programmable-gain amplifier	Wzmacniacz o programowalnym wzmocnieniu
+RF amplifier	Wzmacniacz RF
+RF gain	Wzmocnienie RF
+IF gain	Wzmocnienie IF
+Baseband gain	Wzmocnienie pasma podstawowego
+Mixer gain	Wzmocnienie miksera
+Attenuator	Tłumik
+IF gain reduction	Redukcja wzmocnienia IF
+RF gain reduction (LNA state)	Redukcja wzmocnienia RF (stan LNA)
+LNA gain	Wzmocnienie LNA
+Tuner gain	Wzmocnienie tunera
+Output pad	Tłumik wyjściowy
+Intermediate amplifier	Wzmacniacz pośredni
+Gain stage	Stopień wzmocnienia
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.	Jeden element wzmocnienia nadawania sterownika radia (%s), w dB. Ustawiony ręcznie jest zapisywany po wzmocnieniu całkowitym i zastępuje to, co wzmocnienie całkowite daje temu stopniowi; pozostałe stopnie nadal podążają za wzmocnieniem całkowitym. Wysyłany do sterownika przy uruchomieniu i przestrojeniu.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.	Wyjście anteny nadawczej radia, zgodnie z listą sterownika SoapySDR. Wysyłane do sterownika przy starcie i przy dostrajaniu.

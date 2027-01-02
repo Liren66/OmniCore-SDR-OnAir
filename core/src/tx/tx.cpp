@@ -7,6 +7,7 @@
 #include "dect2/general/general_rx.h"
 #include "dect2/common/thread_name.h"
 #include "dect2/tx/tx.h"
+#include "dect2/tx/tx_paint.h"
 #include "dect2/tx/tx_shape.h"
 #include "dect2/tx/tx_netsink.h"
 #include "dect2/source/offset_tune.h"
@@ -124,7 +125,8 @@ std::vector<TxModeSpec> makeTxTable() {
            "preset EU / PL / UK / 915 MHz or own SF, bandwidth, coding rate, preamble, sync word, CRC (txLoraAprsRadio)", "tests/tx/test_tx_loraaprs.cpp"),
         mk("hdr", "HD Radio", 23, "makeHdrSynth, station and song data, sound on the analog host and through a user-installed HDC encoder", "waveform MP1 / MP3 / MP11 / MA1 / MA3, station name, slogan, song title, artist, logo, audio",
            "tests/tx/test_tx.cpp (texts and logo through the receiver; sound is not encoded)"),
-        mk("cdr", "CDR", 24, "makeCdrSynth", kOpt, kUnv),
+        mk("cdr", "CDR", 24, "makeCdrStation: the station's name, text and sound (FM programme; DRA+ through a user-installed encoder or from a saved stream)",
+           "station name, text, audio, transmission and spectrum mode, constellations, code rate, sub-frame allocation", "tests/tx/test_tx_cdr.cpp"),
         mk("pager", "Pagers (POCSAG / FLEX)", 25, "makePagerSynth, FM on a 25 kHz channel", "mix / POCSAG / FLEX, speed, polarity (pager_gen.h)", kTrip),
         mk("packet", "APRS / Packet", 26, "makePacketSynth", kOpt, kTrip),
         mk("rtty", "RTTY", 27, "makeRttyTxAudio / makeHfdigSynth", "text, baud, shift, USB/LSB", kTrip, 0),
@@ -209,6 +211,9 @@ std::vector<TxModeSpec> makeTxTable() {
         mk("iono", "Ionospheric sounders", 54, "makeIonoSynth", kOpt, kUnv),
         mk("wifi", "Wi-Fi", 56, "makeWifiSynth", kOpt, kUnv),
         mk("general", "General receiver", 57, "makeGeneralSynth", kOpt, kUnv),
+        // RF painting: a picture on the receiver's waterfall; a signal of its own in the list, looked at with the General receiver
+        mk("paint", "RF painting", 57, "makePaintTxGenerator: the rows of a picture, each sent as carriers as bright as the picture",
+           "paint.* (the picture's edges, the time of a row, order, tone, repeats); the picture is the file", "tests/tx/test_tx_paint.cpp", 0, 48e3, false, 48e3),
         mk("rid", "Drone Remote ID", 58, "makeRidSynth", kOpt, kUnv),
         mk("nr", "5G NR", 59, "makeNrSynth", kOpt, kUnv),
         mk("timesig", "Time signals", 60, "makeTimeSynth", kOpt, kUnv),
@@ -401,6 +406,7 @@ bool txModeNeedsAudio(const TxModeSpec& m, const TxRequest& r) {
     if (id == "mac" || id == "fpv") return r.audioSrc == 0 || r.audioSrc == 1;
     if (id == "drm") return r.audioSrc == 0 || r.audioSrc == 1;   // live sound, coded by the DRM AAC encoder
     if (id == "hdr") return r.audioSrc == 0 || r.audioSrc == 1;
+    if (id == "cdr") return r.audioSrc == 0 || r.audioSrc == 1;
     if (id == "cquam") return r.audioSrc == 0 || r.audioSrc == 1;   // AM stereo of the microphone or a file
     if ((id == "m17" || id == "freedv") && txCanEncodeVoice(m)) return true;
     return false;
@@ -652,13 +658,22 @@ private:
             }
             pos = 5 + al;
         }
-        if (!(p[1] & 0x40) || !(afc & 1) || pos + 19 > 188 || p[pos] != 0 || p[pos + 1] != 0 || p[pos + 2] != 1) return;
+        if (!(p[1] & 0x40) || !(afc & 1) || pos + 9 > 188 || p[pos] != 0 || p[pos + 1] != 0 || p[pos + 2] != 1) return;
         const int sid = p[pos + 3];
         if (sid == 0xBC || sid == 0xBE || sid == 0xBF || sid == 0xF0 || sid == 0xF1 || sid == 0xFF || sid == 0xF2 || sid == 0xF8) return;
         if ((p[pos + 6] & 0xC0) != 0x80) return;
         const int fl = p[pos + 7] >> 6;
-        if (fl >= 2) restampTime(p + pos + 9, off / 300);
-        if (fl == 3) restampTime(p + pos + 14, off / 300);
+        const int hlen = p[pos + 8];
+        // PTS-only PES packets (typical for audio) need 14 bytes (PES_header_data_length >= 5);
+        // PTS+DTS packets need 19 bytes (>= 10) so PTS is never restamped without DTS (#722).
+        if (fl == 2) {
+            if (pos + 14 <= 188 && hlen >= 5) restampTime(p + pos + 9, off / 300);
+        } else if (fl == 3) {
+            if (pos + 19 <= 188 && hlen >= 10) {
+                restampTime(p + pos + 9, off / 300);
+                restampTime(p + pos + 14, off / 300);
+            }
+        }
     }
     static void restampTime(uint8_t* q, int64_t add) {
         const int64_t v = (((int64_t)(q[0] >> 1) & 7) << 30) | ((int64_t)q[1] << 22) | (((int64_t)q[2] >> 1) << 15) | ((int64_t)q[3] << 7) | (q[4] >> 1);
@@ -835,6 +850,7 @@ static SynthConfig cleanSynth(const SynthConfig& c, int stdMode) {
 }
 
 double txModeTuneOffsetHz(const TxModeSpec& m) {
+    if (m.id && !strcmp(m.id, "paint")) return 0;   // RF painting: the picture's edges are from the frequency the radio is tuned to
     switch (m.stdMode) {   // their own generators: the frequency plan is theirs (KAAL, KAVB, KAPP, KAFT, KAWS, KAIT, NFC, Flipper Sub-GHz)
     case 124: case 125: case 126: case 127: case 135: case 133: case 150: case 206: case 882: return 0;
     default: break;
@@ -930,6 +946,7 @@ std::unique_ptr<TxGenerator> makeTxGenerator(const TxModeSpec& m, const TxReques
     if (m.stdMode == 135) return makeKawsTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // KAWS: HF chat / beacon bursts as upper-sideband IQ at the radio's rate
     if (m.id && (std::string(m.id) == "winlinkpkt" || std::string(m.id) == "winlinkardop")) return winlink::makeWinlinkTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // Winlink: one burst of link frames, then it ends
     if (m.id && std::string(m.id) == "meshcore") return makeMeshCoreTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // MeshCore: the node's frames once, then it ends
+    if (m.id && std::string(m.id) == "paint") return makePaintTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // RF painting: a picture's rows at the radio's rate
     if (m.stdMode == 882) return makeCp16TxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // CP16: the text once, as sideband IQ
     if (m.stdMode == 206) return makeEsubghzTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // Flipper Zero Sub-GHz chat: one message, then it ends
     if (m.stdMode == 133) return makeKaitTxGenerator(r, rateHz > 0 ? rateHz : m.nominalRateHz, err);   // KAIT: a picture burst at the radio's rate
@@ -1178,6 +1195,7 @@ double txRequestRate(const TxModeSpec& m, const TxRequest& r, const TxRateLimits
     double rate = m.stdMode == 0 ? nativeRateHz(r.bandwidthMhz > 0 ? r.bandwidthMhz : 8) : m.nominalRateHz;
     if (m.stdMode == 6) rate = std::max(rate, (r.synth.isdbtBwMhz >= 7 ? r.synth.isdbtBwMhz : 6) * 1e6 * 1.34);
     if (m.id && !strcmp(m.id, "hamtv")) { const double s = r.o("hamtv.signal", 0); rate = s >= 2 ? std::max(2e6, std::ceil(2.5e-6 * txNarrowTvWidthHz(r)) * 1e6) : s >= 1 ? 10e6 : 20e6; }
+    if (m.id && !strcmp(m.id, "paint")) { const double n = txPaintNeedRateHz(r); rate = n <= 48e3 ? 48e3 : n <= 192e3 ? 192e3 : std::ceil(n / 0.5e6) * 0.5e6; }   // RF painting: wide enough for the picture
     if (lim.minHz > 0 && rate < lim.minHz) rate = lim.minHz;
     if (lim.maxHz > 0 && rate > lim.maxHz) rate = lim.maxHz;
     return rate;
@@ -1339,6 +1357,7 @@ std::string mhzText(double hz) { char b[48]; snprintf(b, sizeof b, "%.6f MHz", h
 }
 double txMinRateHz(const TxModeSpec& m, const TxRequest& r, bool baseband) {
     double minimum = m.minRateHz;
+    if (m.id && !strcmp(m.id, "paint")) return txPaintNeedRateHz(r);   // RF painting: what the picture's right edge needs
     if (m.id && !strcmp(m.id, "hamtv")) { const double s = r.o("hamtv.signal", 0), nb = 1.1 * txNarrowTvWidthHz(r); return s >= 2 ? (baseband ? nb : std::max(200e3, nb)) : s >= 1 ? 8e6 : 10e6; }   // narrow band TV, AM, FM
     // Generators that refuse a rate below their own (checked at 48 kHz, tests/source/test_tx_rate.cpp): the narrow rule does not apply to them
     const bool ownMinimum = m.stdMode == 11 || m.stdMode == 17 || m.stdMode == 26 || m.stdMode == 63 || m.stdMode == 81;   // DMR 1 Msps, marine, APRS / packet / Winlink packet, CubeSat, TETRAPOL
@@ -1436,6 +1455,7 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
     TxTune t = r.tune;
     t.sampleRate = txRequestRate(*mode, r, lim);
     if (sink_->takesIq()) t.offsetHz += txModeTuneOffsetHz(*mode);   // the signal sits tuneOffsetHz below the radio's centre: the dial frequency (#351)
+    t.rigAudio = req_.modeId == "paint";   // the one mode whose signal a Hamlib rig gets as audio
     if (!sink_->open(t, err)) { note("could not start: " + err); sink_.reset(); return false; }
     rate_ = sink_->sampleRate() > 0 ? sink_->sampleRate() : t.sampleRate;
     iq_.reset();
@@ -1513,6 +1533,31 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
     gen_ = std::make_unique<CarrierGate>(std::move(gen_), &carrierTune_, rate_);
     block_ = rate_ < 48000 ? std::max<size_t>(256, (size_t)(rate_ * 0.5)) : kBlock;   // at most about 0.7 s a block, whatever the rate
     maxQ_ = std::max<size_t>(8, (size_t)(rate_ * 0.25 / (double)block_));
+    dpd_.reset();
+    {
+        TxDpdSetup ds;
+        { std::lock_guard<std::mutex> lk(dpdMu_); ds = dpdSetup_; dpdLast_ = dpd::Stats(); }
+        if (ds.cfg.enabled) {
+            std::string de;
+            std::unique_ptr<dpd::Observer> obs;
+            if (!ds.makeObserver) de = "no observation receiver is set up";
+            else obs = ds.makeObserver(t, rate_, sink_.get(), de);
+            if (ds.cfg.signalBwHz <= 0) ds.cfg.signalBwHz = dpd::adviceForMode(req_.modeId).signalBwHz;
+            if (ds.cfg.signalBwHz <= 0)   // a mode the advice table does not know: from the standard's own channel rate; else the first measurement finds it
+                if (const TxModeSpec* ms = txModeById(req_.modeId)) ds.cfg.signalBwHz = dpd::guessBandwidth(ms->nominalRateHz);
+            auto eng = std::make_unique<dpd::Engine>();
+            if (!obs || !eng->start(ds.cfg, rate_, (double)maxQ_ * (double)block_ / rate_, std::move(obs), de)) {
+                err = de.empty() ? "DPD could not start" : de;
+                note("could not start: " + err);
+                closeSink(); sink_.reset();
+                if (audio_) { audio_->stop(); audio_.reset(); }
+                if (video_) { video_->stop(); video_.reset(); }
+                return false;
+            }
+            std::lock_guard<std::mutex> lk(dpdMu_);
+            dpd_ = std::move(eng);
+        }
+    }
     running_ = true;
     started_ = true;
     if (!dry_ && sink_->name() != "IQ file") {   // a real transmission: the map guard holds the uploads and remembers what was sent (net/map_guard.h)
@@ -1528,6 +1573,13 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
         snprintf(b, sizeof b, "%s needs about %.0f samples per second and %.0f are sent: only what lies within %.0f Hz either side of the middle gets through, so it may not decode", mode->name, txMinRateHz(*mode, req_, true), rate_, rate_ / 2);
         note(b);
     }
+    if (dpd_) {
+        const dpd::Stats ds = dpd_->stats();
+        snprintf(b, sizeof b, "DPD on: %s, orders up to %d, memory %d, %s adaptation, observation at %.3f Msps%s", dpd::algoName(dpd_->config().algo), dpd_->config().model.orders.back(), dpd_->config().model.memory,
+                 dpd::adaptName(dpd_->config().adapt), ds.obsRateHz / 1e6, ds.warning.empty() ? "" : " (narrow window)");
+        note(b);
+        if (!ds.warning.empty()) note(ds.warning);
+    }
     if (req_.carrierTune) note("CARRIER TUNE (unmodulated, for adjusting the transmission — not a message)");
     gen_t_ = dect2::namedThread("onair-txgen", [this] { generatorLoop(); });
     send_t_ = dect2::namedThread("onair-txsend", [this] { senderLoop(); });
@@ -1536,7 +1588,7 @@ bool TxSession::start(std::unique_ptr<TxSink> sink, const TxRequest& r, const Tx
 
 // the output stage every mode shares (out.* keys): a trim in dB, a raised-cosine fade-in over the first samples so that the key-up does not
 // click (kTxDefaultRampMs when the key is not set), and an I / Q swap that mirrors the spectrum
-void txOutputStage(const TxRequest& r, cf32* x, size_t n, uint64_t firstSample, double rateHz) {
+void txOutputShape(const TxRequest& r, cf32* x, size_t n, uint64_t firstSample, double rateHz) {
     const float trim = (float)std::pow(10.0, r.o("out.trimDb", 0) / 20.0);
     const uint64_t ramp = (uint64_t)std::max(0.0, r.o("out.rampMs", kTxDefaultRampMs) * 1e-3 * rateHz);
     const bool swapIq = r.o("out.swapIq", 0) > 0.5;
@@ -1548,8 +1600,16 @@ void txOutputStage(const TxRequest& r, cf32* x, size_t n, uint64_t firstSample, 
             x[i] = swapIq ? cf32(v.imag(), v.real()) : v;
         }
     }
-    // the IQ correction of the radio (its calibration or the Advanced values): last, so it corrects the radio's own mixer whatever the signal and the trim are
+}
+
+// the IQ correction of the radio (its calibration or the Advanced values): last, so it corrects the radio's own mixer whatever the signal and the trim are
+void txOutputIqCorrect(const TxRequest& r, cf32* x, size_t n) {
     txIqCorrect(x, n, r.o("out.iqGainDb", 0), r.o("out.iqPhaseDeg", 0), r.o("out.dcI", 0), r.o("out.dcQ", 0));
+}
+
+void txOutputStage(const TxRequest& r, cf32* x, size_t n, uint64_t firstSample, double rateHz) {
+    txOutputShape(r, x, n, firstSample, rateHz);
+    txOutputIqCorrect(r, x, n);
 }
 
 void TxSession::generatorLoop() {
@@ -1559,6 +1619,8 @@ void TxSession::generatorLoop() {
         if (totN < limit) { limit = totN; note("timeout timer: the transmission ends after " + std::to_string((int)std::lround(tot)) + " s"); }
     }
     uint64_t made = 0;
+    dpd::Engine* const dpdEng = dpd_.get();   // fixed for the whole run: the engine is only destroyed after this thread has been joined
+    std::vector<cf32> dpdOut;
     try {
         while (!stop_ && !senderDone_ && made < limit) {
             const size_t n = (size_t)std::min<uint64_t>(block_, limit - made);
@@ -1569,13 +1631,20 @@ void TxSession::generatorLoop() {
             }
             blk.resize(n);
             gen_->generate(blk.data(), n);
-            txOutputStage(req_, blk.data(), n, made, rate_);
+            if (dpdEng) txOutputShape(req_, blk.data(), n, made, rate_);   // the IQ correction follows the predistorter (below)
+            else txOutputStage(req_, blk.data(), n, made, rate_);
             if (limit != ~0ull) {   // one pass or the timeout: the same raised-cosine fade at the end, so that the key-down does not click either
                 const uint64_t fade = (uint64_t)(std::min(500.0, std::max(0.0, req_.o("out.rampMs", kTxDefaultRampMs))) * 1e-3 * rate_);   // a long soft start does not make a long key-down
                 for (size_t i = 0; i < n; i++) {
                     const uint64_t left = limit - (made + i);   // samples still to come, this one included (>= 1)
                     if (left <= fade) blk[i] *= 0.5f - 0.5f * (float)std::cos(math::kPi * (double)(left - 1) / (double)fade);
                 }
+            }
+            if (dpdEng) {   // predistortion: after every shaping of the amplitude (trim, fades), before the IQ correction and the limiter
+                dpdOut.resize(n);
+                dpdEng->process(blk.data(), dpdOut.data(), n);
+                std::copy(dpdOut.begin(), dpdOut.end(), blk.begin());
+                txOutputIqCorrect(req_, blk.data(), n);
             }
             size_t lim = 0;
             txSoftLimit(blk.data(), n, &lim);   // never above full scale, never NaN, at the last step before the radio
@@ -1700,6 +1769,10 @@ void TxSession::senderLoop() {
 bool TxSession::retune(const TxTune& t, std::string& err) {
     std::lock_guard<std::mutex> ctl(ctl_);
     if (!started_ || !running_ || senderDone_) { err = "nothing is being sent"; return false; }
+    if (dpdRunning() && (std::fabs(txRadioHz(t) - txRadioHz(req_.tune)) > 0.5)) {
+        err = "DPD is on and its observation receiver is tuned to the transmit frequency: stop and start again to change the frequency (the gain can be changed)";
+        return false;
+    }
     std::unique_lock<std::mutex> lk(rtMu_);
     rtTune_ = t; rtTune_.sampleRate = rate_;
     if (const TxModeSpec* md = txModeById(req_.modeId); md && sink_ && sink_->takesIq()) rtTune_.offsetHz += txModeTuneOffsetHz(*md);   // as at start (#351)
@@ -1710,13 +1783,15 @@ bool TxSession::retune(const TxTune& t, std::string& err) {
         char b[160];
         snprintf(b, sizeof b, "retuned: %s, gain %.1f dB", mhzText(t.centerHz).c_str(), t.gainDb);
         lk.unlock();
+        const bool gainMoved = std::fabs(t.gainDb - req_.tune.gainDb) > 0.05 || t.ampOn != req_.tune.ampOn || t.radio != req_.tune.radio;   // (radio: gain stages and amplifier switches of the driver)
         req_.tune = t;
         note(b);
+        if (gainMoved && dpdRunning()) { dpdDriveChanged(); note("DPD: the drive level changed, training again"); }
     }
     return rtOk_;
 }
 
-void TxSession::stop() {
+void TxSession::stop(const std::function<void()>& offAir) {
     std::lock_guard<std::mutex> ctl(ctl_);
     if (!started_) { sink_.reset(); return; }
     {
@@ -1730,6 +1805,16 @@ void TxSession::stop() {
     if (send_t_.joinable()) send_t_.join();
     const bool wasRunning = running_.exchange(false);
     closeSink();     // no sample goes out after this
+    if (offAir) offAir();
+    // Only now the DPD observation: its receiver may take long to stop, and nothing may be on the air while it does. The generator has ended, so nothing
+    // calls the predistorter any more; sink_ still exists (the observation may be its receive side).
+    std::unique_ptr<dpd::Engine> eng;
+    { std::lock_guard<std::mutex> lk(dpdMu_); eng = std::move(dpd_); }
+    if (eng) {
+        eng->stop();
+        std::lock_guard<std::mutex> lk(dpdMu_);
+        dpdLast_ = eng->stats();
+    }
     if (wasRunning && !failed_) {
         char b[160];
         snprintf(b, sizeof b, "transmission stopped: %.1f s sent, %llu gap(s) of silence", rate_ > 0 ? (double)sent_ / rate_ : 0.0, (unsigned long long)under_.load());
@@ -1748,6 +1833,20 @@ void TxSession::stop() {
         q_.clear(); pool_.clear(); pool_.shrink_to_fit();
     }
 }
+
+bool TxSession::dpdRunning() const { std::lock_guard<std::mutex> lk(dpdMu_); return dpd_ && dpd_->running(); }
+dpd::Stats TxSession::dpdStats() const {
+    std::lock_guard<std::mutex> lk(dpdMu_);
+    return dpd_ ? dpd_->stats() : dpdLast_;
+}
+void TxSession::dpdSetAdapt(dpd::Adapt a) { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->setAdapt(a); }
+void TxSession::dpdFreeze(bool on) { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->freeze(on); }
+void TxSession::dpdSetBypass(bool on) { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->setBypass(on); }
+void TxSession::dpdTrainNow() { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->trainNow(); }
+bool TxSession::dpdMonitor(dpd::Monitor& out) const { std::lock_guard<std::mutex> lk(dpdMu_); return dpd_ && dpd_->monitor(out); }
+bool TxSession::dpdRecent(std::vector<cf32>& x, std::vector<cf32>& v, size_t n) const { std::lock_guard<std::mutex> lk(dpdMu_); return dpd_ && dpd_->copyRecent(x, v, n); }
+void TxSession::dpdDriveChanged() { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->driveChanged(); }
+void TxSession::dpdReset() { std::lock_guard<std::mutex> lk(dpdMu_); if (dpd_) dpd_->resetCoefficients(); }
 
 void TxSession::tapWrite(const cf32* x, size_t n) {
     if (!x || !n || rate_ <= 0) return;

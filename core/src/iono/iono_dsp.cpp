@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 #include "dect2/iono/iono_dsp.h"
-#include "dect2/iono/iono_dechirp.h"
+#include "dect2/iono/iono_fast.h"
 #include "dect2/results/results_io.h"
 #include "dect2/dsp/fftutil.h"
 #include "dect2/iono/iono_scale.h"
@@ -53,7 +53,8 @@ struct Sweep {
     double fLo = 1e300, fHi = -1e300;
     uint64_t gEntry = 0, gExit = 0;     // the samples the model chirp is inside the usable span
     int D = 1; double fd = 1;
-    cd z = 1.0, w = 1.0, dw = 1.0, acc = 0.0;
+    cd z = 1.0, w = 1.0, acc = 0.0;
+    ChirpSteps steps;
     int dc = 0;
     uint64_t blockG = 0;
     std::vector<cf32> blk;
@@ -70,10 +71,18 @@ struct Processor::Impl {
     Observer obs;
     uint64_t g = 0;                     // samples fed
     int N = 0;
-    std::unique_ptr<Fft> fft, fftM;
+    std::unique_ptr<PowerSpectrum> spectrum;
+    std::unique_ptr<Fft> fftM;
     std::vector<float> win, winM;
-    std::vector<cf32> buf, tmp, tmpM;
-    std::vector<float> pw, scratch, carrier;   // carrier: decayed count of detector peaks per bin
+    std::vector<float> re, im;          // the detector frame being filled (windowed)
+    int nBuf = 0;                       // samples in it
+    std::vector<cf32> tmpM;
+    std::vector<float> pw, blockMax, scratch;   // blockMax: the largest of each kPeakBlock bins of pw
+    double medianPw = 0;                // of the last frame
+    // the standing-carrier map: a count of detector peaks per bin that decays by kCarrierDecay per frame, kept as its value at the frame
+    // that last changed it (few bins ever have one; multiplying all of them in every frame also went through denormal numbers)
+    std::vector<float> carrier, decay;
+    std::vector<uint64_t> carrierAt;
     double frameDur = 0;
     std::unordered_map<int64_t, Acc> acc[kNumRates];
     double minSpan[kNumRates] = {};
@@ -92,11 +101,14 @@ struct Processor::Impl {
         int n = 256;
         while (n < 65536 && n * 2 <= fs * 3.2e-3 * 1.414) n *= 2;
         N = n;
-        fft = std::make_unique<Fft>(N);
+        spectrum = std::make_unique<PowerSpectrum>(N);
         win.resize((size_t)N);
         for (int i = 0; i < N; i++) win[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * M_PI * i / N));
-        buf.clear(); buf.reserve((size_t)N);
-        tmp.resize((size_t)N); pw.resize((size_t)N); carrier.assign((size_t)N, 0.0f);
+        re.resize((size_t)N); im.resize((size_t)N); nBuf = 0;
+        pw.resize((size_t)N); blockMax.resize((size_t)(N / kPeakBlock)); medianPw = 0;
+        carrier.assign((size_t)N, 0.0f); carrierAt.assign((size_t)N, 0);
+        decay.assign(2048, 1.0f);
+        for (size_t i = 1; i < decay.size(); i++) decay[i] = decay[i - 1] * kCarrierDecay;
         fftM = std::make_unique<Fft>(kM);
         winM.resize(kM);
         for (int i = 0; i < kM; i++) winM[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * M_PI * i / kM));
@@ -177,7 +189,7 @@ struct Processor::Impl {
         s.gExit = (uint64_t)std::max(0.0, std::floor((t0 + fExit / s.r) * fs));
         s.D = std::max(1, (int)std::lround(fs / (kM * s.r * kDelayBin)));
         s.fd = fs / s.D;
-        s.dw = std::polar(1.0, -2 * M_PI * s.r / (fs * fs));
+        s.steps = ChirpSteps(std::polar(1.0, -2 * M_PI * s.r / (fs * fs)));
         s.blk.reserve(kM);
         sweeps.push_back(std::move(s));
     }
@@ -241,7 +253,7 @@ struct Processor::Impl {
                 s.z /= std::abs(s.z);
             }
             const size_t len = std::min(m - k, (size_t)(s.D - s.dc));   // up to the end of this decimated sample
-            iono::dechirpRun(x + k, len, s.z, s.w, s.dw, std::arg(s.dw), s.acc);
+            dechirpFast(x + k, len, s.z, s.w, s.steps, s.acc);
             k += len; s.dc += (int)len;
             if (s.dc == s.D) {
                 s.blk.push_back(cf32((float)(s.acc.real() / s.D), (float)(s.acc.imag() / s.D)));
@@ -363,33 +375,60 @@ struct Processor::Impl {
         }
     }
 
+    // the standing-carrier count of a bin in this frame (nothing is left of it after 2048 frames: 0.985^2048 = 4e-14)
+    float carrierNow(int j) const {
+        const uint64_t age = frames - carrierAt[(size_t)j];
+        return age < decay.size() ? carrier[(size_t)j] * decay[(size_t)age] : 0.0f;
+    }
+
+    // The median of every fourth bin of lo .. hi - 1. It moves little from frame to frame: count the bins under a bracket around the last one and
+    // sort only those inside it; when the median is not in there, all of them. The same value either way.
+    float medianPower(int lo, int hi) {
+        const size_t n = (size_t)(hi - lo + 3) / 4, rank = n / 2;
+        scratch.resize(n);
+        const float a = (float)(medianPw * 0.94), b = (float)(medianPw * 1.06);
+        size_t under = 0, in = 0;
+        for (int j = lo; j < hi; j += 4) {
+            const float v = pw[(size_t)j];
+            scratch[in] = v;
+            under += (size_t)(v < a);
+            in += (size_t)((v >= a) & (v < b));
+        }
+        if (rank < under || rank >= under + in) {
+            in = 0; under = 0;
+            for (int j = lo; j < hi; j += 4) scratch[in++] = pw[(size_t)j];
+        }
+        const auto mid = scratch.begin() + (long)(rank - under);
+        std::nth_element(scratch.begin(), mid, scratch.begin() + (long)in);
+        medianPw = *mid;
+        return *mid;
+    }
+
     void frame(uint64_t gStart) {
         const double tmid = (gStart + N / 2.0) / fs;
-        for (int i = 0; i < N; i++) tmp[(size_t)i] = buf[(size_t)i] * win[(size_t)i];
-        fft->forward(tmp.data());
-        for (int j = 0; j < N; j++) pw[(size_t)j] = std::norm(tmp[(size_t)((j + N / 2) % N)]);   // bin j = baseband (j - N/2) fs / N
+        spectrum->run(re.data(), im.data(), pw.data(), blockMax.data());   // pw: bin j = baseband (j - N/2) fs / N
         const int half = (int)(kEdge * N), lo = N / 2 - half, hi = N / 2 + half;
-        scratch.clear();
-        for (int j = lo; j < hi; j += 4) scratch.push_back(pw[(size_t)j]);
-        std::nth_element(scratch.begin(), scratch.begin() + scratch.size() / 2, scratch.end());
-        const double mean = std::max(1e-30, (double)scratch[scratch.size() / 2] / std::log(2.0));
+        const double mean = std::max(1e-30, (double)medianPower(lo, hi) / std::log(2.0));
         const double thr = mean * std::pow(10.0, kThrDb / 10);
         // the strongest local maxima over the threshold (not the radio's centre spike)
         std::pair<float, int> pk[kPeaks];
         int np = 0;
-        for (int j = std::max(1, lo); j < std::min(N - 1, hi); j++) {
+        const int jEnd = std::min(N - 1, hi);
+        for (int j = std::max(1, lo); j < jEnd; j++) {
+            while (j < jEnd && blockMax[(size_t)(j / kPeakBlock)] < thr) j = (j / kPeakBlock + 1) * kPeakBlock;   // nothing over it in this block
+            if (j >= jEnd) break;
             const float v = pw[(size_t)j];
             if (v < thr || v < pw[(size_t)j - 1] || v < pw[(size_t)j + 1] || std::abs(j - N / 2) <= 2) continue;
             if (np < kPeaks) { pk[np++] = {v, j}; continue; }
             int mi = 0; for (int q = 1; q < kPeaks; q++) if (pk[q].first < pk[mi].first) mi = q;
             if (v > pk[mi].first) pk[mi] = {v, j};
         }
-        for (int j = lo; j < hi; j++) carrier[(size_t)j] *= kCarrierDecay;
         for (int q = 0; q < np; q++) {
             const int j = pk[q].second;
             float recent = 0;
-            for (int d = std::max(0, j - 2); d <= std::min(N - 1, j + 2); d++) recent += carrier[(size_t)d];
-            carrier[(size_t)j] += 1;
+            for (int d = std::max(0, j - 2); d <= std::min(N - 1, j + 2); d++) recent += carrierNow(d);
+            carrier[(size_t)j] = carrierNow(j) + 1;
+            carrierAt[(size_t)j] = frames;
             if (recent > kCarrierLimit) continue;   // a fixed or flickering carrier (it made false 500 kHz/s sounders on a busy band)
             const double a = pw[(size_t)j - 1], b = pw[(size_t)j], c = pw[(size_t)j + 1];
             const double den = a - 2 * b + c;
@@ -430,19 +469,15 @@ struct Processor::Impl {
         }
         size_t off = 0;
         while (off < n) {
-            const size_t m = std::min(n - off, (size_t)N - buf.size());
+            const size_t m = std::min(n - off, (size_t)(N - nBuf));
             const uint64_t g0 = g;
             for (auto& s : sweeps) runSweep(s, x + off, m, g0);
-            for (size_t k = 0; k < m; k++) {
-                cf32 v = x[off + k];
-                if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0);
-                pAcc += std::norm(v); pN++;
-                buf.push_back(v);
-            }
+            pAcc += windowSplit(x + off, win.data() + nBuf, m, re.data() + nBuf, im.data() + nBuf);
+            pN += m; nBuf += (int)m;
             g += m; off += m;
-            if ((int)buf.size() == N) {
+            if (nBuf == N) {
                 frame(g - (uint64_t)N);
-                buf.clear();
+                nBuf = 0;
                 if (pN >= (uint64_t)fs / 4) { powerDb = 10 * std::log10(std::max(1e-20, pAcc / pN)); pAcc = 0; pN = 0; }
             }
             for (size_t k = 0; k < sweeps.size();) {

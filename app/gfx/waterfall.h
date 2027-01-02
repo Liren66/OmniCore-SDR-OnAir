@@ -9,9 +9,12 @@
 #include "spec_axis.h"
 #include "spec_look.h"
 #include "spec_pipe.h"
+#include "wf_history.h"
+#include "wf_scroll.h"
 #include "wf_view.h"
 #include "wf3d.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -42,6 +45,14 @@ struct Waterfall {
     int builtCustom = 0;             // the custom gradient's version the table was made with
     static int& customGen() { static int g = 0; return g; }   // bumped when the custom gradient changes
     double histC = NAN, histFs = 0;  // the band the rows were taken from (MHz): a retune moves them along (follow)
+    double givenC = NAN;             // the centre follow() was last given: that of the next row (histC keeps a part of a column as a remainder)
+    wfhist::History hist;            // the long history (minutes and hours): every row written goes there too; off until setHistory
+    wfhist::View histView;           // the part of it on the screen
+    gfx::Image* histImg = nullptr;   // its texture, made on first use
+    int histImgH = 0;
+    double wallT = 0;                // the wall clock time of the newest row (seconds)
+    bool back = false;               // looking back: the picture stands still while new rows are still written
+    double backY0 = 0;               // the live row number (Waterfall::rows, with a part of a row) at y = 0 while looking back: row r is at r - backY0
     std::vector<uint32_t> row;      // scratch for the row being written (kept: no allocation per frame)
     std::vector<float> acc, floorScratch;   // the highest level per bin since the last row; the samples of the noise floor estimate
     bool accEmpty = true;
@@ -49,6 +60,7 @@ struct Waterfall {
     int filled = 0;
     double pushT = 0; // when the newest row came in (glfwGetTime)
     double rowDt = 1.0 / 30; // steady seconds per row, for the time labels and the scrolling
+    wfscroll::Clock scroll;  // the even motion of the live picture between rows (wf_scroll.h)
     double stamps[128] = {};
     int nStamps = 0;
     float minDb = -100, maxDb = -32;
@@ -118,6 +130,7 @@ struct Waterfall {
     // sample rate starts them again. The view is made again (lutGen).
     void follow(double centreMhz, double fsMhz) {
         if (!(fsMhz > 0) || !std::isfinite(centreMhz)) return;
+        givenC = centreMhz;
         if (histFs != fsMhz || !std::isfinite(histC)) {
             if (histFs > 0 && histFs != fsMhz && filled > 0) { std::fill(lv.begin(), lv.end(), 0); filled = 0; lutGen++; }
             histC = centreMhz; histFs = fsMhz; return;
@@ -130,6 +143,29 @@ struct Waterfall {
         for (int r = 0; r < H; r++) specaxis::shiftRow(lv.data() + (size_t)r * cols, cols, s, 0);
         lutGen++;
     }
+
+    // The memory of the long history (MB); 0: off, and a look back ends
+    void setHistory(int mb) { hist.setBudget(mb); if (!hist.on()) goLive(); }
+    // Look back: the picture stops where it is (frac: how far it had slid towards the next row), new rows are still written. False when there is nothing kept.
+    bool lookBack(double frac = 0) {
+        if (!hist.on() || hist.end() <= 0) return false;
+        if (!back) { back = true; backY0 = (double)rows + frac; }
+        return true;
+    }
+    // The part of a row the live picture has slid since the newest row, at the time now: once per drawn frame
+    double slidNow(double now) {
+        if (paused || !(pushT > 0)) { scroll.reset(); return 0; }
+        if (fast()) return scroll.frac(now, rows, filled, rowDt, pushT, std::max(1.0, 1.0 / 30 / rowDt), H - shownRows());   // the rows of a 30th of a second as one step
+        return scroll.frac(now, rows, filled, rowDt, pushT);
+    }
+    // The rows the live picture shows: of the fast rows, which wait above it for their batch to be complete, 0.15 s are kept out of it
+    // (at most an eighth of the history), so there is no gap at the bottom.
+    int shownRows() const { return fast() ? H - std::min(H / 8, (int)std::ceil(0.15 / rowDt)) : H; }
+    void goLive() { back = false; backY0 = 0; }
+    double slide(double frac) const { return back ? backY0 - (double)rows : frac; }   // how far below y = 0 the newest row's top is (rows; negative: above)
+    double backNewest() const { return std::max(0.0, (double)rows - backY0); }        // the y limits while looking back
+    double backOldest() const { return std::min((double)hist.oldest() - backY0, backNewest() - H); }
+    static double wallNow() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
     // One spectrum frame arrives: it becomes a row of the history, now or (rows at a set pace) when the next row is due. True when a row was written.
     // extra: frames the screen missed (it drew slower than they came, #246): the row is repeated for them, so the time scale stays true.
@@ -161,19 +197,20 @@ struct Waterfall {
             }
             extra = 0;
         }
-        for (int i = 0; i <= extra; i++) writeFrom(d, dbfs.size());
+        const double wall = wallNow();
+        for (int i = 0; i <= extra; i++) writeFrom(d, dbfs.size(), wall - (extra - i) * rowDt);
         return true;
     }
     // One fast row from the engine (fast(): rows a second, each from its own short transform): written as it is, no pacing and no average down
-    // the rows (rowTau would smear a 60 ms Morse dot over several rows).
-    bool offerFast(const float* d, size_t n) {
+    // the rows (rowTau would smear a 60 ms Morse dot over several rows). ago: how long before now it came (they arrive in batches).
+    bool offerFast(const float* d, size_t n, double ago = 0) {
         if (paused || n == 0) return false;
         if (paletteStale()) palette();
-        writeFrom(d, n);
+        writeFrom(d, n, wallNow() - ago);
         return true;
     }
-    // the bins of the frame onto the history columns (the highest of those that share a column), the levels onto the colour table
-    void writeFrom(const float* d, size_t n) {
+    // the bins of the frame onto the history columns (the highest of those that share a column), the levels onto the colour table; wall: when it came (wall clock, seconds)
+    void writeFrom(const float* d, size_t n, double wall) {
         if (lv.size() != (size_t)cols * H) lv.assign((size_t)cols * H, 0);
         writeRow = (writeRow + H - 1) % H;
         uint8_t* l = lv.data() + (size_t)writeRow * cols;
@@ -187,6 +224,12 @@ struct Waterfall {
         }
         filled = std::min(H, filled + 1);
         rows++;
+        // batches overlap by a little: the times never step back, unless the clock was set
+        wallT = wall < wallT && wallT - wall < 5 ? wallT : wall;
+        if (hist.on() && histFs > 0 && std::isfinite(givenC)) {
+            const double lo = specaxis::imageLo(givenC, histFs, n);
+            hist.add(l, cols, lo, lo + histFs, rows - 1, wallT, rowDt);
+        }
     }
     // The range from the averaged spectrum s: the noise floor (spipe::noiseFloor, followed over ~2 s) lands autoBelow dB over the map's dark
     // end and the map is autoSpan dB wide, so the noise always shows as a dark textured floor and strong signals reach the hot end.

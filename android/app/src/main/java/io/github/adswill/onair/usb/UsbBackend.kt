@@ -27,6 +27,9 @@ interface OpenedUsb {
     val fd: Int
     /** The serial number string, readable once opened. */
     val serial: String?
+    /** The Android device and connection for drivers that run in the app (PlutoSDR's USB-IIO receiver). */
+    val androidDevice: android.hardware.usb.UsbDevice? get() = null
+    val androidConnection: android.hardware.usb.UsbDeviceConnection? get() = null
     fun close()
 }
 
@@ -39,6 +42,8 @@ interface UsbBackend {
     fun requestPermission(name: String): Boolean
     /** Opens the device (the permission must be granted). null: Android refused (another app has it, or it is gone). */
     fun open(name: String): OpenedUsb?
+    /** Tells a PortaPack to switch to HackRF mode (the permission must be granted). It then leaves the port and comes back as a HackRF. */
+    fun portapackToHackrf(name: String): Boolean = false
 }
 
 interface NativeUsbLink {

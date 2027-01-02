@@ -49,11 +49,15 @@ measurement is now a regression test with ceilings per condition.
 | **impulsive noise 100 us +15 dB, 100 Hz** | FIB 73.6 %, 22 SF bad / 8.8 s / 9.4 | FIB 100 % / 0 / 0 | 0, 0 |
 | RTL-SDR 8 bit, +25 kHz, 80 Hz/s drift, 60 ppm, 12 dB | 0 / 0 / 0 | 0 / 0 / 0 | 0, 0 |
 | MP2, Doppler 20 Hz, 10 dB | 0 / 0 / 0 | 0 / 0 / 0 | 3.2, 0.5 |
-| MP2, deep fade 250 ms every 4 s | 5.5 s / 6.2 | 0.7 s / 6.2 | 10, 1.5 |
+| MP2, deep fade 250 ms every 4 s | 5.5 s / 6.2 | 0.7 s / 6.2 | 4, 1.5 |
 
 The "before" build fails 11 of the 24 ceilings. Cuts per minute rose in three conditions where the loss itself cannot be avoided (the 250 ms
 fade wipes out about 13 logical frames through the 16 CIF time interleaving, i.e. four superframes): one long silence became shorter ones with
 concealed audio in between; the silence per minute fell by two thirds or more in every one of them.
+
+MP2 has no Reed-Solomon, so a 250 ms fade takes about ten of its 24 ms frames (240 ms). Its concealment therefore fades over 240 ms
+(DAB+: 120 ms). Over 12 noise seeds "MP2, deep fade 250 ms every 4 s" went from 11.2 cutouts a minute (8 seeds over the limit of 10) to 1.0
+(none over). The frames lost are the same; more of the gap is covered by the fading repeat.
 
 Playout (`test_dab_playout`): one or two lost access units bridged at full level, eight (320 ms) faded to silence and back, largest step 0.0086
 (the clean 1 kHz tone's own); sound card at -1000 / -100 / 0 / +100 / +1000 ppm for ten minutes: the buffer stays at 17 000 - 26 000 frames

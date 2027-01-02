@@ -119,7 +119,7 @@ void hamBandOpenPanel() {
     if (!ImGui::BeginTable("##bandopent", 25, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInner | ImGuiTableFlags_ScrollX)) return;
     ImGui::TableSetupColumn(tr("Band"));
     for (int h = 0; h < 24; h++) { char b[4]; std::snprintf(b, sizeof b, "%02d", h); ImGui::TableSetupColumn(b); }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& b : bands) {
         const auto& row = m.at(b);
         ImGui::TableNextRow();

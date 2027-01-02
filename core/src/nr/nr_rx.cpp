@@ -8,10 +8,12 @@
 #include "dect2/nr/nr_phy.h"
 #include "dect2/nr/nr_sib1.h"
 #include "dect2/nr/nr_tel.h"
+#include "dect2/dsp/simd.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <ctime>
 #include <mutex>
 #include <thread>
@@ -33,8 +35,34 @@ ModeTuning nrTuning() {
 namespace {
 
 constexpr double kBlockSec = 0.080;
+constexpr int kEagerBlocks = 4;   // the first blocks at a frequency follow each other at once
 
-int64_t wallNow() { return dect2::unixNow(); }
+// Start to start of two blocks, in units of 1 ms, for a number of raster points (a 15 kHz one counts half): searching them all without a pause
+// costs a core. A burst may come every 160 ms and a block holds half of that, so the starts move by 75 ms against it: two blocks in a row leave
+// out no more than 5 + 5 ms of the period, and those move on with every block. Measured on a fast Mac the search of version 5.8 took 48 to 66 ms
+// for each 30 kHz point, so its blocks came no closer together than these.
+int blockSpacingMs(double points) {
+    int ms = 80;
+    for (const int q : {235, 395, 555}) if (80 + 48 * points >= q) ms = q;
+    return ms;
+}
+
+// the power of n samples summed; one that is not a number, or too large, makes the sum so
+DECT2_SIMD_BODY float powerSumBody(const float* v, size_t n) {
+    typedef float V4 __attribute__((vector_size(16)));
+    V4 a{}, b{}, c{}, d{};
+    size_t i = 0;
+    for (; i + 16 <= 2 * n; i += 16) {
+        V4 p, q, r, s;
+        std::memcpy(&p, v + i, 16); std::memcpy(&q, v + i + 4, 16); std::memcpy(&r, v + i + 8, 16); std::memcpy(&s, v + i + 12, 16);
+        a += p * p; b += q * q; c += r * r; d += s * s;
+    }
+    a += b; c += d; a += c;
+    float t = a[0] + a[1] + a[2] + a[3];
+    for (; i < 2 * n; i++) t += v[i] * v[i];
+    return t;
+}
+DECT2_AVX2_DISPATCH(float, powerSum, (const float* v, size_t n), (v, n))
 
 struct Cand { double off; int scs; int gscn; double maxCfo; };
 
@@ -53,6 +81,9 @@ struct NrReceiver::Impl {
     uint64_t accGen = 0;
     double accCenter = 0, accOff = 0;
     uint64_t total = 0;
+    uint64_t nextAt = 0;               // the sample the next block may start at
+    int eager = kEagerBlocks;
+    std::atomic<int> spacingMs{80};    // set by the search from the number of candidates
     double levelAcc = 0; uint64_t levelN = 0;
     double lastPubSec = -1;
     // worker
@@ -73,7 +104,7 @@ struct NrReceiver::Impl {
     }
 
     void event(const std::string& s, double sec) {
-        NrEvent e; e.wallTime = wallNow(); e.sec = sec; e.text = s;
+        NrEvent e; e.wallTime = unixNow(); e.sec = sec; e.text = s;
         tel.events.insert(tel.events.begin(), e);
         if (tel.events.size() > kNrLogMax) tel.events.resize(kNrLogMax);
         if (log) log("nr: " + s);
@@ -137,11 +168,15 @@ struct NrReceiver::Impl {
         int lo = -1, hi = -1;
         const std::vector<Cand> cands = candidates(center, dialOff, fs, lo, hi);
         std::vector<std::pair<Cand, std::vector<nr::CellResult>>> found;
+        double points = 0;
+        for (const Cand& cd : cands) points += cd.scs / 30.0;
+        spacingMs = blockSpacingMs(points);
+        nr::SearchBlock block(x.data(), x.size(), fs);
         for (const Cand& cd : cands) {
             if (gen.load() != g) return;   // retuned meanwhile: these samples belong to another frequency
             nr::SearchOpts o;
             o.scsKhz = cd.scs; o.maxCfoHz = cd.maxCfo;
-            auto r = nr::searchDecode(x.data(), x.size(), fs, cd.off, o);
+            auto r = block.search(cd.off, o);
             for (auto& cr : r) if (cr.hasMib && cr.hasAnchor) cr.sib1 = nr::sib1FindDci(x.data(), x.size(), fs, cd.off, cr);
             if (!r.empty()) found.push_back({cd, std::move(r)});
         }
@@ -179,7 +214,7 @@ struct NrReceiver::Impl {
         if (!t) {
             tel.cells.push_back(NrCell());
             t = &tel.cells.back();
-            t->freqHz = nominal; t->gscn = cd.gscn; t->pci = r.pci; t->nid1 = r.nid1; t->nid2 = r.nid2; t->scsKhz = r.scsKhz; t->firstWall = wallNow();
+            t->freqHz = nominal; t->gscn = cd.gscn; t->pci = r.pci; t->nid1 = r.nid1; t->nid2 = r.nid2; t->scsKhz = r.scsKhz; t->firstWall = unixNow();
             t->band = cd.gscn > 0 ? nr::nrBandOfGscn(cd.gscn, r.scsKhz) : 0;
         }
         const bool firstMib = r.hasMib && !t->hasMib;
@@ -207,7 +242,7 @@ struct NrReceiver::Impl {
         std::sort(t->beams.begin(), t->beams.end(), [](const NrBeamSeen& a, const NrBeamSeen& b) { return a.ssbIdx < b.ssbIdx; });
         t->rsrpDb = r.rsrpDb; t->rsrqDb = r.rsrqDb; t->sinrDb = r.sinrDb; t->pssDb = r.pssDb;
         t->cfoHz = r.cfoHz;
-        t->lastWall = wallNow(); t->lastSec = sec; t->seen++;
+        t->lastWall = unixNow(); t->lastSec = sec; t->seen++;
         char b[256];
         const std::string where = center > 0 ? [&] { char w[96]; snprintf(w, sizeof w, "%.2f MHz (GSCN %d, n%d)", nominal / 1e6, t->gscn, t->band); return std::string(w); }()
                                              : [&] { char w[64]; snprintf(w, sizeof w, "%+.1f kHz", nominal / 1e3); return std::string(w); }();
@@ -274,19 +309,33 @@ void NrReceiver::feed(const cf32* x, size_t n) {
     double rate, center, off;
     { std::lock_guard<std::mutex> lk(m.mu); rate = m.rateSet; center = m.centerHz; off = m.sigOff; }
     if (rate < nrTuning().minSampleRate - 1 || m.want == 0) return;
-    for (size_t i = 0; i < n; i++) { const cf32 v = x[i]; if (std::isfinite(v.real()) && std::isfinite(v.imag())) m.levelAcc += std::norm(v); }
+    const uint64_t first = m.total;
     m.levelN += n;
     m.total += n;
     const uint64_t g = m.gen.load();
-    if (g != m.accGen) { m.acc.clear(); m.accGen = g; }
-    if (m.idle.load()) {
-        if (m.acc.empty()) { m.accCenter = center; m.accOff = off; m.acc.reserve(m.want); }
-        const size_t take = std::min(n, m.want - m.acc.size());
-        for (size_t i = 0; i < take; i++) {
-            cf32 v = x[i];
-            if (!std::isfinite(v.real()) || !std::isfinite(v.imag())) v = cf32(0, 0);
-            m.acc.push_back(v);
+    if (g != m.accGen) { m.acc.clear(); m.accGen = g; m.eager = kEagerBlocks; m.nextAt = 0; }
+    size_t skip = 0;   // samples before the next block may start
+    if (m.acc.empty() && m.nextAt > first) skip = (size_t)std::min<uint64_t>(n, m.nextAt - first);
+    const bool taking = m.idle.load() && skip < n;
+    if (taking && m.acc.empty()) {
+        m.accCenter = center; m.accOff = off; m.acc.reserve(m.want);
+        const uint64_t at = first + skip;
+        const bool pause = m.eager <= 0;
+        if (!pause) m.eager--;
+        m.nextAt = pause ? at + (uint64_t)(rate * 1e-3 * m.spacingMs.load()) : 0;
+    }
+    const size_t from = m.acc.size(), take = taking ? std::min(n - skip, m.want - from) : 0;
+    if (take) m.acc.insert(m.acc.end(), x + skip, x + skip + take);
+    for (size_t i = 0; i < n; i += 1024) {
+        const size_t len = std::min<size_t>(1024, n - i);
+        const float p = powerSum(reinterpret_cast<const float*>(x + i), len);
+        if (std::isfinite(p)) { m.levelAcc += p; continue; }
+        for (size_t j = i; j < i + len; j++) {   // samples that are not numbers count as zero
+            if (std::isfinite(x[j].real()) && std::isfinite(x[j].imag())) m.levelAcc += std::norm(x[j]);
+            else if (j >= skip && j - skip < take) m.acc[from + j - skip] = cf32(0, 0);
         }
+    }
+    if (take) {
         if (m.acc.size() >= m.want) {
             std::lock_guard<std::mutex> lk(m.mu);
             m.job.swap(m.acc); m.acc.clear();

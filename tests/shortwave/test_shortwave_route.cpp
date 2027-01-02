@@ -128,6 +128,29 @@ int main() {
     a.start(Dec::Cw);   // the newest decoder decides (CW: pitch 0)
     CHECK(a.audioShiftHz(true, false) == 0, "CW is the newest: no shift");
     a.stop(Dec::Cw);
+
+    // ---- #1055: effective slot RF dial accounts for user channel marker, pitch, and sideband
+    {
+        Router dr;
+        dr.start(Dec::Ft8);
+        dr.start(Dec::TimeSig);
+        dr.start(Dec::Ft4);
+        dr.start(Dec::Navtex);
+        CHECK(slotDialHz(4200000.0, 9500.0, dr.plan(Dec::Navtex)) == 4200000.0, "NAVTEX keeps its original dial");
+        CHECK(std::fabs(slotDialHz(7075500.0, 0.0, dr.plan(Dec::Ft8)) - 7074000.0) < 1e-6, "FT8 40m preset dial");
+        CHECK(std::fabs(slotDialHz(14075500.0, 0.0, dr.plan(Dec::Ft8)) - 14074000.0) < 1e-6, "FT8 20m preset dial");
+        CHECK(std::fabs(slotDialHz(10000000.0, -4000.0, dr.plan(Dec::TimeSig)) - 10000000.0) < 1e-6, "Time keeps its original dial");
+        Opts lo; lo.sideband = -1; lo.pitchHz = 1500;
+        dr.setOpts(Dec::Ft4, lo);
+        CHECK(std::fabs(slotDialHz(7075500.0, -1000.0, dr.plan(Dec::Ft4)) - 7076000.0) < 1e-6, "LSB slot dial adds pitch");
+        CHECK(slotDialHz(0.0, -4000.0, dr.plan(Dec::Ft8)) == 0.0, "unknown dial stays 0");
+        for (const auto mode : {Dec::Ft8, Dec::Ft4, Dec::Wspr}) {
+            CHECK(resetOnMove(mode, 0, 60) && resetOnMove(mode, 0, -60), "discard mixed slots when the dial is unknown");
+            CHECK(!resetOnMove(mode, 0, 0), "stable unknown dial can use the fallback");
+            CHECK(!resetOnMove(mode, 7074000, 120) && resetOnMove(mode, 7074000, -121), "track only small moves");
+        }
+        CHECK(!resetOnMove(Dec::Rtty, 0, 60), "RTTY tracks even without an absolute dial");
+    }
     CHECK(std::fabs(a.audioShiftHz(true, false) - (-1500)) < 1e-9, "after stopping CW the RTTY decides again");
     CHECK(a.wantedSideband() == +1, "wanted sideband");
 
@@ -149,6 +172,36 @@ int main() {
     const std::string win1 = "0123456789ABCDEFGHIJ", win2 = "56789ABCDEFGHIJKLM";   // the window slid by five, three new characters
     CHECK(textDelta(win1, win2) == "KLM", "window slid: '%s'", textDelta(win1, win2).c_str());
     CHECK(textDelta("abc", "xyz123") == "xyz123", "a different text is all new");
+
+    // ---- a decoder started while listening by ear in a sideband (#1055): the marker is the dial, the signal a tone beside it
+    {
+        const size_t bins = 4096;
+        const double binHz = 24.0, ch = 5000;
+        unsigned seed = 1;
+        const auto band = [&](std::vector<std::pair<double, double>> parts, float level) {   // noise around 1 plus the parts (from, to, in Hz from the marker)
+            std::vector<float> v(bins);
+            for (size_t k = 0; k < bins; k++) {
+                seed = seed * 1103515245u + 12345u;
+                v[k] = 0.8f + 0.4f * (float)((seed >> 16) & 0x7FFF) / 32768.f;
+                const double hz = ((double)k - (double)(bins / 2)) * binHz - ch;
+                for (const auto& q : parts) if (hz >= q.first - binHz / 2 && hz <= q.second + binHz / 2) v[k] += level;
+            }
+            return v;
+        };
+        const auto at = [&](Dec d, bool lsb, const std::vector<float>& v) { return signalFromMarkerHz(d, lsb, v.data(), v.size(), binHz, ch); };
+        CHECK(std::fabs(at(Dec::Cw, true, band({{-700, -700}}, 200)) + 700) < 30, "Morse heard at 700 Hz in LSB is 700 Hz below the dial");
+        CHECK(std::fabs(at(Dec::Cw, false, band({{850, 850}}, 200)) - 850) < 30, "and above it in USB");
+        CHECK(at(Dec::Cw, false, band({{0, 0}}, 200)) == 0, "a carrier at the marker stays there");
+        CHECK(at(Dec::Cw, true, band({{900, 900}}, 200)) == 0, "a carrier on the side that is not heard is not followed");
+        CHECK(std::fabs(at(Dec::Rtty, false, band({{2125, 2125}, {2295, 2295}}, 200)) - 2210) < 40, "RTTY: the middle of both tones");
+        CHECK(at(Dec::Psk, false, band({}, 0)) == 0 && at(Dec::Sstv, false, band({}, 0)) == 0, "noise alone moves nothing");
+        CHECK(at(Dec::Sstv, false, band({{1200, 2300}}, 30)) == decoderInfo(Dec::Sstv).pitchHz, "a picture above the dial: the marker goes to the decoder's place, the sound stays");
+        CHECK(at(Dec::Sstv, true, band({{-2300, -1200}}, 30)) == -decoderInfo(Dec::Sstv).pitchHz, "the same in LSB");
+        CHECK(at(Dec::Ft8, false, band({{-1300, 1300}}, 30)) == 0, "signals on both sides of the marker: it is in their middle already");
+        CHECK(at(Dec::Navtex, false, band({{1000, 1200}}, 200)) == 0, "NAVTEX is tuned by its published frequency");
+        const auto coarse = band({{850, 850}}, 200);
+        CHECK(signalFromMarkerHz(Dec::Cw, false, coarse.data(), coarse.size(), 1500, 0) == 0, "bins too coarse to tell");
+    }
 
     // ---- every decoder can be started and gives a finite plan
     Router all;

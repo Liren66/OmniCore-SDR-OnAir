@@ -388,6 +388,13 @@ void receiversFrame(App& first, ImVec2 disp) {
     mapSendTick(first);
 }
 
+void receiverDraw(int id, void (*draw)(App&)) {
+    App* r = receiverById(id);
+    if (!r) return;
+    PrefScope ps(id);
+    draw(*r);
+}
+
 void receiversShutdown(App& first) {
     tx::shutdown();
     mapSendShutdown();

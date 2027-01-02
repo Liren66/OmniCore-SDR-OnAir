@@ -3,6 +3,7 @@
 
 // ISDB-T: the status bar and the Receiver tab (lock, carrier layout, the three hierarchical layers with their statistics)
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/isdbt/isdbt.h"
 
 const char* isdbtWidthLabel(int mhz) { return mhz == 0 ? "Automatic" : mhz == 7 ? "7 MHz" : mhz == 8 ? "8 MHz (Maldives)" : "6 MHz"; }
@@ -36,7 +37,7 @@ void isdbtStatus(App& a) {
     bool sync = false;
     uint64_t okAll = 0, badAll = 0;
     for (int i = 0; i < 3; i++) { sync |= t.isdbt.layer[i].synced; okAll += t.isdbt.layer[i].rsClean + t.isdbt.layer[i].rsCorrected; badAll += t.isdbt.layer[i].rsFailed; }
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Mode", !live ? 0 : t.fftN ? 1 : 0); flowNext(12 * gUi);
     lamp("TMCC", !live ? 0 : t.isdbt.tmccOk ? 1 : t.fftN ? 2 : 0); flowNext(12 * gUi);
     lamp("Layers", !live || !t.isdbt.tmccOk ? 0 : sync ? 1 : 2); flowNext(12 * gUi);
@@ -82,13 +83,8 @@ void isdbtStatus(App& a) {
     }
     flowNext(15 * gUi);
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), lossColour(l)); lossTooltip(l); }
-    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
-        ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
-        else flowBreak();
-    } else flowBreak();
+    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) adcNote(a, adc, N_("reduce the gain (or enable AGC)"));
+    else flowBreak();
 }
 
 void isdbtReceiverTab(App& a) {
@@ -119,7 +115,7 @@ void isdbtReceiverTab(App& a) {
         if (ImGui::BeginTable("isdbtlayers", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableSetupColumn(tr("Layer")); ImGui::TableSetupColumn(tr("Segments")); ImGui::TableSetupColumn(tr("Modulation")); ImGui::TableSetupColumn(tr("Code rate"));
             ImGui::TableSetupColumn(tr("Interleaving")); ImGui::TableSetupColumn(tr("Bit rate")); ImGui::TableSetupColumn(tr("Packets")); ImGui::TableSetupColumn("Reed-Solomon");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (int i = 0; i < 3; i++) {
                 const auto& L = t.isdbt.layer[i];
                 if (!L.segments) continue;

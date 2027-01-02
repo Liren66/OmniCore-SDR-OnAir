@@ -304,7 +304,7 @@ void wideAllWindow(App& a) {
         ImGui::TableSetupColumn(tr("CPU"), ImGuiTableColumnFlags_WidthFixed, 46 * gUi);
         ImGui::TableSetupColumn(tr("Pin"), ImGuiTableColumnFlags_WidthFixed, 36 * gUi);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, 74 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const WsEntry& e : es) {
             ImGui::PushID(e.id);
             ImGui::TableNextRow();

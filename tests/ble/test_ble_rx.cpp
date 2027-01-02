@@ -8,8 +8,11 @@
 #include "dect2/ble/ble_rx.h"
 #include "dect2/ble/ble_tel.h"
 #include "dect2/dsp/gen_util.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 using namespace dect2;
 using namespace dect2::ble;
@@ -126,6 +129,49 @@ int main() {
         const BleTelemetry t = run(c, 0.25);
         CHECK(find(t, "C0:FF:EE:12:34:56") && t.blocksOk >= 80, "10 Msps: %llu packets", (unsigned long long)t.blocksOk);
     }
+    // strong packets with the carrier off centre: Bluetooth allows 150 kHz, a receiver 20 ppm off adds 48 kHz; and with 50 kHz of drift in the longest
+    // packet, up in one and down in the next. The access address was once sliced against the noise before the packet: at 150 kHz four of ten were lost.
+    for (const double drift : {0., 50e3})
+        for (const double cfo : {0., 100e3, -100e3, 150e3, -150e3, 190e3, -190e3}) {
+            BleGenConfig c;
+            c.snrDb = drift > 0 ? 13 : 22; c.cfoHz = cfo; c.seed = 11; c.loop = false;
+            genutil::NoiseSource any(3);   // 600 packets of any length and content
+            std::vector<cf32> r0(64 * 600, cf32(0, 0));
+            any.add(r0.data(), r0.size(), 1.f);
+            double secs = c.leadSec + 0.26;   // the report comes every quarter of a second
+            for (int k = 0; k < 600; k++) {
+                std::vector<uint8_t> pay((size_t)(drift > 0 ? 37 : 6 + k % 32)), bits;
+                for (size_t i = 0; i < pay.size(); i++) pay[i] = (uint8_t)(int)std::floor(100 * r0[(size_t)k * 64 + i].real());
+                BleGenPacket p;
+                p.pdu = makePdu(AdvNonconnInd, true, pay);
+                p.channel = 37 + k % 3; p.gapSec = 0.0003;
+                packetBits(p.pdu, p.channel, bits);
+                secs += p.gapSec + (double)(bits.size() + 7) * 1e-6;
+                c.pkts.push_back(std::move(p));
+            }
+            BleGenerator g(c);
+            std::vector<cf32> x((size_t)(secs * c.rate));
+            g.generate(x.data(), x.size());
+            if (drift > 0) {
+                // the packets are all of one length: 382 us and the gap; the carrier goes from half the drift on one side to half on the other in each
+                const size_t lead = (size_t)std::lround(c.leadSec * c.rate), burst = (size_t)(382e-6 * c.rate), period = burst + (size_t)std::lround(0.0003 * c.rate);
+                double ph = 0;
+                for (size_t i = lead; i < x.size(); i++) {
+                    const size_t k = (i - lead) / period, at = std::min((i - lead) % period, burst);
+                    const double f = drift * ((double)at / (double)burst - 0.5) * (k & 1 ? -1 : 1);
+                    ph = std::remainder(ph + 2 * 3.14159265358979 * f / c.rate, 2 * 3.14159265358979);
+                    x[i] *= cf32((float)std::cos(ph), (float)std::sin(ph));
+                }
+            }
+            BleReceiver r;
+            r.configure(c.rate);
+            r.feed(x.data(), x.size());
+            BleTelemetry t;
+            r.telemetry(t, 0);
+            printf("  %+4.0f kHz, %.0f kHz of drift, %.0f dB: %llu of 600 packets, offset %+.1f kHz\n", cfo / 1e3, drift / 1e3, c.snrDb, (unsigned long long)t.blocksOk, t.cfoHz / 1e3);
+            CHECK(t.blocksOk >= (drift > 0 ? 570 : 597), "%+.0f kHz, %.0f kHz of drift: %llu of 600 packets", cfo / 1e3, drift / 1e3, (unsigned long long)t.blocksOk);
+            CHECK(std::fabs(t.cfoHz - cfo) < 20e3 + drift / 2, "%+.0f kHz read as %+.1f kHz", cfo / 1e3, t.cfoHz / 1e3);
+        }
     {   // noise alone: nothing
         BleReceiver r;
         r.configure(4e6);
@@ -136,6 +182,68 @@ int main() {
         r.telemetry(t, 0);
         printf("  noise: %llu access address hits, %llu good, %llu bad\n", (unsigned long long)t.aaHits, (unsigned long long)t.blocksOk, (unsigned long long)t.blocksBad);
         CHECK(t.devices.empty() && t.blocksOk == 0 && t.log.empty(), "noise gave %zu devices", t.devices.size());
+    }
+    // The same second of the full schedule at 4, 5 and 20 Msps, as it is, in blocks of any length, over steady carriers, and with broken samples in it
+    for (double rate : {4e6, 5e6, 20e6}) {
+        BleGenConfig c;
+        c.rate = rate; c.snrDb = 14; c.seed = 5; c.dialOffsetHz = rate > 10e6 ? -6e6 : -1e6;
+        c.pkts = bleTestSchedule(0);
+        BleGenerator g(c);
+        std::vector<cf32> x((size_t)rate);
+        g.generate(x.data(), x.size());
+        auto packets = [&](const std::vector<cf32>& in, std::vector<size_t> blocks) {
+            BleReceiver r;
+            r.configure(rate);
+            r.setSignalOffset(c.dialOffsetHz);
+            std::string all;   // every packet in order: type, channel, payload
+            size_t n = 0;
+            r.setPacketCallback([&](const Adv& a, int ch, float) { n++; all += std::to_string(a.type) + "/" + std::to_string(ch) + "/" + std::string(a.data.begin(), a.data.end()) + ";"; });
+            for (size_t i = 0, k = 0; i < in.size(); k++) { const size_t b = std::min(blocks[k % blocks.size()], in.size() - i); r.feed(in.data() + i, b); i += b; }
+            return std::pair<size_t, std::string>(n, all);
+        };
+        const auto ref = packets(x, {16384});
+        printf("  %.0f Msps, 14 dB: %zu packets\n", rate / 1e6, ref.first);
+        CHECK(ref.first > 200, "%.0f Msps: %zu packets", rate / 1e6, ref.first);
+        for (const std::vector<size_t>& b : {std::vector<size_t>{1}, {509}, {4096}, {65536}, {1, 509, 4096, 65536}})
+            CHECK(packets(x, b) == ref, "%.0f Msps: other packets in blocks of %zu", rate / 1e6, b[0]);
+        // a carrier in the channel 20 dB below the packets, one of their own strength 1.9 MHz beside the channel, and the radio's DC
+        const double hz[3] = {c.dialOffsetHz + 100e3, c.dialOffsetHz + 1.9e6, 0}, amp[3] = {0.03, 0.3, 0.3};
+        for (int k = 0; k < 3; k++) {
+            if (k == 2 && rate < 10e6) continue;   // there the DC is 1 MHz beside the channel, inside the filter's slope
+            std::vector<cf32> y = x;
+            for (size_t i = 0; i < y.size(); i++) { const double p = std::remainder(2 * 3.14159265358979 * hz[k] / rate * (double)i, 2 * 3.14159265358979); y[i] += cf32((float)(amp[k] * std::cos(p)), (float)(amp[k] * std::sin(p))); }
+            const size_t n = packets(y, {16384}).first;
+            printf("  %.0f Msps, steady carrier %d: %zu packets\n", rate / 1e6, k, n);
+            CHECK(n * 100 >= ref.first * 90, "%.0f Msps, steady carrier %d: %zu of %zu packets", rate / 1e6, k, n, ref.first);
+        }
+        // one broken sample every 50 ms: at most the packet it falls in is lost
+        for (float bad : {NAN, INFINITY, -INFINITY, 1e38f, 3.4e38f, 1e20f}) {
+            std::vector<cf32> y = x;
+            for (size_t i = 1000; i < y.size(); i += y.size() / 20) y[i] = cf32(bad, bad);
+            const size_t n = packets(y, {16384}).first;
+            CHECK(n + 20 >= ref.first, "%.0f Msps, samples of %g: %zu of %zu packets", rate / 1e6, (double)bad, n, ref.first);
+        }
+    }
+    {   // one receiver through other offsets and rates while it runs, each time stopped inside a block: every step gives what a new receiver gives
+        BleReceiver one;
+        size_t nOne = 0;
+        one.setPacketCallback([&](const Adv&, int, float) { nOne++; });
+        const double steps[][2] = {{4e6, 0}, {4e6, -1e6}, {20e6, -6e6}, {5e6, -1e6}, {61.44e6, 9e6}, {4e6, 1e6}, {10e6, -3e6}};
+        for (const auto& st : steps) {
+            BleGenConfig c;
+            c.rate = st[0]; c.dialOffsetHz = st[1]; c.snrDb = 25; c.seed = 7;
+            c.pkts = bleTestSchedule(0);
+            BleGenerator g(c);
+            std::vector<cf32> x((size_t)(0.2 * c.rate) + 777);
+            g.generate(x.data(), x.size());
+            BleReceiver fresh;
+            size_t nFresh = 0;
+            fresh.setPacketCallback([&](const Adv&, int, float) { nFresh++; });
+            nOne = 0;
+            for (BleReceiver* r : {&one, &fresh}) { r->configure(c.rate); r->setSignalOffset(c.dialOffsetHz); r->feed(x.data(), x.size()); }
+            printf("  to %.2f Msps, %+.0f MHz: %zu packets, a new receiver %zu\n", c.rate / 1e6, c.dialOffsetHz / 1e6, nOne, nFresh);
+            CHECK(nFresh > 40 && nOne == nFresh, "after the change to %.2f Msps, %+.0f MHz: %zu packets, a new receiver %zu", c.rate / 1e6, c.dialOffsetHz / 1e6, nOne, nFresh);
+        }
     }
     printf(fails ? "ble rx: %d FAILED\n" : "ble rx: all passed\n", fails);
     return fails ? 1 : 0;

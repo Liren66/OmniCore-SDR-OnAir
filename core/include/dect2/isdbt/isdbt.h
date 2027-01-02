@@ -26,7 +26,6 @@ constexpr double kSampleRate = 512e6 / 63.0;      // IFFT sampling frequency of 
 // 7 and 8 MHz channels (ABNT NBR 15601, ISDB-T International: the Maldives, parts of Africa) carry the same signal with every time
 // quantity scaled by the channel width / 6: carriers, pilots, TMCC, interleaving and coding are the same, carrier spacing and rate scale.
 inline double sampleRateFor(int bwMhz) { return kSampleRate * (bwMhz == 7 || bwMhz == 8 ? bwMhz : 6) / 6.0; }
-inline int channelWidthOfRate(double fs) { return (int)std::lround(fs / kSampleRate * 6.0); }
 constexpr float kPilotAmp = 4.f / 3.f;
 
 // One hierarchical layer: how many of the 13 segments it uses and how they are coded. segments == 0: the layer is not used.
@@ -153,7 +152,10 @@ cf32 mapLabel(int mod, unsigned label);
 void demapCell(int mod, cf32 z, float n0, float* llr);
 // The same by comparing with every point (reference for the tests)
 // The cells of a symbol at once: bits per cell values for each, in the order of demapCell.
-void demapCells(int mod, const cf32* z, const float* n0, int nc, float* llr);
+// bit[r][c]: bit r of cell c; nc is a multiple of 4
+void demapCells(int mod, const cf32* z, const float* n0, int nc, float* const* bit);
+// the m bits of each cell side by side; bit always has six pointers, the first m of them used; nc is a multiple of 4
+void joinBits(int m, const float* const* bit, int nc, float* llr);
 void demapCellGeneric(int mod, cf32 z, float n0, float* llr);
 
 // ---- the tables (generated from the standard)

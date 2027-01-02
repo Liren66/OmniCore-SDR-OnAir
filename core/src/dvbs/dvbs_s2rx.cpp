@@ -4,6 +4,9 @@
 #include "dvbs_s2rx.h"
 #include "dvbs_vlsnr.h"
 #include "dvbs_s2refine.h"
+#include "dvbs_s2soft.h"
+#include "dvbs_s2hard.h"
+#include "dvbs_carrier.h"
 #include "dvbs_symthread.h"
 #include "dvbs_compute.h"
 #include "dvbs_simd.h"
@@ -312,7 +315,7 @@ struct S2Rx::Impl {
         daErr = 0; daN = 0; hdrFail = 0; lastModcod = -1; vcm = false;
         phErr2 = 0; phN = 0; merEma = 0;
         dryMetric = 0; dryHeaders = 0; dryAbort = false;
-        tail.clear(); tailing = false;
+        tail.clear(); tailing = false; heldN = 0; pilHave = 0;
         vl = false; vlIdx = -1; vlShift = vlShiftHint; vlAcc[0] = vlAcc[1] = cf32(0.f, 0.f);
         lastHeaderL = 0;
         plN = o.plCode_.load() < 0 ? plNDetected : o.plCode_.load();
@@ -792,6 +795,7 @@ struct S2Rx::Impl {
             phaseSnap = phN ? std::sqrt(phErr2 / (double)phN) : 0.0;
             lockSnap = phN > 200 && phaseSnap < 0.6;
         }
+        pilHave = 0;
         if (vl) vlFrameEnd();
         if (dummy || skip || (vl && vlIdx < 0)) {
             { std::lock_guard<std::mutex> lk(statMu); if (dummy) st.framesDummy++; else { st.framesUnsupported++; st.unsupportedCode = vlPlsCode(vlSet); } }
@@ -856,7 +860,99 @@ struct S2Rx::Impl {
         return (double)bad / (double)nChecks;
     }
 
-    bool acquireByHeaders(const S2HuntResult& h, const cf32* win, size_t n, S2HuntResult& out) {
+    // One frame of the window can be spoilt although the signal is good: over the first ones the symbol clock still settles, and a symbol it slips in the
+    // middle leaves no word of the code at any frequency. The next frames are tried then, before the frequency is left to the loop, which starts up to a
+    // dozen cycles per frame off and creeps to the right one over seconds.
+    // from: the header the next frame to try starts with. False with more set: it is still to come, the headers so far were all where they should be.
+    bool acquireByHeaders(S2HuntResult& from, const cf32* win, size_t n, int frames, S2HuntResult& out, bool& more) {
+        more = false;
+        for (int f = 0; f < frames; f++) {
+            size_t nextPos = 0;
+            if (acquireByFrame(from, win, n, out, nextPos)) return true;
+            if (nextPos <= from.firstPos) return false;
+            from.firstPos = nextPos;
+            // before it settles the clock of a weak signal can slip dozens of symbols in a frame
+            const size_t at = nextPos;
+            more = headerAt(from, win);
+            for (size_t d = 1; d <= kSlipReach && !more; d++) {
+                from.firstPos = at + d; more = from.firstPos + 95 <= n && headerAt(from, win);
+                if (!more && at > d) { from.firstPos = at - d; more = headerAt(from, win); }
+            }
+            if (!more) return false;
+        }
+        return false;
+    }
+
+    static constexpr size_t kSlipReach = 200;
+
+    // The carrier frequency from all the headers seen so far. One header at 1 dB gives it to 0.0025 rad/symbol, and the frames are searched only
+    // 0.006 either side: one signal in fifty or so is outside of that.
+    static constexpr int kFreqSteps = 16;
+    double hdrPower[2 * kFreqSteps + 1] = {}, hdrPhi = 0;
+    size_t hdrLast = 0;
+    void addHeader(const cf32* z90, bool inv, const cf32* ref) {
+        for (int j = -kFreqSteps; j <= kFreqSteps; j++) {
+            cf32 acc(0, 0);
+            for (int k = 0; k < 90; k++) acc += (inv ? std::conj(z90[k]) : z90[k]) * std::polar(1.0f, (float)(-(hdrPhi + j * 0.001) * k)) * std::conj(ref[k]);
+            hdrPower[j + kFreqSteps] += std::norm(acc);
+        }
+    }
+    double headerFreq() const {
+        const int b = (int)(std::max_element(std::begin(hdrPower), std::end(hdrPower)) - std::begin(hdrPower));
+        double f = b - kFreqSteps;
+        if (b > 0 && b < 2 * kFreqSteps) {
+            const double x = hdrPower[b - 1], y = hdrPower[b], z = hdrPower[b + 1], den = x - 2 * y + z;
+            if (den < 0) f += 0.5 * (x - z) / den;
+        }
+        return hdrPhi + 0.001 * f;
+    }
+
+    // Whether there is a header like the last one at h.firstPos: the frames may be of several lengths
+    static bool headerAt(const S2HuntResult& h, const cf32* win) {
+        cf32 ref[90], acc(0, 0);
+        double e = 0;
+        s2PlHeader(h.modcod, h.shortFrame, h.pilots, ref);
+        for (int k = 0; k < 90; k++) {
+            const cf32 z = h.inverted ? std::conj(win[h.firstPos + (size_t)k]) : win[h.firstPos + (size_t)k];
+            acc += z * std::polar(1.0f, (float)(-h.phi * k)) * std::conj(ref[k]);
+            e += std::norm(z);
+        }
+        return std::abs(acc) > 0.45 * std::sqrt(90.0 * e);      // 0.6 at -2.4 dB, about 0.2 without a header
+    }
+
+    // No frame of the window gave the frequency: the next ones are tried as they come in (the clock is settled by then), before it is left to the loop.
+    static constexpr int kAwaitFrames = 4;
+    bool awaiting = false;
+    int awaitTries = 0;
+    S2HuntResult awaitFrom;                  // firstPos: the header of the next frame to try, in awaitWin
+    size_t awaitFirst = 0;                   // the header of the first one
+    std::vector<cf32> awaitWin;              // the window and what came in since
+
+    void awaitFrames(const cf32* z, size_t n) {
+        awaitWin.insert(awaitWin.end(), z, z + n);
+        // with the whole reach of the search for the header after it: the result must not depend on how the input is cut
+        const size_t need = (size_t)s2PlsFrameSymbols(s2PlsValue(awaitFrom.modcod, awaitFrom.shortFrame, awaitFrom.pilots && !o.sfPil_.load())) + kSlipReach + 110;
+        while (awaiting && awaitWin.size() >= awaitFrom.firstPos + need) {
+            S2HuntResult r;
+            bool more = false;
+            const bool ok = acquireByHeaders(awaitFrom, awaitWin.data(), awaitWin.size(), 1, r, more);
+            if (!ok && more && ++awaitTries < kAwaitFrames) continue;
+            awaiting = false;
+            verified = ok;
+            if (!ok) {
+                r = awaitFrom;
+                r.phi = headerFreq(); r.lastPos = r.firstPos; r.firstPos = awaitFirst;
+                r = acquireByLoop(r, awaitWin.data(), awaitWin.size());
+            }
+            begin(r);
+            const std::vector<cf32> w = std::move(awaitWin);
+            awaitWin.clear();
+            feedBlock(w.data() + r.pos, w.size() - r.pos);
+        }
+    }
+
+    // nextPos: the header after the frame that was tried, when there is one
+    bool acquireByFrame(const S2HuntResult& h, const cf32* win, size_t n, S2HuntResult& out, size_t& nextPos) {
         int md = 0, rt = 0;
         if (h.modcod < 1 || !s2ModcodSplit(h.modcod, md, rt)) return false;
         const S2Dims dm = s2Dims(md, rt, h.shortFrame);
@@ -866,7 +962,7 @@ struct S2Rx::Impl {
         auto zAt = [&](size_t i) { return inv ? std::conj(win[i]) : win[i]; };        if (h.firstPos + (size_t)L + 95 > n) return false;
         cf32 ref[90];
         s2PlHeader(h.modcod, h.shortFrame, h.pilots, ref);
-        const double w0 = h.phi;
+        double w0 = h.phi;
         auto headerSum = [&](size_t q, double w) {
             cf32 acc(0, 0);
             for (int k = 0; k < 90; k++) acc += zAt(q + (size_t)k) * std::polar(1.0f, (float)(-w * k)) * std::conj(ref[k]);
@@ -889,6 +985,11 @@ struct S2Rx::Impl {
             }
             pq[t] = (size_t)bq;
         }
+        nextPos = pq[1];
+        if (hdrLast != pq[0]) addHeader(win + pq[0], inv, ref);
+        S2HuntResult nx = h;
+        nx.firstPos = hdrLast = pq[1];
+        if (headerAt(nx, win)) { addHeader(win + pq[1], inv, ref); w0 = headerFreq(); }
         // the symbols between the two headers: one frame plus what the clock slipped
         const int D = (int)(pq[1] - pq[0]);
         const cf32 s1 = headerSum(pq[0], w0), s2 = headerSum(pq[1], w0);
@@ -1000,6 +1101,7 @@ struct S2Rx::Impl {
 
     S2HuntResult acquire(const S2HuntResult& h, const cf32* win, size_t n) {
         plNDetected = 0;
+        verified = false; awaiting = false; awaitWin.clear();
         if (h.headers < 2 || h.firstPos + 90 >= n) return h;
         plN = o.plCode_.load() < 0 ? 0 : o.plCode_.load();
         if (o.plCode_.load() < 0 && h.pilots && !o.sfPil_.load()) {
@@ -1017,8 +1119,20 @@ struct S2Rx::Impl {
         }
         { std::lock_guard<std::mutex> lk(statMu); st.plScramblingCode = plN; }
         S2HuntResult r;
+        verified = true;
         if (acquireVl(h, win, n, r)) return r;
-        if (acquireByHeaders(h, win, n, r)) return r;
+        S2HuntResult from = h;
+        std::fill(std::begin(hdrPower), std::end(hdrPower), 0.0); hdrPhi = h.phi; hdrLast = 0;
+        bool more = false;
+        if (acquireByHeaders(from, win, n, 5, r, more)) return r;
+        verified = false;
+        if (more) {
+            awaiting = true; awaitTries = 0;
+            awaitWin.assign(win, win + n);
+            awaitFrom = from; awaitFrom.phi = headerFreq(); awaitFirst = from.firstPos;
+            { std::lock_guard<std::mutex> lk(statMu); st = S2Stats(); st.plScramblingCode = plN; }
+            return r;
+        }
         return acquireByLoop(h, win, n);
     }
 
@@ -1065,187 +1179,135 @@ struct S2Rx::Impl {
         return best;
     }
 
-    // The data and pilot symbols of a frame, the common case, taken in one run with the state of the carrier loop in registers (the same work as
-    // step() does for these symbols). Returns the number of symbols taken: it stops before the symbol that ends a pilot block, before the held back
-    // symbols at the end of the frame and before the end of the frame, which the general path handles.
-    size_t fastRun(const cf32* z, size_t n, bool inverted) {
-        if (tailing || dummy || skip || vl || !rn || pos < 90 || L <= 90) return 0;
-        const bool tailLogic = !dry && L > 400 && L < (1 << 20);
-        const int stop = tailLogic ? L - kTailBefore : L - 1;
-        if (pos >= stop) return 0;
-        const size_t cnt = std::min<size_t>(n, (size_t)(stop - pos));
-        const bool pilots = pil;
-        const uint8_t* rnv = rn->data();
+    // ---- the data symbols of a frame in blocks of 16
+    // The phase and the frequency of the loop run on through a block, and the errors of its 16 symbols correct them at its end. The loop is so narrow
+    // (0.008 of the symbol rate at most) that this is the same loop as step() has, which takes every other symbol: headers, pilots, the rest of a run
+    // of data symbols. The blocks start with the first data symbol of the frame and with the first one after each pilot block, wherever the blocks
+    // of the caller end: symbols that do not fill a block wait in `held`.
+    static constexpr int kRun = 16;               // a block waits for the one before: one of 8 takes nearly as long
+    static constexpr double kRunRate = 50e3;      // the lowest symbol rate that was measured
+    static constexpr double kPilotEqRate = 10e6;  // from this symbol rate on the pilots train the equaliser
+    cf32 held[kRun];
+    int heldN = 0;
+
+    // Data symbols from here to the next pilot block or to the symbols that are held back at the end of the frame
+    int runRoom() const {
+        if (tailing || dummy || skip || vl || dry || pos < 90 || L <= 90) return 0;
+        int room = (L > 400 && L < (1 << 20) ? L - kTailBefore : L - 1) - pos;
+        if (pil) room = std::min(room, 1440 - (pos - 90) % 1476);
+        return room;
+    }
+
+    template <class Det>
+    DVBS_INLINE void runBlocks(const cf32* z, int blocks, bool inverted, const Det& det, float errScale, float magScale, bool adapt) {
         const float ig = 1.f / gain;
-        int per = pilots ? (pos - 90) % 1476 : 0;
-        cf32 phl = ph, pacc = pilotAcc;
-        double th = theta, om = omega, dErr = daErr, pe2 = phErr2;
-        int dN = daN;
-        uint64_t pN = phN;
-        int pc = phCount, p = pos;
-        size_t fsLen = frameSyms.size();
-        if (frameSyms.capacity() < fsLen + cnt) frameSyms.reserve(fsLen + cnt);
-        frameSyms.resize(fsLen + cnt);
-        cf32* const fsPtr = frameSyms.data();
-        cf32* const crPtr = cellRing.data();
-        int cPos = cellPos;
-        uint64_t cCnt = cellCount;
-        size_t k = 0;
-        const bool block8Ok = !dry && sg2 < 0.25f;
-        const bool apskPil = pilots && mod != kQpsk;
-#if defined(DVBS_AVX2_DOT)
-        const bool useAvx512 = dvbsCpuHasAvx512f();
-#endif
-        auto apply8 = [&](const cf32* zin8, const uint8_t* rp, cf32 phBase, cf32 r1, cf32 r2, cf32 r4, cf32* out8) {
-            const cf32 p0 = cf32(phBase.real() * ig, phBase.imag() * ig);
-            const cf32 p1 = cmul(p0, r1);
-            const cf32 p2 = cmul(p0, r2), p3 = cmul(p1, r2);
-            const cf32 p4 = cmul(p0, r4), p5 = cmul(p1, r4), p6 = cmul(p2, r4), p7 = cmul(p3, r4);
-            cf32 w[8];
-            w[0] = s2RotateByR(p0, (4 - (int)rp[0]) & 3);
-            w[1] = s2RotateByR(p1, (4 - (int)rp[1]) & 3);
-            w[2] = s2RotateByR(p2, (4 - (int)rp[2]) & 3);
-            w[3] = s2RotateByR(p3, (4 - (int)rp[3]) & 3);
-            w[4] = s2RotateByR(p4, (4 - (int)rp[4]) & 3);
-            w[5] = s2RotateByR(p5, (4 - (int)rp[5]) & 3);
-            w[6] = s2RotateByR(p6, (4 - (int)rp[6]) & 3);
-            w[7] = s2RotateByR(p7, (4 - (int)rp[7]) & 3);
-#if defined(DVBS_AVX2_DOT)
-            if (useAvx512) {
-                cmul8Avx512(reinterpret_cast<const float*>(zin8), reinterpret_cast<const float*>(w), reinterpret_cast<float*>(out8), inverted);
-                return;
+        const V4 g = all4(ig), half = all4(0.5f);
+        const I4 conj = inverted ? kSignBit : I4{0, 0, 0, 0};
+        const uint8_t* r = rn->data() + (pos - 90);
+        const size_t at = frameSyms.size();
+        frameSyms.resize(at + (size_t)blocks * kRun);
+        float* out = reinterpret_cast<float*>(frameSyms.data() + at);
+        const float* in = reinterpret_cast<const float*>(z);
+        cf32 p = ph;
+        for (int b = 0; b < blocks; b++, in += 2 * kRun, out += 2 * kRun, r += kRun) {
+            const cf32 r1 = smallRot((float)omega), r2 = cmul(r1, r1), r3 = cmul(r2, r1), r4 = cmul(r2, r2), r8 = cmul(r4, r4);
+            const V4 tr = {1.f, r1.real(), r2.real(), r3.real()}, ti = {0.f, r1.imag(), r2.imag(), r3.imag()};
+            const cf32 end = cmul(p, r8);              // the phase 8 symbols on
+            const cf32 q[kRun / 4] = {p, cmul(p, r4), end, cmul(end, r4)};
+            V4 sumE = all4(0.f), sumM = sumE;
+            for (int h = 0; h < kRun / 4; h++) {
+                V4 xr, xi, m, e;
+                load4(in + 8 * h, xr, xi);
+                xi = flip4(xi, conj);
+                const V4 pr = (q[h].real() * tr - q[h].imag() * ti) * g, pi = (q[h].real() * ti + q[h].imag() * tr) * g;
+                V4 yr = xr * pr - xi * pi, yi = xr * pi + xi * pr;
+                descramble4(r + 4 * h, yr, yi);
+                store4(out + 8 * h, yr, yi);
+                det(yr, yi, m, e);
+                e *= errScale * kdGain;
+                e = e > half ? half : e;
+                e = e < -half ? -half : e;
+                sumE += e; sumM += m;
             }
-#endif
-            for (int m = 0; m < 8; m++) {
-                cf32 zv = zin8[m];
-                if (inverted) zv = cf32(zv.real(), -zv.imag());
-                out8[m] = cmul(zv, w[m]);
+            const float err = sum4(sumE), kap = kpiD * err;
+            p = cmul(cmul(end, r8), smallRot(kap));
+            theta += (double)kRun * omega + kap;
+            omega += kiD * err;
+            if (adapt) {          // the detector gain, as in ddError()
+                kdEma += (sum4(sumM) * magScale - (float)kRun * kdEma) * (1.f / 512.f);
+                if (((kdN += kRun) & 15) < kRun) kdGain = 1.f / std::max(0.3f, std::min(1.f, kdEma));
             }
-        };
-        while (k < cnt) {
-            if (pilots && per == 1475) break;
-            // Pipelined 8/16-symbol block for data symbols: breaks the per-symbol carrier-PLL serial chain
-            // and runs 8 complex multiplies in a single AVX-512 fmaddsub.
-            const size_t dataAvail = pilots ? (per < 1440 ? (size_t)(1440 - per) : 0) : (cnt - k);
-            if (block8Ok && apskPil && dataAvail >= 16 && (cnt - k) >= 16) {
-                const cf32 r1 = smallRot((float)om);
-                const cf32 r2 = cmul(r1, r1);
-                const cf32 r4 = cmul(r2, r2);
-                const cf32 r8 = cmul(r4, r4);
-                const uint8_t* rp = rnv + (p - 90);
-                cf32* const out16 = fsPtr + fsLen;
-                apply8(z + k, rp, phl, r1, r2, r4, out16);
-                apply8(z + k + 8, rp + 8, cmul(phl, r8), r1, r2, r4, out16 + 8);
-                fsLen += 16;
-                crPtr[cPos] = out16[0]; cPos = (cPos + 1) & 2047; cCnt++;
-                // Piloted 16APSK/32APSK: sample 2 of 16 symbols (8x fewer ddError calls) with 2x weight
-                // (1/4 data-loop gain so loop noise variance is lower than full-rate while 36-symbol pilots hold lock).
-                const float de0 = std::max(-0.5f, std::min(0.5f, ddError(out16[0])));
-                const float de8 = std::max(-0.5f, std::min(0.5f, ddError(out16[8])));
-                const float deSum = 2.0f * (de0 + de8);
-                const float kap = kpiD * deSum;
-                const float tot = 16.0f * (float)om + kap;
-                phl = cmul(phl, smallRot(tot));
-                th += (double)tot;
-                om += (double)(kiD * deSum);
-                pc += 16;
-                if ((pc & 31) < 16) phl /= std::abs(phl);
-                p += 16;
-                per += 16;
-                k += 16;
-                continue;
-            }
-            if (block8Ok && dataAvail >= 8 && (cnt - k) >= 8) {
-                const cf32 r1 = smallRot((float)om);
-                const cf32 r2 = cmul(r1, r1);
-                const cf32 r4 = cmul(r2, r2);
-                const uint8_t* rp = rnv + (p - 90);
-                cf32* const out8 = fsPtr + fsLen;
-                apply8(z + k, rp, phl, r1, r2, r4, out8);
-                fsLen += 8;
-                crPtr[cPos] = out8[0]; cPos = (cPos + 1) & 2047; cCnt++;
-                float deSum = 0.f;
-                if (apskPil) {
-                    deSum = 2.0f * std::max(-0.5f, std::min(0.5f, ddError(out8[0])));
-                } else {
-                    for (int m = 0; m < 8; m++) deSum += std::max(-0.5f, std::min(0.5f, ddError(out8[m])));
-                }
-                const float kap = kpiD * deSum;
-                const float tot = 8.0f * (float)om + kap;
-                phl = cmul(phl, smallRot(tot));
-                th += (double)tot;
-                om += (double)(kiD * deSum);
-                pc += 8;
-                if ((pc & 31) < 8) phl /= std::abs(phl);
-                p += 8;
-                if (pilots) per += 8;
-                k += 8;
-                continue;
-            }
-            cf32 zin = z[k];
-            if (inverted) zin = cf32(zin.real(), -zin.imag());
-            const cf32 zs = s2RotateByR(cf32(zin.real() * ig, zin.imag() * ig), (4 - (int)rnv[p - 90]) & 3);
-            const cf32 P = cmul(phl, smallRot((float)om));
-            const cf32 x = cmul(zs, phl);
-            float err;
-            if (pilots && per >= 1440) {
-                err = x.imag() * kPilot.real() - x.real() * kPilot.imag();
-                const float dr = x.real() - kPilot.real(), di = x.imag() - kPilot.imag();
-                dErr += (double)(dr * dr + di * di); dN++;
-                pacc = cf32(pacc.real() + (x.real() * kPilot.real() + x.imag() * kPilot.imag()), pacc.imag() + (x.imag() * kPilot.real() - x.real() * kPilot.imag()));
-                pe2 += (double)err * err; pN++;
-                if (!dry && mod >= k8psk && pilEqCooldown == 0 && k >= (size_t)kEqHalf && k + (size_t)kEqHalf < cnt) {
-                    const cf32 d = s2RotateByR(kPilot, (int)rnv[p - 90] & 3);
-                    const cf32 gph(phl.real() * ig, phl.imag() * ig);
-                    std::complex<double> xv[kEqTaps];
-                    for (int m = 0; m < kEqTaps; m++) {
-                        cf32 zm = z[k + (size_t)m - (size_t)kEqHalf];
-                        if (inverted) zm = cf32(zm.real(), -zm.imag());
-                        const cf32 u = cmul(zm, gph);
-                        xv[m] = {(double)u.real(), (double)u.imag()};
-                    }
-                    const std::complex<double> dc((double)d.real(), (double)d.imag());
-                    for (int m = 0; m < kEqTaps; m++) {
-                        const std::complex<double> xc = std::conj(xv[m]);
-                        pilRxy[m] += xc * dc;
-                        for (int l = 0; l < kEqTaps; l++) pilRxx[m][l] += xc * xv[l];
-                    }
-                    pilEqCount++;
-                }
-            } else {
-                err = ddError(x);
-                fsPtr[fsLen++] = x;
-                if ((fsLen & 7) == 0) { crPtr[cPos] = x; cPos = (cPos + 1) & 2047; cCnt++; }
-            }
-            const float de = std::max(-0.5f, std::min(0.5f, err));
-            const float kap = kpiD * de, k2 = kap * kap;
-            phl = cmul(P, cf32(1.f - k2 * 0.5f, -(kap * (1.f - k2 * (1.f / 6.f)))));
-            th += (float)om + kap;
-            om += kiD * de;
-            if ((++pc & 31) == 0) phl /= std::abs(phl);
-            p++;
-            if (pilots) per++;
-            k++;
+            if (((phCount += kRun) & 31) < kRun) p /= std::abs(p);
+            for (int k = 7; k < kRun; k += 8) { cellRing[cellPos] = cf32(out[2 * k], out[2 * k + 1]); cellPos = (cellPos + 1) & 2047; cellCount++; }
         }
-        frameSyms.resize(fsLen);
-        cellPos = cPos; cellCount = cCnt;
-        ph = phl; pilotAcc = pacc; theta = th; omega = om; daErr = dErr; phErr2 = pe2;
-        daN = dN; phN = pN; phCount = pc; pos = p;
-        return k;
+        ph = p;
+    }
+
+    void runData(const cf32* z, int blocks, bool inverted) {
+        if (pilHave) pilotEqAfter(z, inverted);
+        // without the soft detector the decisions are the nearest points: the same detectors with next to no noise, and no gain to correct
+        const float invS = soft ? invSg2 : 1e9f, a = dect2::math::k1OverSqrt2f;
+        const float keep = kdGain;
+        if (!soft) kdGain = 1.f;
+        if (mod == kQpsk) runBlocks(z, blocks, inverted, QpskSoft(invS), a, a, soft);
+        else if (mod == k8psk) runBlocks(z, blocks, inverted, Psk8Soft(invS), 1.f, 1.f, soft);
+        else if (soft) runBlocks(z, blocks, inverted, PairSoft(*nearest, invS), 1.f, 1.f, true);
+        else runBlocks(z, blocks, inverted, RingHard(*nearest), 1.f, 1.f, false);
+        if (!soft) kdGain = keep;
+        pos += blocks * kRun;
+        if (pil && o.symbolRate_ >= kPilotEqRate && mod >= k8psk && pilEqCooldown == 0 && (pos - 90) % 1476 == 1440) {
+            for (int k = 0; k < kEqHalf; k++) { const cf32 v = z[blocks * kRun - kEqHalf + k]; pilZ[k] = inverted ? std::conj(v) : v; }
+            pilHave = kEqHalf;
+        }
+    }
+
+    // The pilot equaliser learns from the 36 symbols of a pilot block with the 4 symbols before and after it: kept here until the last of them is in
+    static constexpr int kPilots = 36;
+    cf32 pilZ[kPilots + 2 * kEqHalf], pilPh[kPilots];
+    int pilHave = 0;                       // symbols in pilZ, 0: this pilot block is not used
+    void pilotEqAfter(const cf32* z, bool inverted) {
+        const bool whole = pilHave == kEqHalf + kPilots;
+        pilHave = 0;
+        if (!whole) return;
+        for (int k = 0; k < kEqHalf; k++) pilZ[kEqHalf + kPilots + k] = inverted ? std::conj(z[k]) : z[k];
+        const uint8_t* r = rn->data() + (pos - 90 - kPilots);
+        for (int k = 0; k < kPilots; k++) {
+            const cf32 d = s2RotateByR(kPilot, (int)r[k] & 3);
+            const std::complex<double> dc((double)d.real(), (double)d.imag());
+            std::complex<double> xv[kEqTaps];
+            for (int m = 0; m < kEqTaps; m++) { const cf32 u = cmul(pilZ[k + m], pilPh[k]); xv[m] = {(double)u.real(), (double)u.imag()}; }
+            for (int m = 0; m < kEqTaps; m++) {
+                const std::complex<double> xc = std::conj(xv[m]);
+                pilRxy[m] += xc * dc;
+                for (int l = 0; l < kEqTaps; l++) pilRxx[m][l] += xc * xv[l];
+            }
+            pilEqCount++;
+        }
     }
 
     void feedBlock(const cf32* z, size_t n) {
+        if (awaiting) { awaitFrames(z, n); return; }
         const bool inv = o.inverted_.load();
-        // Only engage the thinned block carrier loop on high-rate carriers (>=10 Msym/s);
-        // fastRun itself also requires good SNR (sg2 < 0.25, ~3 dB Es/N0).
-        const bool allowFast = o.symbolRate_ >= 10e6;
+        const bool runs = o.symbolRate_ >= kRunRate;
         size_t i = 0;
         while (i < n && o.tracking_.load()) {
-            if (allowFast) {
-                const size_t used = fastRun(z + i, n - i, inv);
-                if (used) { i += used; continue; }
+            const int room = runs ? runRoom() : 0;
+            if (room >= kRun) {
+                if (heldN || n - i < (size_t)kRun) {
+                    while (heldN < kRun && i < n) held[heldN++] = z[i++];
+                    if (heldN < kRun) return;
+                    heldN = 0;
+                    runData(held, 1, inv);
+                } else {
+                    const int blocks = (int)std::min<size_t>((size_t)room, n - i) / kRun;
+                    runData(z + i, blocks, inv);
+                    i += (size_t)blocks * kRun;
+                }
+                continue;
             }
-            feedSymbol(inv ? std::conj(z[i]) : z[i]);
+            const cf32 v = inv ? std::conj(z[i]) : z[i];
+            if (pilHave >= kEqHalf && pilHave < kEqHalf + kPilots) { pilPh[pilHave - kEqHalf] = ph * (1.f / gain); pilZ[pilHave++] = v; }
+            feedSymbol(v);
             i++;
         }
     }
@@ -1302,9 +1364,8 @@ struct S2Rx::Impl {
 
     ComputeChoice compute;
 
-    // The front half of a frame's work: per-frame RMS normalization (APSK), phase refinement, demapper, bit deinterleaver. dl receives the LDPC input (nldpc values).
-    bool prepareFrame(Job& j, const S2Dims& d, std::vector<float>& llr, float* dl) {
-        if ((int)j.syms.size() != d.xfecSymbols) return false;
+    // The gain that brings an APSK frame to the power of its constellation (1: nothing to do)
+    static float frameGain(const Job& j, const S2Dims& d) {
         if (j.mod >= k16apsk) {
             double psum = 0.0;
             const cf32* sx = j.syms.data();
@@ -1313,31 +1374,66 @@ struct S2Rx::Impl {
             const double targetP = 1.0 + 2.0 * (double)std::max(j.sigma2, 1e-4f);
             if (meanP > 0.25 && meanP < 4.0) {
                 const float sc = std::max(0.5f, std::min(2.f, (float)std::sqrt(targetP / meanP)));
-                if (std::fabs(sc - 1.f) > 1e-4f) {
-                    for (int k = 0; k < d.xfecSymbols; k++) j.syms[(size_t)k] *= sc;
-                }
+                if (std::fabs(sc - 1.f) > 1e-4f) return sc;
             }
         }
-        llr.resize((size_t)d.xfecSymbols * (size_t)d.bitsPerSym);
+        return 1.f;
+    }
+
+    // A strong signal: the symbols decided as they are may be a code word, then there is nothing to refine, demap or correct. Tried only when the noise
+    // of the frame promises it, and after a failure (phase noise, which the noise figure does not show in full) not on the next 1, 3, 7 .. 63 frames.
+    // False: the frame takes the long way, its symbols are untouched.
+    std::atomic<int> strongSkip{0}, strongPenalty{0};
+    bool strongFrame(const Job& j, const S2Dims& d, S2HardFrame& w, Result& r) {
+        if ((int)j.syms.size() != d.xfecSymbols || s2RawSymbolErrors(j.mod, j.rate, d.xfecSymbols, j.sigma2) > kS2StrongErrors) return false;
+        if (strongSkip.load(std::memory_order_relaxed) > 0) { strongSkip.fetch_sub(1, std::memory_order_relaxed); return false; }
+        s2StrongTries.fetch_add(1, std::memory_order_relaxed);
+        w.slice(j.syms.data(), j.mod, j.rate, j.sh, frameGain(j, d));
+        if (!w.decode(j.rate, j.sh, r.bb)) {
+            const int p = std::min(63, 2 * strongPenalty.load(std::memory_order_relaxed) + 1);
+            strongPenalty.store(p, std::memory_order_relaxed);
+            strongSkip.store(p, std::memory_order_relaxed);
+            return false;
+        }
+        strongPenalty.store(0, std::memory_order_relaxed);
+        s2StrongPasses.fetch_add(1, std::memory_order_relaxed);
+        r.ok = r.ldpcOk = true; r.iters = 1; r.berPre = 0;      // what the decoder reports for a word without an error
+        return true;
+    }
+
+    // A symbol further out than the outermost point and its noise is an impulse: the demapper would be very sure of the bits it guesses from it, and a
+    // few dozen such symbols spoil a frame. It becomes zero, as those the symbol clock took out, and the demapper gives no opinion on its bits.
+    static void dropImpulses(Job& j) {
+        float outer = 0.f;
+        const cf32* c = s2Constellation(j.mod, j.rate);
+        for (int k = 0; k < s2ConstellationSize(j.mod); k++) outer = std::max(outer, std::abs(c[k]));
+        const float r = outer + 4.5f * std::sqrt(std::max(j.sigma2, 1e-3f)), r2 = r * r;
+        for (cf32& x : j.syms) if (std::norm(x) > r2) x = cf32(0.f, 0.f);
+    }
+
+    // The front half of a frame's work: per-frame RMS normalization (APSK), phase refinement, demapper with the bit deinterleaver. dl receives the LDPC input (nldpc values).
+    bool prepareFrame(Job& j, const S2Dims& d, float* dl) {
+        if ((int)j.syms.size() != d.xfecSymbols) return false;
+        const float gain = frameGain(j, d);
+        if (gain != 1.f) for (int k = 0; k < d.xfecSymbols; k++) j.syms[(size_t)k] *= gain;
+        dropImpulses(j);
         {
             // the phase error the carrier loop left, measured in blocks against decisions (block length from the noise level)
             const float es = 1.f / (2.f * std::max(j.sigma2, 1e-3f));
             const int W = std::max(8, std::min(512, (int)(83.f / es)));
-            s2RefinePhase(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, W, std::vector<PhaseMark>());
+            s2RefinePhase(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, W);
         }
-        s2Demap(j.syms.data(), d.xfecSymbols, j.mod, j.rate, j.sigma2, llr.data());
-        s2BitDeinterleaveLlr(llr.data(), d.nldpc, j.mod, j.rate, dl);
+        s2DemapCodeword(j.syms.data(), d.nldpc, j.mod, j.rate, j.sigma2, dl);
         return true;
     }
 
     // The back half: BCH, BBHEADER descrambling and the bit error estimate from a decoded code word
-    void finishFrame(const Job& j, const S2Dims& d, const float* dl, const uint8_t* hard, bool ldpcOk, int iters, bool gpu, std::vector<uint8_t>& bb, Result& r) {
+    void finishFrame(const Job& j, const S2Dims& d, const float* dl, const uint8_t* hard, bool ldpcOk, int iters, bool gpu, S2HardFrame& w, Result& r) {
         r.iters = iters; r.gpu = gpu; r.ldpcOk = ldpcOk;
         if (!ldpcOk) return;
-        const int fixed = s2BchDecode(hard, j.rate, j.sh, bb);
+        const int fixed = w.finish(hard, j.rate, j.sh, r.bb);
         if (fixed < 0) return;
-        s2BbScramble(bb.data(), d.kbch);
-        r.ok = true; r.bchFixed = fixed; r.bb = bb;
+        r.ok = true; r.bchFixed = fixed;
         // bit errors before the LDPC decoder: hard decisions on the input against the decoded code word
         size_t diff = 0;
         for (int i = 0; i < d.nldpc; i++) diff += (dl[(size_t)i] < 0) != (hard[(size_t)i] != 0);
@@ -1368,6 +1464,7 @@ struct S2Rx::Impl {
         std::vector<float> llr, dlAll;
         std::vector<uint8_t> hard, bb, hardAll, okAll;
         std::vector<int> itAll;
+        S2HardFrame word;
         constexpr size_t kBatch = 32;
         for (;;) {
             std::vector<Job> jobs;
@@ -1427,17 +1524,25 @@ struct S2Rx::Impl {
             const S2Dims d = s2Dims(j0.mod, j0.rate, j0.sh);
             const size_t nb = jobs.size();
             std::vector<Result> res(nb);
-            std::vector<char> usable(nb, 0);
+            std::vector<char> usable(nb, 0), done(nb, 0);
             dlAll.resize(nb * (size_t)d.nldpc);
+            // (not when the GPU was asked for, and not for the frame that measures the other decoder)
+            const bool tryStrong = !dvbsReferencePath() && !probe && !(gpu && compute.mode.load() == 1);
+            size_t left = nb;
             for (size_t i = 0; i < nb; i++) {
                 res[i].seq = jobs[i].seq; res[i].frameSyms = jobs[i].frameSyms; res[i].mod = jobs[i].mod; res[i].rate = jobs[i].rate; res[i].sh = jobs[i].sh;
-                usable[i] = prepareFrame(jobs[i], d, llr, dlAll.data() + i * (size_t)d.nldpc) ? 1 : 0;
+                if (tryStrong && strongFrame(jobs[i], d, word, res[i])) {
+                    done[i] = 1; left--;
+                    if (gpu) std::fill_n(dlAll.data() + i * (size_t)d.nldpc, d.nldpc, 1.f);   // its place in the batch: a word without an error
+                    continue;
+                }
+                usable[i] = prepareFrame(jobs[i], d, dlAll.data() + i * (size_t)d.nldpc) ? 1 : 0;
             }
             const LdpcCode& code = s2Ldpc(j0.rate, j0.sh);
             const float alpha = s2LdpcAlpha(j0.mod, j0.rate, j0.sh);
             bool gpuDone = false;
-            if (gpu) {
-                // unusable frames (wrong symbol count) are decoded as zeros and ignored
+            if (gpu && left > 0) {
+                // finished frames and unusable ones (wrong symbol count) are decoded along and ignored
                 hardAll.resize(nb * (size_t)d.nldpc); okAll.assign(nb, 0); itAll.assign(nb, 0);
                 // Measure GPU decode inside gpuExecMu so mutex contention never inflates ComputeChoice's GPU latency estimate.
                 std::lock_guard<std::mutex> glk(gpuExecMu);
@@ -1452,7 +1557,7 @@ struct S2Rx::Impl {
                 qCv.notify_one();
             }
             for (size_t i = 0; i < nb; i++) {
-                if (!usable[i]) { deposit(std::move(res[i])); continue; }
+                if (done[i] || !usable[i]) { deposit(std::move(res[i])); continue; }
                 const float* dl = dlAll.data() + i * (size_t)d.nldpc;
                 std::vector<float> dlv;
                 int iters = 0;
@@ -1477,7 +1582,7 @@ struct S2Rx::Impl {
                     compute.report(false, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / (double)std::max<size_t>(1, workers.size()));
                     hp = hard.data();
                 }
-                finishFrame(jobs[i], d, dl, hp, ok, iters, onGpu, bb, res[i]);
+                finishFrame(jobs[i], d, dl, hp, ok, iters, onGpu, word, res[i]);
                 deposit(std::move(res[i]));
             }
         }
@@ -1493,8 +1598,9 @@ struct S2Rx::Impl {
     int isiFirst = -1, isiLastSel = -1;
     std::vector<uint8_t> outPk;
     bool roLow = false;
-    static constexpr int kRelocks = 3;
-    int relockLeft = kRelocks;               // searches again after locks that decode nothing (kept over begin(); a decoded frame refills it)
+    S2Searches searches;
+    double lockSyms = 0;                     // symbols of the frames since the lock
+    std::atomic<bool> verified{false};       // the acquisition saw code words at the frequency it chose; if not, the frequency is a guess
 
     void deposit(Result&& r) {
         std::lock_guard<std::mutex> lk(resMu);
@@ -1524,6 +1630,7 @@ struct S2Rx::Impl {
     void processResult(const Result& r) {
         pendingSyms += r.frameSyms;
         statSyms += r.frameSyms;
+        lockSyms += r.frameSyms;
         if (statSyms >= 2.0 * std::max(1.0, o.symbolRate_)) {   // the useful bit rate of every stream over the last two seconds
             std::lock_guard<std::mutex> lk(statMu);
             for (auto& kv : st.streams) { kv.second.bps = kv.second.winBits / ((double)statSyms / std::max(1.0, o.symbolRate_)); kv.second.winBits = 0; }
@@ -1537,7 +1644,7 @@ struct S2Rx::Impl {
             if (r.dropped) { st.fecBad++; st.dropped++; st.consecutiveBad++; }
             else if (r.ok) {
                 st.fecOk++; st.consecutiveBad = 0;
-                relockLeft = kRelocks;
+                searches = S2Searches();
                 if (r.f32Saved) f32SavedCnt++;
                 st.ldpcIterAvg = st.ldpcIterAvg == 0 ? r.iters : 0.9 * st.ldpcIterAvg + 0.1 * r.iters;
                 st.ldpcOnGpu = r.gpu; if (r.gpu) st.ldpcGpuFrames++;
@@ -1549,7 +1656,11 @@ struct S2Rx::Impl {
                 // number of cycles per frame off (the headers cannot tell), which no later frame would correct. Search again, a few times
                 // (a signal below the threshold of its MODCOD keeps its MER and constellation display between the tries).
                 // 16 frames: near the threshold the first few frames after a good lock fail while the loops settle, and a search then costs more
-                if (st.fecOk == 0 && st.consecutiveBad >= 16 && relockLeft > 0) { relockLeft--; relock = true; }
+                // A lock on a guessed frequency, taken when the signal was too weak to check it, is left sooner once the signal is strong enough to
+                // decode.
+                const double over = r.vlIdx >= 0 ? -99 : st.merDb - s2QefEsN0(r.mod, r.rate, r.sh);
+                const bool guess = !verified.load() && over > -1;
+                if (st.fecOk == 0 && st.consecutiveBad >= (guess ? 6 : 16)) relock = searches.ask(o.tracking_.load(), guess, over, lockSyms / std::max(1.0, o.symbolRate_));
             }
             const uint64_t tot = st.fecOk + st.fecBad;
             if (tot > 0 && (tot % 10000) == 0) {
@@ -1563,7 +1674,7 @@ struct S2Rx::Impl {
             }
         }
         if (!fecLog.empty()) log(fecLog);
-        if (relock && o.tracking_.load()) {
+        if (relock) {
             log("DVB-S2: headers locked but no frame decoded: searching for the carrier again");
             o.lost_ = true; o.tracking_ = false;
         }
@@ -1670,23 +1781,29 @@ void S2Rx::start(const S2HuntResult& h, const cf32* win, size_t n) {
     stop();
     I.startWorkers();
     I.roLow = false;
-    I.carry.clear(); I.haveCarry = false; I.havePrevCrc = false; I.pendingSyms = 0; I.isiFirst = -1; I.isiLastSel = -1;
+    I.carry.clear(); I.haveCarry = false; I.havePrevCrc = false; I.pendingSyms = 0; I.lockSyms = 0; I.isiFirst = -1; I.isiLastSel = -1;
     I.seqNext = 0; I.nextOut = 0; I.results.clear();
     I.resetPilotEq();
     inverted_ = h.inverted;
     lost_ = false;
     tracking_ = true;
-    // up to four seconds of symbols may wait for the thread at 1 Msym/s, a few frames at the highest rates; a recording waits instead of dropping
+    // up to four seconds of symbols may wait for the thread at 1 Msym/s, 0.2 s at 45 Msym/s; push() waits beyond that
     // blocking (a file): a short queue, so the front end cannot run seconds ahead; the symbols queued when sync is lost are thrown away,
     // and how many that were depended on the thread scheduling
-    I.th.start([&I](const cf32* z, size_t m) { I.feedBlock(z, m); }, blocking_.load() ? 1u << 16 : 1u << 23, blocking_.load());
+    I.th.start([&I](const cf32* z, size_t m) { I.feedBlock(z, m); }, blocking_.load() ? 1u << 16 : 1u << 23);
     std::vector<cf32> copy(win, win + n);
     I.th.post([this, &I, h, copy = std::move(copy)]() {
         const size_t m = copy.size();
         const S2HuntResult h2 = I.acquire(h, copy.data(), m);
+        if (I.awaiting) return;
         I.begin(h2);
         I.feedBlock(copy.data() + h2.pos, m - h2.pos);
     });
+}
+
+void S2Rx::forgetSearches() {
+    stop();
+    p_->searches = S2Searches();
 }
 
 void S2Rx::push(const cf32* z, size_t n) {
@@ -1736,7 +1853,6 @@ bool S2Rx::takePilotEqUpdate(float wr[9], float wi[9]) {
     p_->pilEqReady = false;
     return true;
 }
-double S2Rx::phaseRms() const { std::lock_guard<std::mutex> lk(p_->statMu); return p_->phaseSnap; }
 bool S2Rx::carrierLocked() const { std::lock_guard<std::mutex> lk(p_->statMu); return p_->lockSnap; }
 
 } // namespace dvbs

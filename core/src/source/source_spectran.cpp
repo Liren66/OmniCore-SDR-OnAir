@@ -205,7 +205,7 @@ private:
         constexpr DWORD kSearchDllLoadDir = 0x00000100, kSearchUserDirs = 0x00000400, kSearchDefaultDirs = 0x00001000;
         for (const auto& n : rtsaLibNames()) {
             if (n.find('\\') == std::string::npos) continue;
-            if (GetFileAttributesA(n.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+            if (GetFileAttributesW(dect2::u8file(n).c_str()) == INVALID_FILE_ATTRIBUTES) continue;
             const std::wstring wdir = widen(installDirOf(n)), wlib = widen(n);
             HMODULE m = nullptr;
             if (addDir) {

@@ -28,9 +28,8 @@ struct Bank::Impl {
         double outRate = 0;
         int decim = 1;
         double delay = 0;
-        lora::ChanBuf buf, bufInv;
-        std::shared_ptr<lora::ChipStream> cs, csInv;     // chip-rate streams shared by the spreading factors of the channel           // bufInv: the conjugated samples (inverted IQ), only filled when a decoder wants them
-        bool wantInv = false;
+        lora::ChanBuf buf;
+        std::shared_ptr<lora::ChipStream> cs;    // the chip-rate stream shared by the spreading factors and both directions of the channel
         std::vector<Dec> decs;
         size_t index = 0;
         double offsetHz = 0;
@@ -41,7 +40,8 @@ struct Bank::Impl {
     std::vector<Channel> cfg;
     std::vector<Chan> chans;
     std::unique_ptr<lora::FdChannelizer> fd;   // used from 3 channels on: one FFT of the capture serves them all
-    std::vector<lora::ChanBuf*> fdOut;
+    std::vector<lora::ChanBuf*> fdOut;         // the channels, then the taps
+    std::vector<lora::ChanBuf> taps;           // channels filtered for another receiver
     std::vector<DecoderStat> stats;
     std::vector<cf32> pend;
     std::vector<lora::RxFrame> frames;
@@ -50,26 +50,18 @@ struct Bank::Impl {
     size_t running = 0, inBandChans = 0;
 
     void block(const cf32* x, size_t n, std::vector<Decoded>& out) {
-        std::vector<int64_t> beforeFd;
         if (fd) {
-            for (Chan& c : chans) { beforeFd.push_back(c.buf.end()); fdOut[c.fdIndex] = &c.buf; }
+            for (Chan& c : chans) fdOut[c.fdIndex] = &c.buf;
+            for (size_t i = 0; i < taps.size(); i++) fdOut[chans.size() + i] = &taps[i];
             fd->process(x, n, fdOut);
         }
         for (Chan& c : chans) {
-            const int64_t before = fd ? beforeFd[c.fdIndex] : c.buf.end();
             if (!fd) c.ch->process(x, n, c.buf);
-            if (c.wantInv) {
-                std::vector<cf32> tmp((size_t)(c.buf.end() - before));
-                for (size_t i = 0; i < tmp.size(); i++) tmp[i] = std::conj(c.buf.at(before + (int64_t)i)[0]);
-                c.bufInv.append(tmp.data(), tmp.size());
-            }
             c.cs->extend(c.buf);
-            if (c.wantInv) c.csInv->extend(c.bufInv);
-            int64_t keep = c.buf.end(), keepInv = c.bufInv.end();
+            int64_t keep = c.buf.end();
             for (Dec& d : c.decs) {
                 frames.clear();
-                const lora::ChanBuf& b = d.inverted ? c.bufInv : c.buf;
-                d.dm->process(b, frames);
+                d.dm->process(c.buf, frames);
                 const lora::DemodStats& ds = d.dm->stats();
                 for (size_t si : d.stat) {
                     DecoderStat& st = stats[si];
@@ -93,11 +85,10 @@ struct Bank::Impl {
                     o.sec = t; o.f = std::move(f);
                     out.push_back(std::move(o));
                 }
-                (d.inverted ? keepInv : keep) = std::min(d.inverted ? keepInv : keep, d.dm->oldestNeeded());
+                keep = std::min(keep, d.dm->oldestNeeded());
             }
             c.buf.trim(keep);
             c.cs->trimToSample(keep);
-            if (c.wantInv) { c.bufInv.trim(keepInv); c.csInv->trimToSample(keepInv); }
         }
         nProc += (int64_t)n;
     }
@@ -111,19 +102,23 @@ bool Bank::fits(double rate, const Channel& c) {
     return rate >= 2.2 * fb && std::fabs(c.offsetHz) + 0.5 * fb + c.marginHz < 0.45 * rate;
 }
 
-void Bank::configure(double inputRate, const std::vector<Channel>& chans) {
+void Bank::configure(double inputRate, const std::vector<Channel>& chans, const std::vector<lora::FdChannelizer::Spec>& taps) {
     Impl& m = *p_;
     m.rate = inputRate;
     m.cfg = chans;
     m.chans.clear(); m.stats.clear(); m.pend.clear(); m.recent.clear();
     m.nProc = 0; m.running = 0; m.inBandChans = 0;
-    m.fd.reset(); m.fdOut.clear();
+    m.fd.reset(); m.fdOut.clear(); m.taps.clear();
     if (inputRate <= 0) return;
     {
         std::vector<lora::FdChannelizer::Spec> specs;
         for (const Channel& c : chans)
             if (fits(inputRate, c) && !c.sfs.empty() && !c.syncs.empty() && (c.normalIq || c.invertedIq)) specs.push_back({c.offsetHz, std::max(c.bwHz, c.filterBwHz)});
-        if (lora::FdChannelizer::kEnabled && specs.size() >= 3) { m.fd = std::make_unique<lora::FdChannelizer>(inputRate, specs); m.fdOut.assign(specs.size(), nullptr); }
+        if (lora::FdChannelizer::kEnabled && specs.size() >= 3) {
+            specs.insert(specs.end(), taps.begin(), taps.end());
+            m.taps.resize(taps.size());
+            m.fd = std::make_unique<lora::FdChannelizer>(inputRate, specs); m.fdOut.assign(specs.size(), nullptr);
+        }
     }
     for (size_t ci = 0; ci < chans.size(); ci++) {
         const Channel& c = chans[ci];
@@ -139,10 +134,8 @@ void Bank::configure(double inputRate, const std::vector<Channel>& chans) {
                 ch->outRate = ch->ch->outRate(); ch->decim = ch->ch->decim(); ch->delay = ch->ch->delayIn();
             }
             ch->index = ci; ch->offsetHz = c.offsetHz;
-            ch->buf.clear(0); ch->bufInv.clear(0);
-            ch->wantInv = c.invertedIq;
+            ch->buf.clear(0);
             ch->cs = std::make_shared<lora::ChipStream>(ch->outRate / c.bwHz);
-            ch->csInv = std::make_shared<lora::ChipStream>(ch->outRate / c.bwHz);
             m.inBandChans++;
         }
         for (int inv = 0; inv < 2; inv++) {
@@ -165,7 +158,7 @@ void Bank::configure(double inputRate, const std::vector<Channel>& chans) {
                 p.ldro = lora::autoLdro(sf, c.bwHz);
                 p.cfoTrack = c.cfoTrack; p.carrierHz = c.carrierHz;
                 if (c.implicitLen > 0) { p.implicitHdr = true; p.implicitLen = c.implicitLen; p.cr = 5; p.crc = false; }
-                d.dm = std::make_unique<lora::Demod>(p, ch->outRate, 1, inv ? ch->csInv : ch->cs);
+                d.dm = std::make_unique<lora::Demod>(p, ch->outRate, 1, ch->cs, inv != 0);
                 d.dm->reset(0);
                 ch->decs.push_back(std::move(d));
                 m.running += c.syncs.size();
@@ -201,6 +194,8 @@ int64_t Bank::samples() const { return p_->nProc + (int64_t)p_->pend.size(); }
 const std::vector<DecoderStat>& Bank::stats() const { return p_->stats; }
 size_t Bank::decoders() const { return p_->running; }
 size_t Bank::channelsInBand() const { return p_->inBandChans; }
+double Bank::tapRate(size_t i) const { return i < p_->taps.size() ? p_->fd->outRate(p_->chans.size() + i) : 0; }
+lora::ChanBuf& Bank::tap(size_t i) { return p_->taps[i]; }
 
 } // namespace lorabank
 } // namespace dect2

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // DAB: service ranking by sustained quality, transmitter table from the user's TII CSV. docs/WIRING-4.0.md
+#include "../ui/table_widths.h"
 #include "d40_ui.h"
 #include "../smart5/smart5_ui.h"
 #include "../ui/typography.h"
@@ -36,7 +37,7 @@ void d40DabCard(App& a) {
     else if (ImGui::BeginTable("##d40rank", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY, ImVec2(0, 130 * gUi))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Service")); ImGui::TableSetupColumn(tr("Mean SNR")); ImGui::TableSetupColumn(tr("Spread")); ImGui::TableSetupColumn(tr("Decoded"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& s : r) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(s.label.empty() ? "?" : s.label.c_str());
@@ -59,7 +60,7 @@ void d40DabCard(App& a) {
     if (!receiverLocationSet()) ImGui::TextDisabled("%s", tr("Set your position (ADS-B antenna position) for distance and bearing."));
     if (ImGui::BeginTable("##d40tii", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("TII"); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Distance")); ImGui::TableSetupColumn(tr("Bearing"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& x : h) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::Text("%02d/%02d", x.mainId, x.subId);

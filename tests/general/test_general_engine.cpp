@@ -42,6 +42,23 @@ int main() {
     CHECK(g.squelchOpen && g.dataValid && g.snrDb > 15, "squelch %d snr %.1f", g.squelchOpen, g.snrDb);
     CHECK(e.droppedSamples() == 0, "dropped %llu", (unsigned long long)e.droppedSamples());
     e.stop();
+    // #1114: the radio sits above the dial, but never so far that the channel leaves the middle of a slow capture
+    CHECK(tuneOffsetAt(mt, 2e6) == mt.tuneOffsetHz && tuneOffsetAt(mt, 0) == mt.tuneOffsetHz, "2 Msps: the whole offset");
+    for (double r : {48e3, 96e3, 192e3, 250e3, 500e3, 1e6}) CHECK(tuneOffsetAt(mt, r) > 0 && tuneOffsetAt(mt, r) <= r / 8 + 1, "offset at %.0f", r);
+    for (double r : {1e6, 500e3, 250e3}) {
+        t.sampleRate = r;
+        CHECK(e.start(dev, t, fo), "start at %.0f", r);
+        const double off = e.captureCentreHz() - t.centerHz;
+        CHECK(off > 0 && off <= r / 8 + 1, "the marker is %.0f Hz from the centre at %.0f", off, r);
+        bool heard = false;
+        const auto t1 = std::chrono::steady_clock::now();
+        while (!heard && std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count() < 4.0) {
+            if (e.latestRx(rx, seq)) { seq = rx.seq; heard = rx.standard == 56 && rx.general.squelchOpen && rx.general.snrDb > 10; }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK(heard, "the station is received at %.0f (squelch %d, %.1f dB)", r, rx.general.squelchOpen, rx.general.snrDb);
+        e.stop();
+    }
     printf(fails ? "general engine: %d FAILED\n" : "general engine: all passed\n", fails);
     return fails ? 1 : 0;
 }

@@ -70,7 +70,6 @@ public:
     bool listening() const;
     void setListenTap(std::function<void(const float* x, size_t n)> cb);   // tests: the 8 kHz audio Listen plays (also when silent)
     void setAudioTap(std::function<void(const float* x, size_t n)> cb);    // tests: the demodulated 8 kHz audio, called from feed()
-    void setSpeechTap(std::function<void(const float* x, size_t n)> cb);   // tests: FreeDV's 8 kHz speech, called from feed()
     HfdigFtx& ftx();                                     // FT8 / FT4 / FT2 / WSPR: settings and the slot clock (thread safe, hfdig_ftx.h)
     HfdigRtty& rtty();
     HfdigKbd& kbd();                                     // Olivia, Contestia, MFSK, THOR, DominoEX, Hell (thread safe, hfdig_kbd.h)
@@ -84,6 +83,7 @@ public:
     void setWide(bool on, double spanHz = 250000);
     bool wide() const;
     void setDialHz(double hz);
+    void trackDialHz(double hz, double trackingHz);   // Shortwave may track the same signal across small dial adjustments
     // Multi-band monitor (hfdig_multiband.h): FT8 / FT4 / FT2 / WSPR on the selected (band, mode) pairs that lie inside the capture, all at
     // once (the radio's centre is dialHz - the signal offset). While it is on the main FT8 decoder on the dial frequency is silent: the
     // monitor covers that dial too when selected. Any thread; taken up by the next feed(). Receive only.

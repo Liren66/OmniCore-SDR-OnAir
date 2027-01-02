@@ -19,6 +19,11 @@ void rsEncode(RsCode code, const uint8_t* info, uint8_t* codeword);
 // null when the caller only wants the verdict.
 bool rsDecode(RsCode code, const uint8_t* codeword, uint8_t* info);
 
+// The MI codewords of one byte interleaver block straight from the received order (`in`: MI * 240 bytes, the codeword r at in[k * MI + r]).
+// `info` gets the payload of the block, K * MI bytes in the order the upper layer filled them (column by column). Returns the codewords that
+// decoded; the bytes of the others are left as they were received.
+int rsDecodeBlock(RsCode code, int mi, const uint8_t* in, uint8_t* info);
+
 // ---- 5.1: the byte interleaver ------------------------------------------------------------------
 // A block interleaver with 240 columns and MI rows (Table 2). The information bytes are written
 // column by column: the first K columns hold the information, column k filled from the top row to the

@@ -1,4 +1,15 @@
 # Machine-translated, not yet reviewed by a native speaker. One English key per line; delete a line once the translation was checked.
+Dots and outlines: the positions and areas read from the message texts. Click one to read its message.
+Write each call to CSV
+Keep calls
+Add every finished call to %s (a new file each day: name-YYYY-MM-DD).\nber_percent: bits repaired out of the protected bits of the call (vocoder, embedded signalling, slot type, data blocks).
+OnAir SDR was still in use. Close every OnAir window and the OnAir Web server, then try again, or run the setup program from the download page.
+Saves the xHE-AAC stream as received, not encoded again, in an .m4a file (players need an xHE-AAC decoder, e.g. VLC with FFmpeg 7 or newer).
+Only xHE-AAC services: the AAC of DRM is a variant other programs cannot play. The record button beside the volume saves the sound.
+The stream recording ended
+Web pages show text and received local images only: scripts are not run and external links are not opened.
+Programme information is shown in the Radio tab. XML files can also be read here.
+The station signals this service in the SDC. Its content may take several minutes to arrive.
 Hover a name to shade its band. The name of the channel you are tuned to sits in the bar at the top of its band.
 Per system, set the parameters you want or leave them on Any. The list beside them shows the modes that carry the bitrate within the bandwidth at the C/N, the best first: the smallest bandwidth, then the most C/N margin. Satellite modes have a free symbol rate: their bandwidth is what the bitrate needs, their capacity what the whole bandwidth would carry. The thresholds are the ideal AWGN values of the standards (no implementation margin, phase noise or multipath): keep a few dB in hand. The DVB-T2 bitrate is the ideal cell capacity (P1/P2 symbols and signalling not deducted), so the real one is a few percent lower. DVB-T2 has a Profile: T2-Lite (EN 302 755 annex I, for simple mobile receivers) carries at most 4 Mbit/s a programme and adds the code rates 1/3 and 2/5, which have no C/N figure in the standards and are therefore never proposed.
 The total rate of the transport stream: video, audio, tables and null packets that pad it to a constant rate. Keep it at or below the net bitrate of the DVB link, e.g. DVB-T 8 MHz, 64-QAM, code rate 2/3, guard interval 1/4 carries about 19.9 Mbit/s; QPSK 1/2 about 5 Mbit/s. For DVB-T2-Lite keep it at or below 4 Mbit/s, the most a T2-Lite programme may carry (the transmitter then says the exact rate). Auto uses the estimate on the right plus a small margin.
@@ -1856,7 +1867,7 @@ ESK mask (0xA0)
 EU868: 868.1, 868.3 and 868.5 MHz (every network), and 867.1 - 867.9 MHz when the capture is wide enough, at SF7 - SF12, 125 kHz, and SF7 250 kHz on 868.3 MHz. US915: the 125 kHz uplink channels (902.3 + 0.2 n MHz, SF7 - SF10) and the 500 kHz ones inside the capture. Sync word 0x34 (public networks). Every spreading factor of each channel is searched at once. Downlinks (inverted chirps) are not received.
 EUI-64, vendor, role, PAN
 Europe 2027
-Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which is not decoded yet.
+Europe, the US and the rest of the world all send ADS-B on 1090 MHz (1090ES). The US has a second system, UAT on 978 MHz, which has a mode of its own.
 Europe: 136.675 - 136.975
 event %d, location %d, %s, extent %d
 every %.0f s, starts at +%.0f s; next %s
@@ -3213,7 +3224,7 @@ RBW %s  floor %.1f dBFS  peak %.1f dBFS  input %.1f dBFS
 re-anchors
 Read as
 Read as the published Standard / Networked layout (TSB-69.3), or Extended Addressing; check bits verified (BCH 40,28).
-read service names (slower, ~9 s per mux)
+read service names (slower)
 reading the file: %.0f %%
 reading the program list
 Receive only, as the Open Glider Network does. Positions are what the aircraft broadcast openly. The no-track and stealth flags are respected: such aircraft are never listed, mapped, saved or sent anywhere, only counted. The newer FLARM protocol cannot be decoded and is only counted.
@@ -4088,7 +4099,7 @@ Typical datasheet loss; add about 0.2 dB per connector.
 Typical datasheet values, approximate; old or wet cable is worse.
 u8 %u   i8 %d   bits 
 UA type
-UAT is a separate system used by small aircraft in the US below 18,000 ft (FSK, not Mode S). OnAir SDR does not decode it yet.
+Opens the UAT mode: a separate system on 978 MHz, used by small aircraft in the US below 18,000 ft, with weather and traffic.
 UDRE index
 Uncorrectable packets are passed on with the transport_error_indicator set, so the player skips them.
 under it: %.2f, %.2f
@@ -4338,3 +4349,366 @@ Leave blank to match any. A call that carries a key ID uses only the keys with t
 AMBE+2 plug-in. Encrypted calls are shown as ENC and decoded only with your own key.
 AMBE+2 through the mbelib you installed. Encrypted calls are decoded only with your own key.
 The sound carrier is outside the capture: choose a higher sample rate.
+Switching to HackRF mode...
+Switch to HackRF mode
+The PortaPack's screen says HackRF mode. To get its own menu back, press its reset button.
+OnAir SDR may not use the PortaPack's USB port (%s). Close other programs that use it, or tap HackRF on its own screen.
+The PortaPack did not switch. Tap HackRF on its own screen, then press the refresh button next to the radio list.
+No spectrum in this mode: the RTL-SDR decodes DVB-T itself and sends the finished TV stream.\nTo see the spectrum, switch off "DVB-T by the stick itself" in the radio settings.
+The network name receivers show: plain Latin letters, digits and signs.
+A text of your own, sent all the time beside the sound. Every language works.
+DRA+ encoder
+Whether the encoder for the digital sound was found, and how to add it.
+Saved DRA+ file
+A .dra file (Save stream on the CDR screen writes one). It is sent as the digital sound over and over, and needs no encoder. Empty: the audio input.
+Spectrum mode
+The first two are digital only. The others put digital blocks on both sides of a normal FM programme, which every FM radio plays.
+1: digital, 100 kHz
+2: digital, 200 kHz
+9: digital beside stereo FM
+10: digital beside stereo FM, wider
+22: digital beside mono FM
+23: digital beside mono FM, wider
+Transmission mode
+How the carriers are spaced. Mode 1 is the usual one.
+The carriers of the programmes: 64QAM carries three times as much as QPSK and needs a stronger signal.
+How much of the signal carries the programmes; the rest is error correction. 1/4 is the most robust, 3/4 carries the most.
+Modulation of the service data
+The carriers of the station's name and service list.
+Time interleaving
+Longer interleaving rides through longer fades; the receiver starts later.
+1 frame (640 ms)
+2 frames
+4 frames
+The normal FM signal between the digital blocks. Off: only the digital blocks are sent.
+Test tone
+The pitch of the test tone.
+Digital sound: bit rate
+Automatic: as much as the signal has room for, up to 128 kbit/s.
+Digital sound: sampling rate
+Automatic: follows the bit rate.
+Digital sound: channels
+Automatic: stereo from 32 kbit/s on.
+Three letters, for example CHN. Empty: CHN.
+The number of the station's network.
+The number of the sound service. The text service has this number plus 2.
+The country must be three letters, for example CHN: CHN is sent.
+No DRA+ encoder is installed. The sound goes out on the analog FM signal only, the digital programme has none.
+No DRA+ encoder is installed. This signal has no analog FM, so no sound is sent. Pick a spectrum mode with FM, or a saved DRA+ file.
+The network name can only hold plain Latin letters, digits and signs: the others are left out.
+The text is left out: there is no room for it beside the sound.
+DRA+ encoder found: the digital programme carries your sound
+DRA+ encoder not usable
+No DRA+ encoder: your name, text and FM sound are sent, the digital sound is not.
+How to add a DRA+ encoder
+OnAir has no DRA+ encoder and does not download one. 1. Build or get one that fits OnAir (the page behind the button says how it must look). 2. Put it in the codecs folder. 3. Press Look again. A saved DRA+ file needs no encoder.
+Opening the radio
+Looking at the band
+Looking again at the quiet channels
+Optimising the gain
+Reading the programme guides
+Reading channel names, %d of %d
+Reading channels, %d of %d
+Checking weak signals
+reading the guide
+reading names
+reading the signal
+names follow
+weak, trying again
+done
+finished
+Driver transmit settings
+This driver lists no transmit settings of its own.
+The driver's own transmit settings show up here once this radio has been opened once.
+A transmit setting of the radio's SoapySDR driver (%s).
+%s (SoapySDR driver setting %s, device-wide)
+%s (SoapySDR driver setting %s, transmit)
+Low-noise amplifier
+Variable-gain amplifier
+Transimpedance amplifier
+Programmable-gain amplifier
+RF amplifier
+RF gain
+IF gain
+Baseband gain
+Mixer gain
+Attenuator
+IF gain reduction
+RF gain reduction (LNA state)
+LNA gain
+Tuner gain
+Output pad
+Intermediate amplifier
+Gain stage
+One transmit gain element of the radio's driver (%s), in dB. Set by hand it is written after the overall gain, overriding what the overall gain gives this stage; the other stages still follow the overall gain. Sent to the driver on Start and on a retune.
+The transmit antenna output of the radio, as its SoapySDR driver lists it. Sent to the driver on Start and on a retune.
+follows level
+Follow level
+Set by hand in Advanced: %s
+Read settings
+Opens the radio for a moment to read which settings its driver has. Nothing is transmitted.
+The picture could not be written to the data folder, so nothing was transmitted: is the disk full or the folder read-only?
+RF painting needs the rig's own sound card, and no sound output has exactly its name, so nothing was transmitted. You can send to Sound card instead, choose the card there and key the rig by VOX.
+Hamlib: PTT and frequency only. RF painting is also played into the rig's sound card; no other mode is.
+Put on key
+The mode this key picks: its place in the mode list, or a mode you choose.
+This version has no mode called %s, so the key follows the mode list.
+  %.1f dB without DPD (%.1f without the linear response), %+.1f dB
+  (the measurement without DPD comes from the first training; Bypass makes a new one)
+ (the transmitter)
+(%.0f s ago)
+(%.1f dB without the linear response)
+(choose a radio)
+- measured before the first coefficients
+2.048 to 2.4 Msps on an RTL-SDR. Third-order products are three times as wide as the signal and fifth-order five times: the observation sees what it covers.
+A radio of its own, used for nothing else while the transmission runs: an RTL-SDR, an Airspy, a second HackRF.
+ACPR low / high
+ACPR: the adjacent channel, as wide as the signal, 1.25 widths away, in dB below the signal.
+Adaptation
+After DPD
+After DPD (to the amplifier)
+Alignment and training
+Amplifier output
+Auto: 3 taps for a narrow signal up to 8 for one that fills a large part of the sample rate (DAB, DVB). A wide signal sees more of the linear memory of the amplifier and the cables.
+Back to no predistortion; the next training starts from the beginning.
+Before DPD
+Both radios share one reference clock (10 MHz)
+Burst every (s)
+Bypass
+Chain gain %.1f dB, alignment %.3f, observation SNR %.1f dB
+Continuous
+Corrects the nonlinearity of the power amplifier before the radio: a second receiver listens to the attenuated amplifier output and the predistorter is trained from it. Connect the observation receiver through an attenuator, never straight to the amplifier.
+DPD in a test (no RF) needs the simulated amplifier: choose it under Advanced > Predistortion, or turn DPD off.
+DPD is on: it starts with the transmission.
+DPD: choose the observation radio (Advanced > Predistortion).
+DPD: the observation radio is in use by 
+DPD: the observation radio must be a different radio than the transmitter.
+Error %.1f dB (best %.1f), fit %.1f dB against %.1f dB without DPD
+Freeze coefficients
+Highest order
+Known offset of the observation (Hz)
+Latency %.1f ms, clock drift %.2f ppm, carrier offset %.0f Hz
+MER
+Memory taps
+Observation
+Observation %.3f Msps (%.1f x the signal), transmit %.3f Msps, %llu observation samples lost
+Observation centre (MHz, 0 = the transmit frequency)
+Observation gain (dB)
+Observation radio
+Observation rate (Msps)
+Occupied bw
+Output without DPD
+PAPR
+PAPR 99.9 %
+Passes %llu: %llu accepted, %llu rejected, %llu rolled back, %llu with gaps
+Power per bin, 0 dB = full scale. The amplifier output is the observation normalised to the signal's own gain: it is where the products of the amplifier show.
+Predistort the signal (DPD)
+Predistortion (DPD)
+Saturation amplitude
+Sends the signal without predistortion (a short cross-fade), to hear and see what the amplifier does on its own. The coefficients are kept.
+Set it so the observation does not clip, and the noise floor stays far below the products to be corrected.
+Signal bandwidth (kHz, 0 = by the signal)
+Spectral shoulder %.1f dB (%.1f dB for the clean signal)
+The envelope of this signal is almost constant (PAPR below 3 dB): an amplifier distorts it very little and a predistorter gains little. DPD is for OFDM, QAM and similar signals.
+The lower, the harder the simulated amplifier compresses the signal. It also has a little memory, AM/PM, a delay and a carrier offset, so every part of the alignment is exercised. Works with Test (dry run, no RF).
+The receive channel of the transmit radio is used for the observation. Its normal receiver cannot be used while the transmission runs.
+The same measurement after a 17-tap linear filter between the wanted signal and the output. The roll-off of the amplifier, cables and observation receiver is not distortion: what is left is the nonlinear error and the noise.
+The simulated amplifier is for the test (no RF): a real radio needs a real observation receiver.
+This radio cannot receive while it transmits.
+Train now
+Training bursts
+Waiting for the first measurement...
+With a common 10 MHz reference (the HackRF Pro clock output into the second receiver) the sample clocks and carriers do not drift apart: the alignment holds the drift at zero.
+Check the attenuator first
+The attenuator is in place
+frozen
+capturing
+fitting
+set the signal bandwidth by hand
+Observation LNA (dB)
+Observation VGA (dB)
+Observation RF amp (leave off)
+Never connect the amplifier straight to the observation receiver: it would be destroyed. Use a directional coupler or an attenuator so that less than -20 dBm (0.01 mW) reaches it. Example: 10 W is +40 dBm and needs at least 60 dB of attenuation, and the first attenuator must stand the full power.
+About this mode
+Move the decoder into a window of its own
+Bring the decoder back into this window
+Enter the key number of your own radios, as their programming shows it. A call does not say which key it uses: set the talkgroup when you have more than one. The method follows open-source decoders and is not yet checked against a live call.
+Key number (1 to 255)
+Encrypted (basic privacy): enter the key number of this system in Voice keys
+Encrypted (basic privacy): several of your keys fit, set the talkgroup of each
+About this key
+This radio is at another location
+A radio on the network keeps its own latitude, longitude and height. Maps, distances, passes and reports use them while it is the chosen radio; your own location stays as it is.
+Closed
+Accident
+Lane closed
+Slow traffic
+Roadworks
+Affected stretch
+%d of %d messages on the map
+Your location table has no coordinates, so there is no map.
+received %d min ago
+Parent/Child
+Sub-groups
+A "/" puts a group inside another: Public Safety/City/Fire. With a blank beside it (Fire / EMS) the "/" is part of the name.
+Click to fold or open this group, Shift and a click for every group. The right click scans, renames or deletes it. Drag a memory or a group onto it to move it there.
+Scan group (%d)
+Rename group...
+Delete group (%d memories)
+traffic problem
+bridge closed
+tunnel closed
+overtaking lane closed
+stationary traffic
+queuing traffic
+slow traffic
+heavy traffic
+traffic congestion cleared
+danger of stationary traffic
+danger of queuing traffic
+accident
+serious accident
+multi-vehicle accident
+broken down vehicle
+broken down heavy lorr(y/ies)
+vehicle fire
+road closed due to accident
+accident cleared
+blocked
+entry slip road closed
+exit slip road closed
+slip roads closed
+reopened
+lane closed
+right lane closed
+left lane closed
+centre lane closed
+hard shoulder closed
+two lanes closed
+contraflow
+narrow lanes
+carriageway reduced to one lane
+carriageway closed
+both directions closed
+roadworks
+major roadworks
+maintenance work
+resurfacing work
+closed due to roadworks
+roadworks cleared
+long-term roadworks
+slow moving maintenance vehicles
+flooding
+rockfalls
+animals on roadway
+slippery road
+ice
+danger of ice
+snow on the road
+heavy snowfall
+snowfall
+heavy rain
+rain
+strong winds
+dense fog
+fog
+visibility reduced
+demonstration
+police checkpoint
+delays
+long delays
+delays expected
+car park full
+SSB transceiver (audio)
+Other, audio
+Other, IQ samples
+Tuned channel only
+Tuned channel only###onlybtn
+Decodes only the channel at the dial and ignores every other signal the radio picks up. Whole span rests while this is on.
+Only the channel at the dial is decoded. Click to turn this off.
+Show messages
+Hide messages
+reduce the gain (strong FM stations nearby)
+Report balloons to SondeHub (amateur.sondehub.org)
+Sends the callsign, position, altitude and speed of each CATS balloon you receive to sondehub.org. Your callsign and station position go with it as the receiving station, and all of it is shown on a public map. Turn it off while you use a radio at another place.
+SondeHub reports
+%llu sent, %llu not sent%s%s
+%llu packets kept back (last: %s)
+wide
+no HDZero signal on this channel
+whole pictures
+damaged pictures
+decoded pictures
+dropped pictures
+The signal found is too wide for this sample rate: a wide HDZero signal needs 27 Msps or more, a narrow one 17 Msps or more. Choose a higher sample rate.
+no status packet received yet
+flight controller
+version
+video format code
+camera code
+font code
+controller lock
+temperature level
+packet counter
+On-screen text sent by the transmitter
+no text rows received yet
+Status and text
+clock error
+swapped
+level ratio
+damaged packets
+Receive only. Tested with our own test signal only, no real HDZero transmitter yet.
+Test signal: a moving picture, a status packet and two rows of text
+HDZero digital FPV video on 5.8 GHz: the live picture, the status packet and the on-screen text, with a channel list of the race channels
+HDZero digital FPV video on 5.8 GHz, receive only: the picture is decoded and shown live, with the status packet and the on-screen text rows the transmitter sends, the modulation error and the pictures that arrived whole or damaged. The wide signal needs 27 Msps or more (bladeRF, USRP), the narrow one 17 Msps or more (a HackRF at 20 Msps is enough for it). Tested with our own test signal only, no real transmitter yet.
+Digital FPV video, 5.8 GHz
+outside
+%d of %d channels are inside the span
+Tune to fit the most
+Tunes the radio so that as many of the chosen channels as possible lie inside its bandwidth.
+paused while the scanner runs
+About the PR100
+A Rohde & Schwarz PR100, EB200, EB500, EM100 or DDF255 on your network: type its address (command port 5555). OnAir SDR sets the frequency, the bandwidth and the gain, and takes the IQ stream over UDP, or over TCP if you choose that under Radio settings. A PR100 gives up to 500 kHz. This is new and has not been tried on a real receiver yet.
+About NetSDR
+An RFspace NetSDR, or a receiver that speaks its protocol (SDR-IP, CloudIQ), on your network, port 50000. The samples come over UDP: allow OnAir SDR in the firewall. The receiver serves one program at a time. Receive only. This is new and has not been tried on a real receiver yet.
+RFspace NetSDR, SDR-IP or CloudIQ: a receiver on the network. Receive only.
+public holiday
+today and tomorrow (France)
+today (France)
+tomorrow (France)
+not today, not tomorrow
+reserved bit
+set (second 15, reserved for abnormal operation)
+clear (second 15)
+three parity bits and the count of ones pass
+phase code
+other data
+%.2f rad rms between the second marks; the format is not published, so it is not decoded
+Hear the station: the AM audio (ticks, voice) of WWV, a tone keyed by the carrier for the LF stations (DCF77, MSF, WWVB, JJY), a tone at each phase mark for ALS162; decoding is the same either way
+signal found	发现信号
+Text read	读出的文字
+No readable text. Encrypted or unknown contents stay as bits (see Bits).	没有可读的文字。加密或未知的内容保持为比特（见“比特”）。
+No text yet.	还没有文字。
+Frame bytes (hex)	帧字节（十六进制）
+The reader measures the signal inside the chosen width. It reports it once two measurements in a row agree, and says here why.	读取器在所选宽度内测量信号。连续两次测量结果一致后才报告，并在此说明原因。
+Nothing found yet. A narrower width helps: set it a little wider than the signal.	还没有发现信号。减小宽度会有帮助：设得比信号略宽即可。
+Nothing is decrypted or guessed: encrypted or unknown contents stay as bits.	不解密、不猜测：加密或未知的内容保持为比特。
+No bits yet.	还没有比特。
+Rows of %d bits, the length of the repeating frame.	每行 %d 比特，即重复帧的长度。
+Rows of 64 bits; no repeating frame found.	每行 64 比特；未发现重复帧。
+Signals that were read and frames that passed their check appear here.	读出的信号和通过校验的帧会显示在这里。
+signal width	信号宽度
+how sure	可信度
+point quality	星座点质量
+bit order	比特顺序
+The band the reader looks in, around the tuned frequency. It measures best when this is a little wider than the signal. Choose a preset or type any value: 800 Hz, 6.25k, 0.05 MHz.	读取器在调谐频率周围查看的频带。宽度略大于信号时测量效果最好。可选择预设值，或输入任意值：800 Hz、6.25k、0.05 MHz。
+other width	其他宽度
+Teletype text	电传文字
+Packet frames	分组帧
+Fixed-length frames	定长帧
+Read	读出
+Unknown signal reader	未知信号读取器
+Point it at any signal: it says what the signal is and shows its bits, text and frames. Encrypted or unknown contents stay as bits	对准任意信号：它会说明这是什么信号，并显示其比特、文字和帧。加密或未知的内容保持为比特
+Unknown signal reader, receive only: tune to a signal and set the width a little wider than it. It measures the keying (FSK, PSK, OOK), the symbol rate and the shift, says why, and shows the point picture, the bits in rows of the repeating frame, the text it can read and the frames that pass their check. Nothing is decrypted or guessed: encrypted or unknown contents stay as bits.	未知信号读取器，仅接收：调谐到一个信号，并把宽度设得比它略宽。它测量键控方式（FSK、PSK、OOK）、符号率和频移，说明理由，并显示星座点图、按重复帧分行的比特、能读出的文字以及通过校验的帧。不解密、不猜测：加密或未知的内容保持为比特。
+Identify and read any signal	识别并读取任意信号
+R&S PR100 or EB200: a monitoring receiver on the network, used over its remote control port. Receive only; not yet tried on a real unit.	R&S PR100 或 EB200：通过网络远程控制端口使用的监测接收机。仅接收；尚未在真实设备上试过。

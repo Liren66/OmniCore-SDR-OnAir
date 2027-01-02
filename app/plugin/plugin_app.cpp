@@ -6,6 +6,8 @@
 // the mode list for every plugin mode, the IQ from the engine to the running plugin, and the automation events. docs/plugins.md explains the model.
 #include <cstdlib>
 #include "dect2/common/incognito.h"
+#include "dect2/common/exe_path.h"
+#include "dect2/common/u8file.h"
 #include "app.h"
 #include "dect2/common/diag.h"
 #include "dect2/audio/audioout.h"
@@ -43,14 +45,12 @@ namespace {
 std::string exeDir() {
     std::string exe;
 #if defined(_WIN32)
-    char p[MAX_PATH * 2] = {0};
-    if (GetModuleFileNameA(nullptr, p, (DWORD)sizeof p - 1)) exe = p;
+    exe = dect2::exePathWin();
 #elif defined(__APPLE__)
     char p[4096]; uint32_t n = sizeof p;
     if (_NSGetExecutablePath(p, &n) == 0) exe = p;
 #else
-    char p[4096]; const ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
-    if (n > 0) exe.assign(p, (size_t)n);
+    exe = dect2::exePathPosix();
 #endif
     const size_t cut = exe.find_last_of("/\\");
     return cut == std::string::npos ? std::string(".") : exe.substr(0, cut);
@@ -192,7 +192,8 @@ void init(App& a) {
     const std::string ed = exeDir();
     for (const char* rel : {"/plugins", "/../Resources/plugins", "/../lib/onair/plugins", "/../plugins"}) {
         std::error_code ec;
-        if (fs::is_directory(ed + rel, ec)) { c.bundledDir = (fs::path(ed + rel)).lexically_normal().string(); break; }
+        const fs::path p = dect2::u8file(ed + rel);
+        if (fs::is_directory(p, ec)) { c.bundledDir = dect2::u8str(p.lexically_normal()); break; }
     }
 #if defined(_WIN32)
     const char* hostName = "onair-plugin-host.exe";
@@ -201,8 +202,8 @@ void init(App& a) {
 #endif
     for (const char* rel : {"/", "/../Resources/", "/../lib/onair/"}) {
         std::error_code ec;
-        const fs::path h = fs::path(ed + rel + hostName).lexically_normal();
-        if (fs::exists(h, ec)) { c.hostExe = h.string(); break; }
+        const fs::path h = dect2::u8file(ed + rel + hostName).lexically_normal();
+        if (fs::exists(h, ec)) { c.hostExe = dect2::u8str(h); break; }
     }
     P.hostAvail = !c.hostExe.empty();
     c.hostVersion = ONAIR_VERSION;
@@ -235,8 +236,6 @@ void stopActive() {
     if (!id.empty()) { P.mgr->stop(id, mode); stopPluginSound(id); }
     P.activeId.clear(); P.activeMode.clear();
 }
-
-dp::Entry entryOf(const std::string& id) { dp::Entry e; P.mgr->find(id, e); return e; }
 
 // The prompt shown the first time a plugin that asks for permissions is turned on.
 bool permissionPrompt(const dp::Entry& e) {
@@ -375,7 +374,7 @@ void resultsPanel(App& a, const std::string& pid, const std::string& mid) {
         if (ImGui::BeginTable((std::string("##pt") + t.id).c_str(), (int)t.cols.size(), ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(-1, h))) {
             for (const auto& c : t.cols) ImGui::TableSetupColumn(c.name.c_str());
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             std::string tmp;
             for (size_t r = t.rows.size(); r-- > 0;) {   // newest first
                 ImGui::TableNextRow();
@@ -423,7 +422,7 @@ void managerPanel(App& a) {
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button(trw("Open folder"))) { std::error_code ec; fs::create_directories(P.mgr->pluginsDir(), ec); openPath(P.mgr->pluginsDir()); }
+    if (ImGui::Button(trw("Open folder"))) { std::error_code ec; fs::create_directories(dect2::u8file(P.mgr->pluginsDir()), ec); openPath(P.mgr->pluginsDir()); }
     ImGui::SameLine();
     if (ImGui::Button(trw("Refresh"))) { P.mgr->scan(); registerModes(); }
     ImGui::SameLine();

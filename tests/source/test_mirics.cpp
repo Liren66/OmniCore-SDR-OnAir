@@ -10,7 +10,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <random>
+#include <regex>
+#include <set>
+#include <string>
 #include <vector>
 
 using dect2::cf32;
@@ -79,10 +84,32 @@ static void testUsbSetup() {
     writeSetup({8, 0xf380}, v, i);
     CHECK(v == 0x8008 && i == 0x00f3);
     CHECK(usbFdKindForId(0x1df7, 0x2500) == "mirics" && usbFdKindForId(0x2040, 0xd300) == "mirics" && usbFdKindForId(0x0511, 0x0037) == "mirics");
-    CHECK(usbFdKindForId(0x1df7, 0x3000).empty() && usbFdKindForId(0x1df7, 0x3010).empty());   // RSP1A / RSP2: other chips, the SDRplay API
+    CHECK(usbFdKindForId(0x1df7, 0x3000) == "mirics" && usbModel(0x1df7, 0x3000) && usbModel(0x1df7, 0x3000)->flavour == Flavour::Generic);   // RSP1A clones (#1049)
+    CHECK(usbFdKindForId(0x1df7, 0x3010).empty());   // RSP2: another tuner set-up, the SDRplay API
     CHECK(usbModel(0x1df7, 0x2500) && usbModel(0x1df7, 0x2500)->flavour == Flavour::Rsp1);
     CHECK(usbModel(0x2040, 0xd300) && usbModel(0x2040, 0xd300)->flavour == Flavour::Generic);
     for (const auto& m : usbModels()) CHECK(usbFdKindForId(m.vid, m.pid) == "mirics");   // the driver's table and the descriptor registry agree
+}
+
+// Android offers OnAir for the ids of its filter file: every id the driver serves must be there, and so must every SDRplay id it cannot
+// serve, so that the app can say so. (DeviceFilterTest ties the Kotlin table to the same file.)
+static void testAndroidFilter() {
+    std::ifstream f(DECT2_SOURCE_DIR "/android/app/src/main/res/xml/usb_device_filter.xml", std::ios::binary);
+    std::string xml((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    CHECK(!xml.empty());
+    for (size_t a; (a = xml.find("<!--")) != std::string::npos;) {
+        const size_t b = xml.find("-->", a);
+        xml.erase(a, b == std::string::npos ? std::string::npos : b + 3 - a);
+    }
+    const std::regex re("vendor-id=\"([0-9]+)\" product-id=\"([0-9]+)\"");
+    std::set<std::pair<int, int>> filter;
+    for (std::sregex_iterator i(xml.begin(), xml.end(), re), end; i != end; ++i) filter.insert({std::stoi((*i)[1]), std::stoi((*i)[2])});
+    for (const auto& m : usbModels()) CHECK(filter.count({m.vid, m.pid}));
+    // RSP2, RSPduo, RSPdx, RSP1B, RSPdx-R2: other front ends, which this driver does not set up
+    const std::set<int> unserved = {0x3010, 0x3020, 0x3030, 0x3050, 0x3060};
+    for (int pid : unserved) CHECK(!usbModel(0x1df7, (uint16_t)pid) && filter.count({0x1df7, pid}));
+    for (const auto& [vid, pid] : filter)
+        if (vid == 0x1df7) CHECK(usbModel(0x1df7, (uint16_t)pid) || unserved.count(pid));
 }
 
 static void testFormats() {
@@ -274,6 +301,7 @@ static void testUnpack() {
 
 int main() {
     testUsbSetup();
+    testAndroidFilter();
     testStreamPrep();
     testFormats();
     testRates();

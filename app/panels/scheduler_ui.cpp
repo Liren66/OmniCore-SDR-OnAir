@@ -7,6 +7,7 @@
 // storage (scheduler.json and scheduler_history.json in the data folder). The tick runs every frame from floatingWindows(), with the window shut,
 // like the pass tracking does; it is a once-a-second clock check, nothing more.
 #include "dect2/common/incognito.h"
+#include "dect2/common/u8file.h"
 #include "../ui/typography.h"
 #include "../ui/theme.h"
 #include "../app.h"
@@ -134,7 +135,7 @@ struct AppHost : sd::Host {
         const std::string dir = r.dir.empty() ? recordingsDir() : r.dir;
         std::error_code ec;
         const std::string base = dir + "/" + r.baseName;
-        fs::create_directories(fs::path(base).parent_path(), ec);
+        fs::create_directories(dect2::u8file(base).parent_path(), ec);
         if (r.audio) {
             dect2::AudioRecOptions o;
             o.format = (dect2::AudioRecFormat)a->audioRecFmt;
@@ -170,14 +171,14 @@ struct AppHost : sd::Host {
             else if (kind == "log") {
                 size_t total = 0;
                 const std::vector<std::string> lines = a->engine.logSnapshot(total);
-                dect2::SaveStream f(fs::path(path), std::ios::binary);
+                dect2::SaveStream f(dect2::u8file(path), std::ios::binary);
                 const size_t n = total > logStart ? std::min(total - logStart, lines.size()) : 0;
                 for (size_t i = lines.size() - n; i < lines.size(); i++) f << lines[i] << "\n";
                 f.close();
                 out.push_back({path, kind, 0});
             }
         }
-        for (auto& f : out) { std::error_code ec; const auto s = fs::file_size(fs::path(f.path), ec); if (!ec) f.bytes = (uint64_t)s; }
+        for (auto& f : out) { std::error_code ec; const auto s = fs::file_size(dect2::u8file(f.path), ec); if (!ec) f.bytes = (uint64_t)s; }
         started.clear();
         return out;
     }
@@ -199,8 +200,8 @@ struct AppHost : sd::Host {
     int64_t freeBytes(const std::string& dir) override {
         std::error_code ec;
         std::string d = dir.empty() ? recordingsDir() : dir;
-        fs::create_directories(d, ec);
-        const auto sp = fs::space(fs::path(d), ec);
+        fs::create_directories(dect2::u8file(d), ec);
+        const auto sp = fs::space(dect2::u8file(d), ec);
         return ec ? INT64_MAX : (int64_t)sp.available;
     }
     std::vector<sd::PassWindow> passes(const std::string& sat, double minEl, int64_t from, int64_t to) override {
@@ -265,12 +266,12 @@ State S;
 std::string jobsPath() { return plat::dataDir() + "/scheduler.json"; }
 std::string histPath() { return plat::dataDir() + "/scheduler_history.json"; }
 
-std::string readAll(const std::string& p) { std::ifstream f(fs::path(p), std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); }
+std::string readAll(const std::string& p) { std::ifstream f(dect2::u8file(p), std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); }
 void writeAll(const std::string& p, const std::string& t) {
     const std::string tmp = p + ".tmp";
-    { dect2::SaveStream f(fs::path(tmp), std::ios::binary); f << t; }
+    { dect2::SaveStream f(dect2::u8file(tmp), std::ios::binary); f << t; }
     std::error_code ec;
-    dect2::saveRename(fs::path(tmp), fs::path(p), ec);
+    dect2::saveRename(dect2::u8file(tmp), dect2::u8file(p), ec);
 }
 
 void load(App& a) {
@@ -534,7 +535,7 @@ void drawJobs(App& a) {
         ImGui::TableSetupColumn(tr("Does"));
         ImGui::TableSetupColumn(tr("Pri"), ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int del = -1;
         for (size_t i = 0; i < S.sc.jobs.size(); i++) {
             sd::Job& j = S.sc.jobs[i];
@@ -585,7 +586,7 @@ void drawUpcoming() {
     if (S.upcoming.empty()) { ImGui::TextDisabled("%s", "Nothing is planned for the next 24 hours."); return; }
     if (ImGui::BeginTable("##up", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 140 * gUi))) {
         ImGui::TableSetupColumn(tr("Starts")); ImGui::TableSetupColumn(tr("Ends")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Note"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const sd::PlannedRun& r : S.upcoming) {
             std::string nm = r.jobId;
             for (const sd::Job& j : S.sc.jobs) if (j.id == r.jobId) nm = j.name;
@@ -609,7 +610,7 @@ void drawHistory() {
         ImGui::TableSetupColumn(tr("When")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Result"));
         ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Size")); ImGui::TableSetupColumn(tr("Files / error"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t n = S.sc.history.size(); n-- > 0;) {
             const sd::RunRecord& r = S.sc.history[n];
             ImGui::PushID((int)n);
@@ -727,7 +728,7 @@ void drawServer(App& a, dect2::OnAirClient& rc) {
         ImGui::TableSetupColumn(tr("When"));
         ImGui::TableSetupColumn(tr("Next run"));
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < SV.jobs.size(); i++) {
             sd::Job& j = SV.jobs[i];
             ImGui::PushID((int)i);
@@ -762,7 +763,7 @@ void drawServer(App& a, dect2::OnAirClient& rc) {
         ImGui::TableSetupColumn(tr("When")); ImGui::TableSetupColumn(tr("Job"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Result"));
         ImGui::TableSetupColumn(tr("Size")); ImGui::TableSetupColumn(tr("Files on the server / error"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t n = SV.hist.size(); n-- > 0;) {
             const sd::RunRecord& r = SV.hist[n];
             ImGui::PushID((int)n);

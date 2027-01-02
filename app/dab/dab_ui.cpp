@@ -63,7 +63,7 @@ void dabStatus(App& a) {
     const bool live = run && a.rx.standard == 3;
     const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Sync", !live ? 0 : d.state == 2 ? 1 : 0); flowNext(12 * gUi);
     lamp("PRS", !live ? 0 : d.cirPeak > 40 ? 1 : d.cirPeak > 15 ? 2 : 0); flowNext(12 * gUi);
     lamp("FIC", !live ? 0 : d.ficRecentOk >= 11 ? 1 : d.ficRecentOk > 0 ? 2 : d.state == 2 ? 3 : 0); flowNext(12 * gUi);
@@ -147,13 +147,8 @@ void dabStatus(App& a) {
     }
     flowNext(15 * gUi);
     if (run) { const SampleLoss l = a.engine.sampleLoss(); ro("dropped", lossText(l), lossColour(l)); lossTooltip(l); }
-    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) {
-        ImGui::AlignTextToFramePadding();
-        if (adc == AdcStatus::Overload) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.25f, 1), tr("ADC OVERLOAD - %s"), adcOverloadAdvice(a, "reduce the gain (or enable AGC)")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::Low) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC level low - raise the gain")); ImGui::PopTextWrapPos(); }
-        else if (adc == AdcStatus::NoSignal) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.15f, 1), tr("ADC sees almost nothing - antenna / gain?")); ImGui::PopTextWrapPos(); }
-        else flowBreak();
-    } else flowBreak();
+    if (run && a.devices[a.devIdx].kind != DeviceInfo::File) adcNote(a, adc, N_("reduce the gain (or enable AGC)"));
+    else flowBreak();
 }
 
 // ------------------------------------------------------------------ selection and announcements
@@ -736,7 +731,7 @@ void dabStations(App& a) {
             for (const auto& t : tags) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(bw - 8); ImGui::TextDisabled("%s", t.first.c_str()); ImGui::SameLine(); ImGui::Text("%s", t.second.c_str()); ImGui::PopTextWrapPos(); }
             if (!guideNow.empty()) { ImGui::SetCursorPosX(8); ImGui::PushTextWrapPos(bw - 8); ImGui::TextDisabled("%s", tr(guideNow.c_str())); ImGui::PopTextWrapPos(); }
         };
-        if (video && a.video.has()) { a.video.draw(ImGui::GetContentRegionAvail()); ImGui::EndChild(); return; }   // the DMB picture, drawn as the TV modes draw theirs
+        if (video && a.video.has() && !stageActive()) { a.video.draw(ImGui::GetContentRegionAvail()); ImGui::EndChild(); return; }   // the DMB picture, drawn as the TV modes draw theirs
         dabSlideUpdate(a);
         if (cur >= 0 && gDabSlide.img) {   // the station's picture under its name, as large as the box allows
             const float bw = ImGui::GetContentRegionAvail().x;
@@ -820,7 +815,7 @@ void dabRadioTab(App& a) {
         ImGui::TableSetupColumn(tr("Stream"));
         ImGui::TableSetupColumn("Id", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("0000").x + 8 * gUi);   // the 4 hex digits never wrap ("CE0/1")
         ImGui::TableSetupColumn(tr("Now"), 0, 1.6f);   // the widest share: the programme text
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& kv : ens.services) {
             const DabService& sv = kv.second;
             const DabComponent* ac = sv.playable();
@@ -872,7 +867,7 @@ void dabEnsembleTab(App& a) {
     sectionHeader(Ic::Layers, "Sub-channels");
     if (ImGui::BeginTable("dsub", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Id"); ImGui::TableSetupColumn(tr("Start (CU)")); ImGui::TableSetupColumn(tr("Size (CU)")); ImGui::TableSetupColumn(tr("Protection")); ImGui::TableSetupColumn("kbit/s"); ImGui::TableSetupColumn(tr("Carries"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& kv : ens.subs) {
             const DabSubchannel& s = kv.second;
             std::string who;
@@ -900,7 +895,7 @@ static void dabCensusSection(App& a) {
     const auto rows = a.engine.dabCensusRows();
     if (rows.empty()) { kit::warnLine(0, tr("No ensemble in the capture yet (needs at least 3 MHz of Band III).")); return; }
     if (ImGui::BeginTable("##dabcens", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn(tr("Services")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("TII")); ImGui::TableHeadersRow();
+        ImGui::TableSetupColumn(tr("Channel")); ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn(tr("Services")); ImGui::TableSetupColumn(tr("SNR")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("TII")); tablew::headersRow();
         int id = 0;
         for (const auto& r : rows) {
             ImGui::PushID(id++); ImGui::TableNextRow(); ImGui::TableNextColumn();
@@ -980,7 +975,7 @@ void dabScanTab(App& a) {
     if (ImGui::BeginTable("dscan", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("Channel"), ImGuiTableColumnFlags_WidthFixed, 90 * gUi); ImGui::TableSetupColumn("MHz", ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
         ImGui::TableSetupColumn(tr("Ensemble")); ImGui::TableSetupColumn("SNR", ImGuiTableColumnFlags_WidthFixed, 70 * gUi); ImGui::TableSetupColumn(tr("Stations"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = 0; i < s.results.size(); i++) {
             const auto& r = s.results[i];
             if (!r.found) continue;

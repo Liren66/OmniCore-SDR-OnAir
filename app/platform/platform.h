@@ -73,6 +73,9 @@ struct Prefs {
 Prefs& prefs();       // what the app reads and writes: the keys of one receiver get its prefix (rx_prefs.cpp)
 Prefs& basePrefs();   // the platform's store itself
 extern int gPrefRx;   // the receiver whose settings prefs() reads and writes (1 = the first: no prefix)
+// The location in force for the receiver gPrefRx (state/radio_place.h): "" = the station's own, else that of its network radio
+std::string radioPlace();
+void setRadioPlace(const std::string& place);
 
 // Pictures and position (the ADS-B map).
 // Decode a picture file into RGBA8 (0xAABBGGRR, row by row): PNG everywhere, on macOS also what the system reads. False when it cannot be read.
@@ -122,8 +125,6 @@ bool notify(const std::string& title, const std::string& body);
 void locateStart();
 int locateState(double& lat, double& lon, double& accuracyM, std::string& msg);
 
-// Paths of fonts to try, best first (proportional UI font, monospaced font)
-std::vector<std::string> uiFontCandidates();
 // system CJK fonts merged into the UI fonts for Chinese/Japanese/Korean text; those of the interface language lang first (cjk_order.h)
 std::vector<std::string> cjkFontCandidates(const std::string& lang);
 std::vector<std::string> monoFontCandidates();

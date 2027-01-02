@@ -3,6 +3,7 @@
 
 #include "dect2/net/netgate.h"
 #include "dect2/common/incognito.h"
+#include "dect2/common/u8file.h"
 #include "dect2/plugin/host.h"
 #include "dect2/automation/engine.h"
 #include "dect2/automation/json_mini.h"
@@ -71,7 +72,7 @@ std::string readFile(const fs::path& p, size_t maxBytes) {
 bool writeFileAtomic(const fs::path& p, const std::string& data) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
-    const fs::path t = p.string() + ".tmp";
+    const fs::path t = dect2::u8file(dect2::u8str(p) + ".tmp");
     { dect2::SaveStream f(t, std::ios::binary | std::ios::trunc); if (!f) return false; f << data; if (!f) return false; }
     dect2::saveRename(t, p, ec);
     return !ec;
@@ -84,6 +85,7 @@ std::string sanitizeType(const std::string& t) {
 }
 
 struct Manager::Impl {
+    std::mutex installMutex;
     mutable std::mutex mu;
     std::vector<Entry> entries;
     std::map<std::string, PState> state;
@@ -105,10 +107,10 @@ struct Manager::Impl {
 Manager::Manager(ManagerConfig c) : p_(std::make_shared<Impl>()), cfg_(std::move(c)) {}
 Manager::~Manager() { stopAll(); if (p_->automationAttached) automation::global().setObserver(nullptr, 0); endSession(); }
 
-static fs::path statePath(const ManagerConfig& c) { return fs::path(c.pluginsDir) / "state.json"; }
-static fs::path revokedPath(const ManagerConfig& c) { return fs::path(c.pluginsDir) / "revoked.json"; }
-static fs::path markerPath(const ManagerConfig& c) { return fs::path(c.pluginsDir) / ".running"; }
-static fs::path safeFlagPath(const ManagerConfig& c) { return fs::path(c.pluginsDir) / "safe-mode.flag"; }
+static fs::path statePath(const ManagerConfig& c) { return dect2::u8file(c.pluginsDir) / "state.json"; }
+static fs::path revokedPath(const ManagerConfig& c) { return dect2::u8file(c.pluginsDir) / "revoked.json"; }
+static fs::path markerPath(const ManagerConfig& c) { return dect2::u8file(c.pluginsDir) / ".running"; }
+static fs::path safeFlagPath(const ManagerConfig& c) { return dect2::u8file(c.pluginsDir) / "safe-mode.flag"; }
 
 static void saveState(Manager::Impl& p, const ManagerConfig& c) {   // call with p.mu held
     aj::Value root = aj::Value::object(), pl = aj::Value::object(), nums = aj::Value::object();
@@ -171,13 +173,15 @@ void Manager::scan() {
     auto scanDir = [&](const std::string& dir, bool bundled) {
         if (dir.empty()) return;
         std::error_code ec;
+        const fs::path dirPath = dect2::u8file(dir);
         std::vector<fs::path> dirs;
-        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) if (it->is_directory(ec)) dirs.push_back(it->path());
+        for (fs::directory_iterator it(dirPath, ec), end; !ec && it != end; it.increment(ec)) if (it->is_directory(ec)) dirs.push_back(it->path());
         std::sort(dirs.begin(), dirs.end());
         for (const auto& d : dirs) {
             Entry e;
-            e.dir = d.string(); e.bundled = bundled;
-            const std::string folder = d.filename().string();
+            e.dir = dect2::u8str(d); e.bundled = bundled;
+            const std::string folder = dect2::u8str(d.filename());
+            if (folder.rfind(".install-", 0) == 0 || folder.rfind(".previous-", 0) == 0) continue;
             const std::string text = readFile(d / "manifest.json", kMaxManifestBytes + 1);
             std::string err;
             if (text.empty()) continue;   // not a plugin folder
@@ -187,8 +191,9 @@ void Manager::scan() {
                 const std::string lib = e.m.libraryFile();
                 if (e.m.kind != "panel-lite" && lib.empty()) e.error = "no library for this platform in the manifest";
                 else if (!lib.empty()) {
-                    e.libraryPath = (d / lib).string();
-                    if (!fs::exists(e.libraryPath, ec)) e.error = "the library file " + lib + " is missing";
+                    const fs::path libPath = d / dect2::u8file(lib);
+                    e.libraryPath = dect2::u8str(libPath);
+                    if (!fs::exists(libPath, ec)) e.error = "the library file " + lib + " is missing";
                 }
             }
             {
@@ -230,7 +235,7 @@ bool Manager::find(const std::string& id, Entry& out) const {
 // ---- safe mode ----
 void Manager::beginSession() {
     std::error_code ec;
-    fs::create_directories(cfg_.pluginsDir, ec);
+    fs::create_directories(dect2::u8file(cfg_.pluginsDir), ec);
     std::lock_guard<std::mutex> lk(p_->mu);
     const std::string m = readFile(markerPath(cfg_), 4096);
     const bool crashed = fs::exists(markerPath(cfg_), ec);
@@ -369,8 +374,8 @@ Runner* Manager::start(const std::string& id, const std::string& modeId, std::st
     o.results = results(id, modeId);
     o.settings = settings(id);
     o.hostExe = cfg_.hostExe;
-    o.services.dataDir = (e.granted & PermFilesystem) ? (fs::path(cfg_.pluginsDir) / id / "data").string() : std::string();
-    if (!o.services.dataDir.empty()) { std::error_code ec; fs::create_directories(o.services.dataDir, ec); }
+    o.services.dataDir = (e.granted & PermFilesystem) ? dect2::u8str(dect2::u8file(cfg_.pluginsDir) / id / "data") : std::string();
+    if (!o.services.dataDir.empty()) { std::error_code ec; fs::create_directories(dect2::u8file(o.services.dataDir), ec); }
     std::shared_ptr<Impl> p = p_;
     auto slot = std::make_unique<Slot>();
     slot->pluginId = id; slot->modeId = modeId;
@@ -500,14 +505,45 @@ void Manager::setAudioSink(AudioSink s) {
 // ---- install / remove ----
 bool Manager::installFile(const std::string& path, std::string& id, std::string& err) {
     std::error_code fec;
-    const auto fsz = fs::file_size(path, fec);
+    const fs::path fp = dect2::u8file(path);
+    const auto fsz = fs::file_size(fp, fec);
     if (!fec && fsz > (300u << 20)) { err = "the file is too large"; return false; }   // before reading it
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(fp, std::ios::binary);
     if (!f) { err = "cannot open the file"; return false; }
     std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (d.size() > (300u << 20)) { err = "the file is too large"; return false; }
     return installBytes(d, id, err);
 }
+static bool commitInstallation(const fs::path& staged, const fs::path& dest,
+                               const fs::path& previous, std::string& err) {
+    std::error_code ec;
+    if (fs::exists(previous, ec)) {
+        if (fs::exists(dest, ec)) dect2::saveRemoveAll(previous, ec);
+        else dect2::saveRename(previous, dest, ec);   // recover an interrupted swap
+    }
+    if (ec) { err = ec.message(); return false; }
+    if (!fs::exists(dest, ec)) {
+        if (!ec) dect2::saveRename(staged, dest, ec);
+        if (ec) err = "cannot install the plugin: " + ec.message();
+        return !ec;
+    }
+    if (fs::exists(dest / "data", ec)) {
+        dect2::saveRemoveAll(staged / "data", ec);
+        if (!ec) dect2::saveCopy(dest / "data", staged / "data", fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+    }
+    if (!ec) dect2::saveRename(dest, previous, ec);
+    if (ec) { err = "cannot preserve the installed plugin: " + ec.message(); return false; }
+    dect2::saveRename(staged, dest, ec);
+    if (ec) {
+        err = "cannot move the plugin into place: " + ec.message();
+        dect2::saveRename(previous, dest, ec);
+        if (ec) err += "; previous installation saved at " + dect2::u8str(previous);
+        return false;
+    }
+    dect2::saveRemoveAll(previous, ec);
+    return true;
+}
+
 bool Manager::installBytes(const std::vector<uint8_t>& zip, std::string& id, std::string& err) {
     ZipReader z;
     if (!z.open(zip, err)) return false;
@@ -527,11 +563,14 @@ bool Manager::installBytes(const std::vector<uint8_t>& zip, std::string& id, std
     bool haveLib = lib.empty();
     for (const auto& e : z.entries()) if (!e.dir && e.name == prefix + lib) haveLib = true;
     if (!haveLib) { err = "this plugin has no library for this platform (" + (lib.empty() ? std::string("none named in the manifest") : lib) + ")"; return false; }
+    std::lock_guard<std::mutex> installLock(p_->installMutex);
     // unpack to a temporary folder, then swap it in
     std::error_code ec;
-    const fs::path base = cfg_.pluginsDir, tmp = base / (".install-" + m.id), dest = base / m.id;
+    const fs::path base = dect2::u8file(cfg_.pluginsDir), tmp = base / (".install-" + m.id), dest = base / m.id;
     dect2::saveRemoveAll(tmp, ec);
+    if (ec) { err = ec.message(); return false; }
     fs::create_directories(tmp, ec);
+    if (ec) { err = ec.message(); return false; }
     for (const auto& e : z.entries()) {
         if (prefix.size() && e.name.compare(0, prefix.size(), prefix) != 0) continue;
         const std::string rel = e.name.substr(prefix.size());
@@ -539,25 +578,24 @@ bool Manager::installBytes(const std::vector<uint8_t>& zip, std::string& id, std
         if (!safeZipName(rel)) { err = "unsafe file name in the zip"; dect2::saveRemoveAll(tmp, ec); return false; }
         std::vector<uint8_t> data;
         if (!z.read(e, data, err)) { dect2::saveRemoveAll(tmp, ec); return false; }
-        const fs::path target = tmp / rel;
+        const fs::path target = tmp / dect2::u8file(rel);
         fs::create_directories(target.parent_path(), ec);
         dect2::SaveStream o(target, std::ios::binary | std::ios::trunc);
         o.write((const char*)data.data(), (std::streamsize)data.size());
+        o.close();
         if (!o) { err = "cannot write " + rel; dect2::saveRemoveAll(tmp, ec); return false; }
     }
     stop(m.id, "");
     { std::string mid; for (const auto& md : m.modes) stop(m.id, md.id); (void)mid; }
     { Entry old; if (find(m.id, old) && !old.libraryPath.empty()) evictLibrary(old.libraryPath); }
-    evictLibrary((dest / m.libraryFile()).string());   // an update must run the new code, and Windows cannot delete a loaded DLL
-    { std::error_code de; if (fs::exists(dest / "data", de)) { dect2::saveRemoveAll(tmp / "data", de); dect2::saveRename(dest / "data", tmp / "data", de); } }   // the plugin's saved data survives the update
-    dect2::saveRemoveAll(dest, ec);
-    dect2::saveRename(tmp, dest, ec);
-    if (ec) { err = "cannot move the plugin into place: " + ec.message(); dect2::saveRemoveAll(tmp, ec); return false; }
+    evictLibrary(dect2::u8str(dest / dect2::u8file(m.libraryFile())));   // an update must run the new code, and Windows cannot delete a loaded DLL
+    if (!commitInstallation(tmp, dest, base / (".previous-" + m.id), err)) return false;
     id = m.id;
     scan();
     return true;
 }
 bool Manager::remove(const std::string& id, std::string& err) {
+    std::lock_guard<std::mutex> installLock(p_->installMutex);
     Entry e;
     if (!find(id, e)) { err = "no such plugin"; return false; }
     if (e.bundled) { err = "bundled examples cannot be removed (disable them instead)"; return false; }
@@ -566,7 +604,7 @@ bool Manager::remove(const std::string& id, std::string& err) {
     stop(id, "");
     if (!e.libraryPath.empty()) evictLibrary(e.libraryPath);   // Windows cannot delete a loaded DLL
     std::error_code ec;
-    dect2::saveRemoveAll(fs::path(cfg_.pluginsDir) / id, ec);
+    dect2::saveRemoveAll(dect2::u8file(cfg_.pluginsDir) / id, ec);
     if (ec) { err = ec.message(); return false; }
     { std::lock_guard<std::mutex> lk(p_->mu); p_->state.erase(id); p_->settings.erase(id); saveState(*p_, cfg_); }
     scan();

@@ -9,6 +9,7 @@
 #include "ui/kit/session_list.h"
 #include "ui/kit/mode_frame.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/ease/ease.h"
 #include "dect2/channels/freq_db.h"
 #include <memory>
@@ -400,7 +401,7 @@ void messageView(App& a) {
         if (!S.aliases.empty()) ImGui::TableSetupColumn(tr("Name"));
         ImGui::TableSetupColumn("Fn");
         ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         size_t shown = 0, matching = 0, hiddenTones = 0;
         S.ignoredHidden = 0;
         if (on) {
@@ -533,7 +534,7 @@ void statsView(App& a) {
     if (ImGui::BeginTable("##pgst", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollX)) {
         ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Good")); ImGui::TableSetupColumn(tr("Repaired")); ImGui::TableSetupColumn(tr("Lost"));
         ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn(t.lastSpeed >= 0 && t.lastSpeed >= dect2::kFlex1600_2 ? "Frames" : "Batches");
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int s = 0; s < dect2::kPagerSpeeds; s++) {
             const dect2::PagerSpeedStat& st = t.speeds[s];
             ImGui::TableNextRow();
@@ -640,7 +641,7 @@ void capcodeView(App& a) {
     ImGui::TableSetupColumn(tr("Watch")); ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn(tr("Last")); ImGui::TableSetupColumn(tr("Speed"));
     if (wide) ImGui::TableSetupColumn("MHz");
     ImGui::TableSetupColumn(tr("Last text"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (size_t i = 0; i < rows.size() && i < 500; i++) {
         const dect2::PagerHeard& r = rows[i];
         ImGui::TableNextRow();
@@ -769,7 +770,7 @@ void list(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     if (wide) ImGui::TableSetupColumn("MHz");
     ImGui::TableSetupColumn(tr("Address")); ImGui::TableSetupColumn(tr("Message"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     size_t n = 0;
     for (const auto& raw : all) {
         if (n >= 100) break;
@@ -823,7 +824,7 @@ void findPagersRow(App& a) {
     const bool wideRadio = a.devIdx >= 0 && a.devIdx < (int)a.devices.size() && a.devices[a.devIdx].isRadio() && a.devices[a.devIdx].maxRateHz >= 8e6;
     if (msgs != F.seen || !live(a)) { F.seen = msgs; F.noDecodeSince = ImGui::GetTime(); }
     if (F.noDecodeSince < 0) F.noDecodeSince = ImGui::GetTime();
-    if (wideRadio && !wideActive(a) && modeSupportsWide(a.family) && !F.h && !p.has("pagerWideOffered") && ImGui::GetTime() - F.noDecodeSince > 30.0 && msgs == 0) {
+    if (wideRadio && !wideActive(a) && !onlyTunedHere(a) && modeSupportsWide(a.family) && !F.h && !p.has("pagerWideOffered") && ImGui::GetTime() - F.noDecodeSince > 30.0 && msgs == 0) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextDisabled("%s", tr("Nothing heard yet. Your radio is wide enough to decode every pager carrier in its band at once."));
         ImGui::PopTextWrapPos();
@@ -853,7 +854,7 @@ void spanScanRows(App& a) {
     if (!ImGui::BeginTable("##pgscan", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY, ImVec2(0, std::min<float>(200.f, 26.f + 20.f * (float)rows.size()) * gUi))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Frequency MHz")); ImGui::TableSetupColumn(tr("Speed")); ImGui::TableSetupColumn(tr("Pages")); ImGui::TableSetupColumn("SNR dB"); ImGui::TableSetupColumn("");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& c : rows) {
         const double mhz = c.absHz > 0 ? c.absHz / 1e6 : radioCenterMhz(a) + c.hz / 1e6;
         ImGui::TableNextRow();
@@ -890,10 +891,8 @@ void status(App& a) {
     loadRead();
     const bool run = a.engine.running(), on = live(a);
     const dect2::PagerTelemetry& t = a.rx.pager;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Signal", !on ? 0 : t.signal ? 1 : 0); flowNext(12 * gUi);
     lamp("Sync", !on ? 0 : t.sync ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

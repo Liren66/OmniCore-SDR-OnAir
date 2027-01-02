@@ -126,6 +126,7 @@ void demap(const cf32* cells, const float* n0, int count, int mod, int hier, flo
 void symbolDeinterleave(int mode, int symIdx, const cf32* in, const float* n0in, cf32* out, float* n0out);
 // The same for a whole interleaver block of p (in-depth: 6048 cells of two or four symbols, the 8K permutation)
 void blockDeinterleave(const Params& p, bool odd, const cf32* in, const float* n0in, cf32* out, float* n0out);
+void cellDeinterleave(const Params& p, bool odd, const uint64_t* in, uint64_t* out);   // the same for cells packed into eight bytes
 // Undo the bit interleaver on LLRs of one symbol (1512 / 6048 words of v LLRs each): llr in = demapper order
 void bitDeinterleave(const float* llrIn, int mod, int words, float* llrOut);
 // Hierarchical modes (4.3.4.1): the HP stream (2 bits a word) goes through branches I0, I1, the LP stream (v - 2 bits a word) through I2..Iv-1
@@ -143,6 +144,10 @@ public:
     // Depuncture LLRs (floats, > 0 = bit 0) for a code rate; `phase` rotates the puncturing pattern. llr * scale is rounded and limited
     // to +-limit (127: the full int8 range, as the exact decoder takes it).
     static void depuncture(const float* llr, size_t n, int rate, int phase, std::vector<int8_t>& soft, float scale, int limit = 127);
+    // Its two halves: llr * scale rounded and limited; and the zeros of the values that were not sent put back in, 2 values per step. spread
+    // returns the values written; out has room for 2 k (n / sent + 1) + 16 (k steps and `sent` values in a period of the puncturing).
+    static void quantise(const float* llr, size_t n, float scale, int8_t* q, int limit = 127);
+    static size_t spread(const int8_t* q, size_t n, int rate, int phase, int8_t* out);
 };
 
 // Reed-Solomon (204,188,t=8): returns the number of corrected bytes, or -1 if uncorrectable

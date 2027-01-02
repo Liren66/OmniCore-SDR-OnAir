@@ -4,7 +4,8 @@
 // GOES-R series HRIT receiver (GOES-16 / 18 / 19 on 1694.1 MHz: BPSK, 927 ksym/s). Needs a dish (about 1 m or more, or a grid) with
 // an LNA / filter at the feed; the carrier is far below the noise of a plain antenna.
 //
-// The input is mixed down (the coarse carrier offset from the spectrum of the squared signal, BPSK's doubled line), decimated to 2 - 4
+// Without a signal the input is only kept and looked at now and then (the spectrum of the squared signal, BPSK's doubled line); the
+// demodulator starts on the samples kept. The input is mixed down with the carrier offset of that line, decimated to 2 - 4
 // samples a symbol, filtered with the root raised cosine (roll-off 0.5), timed with a Gardner loop and a cubic interpolator, and the
 // carrier is followed by a Costas loop. The frame start is found from the coded sync word (the 52 code symbols that do not depend on
 // the encoder state) in the soft symbols, which also gives the pairing of the code symbols, the polarity and whether the second code
@@ -46,7 +47,9 @@ public:
     void reset();                               // the demodulator and partial files; the products stay
     void clearProducts();
     void feed(const cf32* x, size_t n);
+    void flush();                               // the input ends here: decode what is still held back
     bool telemetry(GoesTelemetry& out, uint64_t lastSeq);
+    uint64_t demodulated() const;               // input samples that went through the demodulator (it rests on noise)
     // The products (pictures, text, files) stay through reset(), configure() and retunes: only clearResults() empties them
     void clearResults();
     std::string saveResults() const;                     // for the results file (results_io.h)

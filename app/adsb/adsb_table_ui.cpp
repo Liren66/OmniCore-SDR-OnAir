@@ -4,6 +4,7 @@
 // ADS-B screens: the aircraft table, the selected aircraft's detail, the statistics view, the sources panel and the
 // unit controls.
 // Split from adsb_ui.cpp; the shared state is declared in adsb_internal.h.
+#include "../ui/table_widths.h"
 #include "transcribe/transcribe_app.h"
 #include "../panels/photo_links_ui.h"
 #include "adsb_internal.h"
@@ -210,7 +211,7 @@ void aircraftTable(App& a, bool compact) {
         ImGui::TableSetupColumn(hGeo.c_str()); ImGui::TableSetupColumn("IAS"); ImGui::TableSetupColumn("Mach"); ImGui::TableSetupColumn(hSel.c_str());
         ImGui::TableSetupColumn(tr("Emg")); ImGui::TableSetupColumn("NACp"); ImGui::TableSetupColumn(tr("Ver")); ImGui::TableSetupColumn(tr("Msgs")); ImGui::TableSetupColumn(tr("Age s")); ImGui::TableSetupColumn("dBFS"); ImGui::TableSetupColumn(tr("Source"));
     }
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::vector<const AdsbAircraft*> rows;   // by address, not by last heard: the rows do not move about
     if (on) for (const auto& x : t.aircraft) if (shown(x)) rows.push_back(&x);
     std::sort(rows.begin(), rows.end(), [](const AdsbAircraft* x, const AdsbAircraft* y) { return x->icao < y->icao; });

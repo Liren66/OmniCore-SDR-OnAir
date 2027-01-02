@@ -6,6 +6,7 @@
 #include "dect2/common/incognito.h"
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "../ui/typography.h"
 #include "panels/gallery.h"
 #include "panels/enhance_ui.h"
@@ -81,7 +82,7 @@ struct State {
     dect2::marine::DscScan scan;
     bool scanOn = false;
     int scanDwell = 4, scanGroups = 1;      // seconds; bit set of DscGroup choices (see kScanSets)
-    bool parOn = false;
+    bool parOn = true;               // decode the chosen channels together (saved; rests while the scanner runs)
     double scanLastRetune = 0;
     std::vector<dect2::marine::DscFix> fixes;   // every DSC position heard, for the map and the exports
     uint64_t fixSeen = 0;
@@ -141,6 +142,8 @@ void loadState() {
     S.map.zoom = 5;
     S.scanGroups = (int)d.getI("marineScanSets", 1);
     S.scanDwell = std::max(1, std::min(30, (int)d.getI("marineScanDwell", 4)));
+    S.parOn = d.getB("marineParDsc", true);
+    if (getenv("DECT2_DSCDEMO")) { S.view = 5; S.scanGroups = 3; }   // dev: the Bands view with channels inside and outside the span (tools/ui_shots.sh)
 }
 
 std::string utcText(int64_t t) {
@@ -371,7 +374,7 @@ void importUi() {
             ImGui::TextDisabled("%s: %s   %s   %d %s", tr("separator"), dn, pv.header ? tr("header row found") : tr("no header row"), pv.records, tr("stations"));
             if (ImGui::BeginTable("##impt", (int)std::max<size_t>(1, pv.columns.size()), ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit, ImVec2(0, 180 * gUi))) {
                 for (const auto& c : pv.columns) ImGui::TableSetupColumn(c.empty() ? "-" : c.c_str());
-                ImGui::TableHeadersRow();
+                tablew::headersRow();
                 for (const auto& r : pv.rows) {
                     ImGui::TableNextRow();
                     for (size_t i = 0; i < pv.columns.size(); i++) { ImGui::TableNextColumn(); ImGui::TextUnformatted(i < r.size() ? r[i].c_str() : ""); }
@@ -395,6 +398,13 @@ void importUi() {
     }
 }
 
+std::string hzText(double hz) {
+    char b[48];
+    if (hz <= 0) return "";
+    if (hz < 30e6) snprintf(b, sizeof b, "%.1f kHz", hz / 1e3); else snprintf(b, sizeof b, "%.3f MHz", hz / 1e6);
+    return b;
+}
+
 bool dscMatches(const DscCall& c, const std::string& needle) {
     if (needle.empty()) return true;
     std::string hay = c.text + "|" + c.kind + "|" + c.fromMmsi + "|" + c.to + "|" + c.distressMmsi + "|" + c.fromCountry + "|" + c.toCountry + "|" + c.distressCountry + "|" + c.natureName + "|" + c.telecmdText + "|" + c.posText + "|" +
@@ -410,7 +420,7 @@ std::string csvCell(const std::string& v) {
 }
 
 std::string dscCsv(const std::vector<DscCall>& calls) {
-    std::string o = "utc,band,kind,category,from,from_name,from_country,to,to_name,to_country,distress_mmsi,nature,lat,lon,position_time_utc,telecommand,freq_rx,freq_tx,eos,check,symbols_lost,symbols_repaired,symbols\n";
+    std::string o = "utc,band,kind,category,from,from_name,from_country,to,to_name,to_country,distress_mmsi,nature,lat,lon,position_time_utc,telecommand,freq_rx,freq_tx,eos,check,symbols_lost,symbols_repaired,symbols,heard_on\n";
     for (const DscCall& c : calls) {
         char pos[48] = "", tm[16] = "";
         if (c.hasPos) snprintf(pos, sizeof pos, "%.5f,%.5f", c.lat, c.lon); else snprintf(pos, sizeof pos, ",");
@@ -419,7 +429,7 @@ std::string dscCsv(const std::vector<DscCall>& calls) {
         for (size_t i = 0; i < c.symbols.size(); i++) { char q[8]; snprintf(q, sizeof q, "%s%d", i ? " " : "", c.symbols[i]); sy += q; }
         o += csvCell(utcText(c.rxTime)) + "," + (c.vhf ? "VHF" : "MF/HF") + "," + csvCell(c.kind) + "," + csvCell(c.categoryName) + "," + csvCell(c.fromMmsi) + "," + csvCell(dect2::marine::ShipDb::global().name(c.fromMmsi)) + "," + csvCell(c.fromCountry) + "," +
              csvCell(c.to) + "," + csvCell(dect2::marine::ShipDb::global().name(c.to)) + "," + csvCell(c.toCountry) + "," + csvCell(c.distressMmsi) + "," + csvCell(c.natureName) + "," + pos + "," + tm + "," + csvCell(c.telecmdText) + "," +
-             csvCell(c.freqRx) + "," + csvCell(c.freqTx) + "," + std::to_string(c.eos) + "," + (c.eccOk ? "ok" : "bad") + "," + std::to_string(c.erasures) + "," + std::to_string(c.repaired) + "," + csvCell(sy) + "\n";
+             csvCell(c.freqRx) + "," + csvCell(c.freqTx) + "," + std::to_string(c.eos) + "," + (c.eccOk ? "ok" : "bad") + "," + std::to_string(c.erasures) + "," + std::to_string(c.repaired) + "," + csvCell(sy) + "," + hzText(c.freqHz) + "\n";
     }
     return o;
 }
@@ -539,30 +549,32 @@ void dscView(App& a) {
     incidentBoardUi(a, true);   // sea distress incidents: DSC + AIS + AIS-SART + NAVTEX in one card (marine_incident.h)
     ImGui::SetNextItemWidth(180 * gUi);
     ImGui::InputTextWithHint("##dscf", tr("search calls"), S.dscFilter, sizeof S.dscFilter);
-    ImGui::SameLine();
+    flowNext();
     if (ImGui::Button(tr("Export CSV")) && !t.dsc.empty()) {
         const std::string p = saveFileDialog("dsc_calls.csv");
         if (!p.empty()) { dect2::SaveStream f(std::filesystem::u8path(p), std::ios::binary); f << dscCsv(t.dsc); { char mb[600]; snprintf(mb, sizeof mb, f ? tr("saved %s") : tr("could not write %s"), p.c_str()); S.dscMsg = mb; } }
     }
-    ImGui::SameLine();
+    flowNext();
     importUi();
-    ImGui::SameLine();
+    flowNext();
     if (ImGui::Button(tr("Watchlists"))) a.watchlistOpen = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("In a Ships list, the entry DSC distress alerts on every DSC distress call; an MMSI alerts on that station."));
-    if (!S.dscMsg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", S.dscMsg.c_str()); }
+    if (!S.dscMsg.empty()) { flowNext(); ImGui::TextDisabled("%s", S.dscMsg.c_str()); }
+    flowEnd();
     const std::string needle = lowerStr(S.dscFilter);
     // fixed widths that fit the content and a horizontal scroll bar when the pane is narrow, so no column is cut
     const ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable;
-    if (ImGui::BeginTable("##dsc_t", 7, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
+    if (ImGui::BeginTable("##dsc_t", 8, fl, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("UTC");
+        ImGui::TableSetupColumn(tr("Frequency"), ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("88888.8 kHz").x);
         ImGui::TableSetupColumn(tr("Call"));
         ImGui::TableSetupColumn(tr("Category"));
         ImGui::TableSetupColumn(tr("From"));
         ImGui::TableSetupColumn(tr("To"));
         ImGui::TableSetupColumn(tr("Position"));
         ImGui::TableSetupColumn(tr("Check"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (size_t i = t.dsc.size(); i-- > 0;) {    // newest first
             const DscCall& c = t.dsc[i];
             if (!dscMatches(c, needle)) continue;
@@ -573,6 +585,7 @@ void dscView(App& a) {
             const std::string k = dscKey(c);
             if (ImGui::Selectable(utcText(c.rxTime).c_str(), sel == &c, ImGuiSelectableFlags_SpanAllColumns)) S.dscSelKey = k;
             ImGui::PopID();
+            ImGui::TableNextColumn(); if (c.freqHz > 0) ImGui::TextUnformatted(hzText(c.freqHz).c_str()); else ImGui::TextDisabled("-");
             ImGui::TableNextColumn();
             std::string nm = c.kind.empty() ? c.formatName : c.kind;
             if (!c.natureName.empty()) nm += ": " + c.natureName;
@@ -652,19 +665,6 @@ void uploadFax(App& a) {
     }
     S.last = std::move(im);
     presentLast(false);
-}
-
-// a picture as PNG, where the user picks
-std::string saveFaxImage(const dect2::FaxImage& im, const std::string& name) {
-    if (im.width <= 0 || im.height <= 0) return "";
-    const std::string path = saveFileDialog(name.c_str());
-    if (path.empty()) return "";
-    std::vector<uint8_t> rgba((size_t)im.width * im.height * 4);
-    for (size_t i = 0; i < im.pix.size() && i * 4 + 3 < rgba.size(); i++) {
-        rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = im.pix[i];
-        rgba[i * 4 + 3] = 255;
-    }
-    return gfx::writePng(path.c_str(), rgba.data(), im.width, im.height) ? "saved " + path : "could not write " + path;
 }
 
 void saveFax() {
@@ -1095,13 +1095,6 @@ void tick(App& a) {
 
 // ---------------------------------------------------------------- bands, scan, ship table
 
-std::string hzText(double hz) {
-    char b[48];
-    if (hz <= 0) return "";
-    if (hz < 30e6) snprintf(b, sizeof b, "%.1f kHz", hz / 1e3); else snprintf(b, sizeof b, "%.3f MHz", hz / 1e6);
-    return b;
-}
-
 struct ScanSet { const char* name; unsigned groups; };
 const ScanSet kScanSets[] = {
     {N_("Distress and safety (MF/HF)"), 1u << (int)dect2::marine::DscGroup::Distress},
@@ -1119,6 +1112,67 @@ std::vector<dect2::marine::DscFreq> chosenChannels() {
     return r;
 }
 
+// the chosen channels the parallel decoder can take (channel 70 is not one of them)
+std::vector<double> chosenMfHf() {
+    std::vector<double> r;
+    for (const auto& f : chosenChannels()) if (f.hz < 30e6) r.push_back(f.hz);
+    return r;
+}
+
+// every chosen channel: where it sits against the radio's bandwidth and what is heard on it
+void dscChannelTable(App& a) {
+    const std::vector<double> want = chosenMfHf();
+    if (want.empty()) return;
+    const DeviceInfo* dev = a.devices.empty() ? nullptr : &a.devices[(size_t)std::max(0, std::min((int)a.devices.size() - 1, a.devIdx))];
+    const bool recording = dev && dev->kind == DeviceInfo::File;
+    const double rate = a.engine.running() && a.engine.sampleRate() > 0 ? a.engine.sampleRate() : a.tune.sampleRate;
+    const double off = recording || (dev && dev->tunesAtDial()) ? 0.0 : dect2::tuneOffsetAt(dect2::marineTuning(), a.tune.sampleRate);   // the radio's centre above the dial
+    const bool decoding = S.parOn && !S.scanOn && live(a);
+    const std::vector<double> in = dect2::marine::dscInCapture(want, a.freqMhz * 1e6 + off, rate);
+    const std::vector<dect2::MarineTelemetry::DscChan>& heard = a.rx.marine.dscChannels;
+    auto heardOn = [&](double f) { const dect2::MarineTelemetry::DscChan* r = nullptr; if (decoding) for (const auto& c : heard) if (c.hz == f) r = &c; return r; };
+    auto inside = [&](double f) { const auto* c = heardOn(f); return c && c->inSpan ? true : std::find(in.begin(), in.end(), f) != in.end(); };
+    int n = 0;
+    for (double f : want) n += inside(f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled(tr("%d of %d channels are inside the span"), n, (int)want.size());
+    const double best = dect2::marine::dscBestCentre(want, rate);
+    if (!recording && best > 0 && (int)dect2::marine::dscInCapture(want, best, rate).size() > n) {
+        ImGui::SameLine();
+        if (ImGui::Button(tr("Tune to fit the most"))) { S.scanOn = false; tuneFreq(a, (best - off) / 1e6); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Tunes the radio so that as many of the chosen channels as possible lie inside its bandwidth."));
+    }
+    const ImGuiTableFlags fl = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV;
+    const float rowH = ImGui::GetTextLineHeight() + 2 * ImGui::GetStyle().CellPadding.y;
+    if (!ImGui::BeginTable("##dscch", 5, fl, ImVec2(0, rowH * (float)(std::min<size_t>(want.size(), 9) + 1) + 4 * gUi))) return;
+    ImGui::TableSetupScrollFreeze(0, 1);
+    auto column = [](const char* name, const char* widest) { ImGui::TableSetupColumn(name, ImGuiTableColumnFlags_WidthFixed, std::max(ImGui::CalcTextSize(name).x, ImGui::CalcTextSize(widest).x) + 8 * gUi); };
+    column(tr("Frequency"), "88888.8 kHz");
+    column(tr("Span"), tr("outside"));
+    column(tr("Level"), "888 dB");
+    column(tr("State"), tr("no signal"));
+    column(tr("Calls"), "888888");
+    tablew::headersRow();
+    for (size_t i = 0; i < want.size(); i++) {
+        const double f = want[i];
+        const auto* c = heardOn(f);
+        const bool here = inside(f);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::PushID((int)i);
+        if (ImGui::Selectable(hzText(f).c_str(), std::fabs(a.freqMhz * 1e6 - f) < 500.0, ImGuiSelectableFlags_SpanAllColumns)) { S.scanOn = false; tuneFreq(a, f / 1e6); }
+        ImGui::PopID();
+        ImGui::TableNextColumn(); if (here) ImGui::TextUnformatted(tr("inside")); else ImGui::TextDisabled("%s", tr("outside"));
+        ImGui::TableNextColumn(); if (c && here) ImGui::Text("%.0f dB", c->levelDb); else ImGui::TextDisabled("-");
+        ImGui::TableNextColumn();
+        if (!c || !here) ImGui::TextDisabled("-");
+        else if (c->locked) ImGui::TextColored(pal::okGreen(), "%s", tr("locked"));
+        else ImGui::TextUnformatted(c->fsk ? tr("signal") : tr("no signal"));
+        ImGui::TableNextColumn(); if (c) ImGui::Text("%u", c->calls); else ImGui::TextDisabled("-");
+    }
+    ImGui::EndTable();
+}
+
 void rebuildScan() {
     std::vector<dect2::marine::DscScan::Entry> l;
     for (const auto& f : chosenChannels()) l.push_back({f.hz, f.weight});
@@ -1134,13 +1188,9 @@ void scanTick(App& a) {
     lastSec = now;
     scheduleTick(a);
     dect2::MarineReceiver& r = a.engine.marine();
-    if (S.parOn && !S.scanOn) {
-        std::vector<double> want;
-        for (const auto& f : chosenChannels()) if (f.hz < 30e6) want.push_back(f.hz);
-        r.setParallelDsc(want);
-    } else {
-        r.setParallelDsc({});
-    }
+    const int svc = subService(a) ? subService(a) : S.service;
+    if (S.parOn && !S.scanOn && (svc == 0 || svc == 2)) r.setParallelDsc(chosenMfHf());
+    else r.setParallelDsc({});
     if (!S.scanOn || !live(a)) return;
     const auto& d = a.rx.marine.dsc;
     double lastCall = 0;
@@ -1175,19 +1225,16 @@ void bandsView(App& a) {
         if (ImGui::Checkbox(tr(kScanSets[i].name), &on)) { S.scanGroups = on ? (S.scanGroups | (1 << i)) : (S.scanGroups & ~(1 << i)); plat::prefs().setI("marineScanSets", S.scanGroups); rebuildScan(); }
         if (i < 4) ImGui::SameLine();
     }
-    if (ImGui::Checkbox(tr("Scan these channels with this radio"), &S.scanOn)) { if (S.scanOn) { S.parOn = false; rebuildScan(); S.scan.restart(); } }
+    if (ImGui::Checkbox(tr("Scan these channels with this radio"), &S.scanOn)) { if (S.scanOn) { rebuildScan(); S.scan.restart(); } }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Steps the radio through the channels: the distress channels are visited more often, and a locked decoder or a call keeps the radio on its channel."));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90 * gUi);
     if (ImGui::SliderInt(tr("dwell s"), &S.scanDwell, 1, 30)) { plat::prefs().setI("marineScanDwell", S.scanDwell); rebuildScan(); }
-    if (ImGui::Checkbox(tr("Decode the chosen MF/HF channels in the same capture"), &S.parOn)) { if (S.parOn) S.scanOn = false; }
+    if (ImGui::Checkbox(tr("Decode the chosen MF/HF channels in the same capture"), &S.parOn)) { plat::prefs().setB("marineParDsc", S.parOn); if (S.parOn) S.scanOn = false; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Decodes every chosen channel that lies inside the radio's bandwidth at the same time (channels in a group are 0.5 kHz apart, the distress channels are MHz apart). Needs a sample rate of 250 kHz or more."));
     if (S.scanOn) ImGui::TextDisabled("%s %s", tr("scanning:"), hzText(S.scan.current()).c_str());
-    if (S.parOn) {
-        std::string line;
-        for (const auto& pi : a.rx.marine.parallel) line += hzText(pi.hz) + (pi.locked ? " (locked)" : pi.fsk ? " (signal)" : "") + "  ";
-        ImGui::TextDisabled("%s %s", tr("extra channels:"), line.empty() ? tr("none inside the capture") : line.c_str());
-    }
+    if (S.parOn && S.scanOn) ImGui::TextDisabled("%s", tr("paused while the scanner runs"));
+    dscChannelTable(a);
     ImGui::Spacing();
     ImGui::TextColored(pal::heading(), "%s", tr("Ship and coast station names"));
     dect2::marine::ShipDb& db = dect2::marine::ShipDb::global();
@@ -1210,7 +1257,7 @@ void bandsView(App& a) {
         ImGui::TableSetupColumn(tr("Use"));
         ImGui::TableSetupColumn(tr("Protocols"));
         ImGui::TableSetupColumn(tr("Notes"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         int fam = -2; double hz = 0; const char* sub = nullptr;
         int i = 0;
         for (const auto& b : dect2::marine::marineBands()) {
@@ -1449,7 +1496,7 @@ void mapView(App& a) {
     if (ImGui::BeginTable("##dscmapt", 7, fl, ImVec2(0, std::max(60.f * gUi, ImGui::GetContentRegionAvail().y)))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         for (const char* h : {"MMSI", "Name", "Country", "Type", "Last heard", "Calls", "Position"}) ImGui::TableSetupColumn(tr(h));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGuiListClipper clip;
         clip.Begin((int)rows.size());
         while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
@@ -1624,9 +1671,7 @@ void receiver(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const dect2::MarineTelemetry& t = a.rx.marine;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Signal", !on ? 0 : t.state >= 1 ? 1 : 0); flowNext(12 * gUi);
     lamp("Decoding", !on ? 0 : t.state == 2 ? 1 : t.dataValid ? 2 : 0); flowNext(10 * gUi);
     bool distress = false;

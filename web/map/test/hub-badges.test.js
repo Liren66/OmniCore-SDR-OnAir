@@ -83,7 +83,7 @@ test("a linked map name is only for its account", async () => {
   await h.fetch(new Request("https://map.on-air.dev/api/me/settings", { method: "POST", headers: { Authorization: "Bearer " + tok }, body: JSON.stringify({ by: "AliceRx" }) }));
   const anon = await ingest(h, { station: station(), by: "alicerx", tracks: [ac("3C6444", 50, 8)] });
   assert.equal(anon.n, 1);
-  assert.match(anon.by_error, /linked to an OnAir account/);
+  assert.match(anon.by_error, /linked to an OnAir SDR account/);
   assert.equal(h.book.rows.get("aircraft:3C6444").by, "", "posted without the name");
   const other = await ingest(h, { station: station(), by: "Someone", tracks: [ac("4B1234", 50, 8)] });
   assert.equal(other.by_error, undefined, "unlinked names work as before");

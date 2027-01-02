@@ -83,7 +83,7 @@ void hfdigMultiBandPanel(App& a, const dect2::HfdigTelemetry& t) {
         if (ImGui::BeginTable("##mbgrid", kMbBands + 1, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInner)) {
             ImGui::TableSetupColumn("");
             for (int b = 0; b < kMbBands; b++) ImGui::TableSetupColumn(mbBand(b).name);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             static const char* const kModeName[kMbModes] = {"FT8", "FT4", "FT2", "WSPR"};
             for (int m = 0; m < kMbModes; m++) {
                 ImGui::TableNextRow();

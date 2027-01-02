@@ -5,6 +5,7 @@
 // viewer for reporting them, band presets and the privacy note.
 #include "dect2/common/time_fmt.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "../d40/d40_ui.h"
 #include "ook_scatter_ui.h"
 #include "ease/ease_ui.h"
@@ -108,9 +109,10 @@ void presets(App& a) {
     ImGui::SetNextItemWidth(110 * gUi);
     ImGui::Combo("##ismkind", &S.kind, kindLabels(), IM_ARRAYSIZE(kKinds));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Show only one kind of device."));
-    ImGui::SameLine(0, 10 * gUi);
+    flowNext(10 * gUi);
     if (ImGui::SmallButton(tr("Clear"))) a.engine.ism().clearDevices();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("Forget the devices, the log and the unknown signals."));
+    flowEnd();
 }
 
 void privacyNote() {
@@ -155,7 +157,7 @@ void deviceView(App& a) {
     ImGui::TableSetupColumn(tr("Last seen"), ImGuiTableColumnFlags_PreferSortDescending);
     ImGui::TableSetupColumn(tr("Count"), ImGuiTableColumnFlags_PreferSortDescending);
     ImGui::TableSetupColumn(tr("Frequency"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (ImGuiTableSortSpecs* ss = ImGui::TableGetSortSpecs()) {
         if (ss->SpecsCount > 0) {
             const int col = ss->Specs[0].ColumnIndex;
@@ -238,7 +240,7 @@ void zwaveView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Node")); ImGui::TableSetupColumn(tr("PHY")); ImGui::TableSetupColumn(tr("Last seen")); ImGui::TableSetupColumn(tr("RSSI"));
     ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Last command"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::string home;
     for (size_t i = 0; i < v.size(); i++) {
         const dect2::IsmDevice& d = *v[i];
@@ -315,7 +317,7 @@ void sigfoxView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Device ID")); ImGui::TableSetupColumn(tr("Seq")); ImGui::TableSetupColumn(tr("Payload"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Frequency")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Reps")); ImGui::TableSetupColumn(tr("MAC / CRC"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& m : sf.messages) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(hhmmss(m.wallTime).c_str());
@@ -350,7 +352,7 @@ void logView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Device")); ImGui::TableSetupColumn(tr("ID")); ImGui::TableSetupColumn(tr("Frequency"));
     ImGui::TableSetupColumn(tr("Reading"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& e : t.events) {
         if (!e.unknown) {
             bool shown = S.kind == 0;
@@ -484,7 +486,7 @@ void supportedView() {
                            ImVec2(0, ImGui::GetContentRegionAvail().y))) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Device")); ImGui::TableSetupColumn(tr("Kind")); ImGui::TableSetupColumn(tr("Modulation")); ImGui::TableSetupColumn(tr("rtl_433 file"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& p : dect2::ismProtocols()) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(p.name);
@@ -559,10 +561,8 @@ void receiver(App& a) {
 
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp(tr("Heard"), !on ? 0 : a.rx.ism.dataValid ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
     ImGui::AlignTextToFramePadding();

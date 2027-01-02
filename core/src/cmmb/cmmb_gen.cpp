@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <random>
+#include <type_traits>
 
 namespace dect2 {
 namespace cmmb {
@@ -66,21 +67,21 @@ struct SignalState {
     SignalState(const SignalConfig& c, FrameTx::TsSource ts) : cfg(c), tx(c.tx, std::move(ts)) { init(); }
 
     void init();
-    void ensure(long upTo);
+    void ensure(int64_t upTo);
     void generate(cf32* out, size_t n);
 
     SignalConfig cfg;
     FrameTx tx;
     // the 10 MHz stream and the position of the next output sample in it
     std::vector<float> re_, im_;
-    long base_ = 0;                 // the index of re_[0] in the stream
+    int64_t base_ = 0;                 // the index of re_[0] in the stream
     double tau_ = 0;                // the position of the next output sample, in samples of 10 MHz
     double step_ = 1;               // the samples of 10 MHz per output sample
     std::vector<float> table_;      // the pulse weights: the phases x the taps
     int phases_ = 0, taps_ = 0;
     std::vector<cf32> slot_;
     // the echo channel
-    struct Path { double gain; long delay; };
+    struct Path { double gain; int64_t delay; };
     std::vector<Path> paths_;
     std::vector<cf32> hist_;
     size_t histPos_ = 0;
@@ -92,8 +93,9 @@ struct SignalState {
     uint32_t rnd_ = 1;
     float noiseSigma_ = 0, gain_ = 1;
     double sigPower_ = 0;           // the power of the transmitter's output
-    long produced_ = 0;
+    int64_t produced_ = 0;
 };
+static_assert(std::is_same_v<decltype(SignalState::base_), int64_t> && std::is_same_v<decltype(SignalState::produced_), int64_t>, "stream positions are 64 bits on every system");
 
 void SignalState::init() {
     phases_ = kPhases;
@@ -107,13 +109,13 @@ void SignalState::init() {
     dph_ = 2.0 * dect2::math::kPi * cfg.cfoHz / cfg.rate;
     rot_ = cf32((float)std::cos(dph_), (float)std::sin(dph_));
     // the echoes: the delays are relative to the earliest path
-    long mainDelay = 0;
-    for (const auto& e : cfg.echoes) mainDelay = std::max(mainDelay, -(long)std::lround(e.delay));
+    int64_t mainDelay = 0;
+    for (const auto& e : cfg.echoes) mainDelay = std::max(mainDelay, -(int64_t)std::lround(e.delay));
     paths_.push_back({1.0, mainDelay});
     double power = 1.0;
     for (const auto& e : cfg.echoes) {
         const double g = std::pow(10.0, -e.attenuationDb / 20.0);
-        paths_.push_back({g, mainDelay + (long)std::lround(e.delay)});
+        paths_.push_back({g, mainDelay + (int64_t)std::lround(e.delay)});
         power += g * g;
     }
     if (paths_.size() > 1) hist_.assign(kHist, cf32(0, 0));
@@ -146,9 +148,9 @@ void SignalState::init() {
     if (!rnd_) rnd_ = 1;
 }
 
-void SignalState::ensure(long upTo) {
+void SignalState::ensure(int64_t upTo) {
     const size_t n = (size_t)geometry().slotSamples;
-    while (base_ + (long)re_.size() < upTo) {
+    while (base_ + (int64_t)re_.size() < upTo) {
         slot_.resize(n);
         tx.nextSlot(slot_.data());
         for (size_t i = 0; i < n; i++) { re_.push_back(slot_[i].real()); im_.push_back(slot_[i].imag()); }
@@ -157,16 +159,16 @@ void SignalState::ensure(long upTo) {
 
 void SignalState::generate(cf32* out, size_t n) {
     for (size_t i = 0; i < n; i++) {
-        const long i0 = (long)std::floor(tau_);
+        const int64_t i0 = (int64_t)std::floor(tau_);
         ensure(i0 + kHalf + 1);
-        const long first = i0 - kHalf + 1;
+        const int64_t first = i0 - kHalf + 1;
         // the filter: the pulse at the fractional phase, over the samples around the position
         float ar = 0.f, ai = 0.f;
         const int p = (int)std::lround((tau_ - (double)i0) * phases_);
         const float* w = &table_[(size_t)(p >= phases_ ? phases_ - 1 : p) * (size_t)taps_];
-        const long off = first - base_;
+        const int64_t off = first - base_;
         for (int k = 0; k < taps_; k++) {
-            const long j = off + k;
+            const int64_t j = off + k;
             if (j < 0) continue;                    // before the start of the stream
             ar += w[k] * re_[(size_t)j];
             ai += w[k] * im_[(size_t)j];
@@ -205,12 +207,12 @@ void SignalState::generate(cf32* out, size_t n) {
         out[i] = cf32(re, im);
     }
     // drop the samples that are no longer needed
-    const long keep = (long)std::floor(tau_) - kHalf - 2;
+    const int64_t keep = (int64_t)std::floor(tau_) - kHalf - 2;
     if (keep - base_ > 65536) {
         const size_t d = (size_t)(keep - base_);
-        re_.erase(re_.begin(), re_.begin() + (long)d);
-        im_.erase(im_.begin(), im_.begin() + (long)d);
-        base_ += (long)d;
+        re_.erase(re_.begin(), re_.begin() + (int64_t)d);
+        im_.erase(im_.begin(), im_.begin() + (int64_t)d);
+        base_ += (int64_t)d;
     }
 }
 

@@ -116,6 +116,8 @@ public:
 protected:
     bool openDevice(const TuneSettings& s, std::string& err) override {
         if (!perseus().ok) { DIAG_ERROR(514286, "The libperseus-sdr library could not be loaded, so the Perseus cannot be opened."); err = "Perseus: the radio's library (libperseus-sdr) is missing"; openFailure_ = OpenFailure::Final; return false; }
+        // before the radio is touched: an open sets its relays, and a lost radio is opened again every second (#746)
+        if (!perseusCanTune(s.centerHz)) { err = "the Perseus receives up to 40 MHz, not " + rateText(s.centerHz); openFailure_ = OpenFailure::Final; return false; }
         std::lock_guard<std::mutex> g(gMu);
         std::lock_guard<std::mutex> lk(api_);
         if (dev_) return apply(s, err, false);   // (not reached: closeDevice() comes first)
@@ -204,7 +206,7 @@ private:
         const int dither = radioOption(s, "dither", "off") == "on" ? 1 : 0, preamp = radioOption(s, "preamp", "off") == "on" ? 1 : 0;
         const int att = perseusAttFromOption(radioOption(s, "atten", "0"));   // a setting, not the gain slider: Auto gain moved that one and the attenuator clicked on and off (#662)
         const bool presel = radioOption(s, "presel", "on") != "off";
-        const double tuneHz = std::max(ppmCorrectedHz(s.centerHz, radioPpm(s)), 0.0);
+        const double tuneHz = std::min(std::max(ppmCorrectedHz(s.centerHz, radioPpm(s)), 0.0), kPerseusTopHz);
         // the same values again (an Auto gain or gain-steps pass reconfigures often) write nothing: the relays click on every write (#746)
         if (const int r = regs_.apply(api, dev_, att, dither, preamp, tuneHz, presel, live); r != 0) {
             DIAG_ERROR(918463, "The Perseus library refused a centre frequency of %.0f Hz with code %d, so the tune fails.", s.centerHz, r);

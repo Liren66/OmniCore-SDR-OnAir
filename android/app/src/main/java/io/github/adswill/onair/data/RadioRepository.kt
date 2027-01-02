@@ -4,6 +4,7 @@
 package io.github.adswill.onair.data
 
 import android.content.Context
+import io.github.adswill.onair.R
 import io.github.adswill.onair.audio.SoundCardInput
 import io.github.adswill.onair.diag.AppLog
 import io.github.adswill.onair.model.RadioInfo
@@ -20,6 +21,7 @@ import io.github.adswill.onair.usb.RadioNative
 import io.github.adswill.onair.usb.UsbDeviceRef
 import io.github.adswill.onair.usb.UsbRadio
 import io.github.adswill.onair.usb.UsbRadioController
+import io.github.adswill.onair.usb.UsbText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,7 +81,7 @@ class RadioRepository(
 
     val usb = UsbRadioController(
         backend, link,
-        onLost = { r -> if (r.key == activeUsbKey) onRadioLost(UsbRadioController.MSG_UNPLUGGED) },
+        onLost = { r -> if (r.key == activeUsbKey) onRadioLost(ctx.getString(R.string.usb_msg_unplugged)) },
         log = { AppLog.i("usb", it) },
     )
     /** The supported radios on the USB port now. */
@@ -143,20 +145,30 @@ class RadioRepository(
         return ready.firstOrNull { prefOf(it) == s.usbDevice } ?: ready.firstOrNull { prefOf(it).substringBeforeLast(':') == s.usbDevice.substringBeforeLast(':') } ?: ready.firstOrNull()
     }
 
+    fun plutoFor(s: Settings): UsbRadio? = usbFor(s)?.takeIf { it.model.family == io.github.adswill.onair.usb.UsbCatalog.Family.PLUTO }
+
+    suspend fun usbHardware(r: UsbRadio): Pair<android.hardware.usb.UsbDevice, android.hardware.usb.UsbDeviceConnection>? = usb.hardware(r.key)
+
     /** Why the USB source cannot start, in plain words ("" = it can). */
     fun usbProblem(s: Settings): String {
-        if (!backend.hostSupported) return "This phone has no USB host support (USB OTG): use a network radio instead."
+        if (!backend.hostSupported) return ctx.getString(R.string.usb_no_host_problem)
         if (usbFor(s) != null) return ""
         val l = usb.radios.value
         return when {
-            l.isEmpty() -> "No USB radio is plugged in. Connect it through a USB OTG adapter (USB-C or micro-USB to USB-A)."
-            else -> l.first().message.ifEmpty { "The radio is not ready yet: tap it and allow OnAir SDR to use it." }
+            l.isEmpty() -> ctx.getString(R.string.usb_no_radio_plugged)
+            else -> UsbText.message(ctx, l.first().message, l.first().model).ifEmpty { ctx.getString(R.string.usb_not_ready) }
         }
     }
 
     private suspend fun refreshUsbInfo() {
         // the listing opens each radio for a moment: never while one streams (the report of the one in use is kept)
-        if (!RadioNative.loaded || activeUsbKey.isNotEmpty()) return
+        if (RadioNative.loaded && activeUsbKey.isEmpty()) readUsbInfo()
+    }
+
+    /** The PlutoSDR in use has reported its own ranges. Listing it does not open it (the app's driver has it), so this may run while it streams. */
+    suspend fun plutoOpened() { if (RadioNative.loaded) readUsbInfo() }
+
+    private suspend fun readUsbInfo() {
         val (list, err) = try { RadioInfo.parseList(engine.call("usbRadios") { RadioNative.nativeUsbRadios() }) } catch (_: Throwable) { emptyList<RadioInfo>() to "" }
         if (err.isNotEmpty()) AppLog.w("usb", "drivers: $err")
         _usbInfo.value = list.associateBy { it.usbName }
@@ -189,7 +201,9 @@ class RadioRepository(
 
     /** Whether the radio answers (within the core's 8 s): "" yes, else why not. On the receiver thread; does not block the caller's thread. */
     suspend fun probe(r: NetworkRadio): String =
-        if (!RadioNative.loaded) "The receiver library is missing" else try { engine.call("netProbe") { RadioNative.nativeNetProbe(r.spec, 8000) } } catch (e: Throwable) { e.message ?: "probe failed" }
+        if (!RadioNative.loaded) ctx.getString(R.string.receiver_library_missing)
+        else runCatching { engine.call("netProbe") { RadioNative.nativeNetProbe(r.spec, 8000) } }
+            .getOrElse { e -> e.message ?: ctx.getString(R.string.net_probe_failed) }
 
     /** The radio's report (rates, gains) for the device sheet, or why there is none. */
     suspend fun describe(r: NetworkRadio): Result<RadioInfo> =

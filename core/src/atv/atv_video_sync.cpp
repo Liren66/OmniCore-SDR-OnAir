@@ -2,12 +2,14 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // Analog TV picture decoder: sync detection, the line phase-locked loop and the per-line processing.
+#include "atv_pixel_kernels.h"
 #include "atv_video_impl.h"
 #include "dect2/common/diag.h"
 
 namespace dect2 {
 
 void AtvVideo::Impl::process(const float* v, const float* i, const float* q, size_t n) {
+    DECT2_STAGE("atv.sync");
     const double inv1 = 1.0 / L1, inv2 = 1.0 / L2;
     constexpr size_t kPiece = 1024;                        // samples a piece: the rings run at most this far ahead of the pulse search
     for (size_t k0 = 0; k0 < n; k0 += kPiece) {
@@ -30,7 +32,8 @@ void AtvVideo::Impl::process(const float* v, const float* i, const float* q, siz
             }
         }
         // the sample history of a colour frame (3-D comb), with the same polarity as the rings
-        for (size_t done = 0; done < m;) {
+        if (!prm.comb3d) frFrom = n0 + m;
+        else for (size_t done = 0; done < m;) {
             const size_t idx = (size_t)((n0 + done) & fMask), c = std::min(m - done, fr.size() - idx);
             if (pol > 0) std::memcpy(&fr[idx], v + k0 + done, c * sizeof(float));
             else for (size_t t = 0; t < c; t++) fr[idx + t] = -v[k0 + done + t];
@@ -38,17 +41,15 @@ void AtvVideo::Impl::process(const float* v, const float* i, const float* q, siz
         }
         // two running means; what leaves the sum is read back from the rings
         {
-            double s1 = sum1, s2 = sum2;
-            const uint64_t o1 = (uint64_t)L1, o2 = (uint64_t)L2;
-            for (size_t j = 0; j < m; j++) {
-                const size_t idx = (size_t)((n0 + j) & kMask);
-                s1 += rv[idx] - rv[(size_t)((n0 + j - o1) & kMask)];
-                const float m1 = (float)(s1 * inv1);
-                m1r[idx] = m1;
-                s2 += m1 - m1r[(size_t)((n0 + j - o2) & kMask)];
-                vsr[idx] = (float)(s2 * inv2);
-            }
-            sum1 = s1; sum2 = s2;
+            const auto mean = [&](const std::vector<float>& in, uint64_t lag, std::vector<float>& out, double& sum, double inv) {
+                for (size_t done = 0; done < m;) {
+                    const size_t a = (size_t)((n0 + done) & kMask), b = (size_t)((n0 + done - lag) & kMask), c = std::min(m - done, kRing - std::max(a, b));
+                    atvpix::runMean(&in[a], &in[b], &out[a], c, sum, inv);
+                    done += c;
+                }
+            };
+            mean(rv, (uint64_t)L1, m1r, sum1, inv1);
+            mean(m1r, (uint64_t)L2, vsr, sum2, inv2);
         }
         // the pulse search. Between pulses the signal is below the threshold and nothing happens until the next line is overdue: such a
         // stretch is skipped at once, with the line-overdue time kept as a limit on the sample count.
@@ -61,9 +62,10 @@ void AtvVideo::Impl::process(const float* v, const float* i, const float* q, siz
                 const uint64_t limN = lim < 0 ? 0 : lim >= 1.8e19 ? ~0ull : (uint64_t)std::floor(lim);       // nAbs > lim  <=>  nAbs > limN
                 size_t jj = j;
                 uint64_t na = nAbs;
-                for (; jj < m; jj++) {
-                    if (vsr[(size_t)((n0 + jj) & kMask)] >= thrF || na + 1 > limN) break;
-                    na++;
+                for (const size_t end = limN > na ? j + (size_t)std::min<uint64_t>(m - j, limN - na) : j; jj < end;) {
+                    const size_t idx = (size_t)((n0 + jj) & kMask), c = std::min(end - jj, kRing - idx), f = atvpix::firstAtLeast(&vsr[idx], c, thrF);
+                    jj += f; na += f;
+                    if (f < c) break;
                 }
                 if (jj > j) {
                     prevVs = vsr[(size_t)((n0 + jj - 1) & kMask)];
@@ -277,7 +279,29 @@ void AtvVideo::Impl::normalPulse(double t0, double t1) {
     }
 }
 
+// 625 or 525 lines? The line period says it only when the line rate is right. The lines from one field sync to the next say it always: three
+// spacings in a row that belong to the other count change the format.
+void AtvVideo::Impl::fieldSpacing(double t_v) {
+    const double n = fsT > 0 ? (t_v - fsT) / P : 0;
+    fsT = t_v;
+    if (rast != 0 || prm.forceSys >= 0 || !fmtKnown) return;
+    const int other = fmt.lines == 625 ? 525 : 625;
+    if (std::fabs(n - 0.5 * fmt.lines) < 3.0) fsWrong = 0;
+    if (std::fabs(n - 0.5 * other) >= 3.0 || ++fsWrong < 3) return;
+    fsWrong = 0;
+    haveVsync = false; vsyncMiss = 0; curField = -1; fieldLines = 0; prevValid = false;
+    wholeFields = false; sameRun = altRun = 0;
+    restartColour();
+    colourKind = startColour();
+    chromaAvg.reset();
+    makeFormat(other);
+    char b[120];
+    snprintf(b, sizeof b, "analog TV: %d lines, counted between the field syncs (line period %.3f us)", other, P / spu);
+    doLog(b);
+}
+
 void AtvVideo::Impl::vsync(double t_v) {
+    fieldSpacing(t_v);
     // where does it fall on the line grid: on a line sync (first field) or half-way (second field)?
     const double d = (t_v - tNext) / P;
     const double fr = d - std::floor(d + 0.5);
@@ -290,6 +314,13 @@ void AtvVideo::Impl::vsync(double t_v) {
         if (std::fabs(dt - expect) > 3.0 && std::fabs(dt - 2 * expect) > 3.0 && std::fabs(dt - expect * 3) > 3.0) ok = vsyncMiss > 6;
     }
     if (!ok) return;
+    if (haveVsync && rast == 0) {
+        const double dt = (t_v - vsyncT) / P;
+        if (field != vsyncField) { altRun++; sameRun = 0; }
+        else if (std::fabs(dt - fmt.lines / 2.0) < 3.0) { sameRun++; altRun = 0; fieldH = 2 * (int)std::lround(dt); }
+        if (sameRun >= 3) wholeFields = true;
+        if (altRun >= 2) wholeFields = false;
+    }
     if (haveVsync) finishField();
     haveVsync = true; vsyncT = t_v; vsyncField = field; vsyncMiss = 0; vsyncCount++;
     curField = field; fieldLines = 0;
@@ -353,7 +384,8 @@ bool AtvVideo::Impl::analyseFold(const std::vector<float>& a, Acq& r) const {
         const double dP = cb / 400.0;
         double bestM = -1e30, bestP = 0;
         std::vector<double> m, pmaxv; std::vector<int> cnt;
-        for (double p = R.pMin; p <= R.pMax; p += dP) {
+        // (625 and 525 lines: near the standard line rates only. A wider search takes longer and finds more false periods in noise)
+        for (double p = g == 0 ? 62.8 : R.pMin, pe = g == 0 ? 64.9 : R.pMax; p <= pe; p += dP) {
             fold(d, cb, p, m, cnt);
             const int nb = (int)m.size();
             double pm = -1e30;
@@ -448,8 +480,11 @@ bool AtvVideo::Impl::analyseThr(const std::vector<float>& a, Acq& r) const {
     const size_t n = a.size();
     std::vector<float> sub;
     for (size_t k = 0; k < n; k += 5) sub.push_back(a[k]);
-    std::sort(sub.begin(), sub.end());
-    const double lo = sub[(size_t)(sub.size() * 0.02)], hi = sub[(size_t)(sub.size() * 0.997)];
+    const std::ptrdiff_t kl = (std::ptrdiff_t)(sub.size() * 0.02), kh = (std::ptrdiff_t)(sub.size() * 0.997);
+    std::nth_element(sub.begin(), sub.begin() + kh, sub.end());
+    const double hi = sub[(size_t)kh];
+    std::nth_element(sub.begin(), sub.begin() + kl, sub.begin() + kh + 1);
+    const double lo = sub[(size_t)kl];
     if (hi - lo < 1e-9) return false;
     // the rasters to look for: all of them, or the one of the system the user chose
     int g0 = 0, g1 = 2;
@@ -554,6 +589,7 @@ void AtvVideo::Impl::commit(const Acq& r) {
     lineQ.clear();
     acq.clear();
     pState = 0;
+    fsT = 0; fsWrong = 0; wholeFields = false; sameRun = altRun = 0;     // (left from before, they would count against the new signal)
     makeFormat(r.lines);
     if (pol < 0) positiveLevels();
     {
@@ -600,7 +636,9 @@ void AtvVideo::Impl::processLines() {
     if (vbiPending && vbiT + 14 * P + 30 <= (double)nAbs && lineGain() > 0) { captureVbi(); vbiPending = false; }
     // a field sync that did not come: after about a field and a half without one the vertical position is lost
     if (haveVsync && loopRunning && fmtKnown && (double)nAbs - vsyncT > (fmt.lines * 0.5 * 1.6) * P) {
-        vsyncMiss++; vsyncT += fmt.lines * 0.5 * P; vsyncH += fmt.lines; vsyncField ^= 1;     // keep counting: the next field is due
+        const int fh = wholeFields ? fieldH : fmt.lines;       // half lines in a field
+        vsyncMiss++; vsyncT += fh * 0.5 * P; vsyncH += fh;     // keep counting: the next field is due
+        if (!wholeFields) vsyncField ^= 1;
         // The slicer cuts the broad pulses of the field sync to pieces in noise (the line sync survives better): once a field sync is missed
         // and the sync is not far above the noise, the matched filters take over, which find them down to the lowest signals.
         if (!weakMode && vsyncMiss >= 2 && levelsValid && noiseVar > 0 && (Tr - Br) < 1.6 * std::sqrt(noiseVar)) {
@@ -655,6 +693,7 @@ void AtvVideo::Impl::rescaleOnMiss(double tL) {
 }
 
 void AtvVideo::Impl::processLine(const LineRec& r) {
+    DECT2_STAGE("atv.line");
     const double tL = r.tL;
     curNo = r.no;
     lineCount++;
@@ -767,7 +806,8 @@ void AtvVideo::Impl::processLine(const LineRec& r) {
         }
     }
     secamLineOk = false;
-    if ((F.lines == 625 || F.lines == 525) && wantColour && r.hadPulse && gainValid && haveVsync && (colourKind < 0 || colourKind == kAtvSecam)) secamLine(tL, havePicture);
+    if ((F.lines == 625 || F.lines == 525) && wantColour && r.hadPulse && gainValid && haveVsync && (colourKind < 0 || monoAuto || colourKind == kAtvSecam)) secamLine(tL, havePicture);
+    if (fmVideo && !emphUndone && r.hadPulse && !inVbi && colourKind < 0) measureShoot(tL);
     if (wantColour && r.hadPulse && gainValid && !inVbi && (F.lines == 625 || F.lines == 525 || F.ntsc)) burstAndColour(tL, havePicture);
     if (havePicture) {
         extractPicture(tL, row, field);

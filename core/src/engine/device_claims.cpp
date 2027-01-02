@@ -16,8 +16,13 @@ std::map<std::string, int> gHeld;
 std::string deviceClaimKey(const DeviceInfo& d) {
     if (!d.isRadio() && !d.isAudio()) return "";
     std::string id = !d.serial.empty() ? d.serial : !d.nativeArgs.empty() ? d.nativeArgs : !d.soapyArgs.empty() ? d.soapyArgs : d.name;
-    // RTL-SDR dongles are sold with one shared serial (00000001): the second one then looked "in use by RX 1" (#328); the listing position tells them apart
-    if (d.board == "rtlsdr" && !d.serial.empty() && !d.nativeArgs.empty()) id += "@" + d.nativeArgs;
+    // RTL-SDR dongles are sold with one shared serial (00000001): the second one then looked "in use by RX 1" (#328); the name tells them apart, it has the
+    // listing position when two are alike. Never the position alone: it changes when any dongle is put in another USB port, and a dongle in use
+    // then looked like a second, free one that a receiver tried to open (#1085)
+    if (d.board == "rtlsdr" && !d.serial.empty()) id += "@" + d.name;
+    // An SDRplay RSPduo has two tuners that two receivers may use at once (#1080): tuner 2 is a device of its own. "Tuner 1" and "Tuner 1 Hi-Z" are
+    // two inputs of one tuner, and so are the inputs "#1" of the other RSPs
+    if (d.board == "sdrplay" && d.name.find("RSPduo") != std::string::npos && d.nativeArgs.size() > 2 && d.nativeArgs.compare(d.nativeArgs.size() - 2, 2, "#1") == 0) id += "#1";
     return std::to_string((int)d.kind) + "|" + d.board + "|" + id;
 }
 
@@ -45,7 +50,7 @@ void releaseDevice(int owner) {
     for (auto it = gHeld.begin(); it != gHeld.end();) it = it->second == owner ? gHeld.erase(it) : std::next(it);
 }
 
-std::string deviceHolderText(int holder) { return holder >= kTxClaimOwner ? "the transmitter" : "RX " + std::to_string(holder); }
+std::string deviceHolderText(int holder) { return holder == kDpdClaimOwner ? "the DPD observation receiver" : holder >= kTxClaimOwner ? "the transmitter" : "RX " + std::to_string(holder); }
 
 int deviceHolder(const DeviceInfo& d) {
     const std::string k = deviceClaimKey(d);

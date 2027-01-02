@@ -594,7 +594,7 @@ struct SondeReceiver::Impl {
         if (f.crcOk) { okFrames++; lastDecodeT = tNow; } else badFrames++;
         std::string key;
         if (!f.serial.empty()) key = f.type + ":" + f.serial;
-        else if (!ch.sondeKey.empty()) key = ch.sondeKey;
+        else if (!ch.sondeKey.empty() && f.type != "MRZ") key = ch.sondeKey;   // MRZ caches its own serial and clears it on expiry/switch (#733)
         if (key.empty()) return;
         if (!f.crcOk) {
             for (auto& s : sondes) if (s.key == key) { s.info.framesBad++; break; }
@@ -619,7 +619,7 @@ struct SondeReceiver::Impl {
         if (!f.serial.empty()) s.serial = f.serial;
         if (f.hasTime) { s.hasTime = true; s.unixTime = f.unixTime; }
         if (f.hasPos) {
-            s.hasPos = true; s.lat = f.lat; s.lon = f.lon; s.altM = f.altM;
+            s.hasPos = true; s.lat = f.lat; s.lon = f.lon; s.altM = f.altM; s.altRef = f.altRef; s.geoidM = f.geoidM;
             s.maxAltM = std::max(s.maxAltM, f.altM);
             if (tNow - r->lastTrackT >= 0.8 * r->trackStepS) {
                 SondeTrackPoint tp;
@@ -758,7 +758,6 @@ void SondeReceiver::reset() {
 void SondeReceiver::setSynchronous(bool on) { p_->syncMode = on; }
 void SondeReceiver::setCenterMhz(double mhz) { p_->centerHz = mhz * 1e6; }
 void SondeReceiver::setToneDetection(bool on) { p_->toneChipsOn = on; }
-bool SondeReceiver::toneDetection() const { return p_->toneChipsOn.load(); }
 void SondeReceiver::setSoftDecisions(bool on) { p_->softOn = on; }
 bool SondeReceiver::softDecisions() const { return p_->softOn.load(); }
 void SondeReceiver::setKindMask(uint32_t m) { p_->kindMask.store(m, std::memory_order_relaxed); }

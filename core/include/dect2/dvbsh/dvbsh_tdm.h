@@ -90,7 +90,6 @@ public:
     const TdmParams& params() const { return p_; }
     // one PL slot of 2 176 symbols (scrambled), unit mean power on the data symbols
     void nextSlot(std::vector<cf32>& out);
-    long codewordsSent() const { return codewords_; }
     long framesStarted() const { return frames_; }
 private:
     void buildFrame();
@@ -99,7 +98,7 @@ private:
     TimeInterleaver<uint8_t> ti_;
     std::vector<uint8_t> frameBits_;
     size_t pos_ = 0;
-    long codewords_ = 0, frames_ = 0;
+    long frames_ = 0;
 };
 
 // The TDM signal at a sample rate: RRC shaping (4 samples per symbol), resampling to sampleRate with the transmitter clock error, the
@@ -137,6 +136,8 @@ struct TdmStatus {
     size_t tiBytes = 0;
     bool tiTooLarge = false;
     int rateCandidate = -1;     // automatic symbol rate: the row of table 5.13 in use
+    long rateMoves = 0;         // and how often it went on to the next row
+    double heldSeconds = 0;     // how long the pilot fields have been missing while the slots are held
 };
 
 class TdmReceiver {
@@ -146,8 +147,10 @@ public:
     // input rate and channel width; the symbol rate is searched over the 12 rows of table 5.13 for that width unless set
     void configure(double fs, double bwMhz);
     void setSymbolRate(double symPerSec);       // 0: automatic
+    // Start the automatic search at this row of table 5.13 (a symbol rate of symbolRates()) and give it this much longer than the others
+    void listen(int row, double seconds);
+    const std::vector<std::pair<double, double>>& symbolRates() const;   // the rows searched: symbol rate and roll-off
     void setGoldCode(int n);                    // PL scrambling code number (default 0)
-    void setMaxInterleaverBytes(size_t b);
     void setPacketCallback(std::function<void(const uint8_t* pkts, size_t count)> cb);
     void reset();
     void feed(const cf32* x, size_t n);

@@ -79,8 +79,6 @@ void exportTo(SessionStore& st, const Query& base, const char* fmt, uint16_t mod
 
 }  // namespace
 
-const char* sessionTabName(int kind) { return kind == 2 ? "Threads" : kind == 3 ? "Tracks" : "Calls"; }
-
 void sessionItems(uint16_t mode, int kind, const char* idc) {
     SessionStore& st = global();
     St& s = states()[std::string(idc) + std::to_string(mode)];
@@ -163,7 +161,7 @@ void sessionItems(uint16_t mode, int kind, const char* idc) {
         ImGui::TableSetupColumn(tr("Length"), ImGuiTableColumnFlags_WidthFixed, 60 * u);
         ImGui::TableSetupColumn(tr("Events"), ImGuiTableColumnFlags_WidthFixed, 56 * u);
         ImGui::TableSetupColumn(tr("State"), ImGuiTableColumnFlags_WidthFixed, 74 * u);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGuiListClipper clip;
         clip.Begin((int)page->rows.size());
         while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {

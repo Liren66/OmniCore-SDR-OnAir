@@ -6,6 +6,7 @@
 #include "dect2/common/exit_stop.h"
 #include "adsb/records_ui.h"
 #include "mesh_internal.h"
+#include "ui/ui_common.h"
 #include "ui/topo_view.h"
 #include "ui/kit/mode_frame.h"
 #include "ui/kit/session_list.h"
@@ -294,7 +295,7 @@ void receiver(App& a) {
         ImGui::TableSetupColumn(tr("Setting"), ImGuiTableColumnFlags_WidthFixed, hdrW("Setting", "LoRa APRS EU")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn("SF"); ImGui::TableSetupColumn(tr("BW kHz"));
         ImGui::TableSetupColumn("CR"); ImGui::TableSetupColumn(tr("Sync")); ImGui::TableSetupColumn(tr("Frames"), ImGuiTableColumnFlags_WidthFixed, hdrW("Frames", "out of band")); ImGui::TableSetupColumn(tr("Bad"), ImGuiTableColumnFlags_WidthFixed, hdrW("Bad", "99999"));
         ImGui::TableSetupColumn(tr("Last SNR"), ImGuiTableColumnFlags_WidthFixed, hdrW("Last SNR", "-12.5"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& d : t.decoders) {
             if (!d.inBand && d.protocol >= 3) continue;    // the 70 cm list is long: only the channels in the capture
             ImGui::TableNextRow();
@@ -321,7 +322,7 @@ void receiver(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Net")); ImGui::TableSetupColumn(tr("Type"), ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn(tr("Count"), ImGuiTableColumnFlags_WidthFixed, hdrW("Count", "99999"));
         ImGui::TableSetupColumn(tr("Share")); ImGui::TableSetupColumn(tr("Per min"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.counts) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextColored(protoColour(c.protocol), "%s", protoTag(c.protocol));
@@ -388,10 +389,8 @@ void panels(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const dect2::MeshTelemetry& t = a.rx.mesh;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("LoRa", !on ? 0 : t.state >= 1 ? 1 : 2); flowNext(12 * gUi);
     lamp("Decoding", !on ? 0 : t.state == 2 ? 1 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);

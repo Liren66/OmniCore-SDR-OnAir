@@ -2,12 +2,15 @@
 // Copyright (C) 2026 Kristijonas Adomaitis and OnAir contributors
 
 // DMR receiver: front end (decimation, DC removal, carrier offset correction, channel filter, discriminator, matched filter) and the glue to the link layer.
+#include "dect2/dmr/dmr_csv.h"
+#include "../dsp/decimation.h"
 #include "dect2/dmr/dmr_rx.h"
 #include "dect2/dmr/dmr_slot_sync.h"
 #include "dect2/dsp/up6.h"
 #include "dect2/results/results_io.h"
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/dmr/dmr_ambe.h"
+#include "dect2/voicekeys/motorola_bp.h"
 #include "dect2/voicekeys/voice_decrypt.h"
 #include "dect2/nxdn/nxdn_proto.h"
 #include "dect2/voice/vocoder_fec.h"
@@ -46,40 +49,6 @@ constexpr double kAfcFastRatio = 20.0;
 constexpr double kCoarseHz = 7000.0;
 constexpr double kAfcRange = 18000.0, kAfcHalfWidth = 2500.0, kAfcMinStep = 1500.0, kAfcMinRatio = 4.0;
 constexpr int kPublishSamples = 12000;                      // 0.25 s at 48 kHz
-
-// Pick the integer decimation to a rate just above 48 kHz: a factor with small prime factors keeps the filters short, and the exact
-// resampler takes care of what is left.
-int pickDecimation(double fs) {
-    const int hi = std::max(1, (int)std::floor(fs / kWorkRate));
-    const int lo = std::max(1, (int)std::floor(fs / 60000.0));
-    auto largestPrime = [](int v) {
-        int lp = 1;
-        for (int p = 2; p <= v; p++) while (v % p == 0) { lp = p; v /= p; }
-        return lp;
-    };
-    int best = hi, bestPrime = largestPrime(hi);
-    for (int d = hi; d >= lo; d--) {
-        const int lp = largestPrime(d);
-        if (lp <= 7) { best = d; bestPrime = lp; break; }
-        if (lp < bestPrime) { best = d; bestPrime = lp; }
-    }
-    return best;
-}
-
-std::vector<int> splitFactors(int d) {
-    std::vector<int> primes;
-    for (int p = 2; d > 1;) {
-        if (d % p == 0) { primes.push_back(p); d /= p; }
-        else p++;
-    }
-    std::sort(primes.rbegin(), primes.rend());
-    std::vector<int> stages;
-    for (int p : primes) {
-        if (!stages.empty() && stages.back() * p <= 8) stages.back() *= p;
-        else stages.push_back(p);
-    }
-    return stages;
-}
 
 // FIR with real taps over a stream of T, one sample at a time, with a doubled history so that the dot product is contiguous
 template <class T>
@@ -204,15 +173,17 @@ struct DmrReceiver::Impl {
 
     // The voice monitor (voice_monitor.h) chooses which call is played: one at a time per mode, the user's mute / allow / priority lists,
     // hold, squelch. A silent receiver (a wide-capture carrier not listened to, a test) asks none unless one was set (setVoiceMonitor).
+    voice::CallChannel channel;              // setChannelHz
     voice::Monitor* monSet = nullptr;
     std::function<bool(const voice::CallInfo&)> filter;
     voice::CallInfo playing;                 // the call whose voice is in aud8
     voice::Monitor* activeMonitor() { return monSet ? monSet : silent.load() ? nullptr : &voice::monitor("dmr"); }
 
-    // #972: an encrypted call (RC4 enhanced privacy, PI header algorithm 0x21) decrypted with a key the USER loaded (voicekeys, never a
+    // #972, #1106: an encrypted call (RC4 enhanced privacy, PI header algorithm 0x21, or Motorola Basic Privacy) decrypted with a key the USER loaded (voicekeys, never a
     // search). One state per slot: the key, the message indicator of the current superframe and its 126 key stream bytes.
     // The keys are looked up for every burst: one added, changed or locked away while a call is on the air counts at once.
-    struct Crypt { std::vector<uint8_t> key; std::string name; uint32_t mi = 0; const char* why = ""; uint8_t ks[voicekeys::kDmrRc4SuperframeBytes] = {}; };
+    struct Crypt { std::vector<uint8_t> key; std::string name; uint32_t mi = 0; const char* why = ""; uint8_t ks[voicekeys::kDmrRc4SuperframeBytes] = {};
+                   bool basic = false; uint16_t value = 0; };   // basic: Motorola Basic Privacy with this 16 bit value, no key stream
     Crypt crypt[2];
     // The user's 5-byte RC4 key for this call. Keys that name the call's key number come first, then keys entered without a number (blank matches
     // any). When the number is not known (late entry) and different keys fit, none is taken: nothing is tried against the voice.
@@ -236,10 +207,41 @@ struct DmrReceiver::Impl {
         out = *k;
         return true;
     }
+    // The user's Motorola Basic Privacy key for this call: one bound to its talkgroup, radio or colour code before one bound to nothing. The call
+    // names no key, so when different keys fit none is taken.
+    static bool basicKey(const Link::VoiceCtx& v, Crypt& c) {
+        voicekeys::CallKeyInfo info;
+        info.protocol = voicekeys::Protocol::Dmr; info.colourCode = v.cc;
+        info.talkgroup = v.dst ? (long)v.dst : -1; info.unitId = v.src ? (long)v.src : -1;
+        bool found[2] = {false, false}, several[2] = {false, false};   // [0] bound, [1] not
+        uint16_t value[2] = {0, 0};
+        std::string name[2];
+        for (const voicekeys::VoiceKey& k : voicekeys::store().candidates(info, false)) {
+            uint16_t val = 0;
+            if (k.algorithm != voicekeys::Algorithm::MotorolaBp || !voicekeys::motorolaBpValue(k.key, val)) continue;
+            // bound to something the call has not said yet: not its key until it does
+            if ((k.talkgroup >= 0 && info.talkgroup < 0) || (k.unitId >= 0 && info.unitId < 0) || (k.colourCode >= 0 && info.colourCode < 0)) continue;
+            const int i = k.talkgroup >= 0 || k.unitId >= 0 || k.colourCode >= 0 ? 0 : 1;
+            if (!found[i]) { found[i] = true; value[i] = val; name[i] = k.name; }
+            else if (value[i] != val) several[i] = true;
+        }
+        const int i = found[0] ? 0 : 1;
+        if (!found[i]) { c.why = "Encrypted (basic privacy): enter the key number of this system in Voice keys"; return false; }
+        if (several[i]) { c.why = "Encrypted (basic privacy): several of your keys fit, set the talkgroup of each"; return false; }
+        c.value = value[i]; c.name = name[i];
+        return true;
+    }
+    // takes the encryption off frame f (0..17 of the superframe) of slot s; only after cryptReady
+    void cryptApply(int s, int f, uint8_t* d49) {
+        if (crypt[s].basic) voicekeys::motorolaBpApply(crypt[s].value, d49);
+        else voicekeys::dmrRc4ApplyFrame(crypt[s].ks, f, d49);
+    }
     bool cryptReady(int s, const Link::VoiceCtx& v) {
         Crypt& c = crypt[s];
         voicekeys::VoiceKey k;
         c.why = "";
+        c.basic = v.basic;
+        if (c.basic) { c.key.clear(); return basicKey(v, c); }
         if (v.piAlg >= 0 && (v.piAlg & 0x07) != 1) c.why = "Encrypted: OnAir cannot decrypt this method";
         else if (cryptKey(v, k, c.why) && !v.pi) c.why = "Encrypted: waiting for the start value of the call";
         if (*c.why) { c.key.clear(); return false; }
@@ -256,6 +258,7 @@ struct DmrReceiver::Impl {
         voice::CallInfo ci;
         if (mon || filter) {
             const Link::VoiceCtx v = link.slotContext(slot);
+            ci.carrierHz = channel.at(mon);
             ci.src = v.src; ci.dst = v.dst; ci.group = v.kind != 1; ci.slot = slot; ci.emergency = v.emergency; ci.errorRate = v.ber; ci.alias = v.alias;
             if (v.kind == 2) ci.dst = 0xFFFFFF;
             if (v.cc >= 0) ci.access = "CC " + std::to_string(v.cc);
@@ -274,7 +277,7 @@ struct DmrReceiver::Impl {
                 char fr[4][24]; uint8_t d[49];
                 nxdn::ambeFrame(f[k], fr);
                 voicefec::ambeData49(fr, d);
-                if (enc) voicekeys::dmrRc4ApplyFrame(crypt[s].ks, pos * 3 + k, d);
+                if (enc) cryptApply(s, pos * 3 + k, d);
                 dataCb(slot, pos * 3 + k, d);
             }
         }
@@ -297,7 +300,7 @@ struct DmrReceiver::Impl {
         if (!ambeOk) { ambeOk = dmrAmbeAvailable(&ambePath); if (!ambeOk) return; }   // (the monitor already said NoCodec)
         if (!ambe[s] || !ambe[s]->ok()) ambe[s] = std::make_unique<DmrAmbe>();   // again after a codec plug-in was installed while running
         if (!ambe[s]->ok()) { if (mon) mon->noteSound(voice::Monitor::Sound::CodecUnavailable); return; }
-        if (enc) ambe[s]->data49 = [this, s, pos](int k, uint8_t* d) { voicekeys::dmrRc4ApplyFrame(crypt[s].ks, pos * 3 + k, d); };
+        if (enc) ambe[s]->data49 = [this, s, pos](int k, uint8_t* d) { cryptApply(s, pos * 3 + k, d); };
         else ambe[s]->data49 = nullptr;
         int16_t pcm[480];
         ambe[s]->decodeBurstSoft(vs, link.voiceReliability(), pcm);
@@ -363,7 +366,7 @@ struct DmrReceiver::Impl {
         ready = false;
         stages.clear();
         if (fs < (channel ? kWorkRate : dmrTuning().minSampleRate) - 1) return;
-        const int d = pickDecimation(fs);
+        const int d = pickDecimation(fs, kWorkRate, 60000.0);
         const std::vector<int> f = splitFactors(d);
         double r = fs;
         stages.assign(f.size(), Fir<cf32>());
@@ -437,6 +440,7 @@ struct DmrReceiver::Impl {
     void feed(const cf32* x, size_t n) {
         if (!ready || n == 0) return;
         takeRequests();
+        link.setFreq(channel.requested());
         // not-a-number or absurd values (a damaged file, a driver fault) would poison the filters for good: they become zero
         bool bad = false;
         for (size_t i = 0; i < n; i++) {
@@ -721,7 +725,12 @@ struct DmrReceiver::Impl {
 };
 
 DmrReceiver::DmrReceiver() : p_(std::make_unique<Impl>()) {}
-DmrReceiver::~DmrReceiver() = default;
+DmrReceiver::~DmrReceiver() { finishCalls(); }
+void DmrReceiver::finishCalls() { p_->link.finishCalls(); }
+void DmrReceiver::setCallQueue(dmrcsv::Queue* q) {
+    if (q) p_->link.onCall = [q](const DmrCall& c) { q->push(c); };
+    else p_->link.onCall = nullptr;
+}
 
 void DmrReceiver::configure(double inputRateHz) { p_->configure(inputRateHz); }
 void DmrReceiver::configureChannel(double inputRateHz) { p_->configure(inputRateHz, true); }
@@ -763,6 +772,7 @@ void DmrReceiver::setLogCallback(std::function<void(const std::string&)> cb) { s
 void DmrReceiver::setVolume(float v) { p_->volume = std::max(0.f, std::min(1.f, v)); }
 void DmrReceiver::setMuted(bool m) { p_->muted = m; }
 void DmrReceiver::setSilent(bool s) { p_->silent = s; }
+void DmrReceiver::setChannelHz(double hz) { p_->channel.set(hz); }
 void DmrReceiver::setVoiceMonitor(voice::Monitor* m) { p_->monSet = m; }
 void DmrReceiver::setVoiceFilter(std::function<bool(const voice::CallInfo&)> cb) { p_->filter = std::move(cb); }
 void DmrReceiver::setListenSlot(int s) { p_->listenSlot = s == 1 || s == 2 ? s : 0; }

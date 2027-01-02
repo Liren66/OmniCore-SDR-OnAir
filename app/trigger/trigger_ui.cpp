@@ -291,7 +291,7 @@ void triggerWindow(App& a) {
     if (ImGui::BeginTable("##trigtab", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable, ImVec2(0, 0))) {
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Mode")); ImGui::TableSetupColumn(tr("Rule and match"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn(tr("Size")); ImGui::TableSetupColumn(tr("Open"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = (int)S.list.size() - 1; i >= 0; i--) {
             const Entry& e = S.list[i];
             ImGui::PushID(i);

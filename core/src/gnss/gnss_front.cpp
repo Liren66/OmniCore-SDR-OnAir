@@ -14,7 +14,6 @@
 namespace dect2 {
 
 namespace {
-double bessel0(double x) { return dect2::window::besselI0(x, 40, 0.0); }
 constexpr int kMixBlock = 256;
 }
 
@@ -25,7 +24,7 @@ void GnssBand::init(double fsIn, double offsetHz, double fsOut, size_t keepSampl
     taps = std::min(128, std::max(16, (taps + 3) & ~3));
     taps_ = taps;
     const double fc = std::min(0.5 * fsOut, 0.47 * fsIn) / fsIn;      // cycles per input sample
-    const double beta = 6.5, i0b = bessel0(beta);
+    const double beta = 6.5, i0b = window::besselI0(beta);
     h_.assign((size_t)kPhases * taps_ * 2, 0.f);
     for (int q = 0; q < kPhases; q++) {
         const double frac = (double)q / kPhases;
@@ -36,7 +35,7 @@ void GnssBand::init(double fsIn, double offsetHz, double fsOut, size_t keepSampl
             const double arg = 2 * fc * x;
             const double sinc = std::fabs(arg) < 1e-12 ? 1.0 : std::sin(M_PI * arg) / (M_PI * arg);
             const double r = x / (taps_ / 2.0);
-            const double win = std::fabs(r) >= 1 ? 0.0 : bessel0(beta * std::sqrt(1 - r * r)) / i0b;
+            const double win = std::fabs(r) >= 1 ? 0.0 : window::besselI0(beta * std::sqrt(1 - r * r)) / i0b;
             t[k] = sinc * win;
             sum += t[k];
         }
@@ -54,7 +53,7 @@ void GnssBand::reset() {
     nextOut_ = 0; inTotal_ = 0; mixPhase_ = 0;
     buf_.clear();
     base_ = 0;
-    raw_.clear(); rawBase_ = 0; exNextFrame_ = 0;
+    raw_.clear(); rawBase_ = 0; exNextFrame_ = 0; exQuiet_ = 0;
     exTail_.assign((size_t)kExHop, cf32(0.f, 0.f));
     excisedBins = frames = 0;
     if (exWin_.empty()) {
@@ -70,7 +69,7 @@ void GnssBand::excise() {
         const cf32* x = &raw_[(size_t)(exNextFrame_ - rawBase_)];
         for (int i = 0; i < kExN; i++) { exRe_[i] = x[i].real() * exWin_[i]; exIm_[i] = x[i].imag() * exWin_[i]; }
         bool cut = false;
-        if (exEnable_) {
+        if (exEnable_ && (!exSparse_ || exQuiet_ < kExHold || exQuiet_ % 4 == 0)) {
             exA_ = exRe_; exB_ = exIm_;
             fftSplit(exRe_.data(), exIm_.data(), 11, false);
             double sum = 0;
@@ -87,6 +86,7 @@ void GnssBand::excise() {
                 for (int i = 0; i < kExN; i++) { exRe_[i] *= sc; exIm_[i] *= sc; }
             } else { exRe_ = exA_; exIm_ = exB_; }
         }
+        exQuiet_ = cut ? 0 : exQuiet_ + 1;
         // overlap-add: output the first half (this frame's first half plus the previous frame's second half)
         const size_t at = buf_.size();
         buf_.resize(at + (size_t)kExHop);
@@ -115,15 +115,31 @@ DECT2_SIMD_BODY void mixBlockBody(const float* x, const float* w, float cr, floa
 DECT2_AVX2_DISPATCH(void, mixBlock, (const float* x, const float* w, float cr, float ci, size_t n, float* o), (x, w, cr, ci, n, o))
 
 // taps are stored twice (for the real and imaginary parts), so the sum over interleaved samples is one plain dot product in eight lanes
-DECT2_SIMD_BODY void dotIqBody(const float* h, const float* s, int n, float* out) {
-    Vec8f sum = {}, a, b;
-    for (int k = 0; k < n; k += 8) { DECT2_VEC_LOAD(a, h + k); DECT2_VEC_LOAD(b, s + k); sum += a * b; }
-    float acc[8];
-    DECT2_VEC_STORE(acc, sum);
-    out[0] = acc[0] + acc[2] + acc[4] + acc[6];
-    out[1] = acc[1] + acc[3] + acc[5] + acc[7];
+// Output m has its centre at input position m * ratio; its taps start (taps/2 - 1) before it. Makes outputs while the filter window lies inside
+// the input (hist holds inBase .. inEnd) and there is room; returns how many.
+struct Resample { const float* h; const float* hist; int taps, phases; double ratio; int64_t first, inBase, inEnd; size_t room; float* out; };
+DECT2_SIMD_BODY size_t resampleBody(const Resample& r) {
+    const int n = 2 * r.taps;
+    size_t done = 0;
+    for (; done < r.room; done++) {
+        const double pos = (double)(r.first + (int64_t)done) * r.ratio;
+        const int64_t fl = ifloor(pos);
+        int q = (int)iround((pos - (double)fl) * r.phases);
+        int64_t i0 = fl - (r.taps / 2 - 1);
+        if (q == r.phases) { q = 0; i0 += 1; }
+        if (i0 + r.taps > r.inEnd) break;
+        const float* h = r.h + (size_t)q * (size_t)n;
+        const float* s = r.hist + 2 * (i0 - r.inBase);
+        Vec8f sum = {}, a, b;
+        for (int k = 0; k < n; k += 8) { DECT2_VEC_LOAD(a, h + k); DECT2_VEC_LOAD(b, s + k); sum += a * b; }
+        float acc[8];
+        DECT2_VEC_STORE(acc, sum);
+        r.out[2 * done] = acc[0] + acc[2] + acc[4] + acc[6];
+        r.out[2 * done + 1] = acc[1] + acc[3] + acc[5] + acc[7];
+    }
+    return done;
 }
-DECT2_AVX2_DISPATCH(void, dotIq, (const float* h, const float* s, int n, float* out), (h, s, n, out))
+DECT2_AVX2_DISPATCH(size_t, resample, (const Resample& r), (r))
 } // namespace
 
 void GnssBand::process(const cf32* x, size_t n) {
@@ -149,22 +165,12 @@ void GnssBand::process(const cf32* x, size_t n) {
         }
     }
     inTotal_ += (int64_t)n;
-    // produce outputs while the filter window lies inside the data: output m centre at input position m * ratio; taps start (taps/2 - 1) before it
     const int64_t inEnd = inBase_ + (int64_t)hist_.size();
-    while (true) {
-        const double pos = (double)nextOut_ * ratio_;
-        const int64_t fl = ifloor(pos);
-        int q = (int)iround((pos - (double)fl) * kPhases);
-        int64_t i0 = fl - (taps_ / 2 - 1);
-        if (q == kPhases) { q = 0; i0 += 1; }
-        if (i0 + taps_ > inEnd) break;
-        const float* h = &h_[(size_t)q * taps_ * 2];
-        const float* s = reinterpret_cast<const float*>(hist_.data() + (i0 - inBase_));
-        float y[2];
-        dotIq(h, s, taps_ * 2, y);
-        raw_.push_back(cf32(y[0], y[1]));
-        nextOut_++;
-    }
+    const size_t had = raw_.size(), room = (size_t)((double)hist_.size() / ratio_) + 2;
+    raw_.resize(had + room);
+    const size_t made = resample({h_.data(), reinterpret_cast<const float*>(hist_.data()), taps_, kPhases, ratio_, nextOut_, inBase_, inEnd, room, reinterpret_cast<float*>(raw_.data() + had)});
+    raw_.resize(had + made);
+    nextOut_ += (int64_t)made;
     excise();
     // keep only what the next outputs need
     const int64_t needFrom = (int64_t)std::floor((double)nextOut_ * ratio_) - (taps_ / 2 - 1) - 1;

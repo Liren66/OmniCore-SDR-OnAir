@@ -99,7 +99,6 @@ void Engine::spectrumLoop() {
 
 namespace { std::atomic<int> gRxThreadMode{0}; }
 void Engine::setRxThreadMode(int m) { gRxThreadMode = m < 0 || m > 2 ? 0 : m; }
-int Engine::rxThreadMode() { return gRxThreadMode.load(); }
 
 // On or off for this run: decided once, when the analysis thread starts (a new start() decides again)
 void Engine::rxPipeStart() {
@@ -145,7 +144,7 @@ void Engine::rxPipeRun(RxBlock&& b) {
     }
     const uint64_t c0 = cpu::threadNs();
     if (b.raw) hwtime::board().consumed(&ring_, b.raw);
-    if (!b.x.empty()) feedReceiver(b.mode, b.x.data(), b.x.size());
+    if (!b.x.empty()) feedRx(b.mode, b.x.data(), b.x.size());
     rxPipeCpuNs_.fetch_add(cpu::threadNs() - c0, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(rxFreeMu_);
     if (rxFree_.size() < 8) rxFree_.push_back(std::move(b.x));
@@ -173,6 +172,7 @@ void Engine::analysisLoop() {
     SpectrumFrame f;
     uint64_t rxSeq = 0;
     rxStartNs_ = steadyNs();
+    recordingDone_ = false;
     rxPipeStart();
     while (!stopReq_) {
         rxPipeFlush();   // the receiver has had every block before it is reset or read (a no-op when it runs on this thread)
@@ -180,15 +180,18 @@ void Engine::analysisLoop() {
             applyReset(); rxSeq = 0;
             for (auto& q : modeSeq_) q = 0;   // a reset receiver starts its report numbers again from 0: without this its reports would be ignored until it passed the old number (a retune froze TETRAPOL)
         }
+        if (syncOnlyTuned()) { rxSeq = 0; for (auto& q : modeSeq_) q = 0; }   // as after a reset
         size_t n;
         catchUp();
         {   // the fast scan's pre-roll goes into the receiver first
             std::vector<cf32> pre;
             { std::lock_guard<std::mutex> lk(primeMu_); pre.swap(prime_); }
-            for (size_t o = 0; o < pre.size(); o += buf.size()) { const size_t m = std::min(buf.size(), pre.size() - o); std::copy(pre.begin() + o, pre.begin() + o + m, buf.begin()); ingest(buf.data(), m); }
+            for (size_t o = 0; o < pre.size() && !stopReq_; o += buf.size()) { const size_t m = std::min(buf.size(), pre.size() - o); std::copy(pre.begin() + o, pre.begin() + o + m, buf.begin()); ingest(buf.data(), m); }
         }
         flushAfterSweepRetune();
-        while ((n = ring_.read(buf.data(), buf.size())) > 0) { ingest(buf.data(), n); flushAfterSweepRetune(); if (std::chrono::steady_clock::now() > next + std::chrono::milliseconds(250)) break; } // keep publishing spectrum/telemetry even when the receiver is behind
+        // stop() ends this between two pieces: a source faster than the receiver would hold it here for the whole 250 ms
+        while (!stopReq_ && (n = ring_.read(buf.data(), buf.size())) > 0) { ingest(buf.data(), n); flushAfterSweepRetune(); if (std::chrono::steady_clock::now() > next + std::chrono::milliseconds(250)) break; } // keep publishing spectrum/telemetry even when the receiver is behind
+        finishRecording();
         // 30 spectrum / telemetry updates a second; half of that in Low power mode, a few a second while the window is hidden and the user chose to save power
         next += std::chrono::milliseconds(power::pauseWhenHidden() ? 200 : power::lowPower() ? 66 : 33);
         rxPipeFlush();   // telemetry, the radio watch and the mode switches below see the receiver as on one thread
@@ -218,7 +221,9 @@ void Engine::analysisLoop() {
         {
             RxTelemetry t;
             const bool dvbt = activeStd_.load() == 1;
-            if (mtvActive_.load() && mtvOther_.load() >= 0 && activeStd_.load() == mtvOther_.load()) {   // Whole span of a standard with its own telemetry branch below
+            if (tvChip_) {   // DVB-T decoded by the stick itself
+                if (pollTvChip(t)) { std::lock_guard<std::mutex> lk(rxMu_); publishRx(std::move(t)); }
+            } else if (mtvActive_.load() && mtvOther_.load() >= 0 && activeStd_.load() == mtvOther_.load()) {   // Whole span of a standard with its own telemetry branch below
                 if (auto m = mtvGet()) {
                     RxTelemetry mt;
                     if (m->poll(mt)) {
@@ -345,7 +350,7 @@ void Engine::analysisLoop() {
             } else autoSelect(rxTel_, dvbt && rxTel_.dvbt.tpsOk);
         }
         if (analyzer_.takeFrame(f)) {
-            if (src_ && !f.dbfs.empty()) { static thread_local WideLine wl; if (src_->wideSpectrum(f.dbfs.size(), wl) && wl.db.size() == f.dbfs.size()) f.dbfs = wl.db; }   // a KiwiSDR: its own waterfall, not the 12 kHz of IQ
+            if (src_ && !f.dbfs.empty()) { static thread_local WideLine wl; if (src_->wideSpectrum(f.dbfs.size(), wl) && wl.db.size() == f.dbfs.size()) { f.dbfs = wl.db; f.sharp.clear(); } }   // a KiwiSDR: its own waterfall, not the 12 kHz of IQ
             {
                 std::lock_guard<std::mutex> lk(specMu_);
                 spec_ = f;
@@ -365,7 +370,7 @@ void Engine::analysisLoop() {
             catchUp();
             size_t m = ring_.read(buf.data(), buf.size());
             if (m) { ingest(buf.data(), m); flushAfterSweepRetune(); }
-            else ring_.waitData(minN, std::chrono::duration_cast<std::chrono::microseconds>(next - now));
+            else ring_.waitData(minN, std::chrono::duration_cast<std::chrono::microseconds>(next - now), &stopReq_);
         }
     }
     rxPipeStop();

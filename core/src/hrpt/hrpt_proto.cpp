@@ -3,6 +3,8 @@
 
 // HRPT / AHRPT layers above the demodulator (see hrpt_proto.h).
 #include "dect2/hrpt/hrpt_proto.h"
+#include "dect2/dsp/viterbi27_step.h"
+#include <algorithm>
 #include <cstring>
 #include "dect2/common/bits.h"
 
@@ -104,74 +106,46 @@ void encodeNoaaFrame(const Line& l, uint16_t w[kNoaaWords]) {
 // --- Viterbi ---------------------------------------------------------------------------------------------------------------------
 namespace {
 constexpr int kTb = 96, kEmit = 64;
-struct VitTab {
-    int16_t sa[4][32], sb[4][32];   // branch signs: for butterfly j, branch k (0: p0 -> 2j, 1: p1 -> 2j, 2: p0 -> 2j+1, 3: p1 -> 2j+1)
-    VitTab() {
-        for (int j = 0; j < 32; j++)
-            for (int k = 0; k < 4; k++) {
-                const int p = j | ((k & 1) ? 32 : 0), bit = k >> 1;
-                const unsigned r = (unsigned)((p << 1 | bit) & 0x7F);
-                sa[k][j] = parity7(r & 0x4F) ? 1 : -1;
-                sb[k][j] = parity7(r & 0x6D) ? 1 : -1;
-            }
-    }
-};
-const VitTab& vt() { static const VitTab t; return t; }
 }
 
-void Viterbi::reset() { for (auto& v : m_) v = 0; n_ = 0; sinceNorm_ = 0; out_.clear(); }
-
-// The 32 butterflies of a step as four groups of eight int16 lanes (compiler vector extension: NEON, SSE2 or AVX where there is one, plain
-// scalar code elsewhere); the integer arithmetic and the tie rule (the upper branch wins only when strictly greater) are those of the scalar loop.
-typedef int16_t V8 __attribute__((vector_size(16)));
+void Viterbi::reset() { for (auto& v : m_) v = 0; n_ = 0; from_ = 0; traced_ = 0; sinceNorm_ = 0; out_.clear(); }
 
 void Viterbi::push(int a, int b) {
-    const VitTab& T = vt();
-    const int16_t A = (int16_t)a, B = (int16_t)b;
-    alignas(16) int16_t ev[32], od[32], s0[32], s1[32];
-    for (int j = 0; j < 32; j += 8) {
-        V8 lo, hi, sa0, sb0, sa1, sb1, sa2, sb2, sa3, sb3;
-        std::memcpy(&lo, m_ + j, 16); std::memcpy(&hi, m_ + j + 32, 16);
-        std::memcpy(&sa0, T.sa[0] + j, 16); std::memcpy(&sb0, T.sb[0] + j, 16);
-        std::memcpy(&sa1, T.sa[1] + j, 16); std::memcpy(&sb1, T.sb[1] + j, 16);
-        std::memcpy(&sa2, T.sa[2] + j, 16); std::memcpy(&sb2, T.sb[2] + j, 16);
-        std::memcpy(&sa3, T.sa[3] + j, 16); std::memcpy(&sb3, T.sb[3] + j, 16);
-        const V8 c0 = lo + sa0 * A + sb0 * B, c1 = hi + sa1 * A + sb1 * B;
-        const V8 c2 = lo + sa2 * A + sb2 * B, c3 = hi + sa3 * A + sb3 * B;
-        const V8 m0 = c1 > c0, m1 = c3 > c2;                 // -1 where the upper branch wins
-        const V8 e = (m0 & c1) | (~m0 & c0), o = (m1 & c3) | (~m1 & c2);
-        std::memcpy(ev + j, &e, 16); std::memcpy(od + j, &o, 16);
-        std::memcpy(s0 + j, &m0, 16); std::memcpy(s1 + j, &m1, 16);
-    }
-    alignas(16) int16_t nm[64];
-    uint8_t* d = dec_[n_++];
-    for (int j = 0; j < 32; j++) {
-        nm[2 * j] = ev[j]; nm[2 * j + 1] = od[j];
-        d[2 * j] = (uint8_t)(s0[j] & 1); d[2 * j + 1] = (uint8_t)(s1[j] & 1);
-    }
+    vit27::step(vit27::signs(), m_, dec_[n_++], a, b);
     if (++sinceNorm_ >= 32) {   // 32 steps grow a metric by at most 32 x 254
         sinceNorm_ = 0;
-        const int16_t base = nm[0];
-        for (int s = 0; s < 64; s++) nm[s] = (int16_t)(nm[s] - base);
+        const int16_t base = m_[0];
+        for (int s = 0; s < 64; s++) m_[s] = (int16_t)(m_[s] - base);
     }
-    for (int s = 0; s < 64; s++) m_[s] = nm[s];
-    if (n_ >= kTb + kEmit) traceback(kEmit, false);
+    if (n_ - from_ >= kTb + kEmit) traceback(kEmit, false);
 }
 
 void Viterbi::traceback(int emit, bool all) {
+    vit27::V8 top, v;
+    std::memcpy(&top, m_, 16);
+    for (int i = 8; i < 64; i += 8) { std::memcpy(&v, m_ + i, 16); const vit27::V8 more = v > top; top = (more & v) | (~more & top); }
+    int16_t best = top[0];
+    for (int i = 1; i < 8; i++) best = std::max<int16_t>(best, top[i]);
     int s = 0;
-    for (int i = 1; i < 64; i++) if (m_[i] > m_[s]) s = i;
-    uint8_t bits[160];
-    for (int t = n_ - 1; t >= 0; t--) {
-        bits[t] = (uint8_t)(s & 1);
-        s = (s >> 1) | (int)(dec_[t][s] << 5);
+    while (m_[s] != best) s++;
+    // back to where this path meets the one of the last traceback: from there on the two are the same
+    for (int t = n_ - 1; t >= from_; t--) {
+        if (t < traced_ && path_[t] == s) break;
+        path_[t] = (uint8_t)s;
+        s = vit27::previous(dec_[t], s);
     }
-    const int k = all ? n_ : emit;
-    out_.insert(out_.end(), bits, bits + k);
-    for (int i = k; i < n_; i++) std::memcpy(dec_[i - k], dec_[i], 64);
-    n_ -= k;
+    const int k = all ? n_ - from_ : emit;
+    const size_t at = out_.size();
+    out_.resize(at + (size_t)k);
+    for (int t = 0; t < k; t++) out_[at + (size_t)t] = (uint8_t)(path_[from_ + t] & 1);
+    from_ += k; traced_ = n_;
+    if (from_ + kTb + kEmit < kKeep) return;
+    const size_t left = (size_t)(n_ - from_);
+    std::memmove(path_, path_ + from_, left);
+    std::memmove(dec_, dec_[from_], left * sizeof dec_[0]);
+    n_ = traced_ = (int)left; from_ = 0;
 }
 
-void Viterbi::flush() { if (n_ > 0) traceback(0, true); }
+void Viterbi::flush() { if (n_ > from_) traceback(0, true); }
 
 } // namespace dect2::hrpt

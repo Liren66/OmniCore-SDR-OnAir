@@ -4,6 +4,7 @@
 // GNSS screens: the sky plot, the signal strength of every satellite, the position (card and map), the channel table, the search,
 // the correlator plots and the options of the test signal.
 #include "app.h"
+#include "ui/ui_common.h"
 #include "ui/kit/export.h"
 #include "drive_nav.h"
 #include "panels/clocksync_ui.h"
@@ -433,7 +434,7 @@ void channelTable(const App& a, bool compact) {
     ImGui::TableSetupColumn(tr("State"));
     if (!compact) { ImGui::TableSetupColumn(tr("Lock s")); ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Resid m")); ImGui::TableSetupColumn(tr("Health")); }
     ImGui::TableSetupColumn(tr("Fix"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     if (on) {
         std::vector<const GnssChannel*> ch;
         for (const auto& c : t.channels) ch.push_back(&c);
@@ -686,7 +687,7 @@ void interfView(App& a) {
         ImGui::Spacing();
         if (!r.spikes.empty() && ImGui::BeginTable("##gspk", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableSetupColumn(tr("Line kHz")); ImGui::TableSetupColumn("dB"); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const auto& sp : r.spikes) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::Text("%+.1f", sp.offsetHz / 1e3);
@@ -832,7 +833,7 @@ void receiver(App& a) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Sat")); ImGui::TableSetupColumn(tr("Ephemeris")); ImGui::TableSetupColumn("IODE"); ImGui::TableSetupColumn(tr("Age s"));
         ImGui::TableSetupColumn(tr("Week")); ImGui::TableSetupColumn("TOW s"); ImGui::TableSetupColumn(tr("Clock us"));
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& n : t.nav) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextUnformatted(satNameK(n.sys, n.prn, n.fcn).c_str());
@@ -893,12 +894,10 @@ void panels(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const GnssTelemetry& t = a.rx.gnss;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
     StatusPanel panel;   // a tinted panel behind the status lines (they wrap in a narrow window)
     int withEph = 0;
     if (on) for (const auto& n : t.nav) withEph += n.hasEphemeris;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Tracking", !on ? 0 : t.nTracked >= 4 ? 1 : t.nTracked > 0 ? 2 : 0); flowNext(12 * gUi);
     lamp("Ephemeris", !on ? 0 : withEph >= 4 ? 1 : withEph > 0 ? 2 : 0); flowNext(12 * gUi);
     lamp("Fix", !on ? 0 : t.fix.valid ? 1 : 0); flowNext(10 * gUi);

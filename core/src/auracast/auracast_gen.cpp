@@ -110,7 +110,7 @@ std::vector<uint8_t> auxSyncWith(const GenConfig& c, const std::vector<uint8_t>&
     e.txPower = 0;
     std::vector<uint8_t> big = bigBytes;
     if (big.empty()) { big.resize(kBigInfoPlain); for (size_t i = 0; i < big.size(); i++) big[i] = (uint8_t)(i * 7 + 3); }
-    e.acad = adStruct(kAdBigInfo, big);
+    if (!c.noBigInfo) e.acad = adStruct(kAdBigInfo, big);
     e.data = adBase(c.base.subgroups.empty() ? defaultBase() : c.base);
     return buildExt(e);
 }

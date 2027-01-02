@@ -9,6 +9,7 @@
 // between localizer and glide slope.
 #include "dect2/vor/navaid_check.h"
 #include "app.h"
+#include "ui/ui_common.h"
 #include "dect2/results/results_io.h"
 #include "../adsb/adsb_map.h"
 #include "dect2/ils/ils.h"
@@ -358,7 +359,7 @@ void stationsView(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Ident")); ImGui::TableSetupColumn("MHz"); ImGui::TableSetupColumn(tr("Type")); ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Position")); ImGui::TableSetupColumn("");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::string q(S.search);
     for (auto& c : q) c = (char)toupper((unsigned char)c);
     int shown = 0;
@@ -488,7 +489,7 @@ void navCheckView(App& a) {
     ImGui::Text("%s: %s", dect2::navFunctionName(r.function), r.summary.c_str());
     if (r.items.empty() || !ImGui::BeginTable("##navck", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) return;
     ImGui::TableSetupColumn(tr("Figure")); ImGui::TableSetupColumn(tr("Measured")); ImGui::TableSetupColumn(tr("Limits")); ImGui::TableSetupColumn(tr("Verdict"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (const auto& it : r.items) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::TextUnformatted(it.name.c_str());
@@ -602,18 +603,13 @@ void receiver(App& a) {
 }
 
 void status(App& a) {
-    const bool run = a.engine.running(), on = live(a);
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
+    const bool on = live(a);
     StatusPanel panel;
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Carrier", !on ? 0 : a.rx.vor.state >= 1 ? 1 : 2); flowNext(10 * gUi);
     lamp(isIls(a) ? "DDM" : "Radial", !on ? 0 : a.rx.vor.dataValid ? 1 : 2); flowNext(10 * gUi);
     lamp("Ident", !on ? 0 : !a.rx.vor.ident.empty() ? 1 : 0); flowNext(10 * gUi);
-    ImGui::TextDisabled("|"); flowNext(10 * gUi);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(tr("State")); ImGui::SameLine(0, 5 * gUi);
-    ImGui::PushFont(a.mono, 0); ImGui::TextUnformatted(!on ? (run ? "starting" : "stopped") : dect2::vorSummary(a.rx.vor).c_str()); ImGui::PopFont();
+    statusBarState(a, on, [&] { return dect2::vorSummary(a.rx.vor); });
 }
 
 void summary(const App& a, std::string& l1, std::string& l2) {
@@ -636,12 +632,6 @@ void synth(App& a, bool& changed) {
 } // namespace
 
 void vorUseNavaidFile(const std::string& path) { if (S.dbPath.empty() && S.db.empty()) { if (loadDb(path)) save(); } }
-void vorSetFixPair(App& a, double mhz1, double mhz2) {
-    S.fix[0].freqMhz = mhz1; S.fix[1].freqMhz = mhz2;
-    S.fix[0].valid = S.fix[1].valid = false; S.fix[0].ident.clear(); S.fix[1].ident.clear();
-    save();
-    if (a.engine.running()) tuneFreq(a, mhz1);
-}
 
 extern const ModeUi kVorUi;
 const ModeUi kVorUi = {

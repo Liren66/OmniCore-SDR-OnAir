@@ -224,7 +224,7 @@ void satTable(App& a, bool compact) {
     ImGui::TableSetupColumn(tr("Frames"));
     if (!compact) { ImGui::TableSetupColumn(tr("Beams")); ImGui::TableSetupColumn(tr("Offset kHz")); ImGui::TableSetupColumn(tr("Position")); }
     ImGui::TableSetupColumn(tr("Heard"));
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     std::vector<const dect2::IridiumSatInfo*> rows;
     for (const auto& s : t.sats) rows.push_back(&s);
     std::stable_sort(rows.begin(), rows.end(), [](auto* x, auto* y) { return x->lastHeard > y->lastHeard; });
@@ -336,7 +336,7 @@ void callsView(App& a) {
     ImGui::TableSetupColumn(tr("Length")); ImGui::TableSetupColumn(tr("Sat")); ImGui::TableSetupColumn(tr("Beam"));
     ImGui::TableSetupColumn(tr("Frames")); ImGui::TableSetupColumn(tr("Level")); ImGui::TableSetupColumn(tr("Mute")); ImGui::TableSetupColumn(tr("Solo"));
     ImGui::TableSetupColumn(tr("Status"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = t.calls.rbegin(); it != t.calls.rend(); ++it) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("%d", it->id);
@@ -457,7 +457,7 @@ void ringAlerts(App& a) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Sat")); ImGui::TableSetupColumn(tr("Beam")); ImGui::TableSetupColumn(tr("Position"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Alt km")); ImGui::TableSetupColumn(tr("Paged")); ImGui::TableSetupColumn("MHz");
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     for (auto it = t.ringAlerts.rbegin(); it != t.ringAlerts.rend(); ++it) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -490,7 +490,7 @@ void messages(App& a, float W, float H) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn(tr("Flight")); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Label"));
             ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (auto it = t.acars.rbegin(); it != t.acars.rend(); ++it) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(it->wall ? utcText((double)it->wall, false).c_str() : "");
@@ -514,7 +514,7 @@ void messages(App& a, float W, float H) {
     if (ImGui::BeginTable("##iri_msg", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, tableH))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(tr("Time")); ImGui::TableSetupColumn("RIC"); ImGui::TableSetupColumn(tr("Seq")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         const int n = (int)t.messages.size();
         for (int i = 0; i < n; i++) {
             const auto& m = t.messages[n - 1 - i];
@@ -537,7 +537,7 @@ void messages(App& a, float W, float H) {
         if (ImGui::BeginTable("##iri_ac", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0, ImGui::GetContentRegionAvail().y))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(tr("Dir")); ImGui::TableSetupColumn(tr("Reg")); ImGui::TableSetupColumn(tr("Label")); ImGui::TableSetupColumn(tr("Text"), ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (auto it = t.acars.rbegin(); it != t.acars.rend(); ++it) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn(); ImGui::TextUnformatted(it->downlink ? "down" : "up");
@@ -662,7 +662,7 @@ void idleTables(App& a) {
     if (ImGui::BeginTable("##iri_idle", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 9))) {
         ImGui::TableSetupColumn(tr("last")); ImGui::TableSetupColumn(tr("for")); ImGui::TableSetupColumn(tr("frames")); ImGui::TableSetupColumn(tr("channels"));
         ImGui::TableSetupColumn(tr("slots (A/B/C)"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (auto it = t.idleTables.rbegin(); it != t.idleTables.rend(); ++it) {
             const IridiumIdleTableRec& r = *it;
             std::string sl;
@@ -702,9 +702,7 @@ void receiver(App& a) {
 void status(App& a) {
     const bool run = a.engine.running(), on = live(a);
     const IridiumTelemetry& t = a.rx.iridium;
-    const SignalStats& st = a.spec.stats;
-    const AdcStatus adc = classifyAdc(st.rmsDbfs, st.peak, st.clipFraction);
-    lamp("IQ", run ? (adc == AdcStatus::Overload ? 3 : (adc == AdcStatus::Good ? 1 : 2)) : 0, (int)Ic::Wave); flowNext(12 * gUi);
+    statusIqLamp(a);
     lamp("Bursts", !on ? 0 : t.uwPerSec > 0 ? 1 : t.burstsPerSec > 0 ? 2 : 0); flowNext(12 * gUi);
     lamp("Frames", !on ? 0 : t.state == 2 ? 1 : t.blocksOk > 0 ? 2 : 0); flowNext(10 * gUi);
     ImGui::TextDisabled("|"); flowNext(10 * gUi);
@@ -802,7 +800,7 @@ void toolkitSave(App& a) {
     ImGui::SameLine(0, 4 * gUi);
     ImGui::SetNextItemWidth(std::min(110 * gUi, ImGui::GetContentRegionAvail().x));
     if (ImGui::InputText("##irnhost", S.netHost, sizeof S.netHost)) plat::prefs().setS("iridiumNetHost", S.netHost);
-    ImGui::SameLine(0, 4 * gUi);
+    sameLineIf(70 * gUi, 4 * gUi);
     ImGui::SetNextItemWidth(70 * gUi);
     if (ImGui::InputInt("##irnport", &S.netPort, 0, 0)) plat::prefs().setI("iridiumNetPort", S.netPort);
     ImGui::EndDisabled();
@@ -832,7 +830,7 @@ void unknownBursts(App& a) {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("File name in the recordings folder, or a full path."));
     if (ImGui::Checkbox(tr("IQ clips##irunkclips"), &S.unkClips)) plat::prefs().setI("iridiumUnkClips", S.unkClips ? 1 : 0);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(tr("Also save the samples of each burst (500 kHz, 8 bit) to a .cs8 file with the same name."));
-    ImGui::SameLine(0, 8 * gUi);
+    sameLineIf(ImGui::CalcTextSize(tr("max MB")).x + 74 * gUi, 8 * gUi);
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled(tr("max MB")); ImGui::SameLine(0, 4 * gUi);
     ImGui::SetNextItemWidth(70 * gUi);

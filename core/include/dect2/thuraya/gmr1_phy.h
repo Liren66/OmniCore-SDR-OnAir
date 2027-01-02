@@ -25,7 +25,6 @@ constexpr int kFrameSyms = 24 * kSlotSyms;       // 936
 constexpr double kChanSpacing = 31250.0;
 constexpr double kDownlinkBaseHz = 1525.0e6;     // carrier N: 1525 MHz + N x 31.25 kHz, 1 <= N <= 1087 (05.005 table 4.1)
 inline double arfcnToHz(int n) { return kDownlinkBaseHz + kChanSpacing * n; }
-inline double arfcnToUplinkHz(int n) { return 1626.5e6 + kChanSpacing * n; }
 
 enum class BurstType : uint8_t {
     Bcch,        // 6 slots QPSK, 424 bits, broadcast control
@@ -89,6 +88,8 @@ BurstResult demodBurst(const std::vector<cf>& x, double start, BurstType t, int 
 // burst's own estimate for that loop
 // Unique word correlation only (cheap detection), best over +- search samples
 float uwScore(const std::vector<cf>& x, double start, BurstType t, int search, int* bestOff = nullptr);
+// The same with search = 3 for every burst type at once (scores[BurstType]): the types share the samples under their unique words
+void uwScores(const std::vector<cf>& x, double start, float scores[(size_t)BurstType::Count]);
 
 // BACH detection: the 18 four-symbol sums correlated with each of the 16 sequences (phase unknown), best over +- search samples.
 // 1: a clean BACH burst; a normal burst or noise gives well under 0.6. *seq: the best sequence. Only the presence is used: the

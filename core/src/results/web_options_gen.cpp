@@ -29,6 +29,7 @@
 #include "dect2/dmr/dmr_rx.h"
 #include "dect2/dpmr/dpmr_rx.h"
 #include "dect2/drm/drm_rx.h"
+#include "dect2/dstar/dstar_rx.h"
 #include "dect2/dtmb/dtmb_rx.h"
 #include "dect2/dvbc/dvbc_rx.h"
 #include "dect2/dvbc2/dvbc2_rx.h"
@@ -76,6 +77,7 @@
 #include "dect2/nbiot/nbiot_rx.h"
 #include "dect2/ndb/ndb_rx.h"
 #include "dect2/nfc/nfc_engine.h"
+#include "dect2/nxdn/nxdn_rx.h"
 #include "dect2/orbcomm/orbcomm_rx.h"
 #include "dect2/p25/p25_rx.h"
 #include "dect2/p25p2/p25p2_rx.h"
@@ -171,10 +173,11 @@ static bool set_9(Engine& e, const std::string& n, double v) {
     if (n == "setFmSound") { call(r, &Rx<decltype(r)>::setFmSound, v); return true; }
     return false;
 }
-static const char kOpt_10[] = R"JSON([{"n":"setListenSlot","k":"int","l":"Listen Slot","h":"0 the first slot heard (default), 1 or 2: only that time slot is decoded and played","t":"s"}])JSON";
+static const char kOpt_10[] = R"JSON([{"n":"setListenSlot","k":"int","l":"Listen Slot","h":"0 the first slot heard (default), 1 or 2: only that time slot is decoded and played","t":"s"},{"n":"setChannelHz","k":"num","l":"Channel Hz","h":"the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)","u":"Hz","t":"s"}])JSON";
 static bool set_10(Engine& e, const std::string& n, double v) {
     auto& r = e.dmr();
     if (n == "setListenSlot") { call(r, &Rx<decltype(r)>::setListenSlot, v); return true; }
+    if (n == "setChannelHz") { call(r, &Rx<decltype(r)>::setChannelHz, v); return true; }
     return false;
 }
 static const char kOpt_11[] = R"JSON([{"n":"setChannelFilterHz","k":"int","l":"Channel Filter Hz","u":"Hz","t":"s"}])JSON";
@@ -344,16 +347,23 @@ static bool set_31(Engine& e, const std::string& n, double v) {
     if (n == "setIdentFilter") { call(r, &Rx<decltype(r)>::setIdentFilter, v); return true; }
     return false;
 }
-static const char kOpt_32[] = R"JSON([{"n":"setCanFilter","k":"int","l":"Can Filter","h":"play only this channel access number (-1: every one)","t":"s"}])JSON";
+static const char kOpt_32[] = R"JSON([{"n":"setCanFilter","k":"int","l":"Can Filter","h":"play only this channel access number (-1: every one)","t":"s"},{"n":"setChannelHz","k":"num","l":"Channel Hz","h":"the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)","u":"Hz","t":"s"}])JSON";
 static bool set_32(Engine& e, const std::string& n, double v) {
     auto& r = e.m17();
     if (n == "setCanFilter") { call(r, &Rx<decltype(r)>::setCanFilter, v); return true; }
+    if (n == "setChannelHz") { call(r, &Rx<decltype(r)>::setChannelHz, v); return true; }
     return false;
 }
 static const char kOpt_33[] = R"JSON([{"n":"setMbms","k":"bool","l":"Mbms","h":"also look for 5G Broadcast carriers (CAS with a MIB-MBMS, TS 36.331); off by default","t":"s"}])JSON";
 static bool set_33(Engine& e, const std::string& n, double v) {
     auto& r = e.cell();
     if (n == "setMbms") { call(r, &Rx<decltype(r)>::setMbms, v); return true; }
+    return false;
+}
+static const char kOpt_34[] = R"JSON([{"n":"setChannelHz","k":"num","l":"Channel Hz","h":"the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)","u":"Hz","t":"s"}])JSON";
+static bool set_34(Engine& e, const std::string& n, double v) {
+    auto& r = e.dstar();
+    if (n == "setChannelHz") { call(r, &Rx<decltype(r)>::setChannelHz, v); return true; }
     return false;
 }
 static const char kOpt_35[] = R"JSON([{"n":"setFocusHz","k":"num","l":"Focus Hz","h":"the signal nearest this offset from the dial becomes the focus (a new one when none is near)","u":"Hz","t":"s"},{"n":"setThresholdDb","k":"num","l":"Threshold dB","h":"how far over the noise floor a carrier must be to be followed (default 10)","u":"dB","t":"s"},{"n":"setSingle","k":"bool","l":"Single","t":"s"},{"n":"setSidetone","k":"bool","l":"Sidetone","h":"a tone for the focused signal (off by default)","t":"s"},{"n":"setSidetoneHz","k":"num","l":"Sidetone Hz","u":"Hz","t":"a"},{"n":"setSpotShiftHz","k":"num","l":"Spot Shift Hz","h":"internal (slice skimmers): added to a signal's offset for the PSK Reporter spot","u":"Hz","t":"a"},{"n":"setTimingDecoder","k":"int","l":"Timing Decoder","t":"a"}])JSON";
@@ -368,7 +378,7 @@ static bool set_35(Engine& e, const std::string& n, double v) {
     if (n == "setTimingDecoder") { call(r, &Rx<decltype(r)>::setTimingDecoder, v); return true; }
     return false;
 }
-static const char kOpt_36[] = R"JSON([{"n":"setParallel","k":"bool","l":"Parallel","h":"channels in parallel on the shared pool (default) or one after the other; same results either way (tests)","t":"s"},{"n":"setWholeSpan","k":"bool","l":"Whole Span","h":"Whole span: the station table in the capture plus the list; off: the list replaces the table","t":"s"}])JSON";
+static const char kOpt_36[] = R"JSON([{"n":"setParallel","k":"bool","l":"Parallel","h":"tests: channels in parallel on the shared pool or one after the other (default: by the capture rate); same results either way","t":"s"},{"n":"setWholeSpan","k":"bool","l":"Whole Span","h":"Whole span: the station table in the capture plus the list; off: the list replaces the table","t":"s"}])JSON";
 static bool set_36(Engine& e, const std::string& n, double v) {
     auto& r = e.hfdl();
     if (n == "setParallel") { call(r, &Rx<decltype(r)>::setParallel, v); return true; }
@@ -383,6 +393,12 @@ static bool set_37(Engine& e, const std::string& n, double v) {
     if (n == "setFocusHz") { call(r, &Rx<decltype(r)>::setFocusHz, v); return true; }
     if (n == "setThresholdDb") { call(r, &Rx<decltype(r)>::setThresholdDb, v); return true; }
     if (n == "setSpotShiftHz") { call(r, &Rx<decltype(r)>::setSpotShiftHz, v); return true; }
+    return false;
+}
+static const char kOpt_39[] = R"JSON([{"n":"setChannelHz","k":"num","l":"Channel Hz","h":"the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)","u":"Hz","t":"s"}])JSON";
+static bool set_39(Engine& e, const std::string& n, double v) {
+    auto& r = e.nxdn();
+    if (n == "setChannelHz") { call(r, &Rx<decltype(r)>::setChannelHz, v); return true; }
     return false;
 }
 static const char kOpt_41[] = R"JSON([{"n":"setQam","k":"int","l":"Qam","h":"-1 automatic, 0..4 16..256-QAM","t":"s"},{"n":"setAnnexC","k":"bool","l":"Annex C","h":"roll-off 0.13 instead of 0.15","t":"s"},{"n":"setAnnexB","k":"bool","l":"Annex B","h":"ITU-T J.83 annex B (clear QAM): 64-QAM or 256-QAM with its own FEC (j83b.h)","t":"s"},{"n":"setBlocking","k":"bool","l":"Blocking","h":"recordings and tests: wait for the decoder instead of dropping input","t":"s"}])JSON";
@@ -415,11 +431,12 @@ static bool set_45(Engine& e, const std::string& n, double v) {
     if (n == "setMaxChannels") { call(r, &Rx<decltype(r)>::setMaxChannels, v); return true; }
     return false;
 }
-static const char kOpt_46[] = R"JSON([{"n":"setChannel","k":"num","l":"Channel","t":"s"},{"n":"setScan","k":"bool","l":"Scan","t":"s"}])JSON";
+static const char kOpt_46[] = R"JSON([{"n":"setChannel","k":"num","l":"Channel","t":"s"},{"n":"setScan","k":"bool","l":"Scan","t":"s"},{"n":"setChannelHz","k":"num","l":"Channel Hz","h":"the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)","u":"Hz","t":"s"}])JSON";
 static bool set_46(Engine& e, const std::string& n, double v) {
     auto& r = e.dpmr();
     if (n == "setChannel") { call(r, &Rx<decltype(r)>::setChannel, v); return true; }
     if (n == "setScan") { call(r, &Rx<decltype(r)>::setScan, v); return true; }
+    if (n == "setChannelHz") { call(r, &Rx<decltype(r)>::setChannelHz, v); return true; }
     return false;
 }
 static const char kOpt_47[] = R"JSON([{"n":"setVoiceTimeslot","k":"int","l":"Voice Timeslot","t":"s"},{"n":"setVoiceCarrier","k":"num","l":"Voice Carrier","t":"s"},{"n":"setSingleCarrier","k":"bool","l":"Single Carrier","t":"s"},{"n":"setSearchBand","k":"num","l":"Search Band","t":"s"}])JSON";
@@ -451,11 +468,12 @@ static bool set_50(Engine& e, const std::string& n, double v) {
     if (n == "setDemod") { call(r, &Rx<decltype(r)>::setDemod, v); return true; }
     return false;
 }
-static const char kOpt_51[] = R"JSON([{"n":"setAdaptiveChannel","k":"bool","l":"Adaptive Channel","h":"on (default): once a strong frame decodes, the measured carrier error is moved into the oscillator (capped per step); off = AFC only","t":"s"},{"n":"setDemodulator","k":"choice","c":[{"v":0,"l":"Auto"},{"v":1,"l":"C4fm"},{"v":2,"l":"Lsm"}],"l":"Demodulator","t":"s"}])JSON";
+static const char kOpt_51[] = R"JSON([{"n":"setAdaptiveChannel","k":"bool","l":"Adaptive Channel","h":"on (default): once a strong frame decodes, the measured carrier error is moved into the oscillator (capped per step); off = AFC only","t":"s"},{"n":"setDemodulator","k":"choice","c":[{"v":0,"l":"Auto"},{"v":1,"l":"C4fm"},{"v":2,"l":"Lsm"}],"l":"Demodulator","t":"s"},{"n":"setChannelHz","k":"num","l":"Channel Hz","h":"the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)","u":"Hz","t":"s"}])JSON";
 static bool set_51(Engine& e, const std::string& n, double v) {
     auto& r = e.p25();
     if (n == "setAdaptiveChannel") { call(r, &Rx<decltype(r)>::setAdaptiveChannel, v); return true; }
     if (n == "setDemodulator") { call(r, &Rx<decltype(r)>::setDemodulator, v); return true; }
+    if (n == "setChannelHz") { call(r, &Rx<decltype(r)>::setChannelHz, v); return true; }
     return false;
 }
 static const char kOpt_53[] = R"JSON([{"n":"setTimeOrigin","k":"num","l":"Time Origin","h":"the time of the first sample: UTC seconds for a radio, 0 for a file or the test signal","t":"s"},{"n":"setLocked","k":"bool","l":"Locked","h":"sweeps start on whole seconds (GPS-timed sounders); off: delays relative to the first echo","t":"s"},{"n":"setSelected","k":"int","l":"Selected","h":"the sounder whose ionogram the telemetry carries (-1: the latest heard)","t":"s"}])JSON";
@@ -705,10 +723,11 @@ static bool set_128(Engine& e, const std::string& n, double v) {
     if (n == "setListenTg") { call(r, &Rx<decltype(r)>::setListenTg, v); return true; }
     return false;
 }
-static const char kOpt_129[] = R"JSON([{"n":"setMbeFallback","k":"bool","l":"Mbe Fallback","h":"V/D mode 1 through the user's mbelib when the 'ysf' plug-in is not there (default on)","t":"s"}])JSON";
+static const char kOpt_129[] = R"JSON([{"n":"setMbeFallback","k":"bool","l":"Mbe Fallback","h":"V/D mode 1 through the user's mbelib when the 'ysf' plug-in is not there (default on)","t":"s"},{"n":"setChannelHz","k":"num","l":"Channel Hz","h":"the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)","u":"Hz","t":"s"}])JSON";
 static bool set_129(Engine& e, const std::string& n, double v) {
     auto& r = e.fusion();
     if (n == "setMbeFallback") { call(r, &Rx<decltype(r)>::setMbeFallback, v); return true; }
+    if (n == "setChannelHz") { call(r, &Rx<decltype(r)>::setChannelHz, v); return true; }
     return false;
 }
 static const char kOpt_131[] = R"JSON([{"n":"setInverted","k":"bool","l":"Inverted","h":"no effect: the polarity is found from the sync word and the check bits (kept for the callers)","t":"s"},{"n":"setFollow","k":"bool","l":"Follow","h":"listen to the voice channel of an announced call","t":"s"},{"n":"setFollowActivity","k":"bool","l":"Follow Activity","h":"... also to a carrier on a channel of the table that no message announced","t":"s"},{"n":"setVoiceSlots","k":"int","l":"Voice Slots","h":"calls decoded at once, 1 .. 16 (default 4)","t":"s"}])JSON";
@@ -765,9 +784,10 @@ static bool set_157(Engine& e, const std::string& n, double v) {
     if (n == "setMaxChannels") { call(r, &Rx<decltype(r)>::setMaxChannels, v); return true; }
     return false;
 }
-static const char kOpt_181[] = R"JSON([{"n":"setListenSlot","k":"int","l":"Listen Slot","t":"s"}])JSON";
+static const char kOpt_181[] = R"JSON([{"n":"setChannelHz","k":"num","l":"Channel Hz","h":"the absolute frequency of the channel it decodes (0: not known), for its calls (CallInfo::carrierHz)","u":"Hz","t":"s"},{"n":"setListenSlot","k":"int","l":"Listen Slot","t":"s"}])JSON";
 static bool set_181(Engine& e, const std::string& n, double v) {
     auto& r = e.p25p2();
+    if (n == "setChannelHz") { call(r, &Rx<decltype(r)>::setChannelHz, v); return true; }
     if (n == "setListenSlot") { call(r, &Rx<decltype(r)>::setListenSlot, v); return true; }
     return false;
 }
@@ -1112,7 +1132,7 @@ static bool set_742(Engine& e, const std::string& n, double v) {
     if (n == "setBlocking") { call(r, &Rx<decltype(r)>::setBlocking, v); return true; }
     return false;
 }
-static const char kOpt_747[] = R"JSON([{"n":"setBandwidth","k":"num","l":"Bandwidth","h":"0 automatic (default), or 8, 7, 6, 5, 1.7","t":"s"},{"n":"setLowPriority","k":"bool","l":"Low Priority","h":"hierarchical 16-QAM: the LP stream","t":"s"},{"n":"setWaveform","k":"int","l":"Waveform","h":"0 automatic (default): OFDM and TDM tried in turn, 1 OFDM (SH-A) only, 2 TDM (SH-B) only","t":"s"},{"n":"setTdmGoldCode","k":"int","l":"Tdm Gold Code","h":"TDM PL scrambling code number (default 0)","t":"s"}])JSON";
+static const char kOpt_747[] = R"JSON([{"n":"setBandwidth","k":"num","l":"Bandwidth","h":"0 automatic (default), or 8, 7, 6, 5, 1.7","t":"s"},{"n":"setLowPriority","k":"bool","l":"Low Priority","h":"hierarchical 16-QAM: the LP stream","t":"s"},{"n":"setWaveform","k":"int","l":"Waveform","h":"0 automatic (default): OFDM and TDM, 1 OFDM (SH-A) only, 2 TDM (SH-B) only","t":"s"},{"n":"setTdmGoldCode","k":"int","l":"Tdm Gold Code","h":"TDM PL scrambling code number (default 0)","t":"s"}])JSON";
 static bool set_747(Engine& e, const std::string& n, double v) {
     auto& r = e.dvbsh();
     if (n == "setBandwidth") { call(r, &Rx<decltype(r)>::setBandwidth, v); return true; }
@@ -1525,9 +1545,11 @@ const OptEntry kOpt[] = {
     {31, kOpt_31, set_31},
     {32, kOpt_32, set_32},
     {33, kOpt_33, set_33},
+    {34, kOpt_34, set_34},
     {35, kOpt_35, set_35},
     {36, kOpt_36, set_36},
     {37, kOpt_37, set_37},
+    {39, kOpt_39, set_39},
     {41, kOpt_41, set_41},
     {42, kOpt_42, set_42},
     {43, kOpt_43, set_43},

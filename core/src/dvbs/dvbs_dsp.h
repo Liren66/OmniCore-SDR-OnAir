@@ -2,6 +2,7 @@
 // polyphase root raised cosine matched filter with a Gardner timing loop. Internal to the dvbs_*.cpp files.
 #pragma once
 #include "dect2/common/ring.h"
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -60,7 +61,15 @@ private:
 class PolyResampler {
 public:
     void configure(double ratio, int phases = 1024);
-    void setRatio(double ratio) { ratio_ = ratio; }
+    // The same pass with the root raised cosine matched filter in place of the lowpass: the output (two samples per symbol) is matched filtered and
+    // needs SymbolTimer::configureMatched. matchedTaps(): the filter length that takes, 0.5 / ratio symbols a tap (up to 3 % short, to save eight taps).
+    void configureMatched(double ratio, double rollOff, int halfSpanSymbols, int phases);
+    static int matchedTaps(double ratio, int halfSpanSymbols) { return ((int)std::ceil(3.88 * halfSpanSymbols * ratio) + 7) / 8 * 8; }
+    void setRollOff(double rollOff) { if (matched_) { alpha_ = rollOff; designMatched(ratio_); } }
+    void setRatio(double ratio) {
+        ratio_ = ratio;
+        if (matched_ && std::fabs(ratio / matchedRatio_ - 1.0) > 1e-3) designMatched(ratio);
+    }
     double ratio() const { return ratio_; }
     void reset();
     void process(const SplitBuf& in, size_t n, SplitBuf& out);   // consumes the first n samples of `in`
@@ -74,6 +83,9 @@ private:
     void computeRangeAvx2(size_t kBegin, size_t kEnd, double pos0, SplitBuf& out, size_t base) const;
     void computeRangeAvx512(size_t kBegin, size_t kEnd, double pos0, SplitBuf& out, size_t base) const;
     void design(double ratio);
+    void designMatched(double ratio);   // keeps the length
+    bool matched_ = false;
+    double alpha_ = 0.35, matchedRatio_ = 1;
     double ratio_ = 1;
     int taps_ = 16, phases_ = 1024;
     std::vector<float> bank_;        // phases x taps, each phase normalised to unit DC gain
@@ -81,25 +93,33 @@ private:
     double pos_ = 0;                 // position of the next output relative to hist_[0]
 };
 
+struct InterpBlock;                  // dvbs_simd.h
+
 // Root raised cosine matched filter at two samples per symbol with a bank of fractional delays, driven by a Gardner timing loop.
 // Input: two samples per symbol (any phase). Output: one matched filter output per symbol, unit mean power.
 class SymbolTimer {
 public:
     void configure(double rollOff, int halfSpanSymbols = 10, int phases = 1024);
+    // For an input that is matched filtered already (PolyResampler::configureMatched): the bank only interpolates, with 8 taps
+    void configureMatched(double rollOff, int phases);
     void setRollOff(double rollOff) { design(rollOff); }
     void reset();
     void setLoop(double bnT, double zeta, bool decimate = false);
+    // Fast carriers: once the loop is narrow (bnT <= 0.005) the instants of eight symbols are taken from one correction, so that their filters do not wait
+    // for each other; every symbol still counts in the timing error. Off (default): one symbol at a time, as weak and slow signals need.
+    void setBlockLoop(bool on) { blockLoop_ = on; }
+    static constexpr int kLoopBlock = 8;
     // consumes all of `in` that can be used, appends symbols to out
     void process(SplitBuf& in, std::vector<cf32>& out);
     void shiftIntegrator(double by) { integ_ -= by; }   // the resampler took `by` of the offset over
     double rateOffset() const { return integ_; }     // relative symbol rate offset the loop has found (+: input symbols faster than the nominal rate)
     float errorRms() const { return errRms_; }       // timing error detector output, rms, normalised by the symbol power
-    double timingPhase() const { return t_; }
     uint64_t symbols() const { return count_; }
 private:
     using Dot = void (*)(const float*, const float*, const float*, const float*, const float*, int, float*);
     using Dot2 = void (*)(const float*, const float*, const float*, int, float*);
-    void processBody(SplitBuf& in, std::vector<cf32>& out, Dot dot, Dot2 dot2fn);
+    using Interp = void (*)(const float*, int, const float*, const float*, double, double, InterpBlock&);
+    void processBody(SplitBuf& in, std::vector<cf32>& out, Dot dot, Dot2 dot2fn, Interp interp);
     void processAvx2(SplitBuf& in, std::vector<cf32>& out);
     void processAvx512(SplitBuf& in, std::vector<cf32>& out);
     void processAvx512Fma(SplitBuf& in, std::vector<cf32>& out);
@@ -113,11 +133,12 @@ private:
     double integ_ = 0, kp_ = 0, ki_ = 0;
     double zeta_ = 0.7, bnt_ = 0.01;
     float prevRe_ = 0, prevIm_ = 0;
-    bool havePrev_ = false, decimate_ = false;
+    bool havePrev_ = false, decimate_ = false, blockLoop_ = false, matched_ = false;
     float power_ = 1, invPower_ = 1, gain_ = 1;
     double corr_ = 0;
     float errRms_ = 0, errMs_ = 0;
     uint64_t count_ = 0;
+    int impulse_ = 0;                // symbols in a row far above the mean power
     double kd_ = 1;
 };
 

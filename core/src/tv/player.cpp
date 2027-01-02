@@ -85,7 +85,6 @@ std::string avsServiceMessage(int streamType, int profile, bool haveDecoder) {
 }
 
 using Clock = std::chrono::steady_clock;
-static double nowSec() { return dect2::steadyNowSec(); }
 
 struct SubImage { int x, y, w, h; std::vector<uint8_t> rgba; };
 struct Subtitle { double start = 0, end = 0; int canvasW = 720, canvasH = 576; std::vector<SubImage> images; };
@@ -408,7 +407,7 @@ bool Player::clockNow(double& clock) {
         if (played > p_->baseIndex) { clock = p_->basePts + (double)(played - p_->baseIndex) / audio_.sampleRate(); return true; }
         return false; // audio has not started playing yet
     }
-    if (p_->wallValid && nowSec() >= p_->wallT0) { clock = p_->wallPts + (nowSec() - p_->wallT0); return true; }
+    if (p_->wallValid && steadyNowSec() >= p_->wallT0) { clock = p_->wallPts + (steadyNowSec() - p_->wallT0); return true; }
     return false;
 }
 
@@ -434,7 +433,7 @@ std::shared_ptr<const VideoFrame> Player::videoFrame(uint64_t& seqIn) {
         std::lock_guard<std::mutex> sl(p_->smu);
         p_->st.shown++;
         p_->st.avOffsetMs = (p_->current->pts - clock) * 1000.0;
-        if (getenv("DECT2_PLAYDEBUG")) fprintf(stderr, "[shown] #%llu pts %.3f clock %.3f off %+.0f ms vq %zu t=%.3f\n", (unsigned long long)p_->st.shown, p_->current->pts, clock, (p_->current->pts - clock) * 1000.0, p_->vq.size(), nowSec());
+        if (getenv("DECT2_PLAYDEBUG")) fprintf(stderr, "[shown] #%llu pts %.3f clock %.3f off %+.0f ms vq %zu t=%.3f\n", (unsigned long long)p_->st.shown, p_->current->pts, clock, (p_->current->pts - clock) * 1000.0, p_->vq.size(), steadyNowSec());
     }
     if (p_->seq != seqIn) { seqIn = p_->seq; return p_->current; }
     return nullptr;
@@ -519,6 +518,16 @@ void Player::threadMain() {
             else if (io) { av_freep(&io->buffer); avio_context_free(&io); }   // a failed open frees the format, not our I/O context; its buffer is not iobuf any more once the probe has grown it (a channel change aborts the open): freeing iobuf was a double free
         };
         if (rc < 0 || stop_ || restart_) { if (rc < 0 && !stop_ && !restart_) DIAG_DEBUG_EVERY(142335, 10.0, "FFmpeg could not open the transport stream input (error %d), so opening is retried every 200 ms.", rc); cleanup(fmt); if (rc < 0 && !stop_ && !restart_) std::this_thread::sleep_for(std::chrono::milliseconds(200)); continue; }
+        // Some DVB services space LATM audio PES starts far enough apart that 600 kB
+        // of video can exhaust the probe before FFmpeg identifies the audio tracks.
+        // Keep the usual probe for other streams and the same time limit for all.
+        for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+            const AVCodecParameters* cp = fmt->streams[i]->codecpar;
+            if (cp->codec_tag == 0x11 && cp->codec_id == AV_CODEC_ID_NONE) {
+                fmt->probesize = 2000000;
+                break;
+            }
+        }
         { const int sr = avformat_find_stream_info(fmt, nullptr); if (sr < 0 && !restart_) DIAG_DEBUG_EVERY(498634, 10.0, "FFmpeg could not find the streams in the input (error %d), so the input is opened again.", sr); if (sr < 0 || restart_) { cleanup(fmt); continue; } }
 
         if (getenv("DECT2_PLAYDEBUG")) fprintf(stderr, "[play] streams found: %u\n", fmt->nb_streams);
@@ -542,7 +551,6 @@ void Player::threadMain() {
             if (mt == AVMEDIA_TYPE_AUDIO || mt == AVMEDIA_TYPE_VIDEO || mt == AVMEDIA_TYPE_SUBTITLE) continue;
             for (const AudioTrackInfo& d : draInfo) if (d.pid == fmt->streams[i]->id) { aIdx.push_back((int)i); aDra.push_back(1); break; }
         }
-        subsAvail_ = sIdx >= 0;
         {
             std::lock_guard<std::mutex> lk(I.smu);
             I.tracks.clear();
@@ -891,7 +899,7 @@ void Player::threadMain() {
             }
             {   // wall-clock fallback when there is no audio
                 std::lock_guard<std::mutex> lk(I.cmu);
-                if (!actx && !draOn && !I.wallValid) { I.wallValid = true; I.wallPts = vf->pts; I.wallT0 = nowSec() + 0.35; }
+                if (!actx && !draOn && !I.wallValid) { I.wallValid = true; I.wallPts = vf->pts; I.wallT0 = steadyNowSec() + 0.35; }
             }
             const bool keyframe = (f->flags & AV_FRAME_FLAG_KEY) != 0;
             // queue cap from the frame rate and the picture size; over the cap the late pictures go first, then the newest (never the next due)

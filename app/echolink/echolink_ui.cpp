@@ -341,7 +341,7 @@ void stationList() {
         ImGui::TableSetupColumn(tr("Description"));
         ImGui::TableSetupColumn(tr("Node"), ImGuiTableColumnFlags_WidthFixed, 70 * gUi);
         ImGui::TableSetupColumn(tr("Status"), ImGuiTableColumnFlags_WidthFixed, 80 * gUi);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         ImGuiListClipper clip;
         clip.Begin((int)e.shown.size());
         while (clip.Step()) {
@@ -386,7 +386,7 @@ void qsoSection(const ClientStatus& st) {
         if (!st.members.empty() && ImGui::BeginTable("##members", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn(tr("Callsign")); ImGui::TableSetupColumn(tr("Name")); ImGui::TableSetupColumn(tr("State"));
             ImGui::TableSetupColumn(tr("Packets in / lost")); ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+            tablew::headersRow();
             for (const ConferenceMemberStatus& m : st.members) {
                 ImGui::TableNextRow();
                 ImGui::PushID(m.call.c_str());

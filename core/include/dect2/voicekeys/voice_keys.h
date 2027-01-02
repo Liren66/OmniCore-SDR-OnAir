@@ -37,6 +37,8 @@ enum class Algorithm : uint8_t {
     HyteraBp,    // Hytera Basic Privacy: 40 / 128 / 256 bit repeating key stream over the 49 vocoder bits (DMR, hytera.h). Not an ETSI standard
     MeshPrivKey, // the user's OWN mesh node private key (Meshtastic X25519, 32 bytes; MeshCore Ed25519: 64 byte private key or 32 byte seed): direct messages to that node only (mesh_dm.h)
     HyteraEnhanced, // Hytera Enhanced Privacy: 40-bit RC4 key plus the 40-bit message indicator (DMR, hytera.h). Not an ETSI standard
+    MotorolaBp,     // Motorola Basic Privacy: a key number 1..255 (one byte) or its 16 bit value (two bytes) (DMR, motorola_bp.h). Not an ETSI standard
+    // the numbers are written to the key file: new ones go at the end
 };
 const char* algorithmName(Algorithm a);
 bool algorithmFromName(const std::string& s, Algorithm& a);
@@ -58,10 +60,11 @@ struct VoiceKey {
     int nac = -1;                     // P25 NAC
     int colourCode = -1;              // DMR colour code
     // no raw key material is ever logged; keyHex() is only for the Keys window the user already opened.
+    // Motorola-BP keys are written the way they are typed: the number in decimal, or the value as four hex digits.
     std::string keyHex() const;
 };
 
-// Validate a hex string for an algorithm: trims spaces/':'; on success fills out and returns empty, else returns a human error.
+// Validate a hex string for an algorithm (Motorola-BP: the key number in decimal or four hex digits): trims spaces/':'; on success fills out and returns empty, else returns a human error.
 std::string parseKeyHex(Algorithm a, const std::string& hex, std::vector<uint8_t>& out);
 
 // What a per-call lookup found.

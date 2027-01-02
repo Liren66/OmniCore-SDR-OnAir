@@ -8,14 +8,14 @@ package io.github.adswill.onair.usb
  * filter; DeviceFilterTest checks the two agree) and as usbFdKindForId() in the core (core/src/source/usb_fd.cpp).
  * Pure Kotlin: no Android classes, so it is tested on the JVM.
  *
- * SDRplay radios are not here, except the RSP1 (1df7:2500): the SDRplay API is a closed binary service that does not exist for Android,
- * but the RSP1 is a Mirics MSi2500 + MSi001 pair that OnAir drives itself (core/src/source/mirics_usb.cpp, untested on hardware, #503).
+ * The SDRplay API is a closed binary service that does not exist for Android. OnAir drives the MSi2500 + MSi001 pair of the RSP1 and the
+ * RSP1A id itself (core/src/source/mirics_usb.cpp, untested on hardware, #503); the other SDRplay ids are only listed to say so.
  */
 object UsbCatalog {
     /** The driver families; [kind] is the core's driver name (UsbFdRadio::kind). */
     enum class Family(val kind: String, val label: String) {
         RTLSDR("rtlsdr", "RTL-SDR"), HACKRF("hackrf", "HackRF"), AIRSPY("airspy", "Airspy"), AIRSPYHF("airspyhf", "Airspy HF+"),
-        MIRICS("mirics", "SDRplay RSP1 / Mirics"), OMNICORE("omnicore", "OmniCore SDR");
+        MIRICS("mirics", "SDRplay RSP1 / Mirics"), PLUTO("pluto", "PlutoSDR"), OMNICORE("omnicore", "OmniCore SDR");
 
         companion object { fun ofKind(k: String): Family? = entries.firstOrNull { it.kind == k } }
     }
@@ -68,9 +68,23 @@ object UsbCatalog {
     val hackrfIds: List<UsbId> = listOf(UsbId(0x1d50, 0x6089), UsbId(0x1d50, 0x604b), UsbId(0x1d50, 0xcc15))
     val airspyIds: List<UsbId> = listOf(UsbId(0x1d50, 0x60a1))
     val airspyHfIds: List<UsbId> = listOf(UsbId(0x03eb, 0x800c))
+    val plutoIds: List<UsbId> = listOf(UsbId(0x0456, 0xb673))
     val omniCoreIds: List<UsbId> = listOf(UsbId(0x1a86, 0x5537))
-    /** MSi2500 + MSi001: the SDRplay RSP1 (and its clones), then the TV sticks with the same chips (libmirisdr's list, without the RSP1A / RSP2). */
-    val miricsIds: List<UsbId> = listOf(UsbId(0x1df7, 0x2500), UsbId(0x2040, 0xd300), UsbId(0x07ca, 0x8591), UsbId(0x04bb, 0x0537), UsbId(0x0511, 0x0037))
+    /** MSi2500 + MSi001: the SDRplay RSP1 (and its clones), then the TV sticks with the same chips (libmirisdr's list, without the RSP2). 3000 is the RSP1A, for its many clones (#1049). */
+    val miricsIds: List<UsbId> = listOf(UsbId(0x1df7, 0x2500), UsbId(0x1df7, 0x3000), UsbId(0x2040, 0xd300), UsbId(0x07ca, 0x8591), UsbId(0x04bb, 0x0537), UsbId(0x0511, 0x0037))
+
+    /** The SDRplay ids OnAir cannot drive on a phone (other front ends): in the filter and listed with a message, never opened (#1049). */
+    val miricsUnserved: Map<UsbId, String> = mapOf(
+        UsbId(0x1df7, 0x3010) to "SDRplay RSP2", UsbId(0x1df7, 0x3020) to "SDRplay RSPduo", UsbId(0x1df7, 0x3030) to "SDRplay RSPdx",
+        UsbId(0x1df7, 0x3050) to "SDRplay RSP1B", UsbId(0x1df7, 0x3060) to "SDRplay RSPdx-R2",
+    )
+
+    /** The row of such a device; also of an SDRplay id nobody has listed yet. null: a served id, or not SDRplay's vendor id. */
+    fun unserved(vid: Int, pid: Int): Model? {
+        val id = UsbId(vid, pid)
+        if (vid != 0x1df7 || id in all) return null
+        return Model("${miricsUnserved[id] ?: "SDRplay / Mirics device"} ($id)", Family.MIRICS, 0.0, 0.0, 0.0, false, 0)
+    }
 
     /** Every supported id with its family. */
     val all: Map<UsbId, Family> = buildMap {
@@ -78,11 +92,17 @@ object UsbCatalog {
         hackrfIds.forEach { put(it, Family.HACKRF) }
         airspyIds.forEach { put(it, Family.AIRSPY) }
         airspyHfIds.forEach { put(it, Family.AIRSPYHF) }
+        plutoIds.forEach { put(it, Family.PLUTO) }
         omniCoreIds.forEach { put(it, Family.OMNICORE) }
         miricsIds.forEach { put(it, Family.MIRICS) }
     }
 
     fun family(vid: Int, pid: Int): Family? = all[UsbId(vid, pid)]
+
+    /** A HackRF with a PortaPack screen in its normal mode: a serial port, not a radio, until [UsbBackend.portapackToHackrf] switches it. */
+    val portapackId = UsbId(0x1d50, 0x6018)
+    fun isPortapack(vid: Int, pid: Int): Boolean = UsbId(vid, pid) == portapackId
+    fun known(vid: Int, pid: Int): Boolean = family(vid, pid) != null || isPortapack(vid, pid) || unserved(vid, pid) != null
 
     private val rtlGeneric = Model("RTL-SDR (RTL2832U)", Family.RTLSDR, 24e6, 1766e6, 2.4e6, false, 270, "The tuner chip is only known once the radio is opened")
 
@@ -91,6 +111,7 @@ object UsbCatalog {
      * not read them, e.g. before the permission). null: not a radio OnAir drives.
      */
     fun identify(vid: Int, pid: Int, manufacturer: String?, product: String?): Model? {
+        if (isPortapack(vid, pid)) return Model("PortaPack", Family.HACKRF, 1e6, 6000e6, 20e6, true, 500, "A HackRF running its own screen: switch it to HackRF mode")
         val f = family(vid, pid) ?: return null
         val p = (product ?: "").trim()
         val m = (manufacturer ?: "").trim()
@@ -121,9 +142,15 @@ object UsbCatalog {
             }
             Family.AIRSPYHF -> Model(if (pl.contains("discovery")) "Airspy HF+ Discovery" else "Airspy HF+", f, 9e3, 260e6, 768e3, false, 300,
                 "HF 9 kHz - 31 MHz and VHF 60 - 260 MHz")
+            Family.PLUTO -> Model(
+                "PlutoSDR (USB OTG)", f, 325e6, 3.8e9, 6e6, false, 450,   // the AD9363 as delivered; an AD9364 reports 70 MHz to 6 GHz
+                "Tuning range and gain are read from the board once opened (USB IIO)",
+            )
             Family.MIRICS -> when (pid) {
                 0x2500 -> Model("SDRplay RSP1 / MSi2500 (untested)", f, 10e3, 2000e6, 8.064e6, false, 200,
                     "OnAir SDR's own driver, untested on hardware: please report whether it works (issue #503)")
+                0x3000 -> Model("SDRplay RSP1A / clone (untested)", f, 10e3, 2000e6, 8.064e6, false, 200,
+                    "OnAir SDR's own driver, untested on hardware: please report whether it works (issue #1049)")
                 else -> Model("${p.ifEmpty { "Mirics MSi2500 stick" }} (untested)", f, 10e3, 2000e6, 8.064e6, false, 200,
                     "MSi2500 + MSi001 TV stick; OnAir SDR's own driver, untested on hardware")
             }

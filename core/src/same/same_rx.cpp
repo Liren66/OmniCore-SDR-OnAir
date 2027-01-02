@@ -7,6 +7,7 @@
 #include "dect2/dmr/dmr_dsp.h"
 #include "dect2/packet/packet_demod.h"
 #include "dect2/same/same_proto.h"
+#include "dect2/time/time_proto.h"
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -182,7 +183,7 @@ struct SameReceiver::Impl {
         fe.chanPass2 = 4500.0; fe.chanStop2 = fe.chanPass2 * 1.8;   // 4.0: the 520 baud tones need much less than the 9 kHz channel (docs/SENSITIVITY-4.0-A3.md)
         if (!fe.configure(fs, sameTuning().minSampleRate)) return;
         audio48.design(dmr::lowpassTaps(3300.0, 8000.0, kMidRate, 50, 9), 2);
-        audio8.design(dmr::lowpassTaps(3200.0, 800.0, 48000.0, 50, 9), 6);
+        audio8.design(dmr::lowpassTaps(3200.0, 4800.0, 48000.0, 50, 9), 6);
         dem.init();
         isReady = true;
         resetState();
@@ -288,14 +289,7 @@ struct SameReceiver::Impl {
     // ---- messages
     void addAlert(SameAlert a) {
         a.wall = (int64_t)std::time(nullptr);
-        std::tm g {};
-        const time_t tt = (time_t)a.wall;
-#ifdef _WIN32
-        gmtime_s(&g, &tt);
-#else
-        gmtime_r(&tt, &g);
-#endif
-        a.year = g.tm_year + 1900;
+        a.year = dect2::timesig::yearOfDay(a.msg.issueDay, a.wall);   // an alert of 31 December is still read on 1 January
         a.timeSec = now();
         if (a.valid) okCount++; else badCount++;
         if (!a.eom && a.valid) {

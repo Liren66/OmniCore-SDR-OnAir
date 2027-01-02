@@ -44,18 +44,14 @@ bool demodulateSubframeSymbol(const SubframeParams& s, int l, const cf32* x, std
 // One received symbol before equalisation.
 struct SymbolRx {
     std::vector<cf32> y;     // the active carriers, numCarriers(fftSize, cred) of them
-    std::vector<cf32> hch;   // channel estimate of every carrier
+    std::vector<cf32> hch;   // channel estimate of every carrier; empty while only `taps` is known (channelOfSymbol)
+    CirTaps taps;            // the same as an impulse response, for a noisy symbol whose response is usable
     float nv = 0;            // noise per data cell, for the decoder
     float nvCir = 0;         // noise per data cell from the impulse response (every fourth symbol, else 0): for display only
 };
-// FFT and channel estimate of symbol `l`; x points at the first sample of its guard interval.
 bool receiveSymbol(const SubframeParams& s, int l, const cf32* x, SymbolRx& rx);
-// Channel of symbol `l` from the pilots of its neighbours too (comb spacing Dx instead of Dx Dy, so longer echoes fit). rx holds all symbols of
-// the subframe in order; `kinds` is a cache of subframeCarrierKinds that starts empty. False when it does not apply.
-bool timeCombChannel(const SubframeParams& s, const std::vector<SymbolRx>& rx, int l, std::vector<std::vector<uint8_t>>& kinds, std::vector<cf32>& hch);
-// The estimate of symbol `l` averaged with `half` symbols on each side, their common phase removed.
-void smoothChannel(const std::vector<SymbolRx>& rx, int l, int half, std::vector<cf32>& out);
-// weights (optional): the channel state of each cell, |h|^2 against the symbol's mean (0 for an erased cell), in the order of `cells`
+void channelOfSymbol(const SubframeParams& s, SymbolRx& rx);   // makes rx.hch from rx.taps when it is still empty
+bool timeCombChannel(const SubframeParams& s, const std::vector<SymbolRx>& rx, int l, std::vector<cf32>& hch);
 void symbolCells(const SubframeParams& s, int l, const SymbolRx& rx, const std::vector<cf32>& hch, std::vector<cf32>& cells, std::vector<float>* weights = nullptr);
 
 } // namespace atsc3

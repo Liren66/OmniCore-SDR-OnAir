@@ -50,7 +50,7 @@ private:
     uint64_t base_ = 0, total_ = 0;     // sample index of buf_[0]; samples seen
     std::vector<float> noise_;          // recent frame band powers
     struct Run { bool on = false; size_t start = 0, scan = 0; int below = 0; } run_;
-    double thr_ = 6.0, level_ = -120;
+    double thr_ = 4.0, level_ = -120;
     int nBursts_ = 0;
     std::vector<Fsk441Burst> out_;
 };
@@ -81,7 +81,6 @@ struct Jt6mBlock {
     std::string averaged;      // the folded message, one period from an unknown start ('_' where unclear)
 };
 int jt6mCharIndex(char c);                                  // -1 when the character is not in the set
-char jt6mChar(int i);
 double jt6mToneHz(int n);                                   // -1 = sync, 0 .. 42 data
 std::string jt6mMessage(const std::string& msg);            // what is sent: upper case, one trailing space, even length
 std::vector<float> jt6mGenerate(const std::string& msg, double fs, double seconds, double offsetHz = 0, double amp = 0.5, double startSec = 0,
@@ -144,7 +143,7 @@ private:
 };
 
 // ------------------------------------------------------------------------------------------------------------------ PI4
-// 4-FSK, 146 symbols of 185.76 ms (2048 samples at 11025 Hz), tone spacing 5.383 Hz, 8 characters of a 38-character set in 42 bits, rate 1/2 K=32
+// 4-FSK, 146 symbols of 1/6 s (2000 samples at 12000 Hz), tone spacing 234.375 Hz (40 * 12000 / 2048), tone 0 at 682.8125 Hz of audio, 8 characters of a 38-character set in 42 bits, rate 1/2 K=32
 // convolutional code, bit-reversal interleaver, a fixed sync vector in the low bit of the tone number.
 struct Pi4Result {
     std::string text;
@@ -158,12 +157,14 @@ bool pi4Pack(const std::string& msg, uint8_t bits42[6]);          // upper-cases
 std::string pi4Unpack(const uint8_t bits42[6]);
 bool pi4Decode(const float* x, size_t n, double fs, Pi4Result& out, double fLoHz = 400, double fHiHz = 2600);
 constexpr int kPi4Symbols = 146;
-constexpr double kPi4SymbolSec = 2048.0 / 11025.0;
+constexpr double kPi4SymbolSec = 2000.0 / 12000.0;
+constexpr double kPi4Spacing = 40 * 12000.0 / 2048.0;
+constexpr double kPi4Tone0 = 682.8125;
 class Pi4Decoder {
 public:
     explicit Pi4Decoder(double fs = kAudioRate);
     void reset();
-    void feed(const float* x, size_t n);      // decodes whenever 32 s are there (the transmission is 27.1 s long, slots 30 s)
+    void feed(const float* x, size_t n);      // decodes whenever 32 s are there (the transmission is 24.3 s long, from the full minute)
     std::vector<Pi4Result> take();
     double levelDb() const { return level_; }
 private:
@@ -179,8 +180,6 @@ private:
 // Throb1 / 2 / 4 (9 tones, one or two tones per symbol, 45 characters with a shift symbol) and ThrobX1 / 2 / 4 (11 tones, 55 symbols, idle and space alternate).
 enum ThrobVariant { Throb1 = 0, Throb2, Throb4, ThrobX1, ThrobX2, ThrobX4, kThrobVariants };
 const char* throbName(int v);
-double throbSymbolSec(int v);          // 1.024, 0.512, 0.256 s
-double throbToneSpacing(int v);        // 8, 8, 16, 7.8125, 7.8125, 15.625 Hz
 std::vector<float> throbGenerate(const std::string& text, int variant, double fs, double centreHz, double amp = 0.5, int preambleSymbols = 4);
 struct ThrobResult {
     std::string text;
@@ -232,7 +231,6 @@ public:
     void setCentreHz(double hz) { centre_ = hz; auto_ = false; reset(); }   // manual: the window centre in audio Hz
     void setAutoCentre(bool on) { auto_ = on; }
     void setDotSec(double s) { dotFixed_ = s; }                          // 0 = automatic
-    void setSpanHz(double hz) { spanHz_ = hz; reset(); }               // width of the window (default 12 Hz)
     void setDfcwReverse(bool on) { dfcwRev_ = on; }
     void feed(const float* x, size_t n);
     const QrssTelemetryCore& state() const { return st_; }
@@ -258,8 +256,6 @@ private:
 };
 // Offline helpers used by the tests and the generator
 std::vector<float> qrssGenerate(const std::string& text, double dotSec, double fs, double toneHz, bool dfcw, double shiftHz = 2.0, double amp = 0.2, double leadSec = 0);
-// Reads the keyed tone from a decimated power track: element length (seconds) and text. Used by the grabber.
-bool qrssReadTrack(const std::vector<float>& level, const std::vector<float>& freq, double frameSec, bool dfcw, bool dfcwRev, double dotFixed, double& dotSec, std::string& text);
 
 // ------------------------------------------------------------------------------------------------------------------ SuperSID (VLF stations)
 struct SidStation { const char* call; double kHz; const char* where; double lat, lon; };
@@ -391,31 +387,50 @@ struct PulsarConfig {
     double periodRelSpan = 2e-4;   // trial periods: period * (1 +- span)
     int periodSteps = 21;
 };
+constexpr size_t kPulsarMinParts = 8;   // fewer parts do not show how much a pulse varies from one to the next
+// What a search works on: the record folded at the nominal period and dispersion measure in short parts, one profile for each channel and part. Its size does
+// not depend on how long the observation is: when there are too many parts, neighbours are joined.
+struct PulsarArchive {
+    PulsarConfig cfg;
+    size_t bins = 0;               // of the profiles here: cfg.bins or twice as many
+    std::vector<float> parts;      // part x channel x bin, noise of every sample scaled to 1, mean of each profile 0
+    std::vector<double> midSec;    // the middle of each part since the start
+    std::vector<double> rows;      // how many samples each part has
+    std::vector<double> noise;     // the variance of a sample of all channels together, 1 if the channels are independent
+    double observedSec = 0;
+    PulsarResult search() const;   // some tenths of a second to a few seconds
+};
 class PulsarFolder {
 public:
     explicit PulsarFolder(const PulsarConfig& c = PulsarConfig());
     void configure(const PulsarConfig& c);
     void reset();
     void feed(const std::complex<float>* x, size_t n);
-    // Run the search on what has been collected (can be called every few seconds; cost grows with the record)
-    PulsarResult search() const { return searchSeries(series_); }
-    PulsarResult searchSeries(const std::vector<float>& series) const;   // the same on a copy (the receiver searches on a worker thread)
-    const std::vector<float>& series() const { return series_; }
-    double observedSec() const { return (double)samplesOut_ * cfg_.sampleSec; }
-    size_t blocksStored() const { return series_.size() / (size_t)cfg_.channels; }
+    PulsarResult search() const { return archive().search(); }
+    PulsarArchive archive() const;   // a copy with the unfinished part (the receiver searches on a worker thread)
+    double observedSec() const { return (double)rowsIn_ * cfg_.sampleSec; }
+    size_t rowsIn() const { return (size_t)rowsIn_; }
+    size_t parts() const { return arc_.rows.size() + (partRows_ * cfg_.sampleSec >= 0.5 * partSec_); }   // as many as archive() has
     const PulsarConfig& config() const { return cfg_; }
-    // test hook: one spectrum row of channel powers per call
+    // one spectrum row of channel powers; a row without any power is one of lost samples, which only takes its time
     void pushRow(const float* chPower);
 private:
+    void foldBlock();
+    bool closePart(PulsarArchive& a) const;
     PulsarConfig cfg_;
+    size_t foldBins_ = 128;
     int fftN_ = 64;
     std::vector<std::complex<float>> fft_;
-    int fftFill_ = 0;
     std::vector<double> rowAcc_;
     int rowCnt_ = 0, rowTarget_ = 1;
-    std::vector<float> series_;          // channels x time, time-major (row = channels floats)
-    uint64_t samplesOut_ = 0;
     std::vector<float> win_;
+    uint64_t rowsIn_ = 0;
+    std::vector<float> block_;           // the rows not folded yet, up to about 1 s: the level is taken over that much
+    size_t blockRows_ = 1;
+    std::vector<double> delay_;          // of each channel at the nominal dispersion measure, in periods
+    std::vector<double> sum_, cnt_;      // the part being folded: channel x bin
+    double partRows_ = 0, partMid_ = 0, partNoise_ = 0, partSec_ = 2;
+    PulsarArchive arc_;
 };
 // Radiometer equation: effective area (m^2) needed for a given S/N
 double pulsarRequiredAreaM2(double fluxJy, double bandwidthHz, double tsysK, double seconds, double dutyCycle, double snr, int npol = 2);

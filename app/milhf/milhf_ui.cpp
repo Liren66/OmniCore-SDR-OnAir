@@ -87,7 +87,7 @@ void tab(App& a) {
         ImGui::TableSetupColumn(tr("Waveform"), ImGuiTableColumnFlags_WidthStretch, 2.f);
         ImGui::TableSetupColumn(tr("Confidence"), ImGuiTableColumnFlags_WidthFixed, 90.f * gUi);
         ImGui::TableSetupColumn(tr("Measured basis"), ImGuiTableColumnFlags_WidthStretch, 3.f);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (const auto& c : t.res.cands) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn(); ImGui::TextWrapped("%s", c.name.c_str());

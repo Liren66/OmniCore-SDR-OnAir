@@ -7,6 +7,7 @@
 // The state machine is app/scan/scan_list.h.
 #include "dect2/common/incognito.h"
 #include "../app.h"
+#include "../memory/memory_options.h"
 #include "../state/results_export.h"
 #include "dect2/results/results_io.h"
 #include "dect2/common/timecompat.h"
@@ -109,11 +110,26 @@ void save(App& a) {
 }
 
 // ---------------------------------------------------------------- tuning: the path of the mode list (selectMode / setMode) and the Start button
+// a group scan: the memory as it was saved (mode, filter, squelch, gains), but not its view: the picture would jump at every step
+bool tuneMemory(App& a, const scanlist::Target& t) {
+    if (S.m.useBand || t.entry < 0 || t.entry >= (int)S.m.list.size()) return false;
+    const unsigned long long id = S.m.list[(size_t)t.entry].memory;
+    const dect2::Memory* m = id ? memoryBank().find(id) : nullptr;
+    if (!m) return false;
+    dect2::Memory c = *m;
+    for (const char* k : {"viewSpanMhz", "specDb", "wfDb"}) c.options.erase(k);
+    std::string note;
+    if (!memoryRecallApp(a, c, true, note)) { a.engine.log("scanner: " + note); return false; }
+    if (!a.engine.running()) startReceiver(a);
+    return true;
+}
+
 void tuneTo(App& a, const scanlist::Target& t) {
     const int mi = modeIndex(t.mode);
     if (mi < 0) { a.engine.log("scanner: unknown mode " + t.mode); return; }
     const ModeDef& md = kModes[mi];
-    if (modeSelected(a, md)) {
+    if (tuneMemory(a, t)) {}
+    else if (modeSelected(a, md)) {
         a.freqMhz = t.mhz;
         if (a.engine.running()) { a.tune.centerHz = a.freqMhz * 1e6; a.engine.retune(a.tune); }
         else startReceiver(a);
@@ -189,7 +205,7 @@ void listTable() {
     ImGui::TableSetupColumn(tr("Name"), ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn(tr("Priority"), 0, 56 * gUi);
     ImGui::TableSetupColumn(tr("Lockout"), 0, 56 * gUi);
-    ImGui::TableHeadersRow();
+    tablew::headersRow();
     const int at = S.m.running() ? S.m.target().entry : -1;
     for (int i = 0; i < (int)S.m.list.size(); i++) {
         Entry& e = S.m.list[(size_t)i];
@@ -232,7 +248,7 @@ void logTable() {
         ImGui::TableSetupColumn(tr("Level"), 0, 60 * gUi);
         ImGui::TableSetupColumn(tr("For"), 0, 50 * gUi);
         ImGui::TableSetupColumn(tr("Decoded"), ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableHeadersRow();
+        tablew::headersRow();
         for (int i = (int)S.log.size() - 1; i >= 0; i--) {
             const Hit& h = S.log[i];
             ImGui::TableNextRow();
@@ -256,7 +272,7 @@ void logTable() {
 
 void fill(const std::vector<ScanSeed>& list) {
     S.m.list.clear();
-    for (const ScanSeed& q : list) { Entry e; e.mhz = q.mhz; e.mode = q.mode; e.name = q.name; e.dwellSec = q.dwellSec > 0 ? q.dwellSec : 2; e.priority = q.priority; e.lockout = q.lockout; S.m.list.push_back(e); }
+    for (const ScanSeed& q : list) { Entry e; e.mhz = q.mhz; e.mode = q.mode; e.name = q.name; e.dwellSec = q.dwellSec > 0 ? q.dwellSec : 2; e.priority = q.priority; e.lockout = q.lockout; e.memory = q.memory; S.m.list.push_back(e); }
     S.m.useBand = false;
 }
 
@@ -371,6 +387,3 @@ void scannerControl(App& a, int what) {
     else if (what == 2) { if (S.m.lockout(now)) tuneTo(a, S.m.target()); }
 }
 const std::vector<std::pair<double, double>>& scannerSkipList() { load(); return S.m.skipHz; }
-void scannerTuning(float squelchDb, double hangSec, double holdMaxSec, double prioritySec) {
-    S.thrDb = squelchDb; S.m.hangSec = hangSec; S.m.holdMaxSec = holdMaxSec; S.m.prioritySec = prioritySec;
-}
