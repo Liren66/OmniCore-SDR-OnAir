@@ -116,6 +116,7 @@ void startReceiver(App& a) {
     if (a.scanner.progress().running && a.devices[a.devIdx].isRadio()) { a.engine.log("a scan is using the radio: stop the scan first"); return; }
     tunework::discard(a.engine);   // a retune still queued for the previous mode or rate would re-tune the radio the engine opens now
     const bool isFile = a.devices[a.devIdx].kind == DeviceInfo::File;
+    if (!isFile) a.fileEdgeCode = 0;
     a.tune.centerHz = a.freqMhz * 1e6;
     fileStartPrep(a);   // a recording keeps its centre; the frequency box is the tune box (VFO)
     applyBandwidth(a);
