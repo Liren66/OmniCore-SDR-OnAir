@@ -189,7 +189,7 @@ void fmTmcPanel(App& a) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextUnformatted(tr(p.event.c_str()));
         if (!p.eventKnown) { ImGui::SameLine(); ImGui::TextDisabled("(?)"); hint(); }
-        for (const auto& s : p.details) ImGui::TextDisabled("  + %s", s.c_str());
+        for (const auto& s : p.details) ImGui::TextDisabled("  + %s", tr(s.c_str()));
         std::string where = p.road.empty() ? p.location : p.road + ", " + p.location;
         where += ", " + p.direction;
         ImGui::Text("%s", where.c_str());
