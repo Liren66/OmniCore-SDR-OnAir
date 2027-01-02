@@ -21,6 +21,7 @@
 #include "dect2/hfdig/hfdig_freedv.h"
 #include "dect2/cdr/cdr_dra.h"
 #include "dect2/voice/codec_setup.h"
+#include "dect2/common/u8file.h"
 #include <filesystem>
 #include <cstdio>
 #include <chrono>
@@ -44,7 +45,6 @@ std::string prefKey(const std::string& id) { return "codec_notice_" + id; }
 
 } // namespace
 
-#include "dect2/common/u8file.h"
 namespace {
 const char* kExtraKey = "codec_extra_dir";
 // The extra folder lives in the prefs; the core search list reads it from codec_paths (loaded once, then kept in step by setExtraFolder).
