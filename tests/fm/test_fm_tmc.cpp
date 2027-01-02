@@ -127,7 +127,7 @@ int main() {
         TmcDecoder cap;
         cap.onGroup3A(kB3A, kC3A, 0xCD46);
         for (int i = 1; i <= 200; i++) {
-            cap.onGroup8A(hdr(8 | 2), (uint16_t)((1 << 14) | (0 << 11) | 701), (uint16_t)i, t0 + i);
+            cap.onGroup8A(hdr(8 | 2), (uint16_t)((1 << 14) | 701), (uint16_t)i, t0 + i);
         }
         CHECK(cap.messages(t0 + 201).size() == 200, "expected 200 active messages, got %zu", cap.messages(t0 + 201).size());
 
